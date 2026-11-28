@@ -33,6 +33,10 @@ public sealed record CardModel(
     FluidCloudStatus FluidCloud)
 {
     public bool HasTasks => Rows.Count > 0;
+    public long RenderVersion { get; init; }
+    public string? OwnerKey { get; init; }
+    public string AccountName { get; init; } = string.Empty;
+    public string ServerName { get; init; } = string.Empty;
 }
 
 public static class CardModelBuilder

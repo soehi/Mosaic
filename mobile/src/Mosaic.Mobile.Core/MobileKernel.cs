@@ -10,366 +10,245 @@ using Mosaic.Mobile.Wire;
 
 namespace Mosaic.Mobile.Core;
 
-public sealed record CardActionResult(
-    CommandOutcome Outcome,
-    string Message,
-    CardModel Model,
-    IReadOnlyList<WidgetTaskItem>? WidgetItems = null)
+public sealed record CardActionResult(CommandOutcome Outcome, string Message, CardModel Model, IReadOnlyList<WidgetTaskItem>? WidgetItems = null)
 {
-    public bool IsSuccess => Outcome is CommandOutcome.Applied or CommandOutcome.Replayed or CommandOutcome.AlreadyApplied;
+    public bool IsSuccess => Outcome is CommandOutcome.Applied or CommandOutcome.Replayed or CommandOutcome.AlreadyApplied or CommandOutcome.Queued;
+}
+public sealed record WidgetRefreshResult(CardModel Model, IReadOnlyList<WidgetTaskItem>? WidgetItems);
+
+public interface IFluidCloudAdapterFactory
+{
+    Mosaic.Mobile.Core.Cards.IFluidCloudAdapter Create();
 }
 
-/// <summary>
-/// One refresh for the widget: the card model plus the full snapshot every
-/// group is cut from. <see cref="Items"/> is null when the refresh failed
-/// before the projection opened, which tells the caller to keep the previous
-/// snapshot instead of replacing it with an empty list.
-/// </summary>
-public sealed record WidgetRefreshResult(CardModel Model, IReadOnlyList<WidgetTaskItem>? Items);
-
-/// <summary>
-/// The no-UI kernel the Android widget drives. Every entry point is safe to
-/// call from a broadcast receiver: configuration is read from a replaceable
-/// provider, the session is restored without any Activity, the projection is
-/// opened only for a verified identity, and the only write is the single-task
-/// command.
-/// </summary>
+/// <summary>Single v2 composition root. There is no local task editor or main Activity.</summary>
 public sealed class MobileKernel
 {
     private readonly IServerConfigProvider _config;
     private readonly SessionManager _session;
     private readonly IMosaicApiFactory _apiFactory;
-    private readonly SnapshotBootstrapService _bootstrap;
-    private readonly IncrementalSyncService _pull;
-    private readonly TaskCommandService _commands;
-    private readonly IFluidCloudAdapter _fluidCloud;
     private readonly string _appDataDirectory;
+    private readonly IFluidCloudAdapter _fluidCloud;
+    private readonly TaskCommandService _commands;
+    private readonly TimeProvider _time;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private TaskProjection? _projection;
+    private ProjectionIdentity? _identity;
+    private SessionRestoreResult? _restore;
+    private ServerConfiguration? _configuration;
 
-    public MobileKernel(
-        IServerConfigProvider config,
-        SessionManager session,
-        IMosaicApiFactory apiFactory,
-        string appDataDirectory,
-        TimeProvider? time = null,
-        IFluidCloudAdapter? fluidCloud = null)
+    public MobileKernel(IServerConfigProvider config, SessionManager session, IMosaicApiFactory apiFactory,
+        string appDataDirectory, TimeProvider? time = null, IFluidCloudAdapter? fluidCloud = null)
     {
-        ArgumentNullException.ThrowIfNull(config);
-        ArgumentNullException.ThrowIfNull(session);
-        ArgumentNullException.ThrowIfNull(apiFactory);
-        ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
-
         _config = config;
         _session = session;
         _apiFactory = apiFactory;
         _appDataDirectory = appDataDirectory;
+        _time = time ?? TimeProvider.System;
         _fluidCloud = fluidCloud ?? new UnavailableFluidCloudAdapter();
-        var clock = time ?? TimeProvider.System;
-        _bootstrap = new SnapshotBootstrapService(clock);
-        _pull = new IncrementalSyncService();
-        _commands = new TaskCommandService(session, clock);
+        _commands = new TaskCommandService(session, _time);
     }
 
-    public async Task<CardModel> RefreshAsync(CancellationToken cancellationToken) =>
-        (await RefreshWidgetAsync(cancellationToken).ConfigureAwait(false)).Model;
+    public FluidCloudStatus FluidCloud => _fluidCloud.Status;
 
-    /// <summary>
-    /// A refresh that also hands back the full snapshot. The widget needs every
-    /// task, not the card's five visible rows, because the configured group may
-    /// be completed or archived; a failed resolution returns null items so the
-    /// caller keeps the previous snapshot rather than blanking the card.
-    /// </summary>
-    public async Task<WidgetRefreshResult> RefreshWidgetAsync(CancellationToken cancellationToken)
+    public async Task<CardModel> EnqueueTaskIntentAsync(Guid taskId, TaskAction action, CancellationToken cancellationToken)
     {
-        Resolution resolution;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            resolution = await ResolveAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
+            var projection = await EnsureProjectionAsync(cancellationToken).ConfigureAwait(false);
+            if (projection is null)
+            {
+                return CardModelBuilder.Status(CardState.Offline, _fluidCloud.Status, "连接尚未就绪，请稍后重试");
+            }
 
-        if (resolution.Failure is not null)
-        {
-            await PublishAsync(resolution.Failure, cancellationToken).ConfigureAwait(false);
-            return new WidgetRefreshResult(resolution.Failure, null);
-        }
-
-        try
-        {
-            var projection = resolution.Projection!;
-            var (model, items) = await BuildAsync(projection, resolution.Offline, cancellationToken).ConfigureAwait(false);
-            await PublishAsync(model, cancellationToken).ConfigureAwait(false);
-            return new WidgetRefreshResult(model, items);
+            var deviceId = await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false);
+            var queued = await projection.EnqueueIntentAsync(taskId, action, deviceId, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            var model = await BuildAsync(projection, cancellationToken).ConfigureAwait(false);
+            return model with { Detail = queued.Message };
         }
         finally
         {
-            await resolution.DisposeProjectionAsync().ConfigureAwait(false);
+            _gate.Release();
         }
+    }
+
+    public async Task<CardModel> SynchronizeAsync(CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var projection = await EnsureProjectionAsync(cancellationToken).ConfigureAwait(false);
+            if (projection is null)
+            {
+                var state = _configuration is null ? CardState.NeedsConfiguration
+                    : _restore?.State switch
+                    {
+                        SessionState.SignedOut => CardState.NeedsSignIn,
+                        SessionState.Expired => CardState.SessionExpired,
+                        SessionState.Unavailable => CardState.Unavailable,
+                        _ => CardState.Offline,
+                    };
+                return CardModelBuilder.Status(state, _fluidCloud.Status, state == CardState.Offline ? "离线：显示当前账号的已保存任务" : null);
+            }
+
+            var transport = new MosaicSyncTransport(_apiFactory.Create(_configuration!.BaseUri), _session);
+            var coordinator = new SyncCoordinator(transport, _time);
+            var result = await coordinator.PushThenPullAsync(projection,
+                await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            if (result.Outcome == SyncActionOutcome.SessionExpired)
+            {
+                return CardModelBuilder.Status(CardState.SessionExpired, _fluidCloud.Status, "会话已失效，请重新配对");
+            }
+
+            var model = await BuildAsync(projection, cancellationToken).ConfigureAwait(false);
+            if (result.Outcome is SyncActionOutcome.Offline or SyncActionOutcome.Unknown)
+            {
+                model = model with { Detail = "离线操作已保存，等待同步确认" };
+            }
+            await _fluidCloud.PublishAsync(model, cancellationToken).ConfigureAwait(false);
+            return model;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<SyncedTask>> ReadTasksAsync(WidgetTaskGroup group, int limit, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var projection = await EnsureProjectionAsync(cancellationToken).ConfigureAwait(false);
+            if (projection is null)
+            {
+                return [];
+            }
+
+            await projection.RecoverInFlightAsync(cancellationToken).ConfigureAwait(false);
+            return await projection.ListForWidgetAsync(group, limit, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<CardModel> RefreshAsync(CancellationToken cancellationToken) => await SynchronizeAsync(cancellationToken).ConfigureAwait(false);
+
+    public async Task<WidgetRefreshResult> RefreshWidgetAsync(CancellationToken cancellationToken)
+    {
+        var model = await SynchronizeAsync(cancellationToken).ConfigureAwait(false);
+        var items = await ReadTasksAsync(WidgetTaskGroup.All, 10_000, cancellationToken).ConfigureAwait(false);
+        return new WidgetRefreshResult(model, items.Select(ToWidgetItem).ToList());
     }
 
     public async Task<CardActionResult> ExecuteAsync(Guid taskId, CardAction action, CancellationToken cancellationToken)
     {
         if (action == CardAction.Refresh)
         {
-            var refreshed = await RefreshAsync(cancellationToken).ConfigureAwait(false);
-            return new CardActionResult(CommandOutcome.Applied, "已刷新", refreshed);
+            return new CardActionResult(CommandOutcome.Applied, "已刷新", await RefreshAsync(cancellationToken).ConfigureAwait(false));
         }
 
         if (!CardActionCodec.TryParseTaskAction(action, out var taskAction))
         {
-            return new CardActionResult(
-                CommandOutcome.Protocol,
-                "不支持的操作",
-                CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status, "该操作不在允许范围内"));
+            return new CardActionResult(CommandOutcome.Protocol, "不支持的操作", CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status));
         }
 
-        Resolution resolution;
+        var model = await EnqueueTaskIntentAsync(taskId, taskAction, cancellationToken).ConfigureAwait(false);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            resolution = await ResolveAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-
-        if (resolution.Failure is not null)
-        {
-            var outcome = resolution.Failure.State switch
-            {
-                CardState.SessionExpired or CardState.NeedsSignIn => CommandOutcome.SessionExpired,
-                CardState.Offline => CommandOutcome.Offline,
-                _ => CommandOutcome.NotReady,
-            };
-            return new CardActionResult(outcome, resolution.Failure.Detail, resolution.Failure);
-        }
-
-        try
-        {
-            var projection = resolution.Projection!;
-            var result = await _commands
-                .ExecuteAsync(
-                    resolution.Api!,
-                    projection,
-                    taskId,
-                    taskAction,
-                    resolution.DeviceId!,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            var (model, items) = await BuildAsync(projection, resolution.Offline, cancellationToken).ConfigureAwait(false);
-            await PublishAsync(model, cancellationToken).ConfigureAwait(false);
-            return new CardActionResult(result.Outcome, result.Message, model, items);
+            var result = await _commands.ExecuteAsync(_apiFactory.Create(_configuration!.BaseUri), _projection!, taskId, taskAction,
+                await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            model = await BuildAsync(_projection!, cancellationToken).ConfigureAwait(false);
+            return new CardActionResult(result.Outcome, result.Message, model with { Detail = result.Message });
         }
         finally
         {
-            await resolution.DisposeProjectionAsync().ConfigureAwait(false);
+            _gate.Release();
         }
     }
 
-    private async Task<Resolution> ResolveAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<WidgetTaskItem>> ListWidgetItemsAsync(CancellationToken cancellationToken)
     {
-        var configuration = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
-        if (configuration is null)
+        var tasks = await ReadTasksAsync(WidgetTaskGroup.All, 10_000, cancellationToken).ConfigureAwait(false);
+        return tasks.Select(ToWidgetItem).ToList();
+    }
+
+    private async Task<CardModel> ReadModelAsync(CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            return Resolution.Failed(CardModelBuilder.Status(CardState.NeedsConfiguration, _fluidCloud.Status));
+            return _projection is null ? CardModelBuilder.Status(CardState.NeedsConfiguration, _fluidCloud.Status)
+                : await BuildAsync(_projection, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<TaskProjection?> EnsureProjectionAsync(CancellationToken cancellationToken)
+    {
+        _configuration = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
+        if (_configuration is null)
+        {
+            return null;
         }
 
-        var restore = await _session.RestoreAsync(configuration, cancellationToken).ConfigureAwait(false);
-        switch (restore.State)
+        _restore = await _session.RestoreAsync(_configuration, cancellationToken).ConfigureAwait(false);
+        if (_restore.State != SessionState.SignedIn)
         {
-            case SessionState.SignedOut:
-                return Resolution.Failed(CardModelBuilder.Status(CardState.NeedsSignIn, _fluidCloud.Status));
-            case SessionState.Expired:
-                return Resolution.Failed(CardModelBuilder.Status(CardState.SessionExpired, _fluidCloud.Status));
-            case SessionState.Unavailable:
-                return Resolution.Failed(CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status, "安全存储不可用，无法恢复会话"));
+            return null;
         }
 
-        var identity = ProjectionIdentity.Create(configuration.NormalizedOrigin, restore.UserId!);
+        var identity = ProjectionIdentity.Create(_configuration.NormalizedOrigin, _restore.UserId!);
+        if (_projection is not null && _identity == identity)
+        {
+            return _projection;
+        }
+
+        if (_projection is not null)
+        {
+            await _projection.DisposeAsync().ConfigureAwait(false);
+            _projection = null;
+        }
+
         var open = await TaskProjection.OpenAsync(identity, _appDataDirectory, cancellationToken).ConfigureAwait(false);
         if (!open.IsOpened)
         {
-            return open.Status switch
-            {
-                ProjectionOpenStatus.OwnerMismatch => Resolution.Failed(
-                    CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status, "本地投影属于其他账号，已隔离")),
-                _ => Resolution.Failed(
-                    CardModelBuilder.Status(CardState.NeedsRestore, _fluidCloud.Status, "本地投影不可用，等待重建")),
-            };
+            return null;
         }
 
-        var projection = open.Projection!;
-        try
-        {
-            var api = _apiFactory.Create(configuration.BaseUri);
-            var accessToken = await _session.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(accessToken))
-            {
-                await projection.DisposeAsync().ConfigureAwait(false);
-                return Resolution.Failed(CardModelBuilder.Status(CardState.SessionExpired, _fluidCloud.Status));
-            }
-
-            var deviceId = await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false);
-            var offline = restore.Offline;
-
-            if (projection.Baseline is null)
-            {
-                var bootstrap = await _bootstrap.RunAsync(api, projection, accessToken, cancellationToken).ConfigureAwait(false);
-                var mapped = await MapBootstrapFailureAsync(bootstrap, cancellationToken).ConfigureAwait(false);
-                if (mapped is not null)
-                {
-                    await projection.DisposeAsync().ConfigureAwait(false);
-                    return mapped;
-                }
-            }
-
-            var pull = await _pull.RunAsync(api, projection, accessToken, cancellationToken).ConfigureAwait(false);
-            switch (pull.Outcome)
-            {
-                case PullOutcome.SessionExpired:
-                    await _session.InvalidateAsync(cancellationToken).ConfigureAwait(false);
-                    await projection.DisposeAsync().ConfigureAwait(false);
-                    return Resolution.Failed(CardModelBuilder.Status(CardState.SessionExpired, _fluidCloud.Status));
-                case PullOutcome.Cancelled:
-                    throw new OperationCanceledException(cancellationToken);
-                case PullOutcome.NeedsSnapshot:
-                    var rebootstrap = await _bootstrap.RunAsync(api, projection, accessToken, cancellationToken).ConfigureAwait(false);
-                    var rebootstrapFailure = await MapBootstrapFailureAsync(rebootstrap, cancellationToken).ConfigureAwait(false);
-                    if (rebootstrapFailure is not null)
-                    {
-                        await projection.DisposeAsync().ConfigureAwait(false);
-                        return rebootstrapFailure;
-                    }
-
-                    var second = await _pull.RunAsync(api, projection, accessToken, cancellationToken).ConfigureAwait(false);
-                    offline |= second.Outcome is PullOutcome.Offline or PullOutcome.Error;
-                    break;
-                case PullOutcome.Protocol:
-                    await projection.DisposeAsync().ConfigureAwait(false);
-                    return Resolution.Failed(
-                        CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status, "服务端任务数据无法应用，请更新客户端"));
-                case PullOutcome.Offline:
-                case PullOutcome.Error:
-                    offline = true;
-                    break;
-            }
-
-            return new Resolution(null, projection, api, accessToken, deviceId, offline);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            await projection.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or SecretStorageException)
-        {
-            await projection.DisposeAsync().ConfigureAwait(false);
-            return Resolution.Failed(CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status, "本地投影无法读取"));
-        }
-        catch
-        {
-            await projection.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
+        _identity = identity;
+        _projection = open.Projection;
+        return _projection;
     }
 
-    private async Task<Resolution?> MapBootstrapFailureAsync(BootstrapResult bootstrap, CancellationToken cancellationToken)
+    private async Task<CardModel> BuildAsync(TaskProjection projection, CancellationToken cancellationToken)
     {
-        switch (bootstrap.Outcome)
-        {
-            case BootstrapOutcome.Restored:
-                return null;
-            case BootstrapOutcome.NoSnapshot:
-                return Resolution.Failed(CardModelBuilder.Status(CardState.NeedsRestore, _fluidCloud.Status, "服务端还没有可用备份，请先在桌面端上传"));
-            case BootstrapOutcome.SessionExpired:
-                await _session.InvalidateAsync(cancellationToken).ConfigureAwait(false);
-                return Resolution.Failed(CardModelBuilder.Status(CardState.SessionExpired, _fluidCloud.Status));
-            case BootstrapOutcome.Offline:
-                return Resolution.Failed(CardModelBuilder.Status(CardState.Offline, _fluidCloud.Status, "离线，尚未建立本地投影"));
-            case BootstrapOutcome.TooLarge:
-                return Resolution.Failed(CardModelBuilder.Status(CardState.NeedsRestore, _fluidCloud.Status, "备份超过手机端处理上限"));
-            case BootstrapOutcome.Corrupt:
-                return Resolution.Failed(CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status, "服务端备份校验失败"));
-            case BootstrapOutcome.Cancelled:
-                throw new OperationCanceledException(cancellationToken);
-            default:
-                return Resolution.Failed(CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status, "服务端备份读取失败"));
-        }
-    }
-
-    private async Task<CardModel> BuildModelAsync(TaskProjection projection, bool offline, CancellationToken cancellationToken) =>
-        (await BuildAsync(projection, offline, cancellationToken).ConfigureAwait(false)).Model;
-
-    private async Task<(CardModel Model, IReadOnlyList<WidgetTaskItem> Items)> BuildAsync(
-        TaskProjection projection,
-        bool offline,
-        CancellationToken cancellationToken)
-    {
-        var counts = await projection.CountAsync(cancellationToken).ConfigureAwait(false);
-        var tasks = await projection.ListVisibleAsync(CardModelBuilder.RowLimit, cancellationToken).ConfigureAwait(false);
-        var rows = tasks
-            .Select(task => new CardTaskRow(task.Id, ShortenTitle(task.Title), task.IsCompleted))
-            .ToList();
-
+        var display = await projection.ReadDisplayAsync(cancellationToken).ConfigureAwait(false);
+        var counts = display.Counts;
+        var rows = display.Tasks.Where(task => !task.IsArchived).Take(CardModelBuilder.RowLimit)
+            .Select(task => new CardTaskRow(task.Id, ShortenTitle(task.Title), task.IsCompleted)).ToList();
         var fluid = _fluidCloud.Status;
         var model = counts.Visible == 0
             ? CardModelBuilder.Empty(fluid)
             : CardModelBuilder.Ready(counts, rows, fluid);
-
-        // The card shows five rows; the widget may be configured to any group,
-        // so the snapshot is read separately and bounded by its own cap.
-        var snapshot = await projection
-            .ListForWidgetAsync(WidgetTaskSelector.MaxItems, cancellationToken)
-            .ConfigureAwait(false);
-        var items = WidgetSnapshotFactory.ToItems(snapshot);
-
-        return (offline
-            ? model with { State = CardState.Offline, Detail = "离线 · " + model.Detail }
-            : model, items);
+        return model with
+        {
+            OwnerKey = projection.OwnerKey,
+            RenderVersion = display.RenderVersion,
+            AccountName = _restore?.UserId ?? string.Empty,
+            ServerName = _configuration?.BaseUri.Host ?? string.Empty,
+        };
     }
 
-    private async Task PublishAsync(CardModel model, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _fluidCloud.PublishAsync(model, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // A vendor surface failure never breaks the widget path.
-        }
-    }
+    private static WidgetTaskItem ToWidgetItem(SyncedTask task) => new(task.Id, task.Title, task.IsCompleted,
+        task.ArchivedAtUtc, task.UpdatedAtUtc);
 
-    private static string ShortenTitle(string title)
-    {
-        const int limit = 80;
-        if (title.Length <= limit)
-        {
-            return title;
-        }
-
-        return string.Concat(title.AsSpan(0, limit - 1), "…");
-    }
-
-    private sealed record Resolution(
-        CardModel? Failure,
-        TaskProjection? Projection,
-        IMosaicApi? Api,
-        string? AccessToken,
-        string? DeviceId,
-        bool Offline)
-    {
-        public static Resolution Failed(CardModel model) => new(model, null, null, null, null, false);
-
-        public async Task DisposeProjectionAsync()
-        {
-            if (Projection is not null)
-            {
-                await Projection.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-    }
+    private static string ShortenTitle(string value) => value.Length <= 120 ? value : value[..120] + "…";
 }
