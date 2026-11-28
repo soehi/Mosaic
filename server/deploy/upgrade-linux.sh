@@ -92,10 +92,12 @@ echo "数据目录 : $DATA_DIR（数据库 $DB_PATH）"
 echo "运行用户 : $SERVICE_USER"
 echo "备份目录 : $BACKUP_ROOT/$STAMP"
 
-# 4. 停服务并备份（停服后复制，避免 WAL 不一致）
-systemctl stop "$SERVICE"
+# 4. 在线一致性备份：SQLite 的 backup API 包含运行中的 WAL；附件和 master key 随后在同一升级事务备份。
+command -v sqlite3 >/dev/null 2>&1 || die "需要 sqlite3 提供一致的在线数据库备份"
 mkdir -p "$BACKUP_ROOT/$STAMP"
-cp -a "$DB_PATH" "$BACKUP_ROOT/$STAMP/"
+sqlite3 "$DB_PATH" ".timeout 10000" ".backup '$BACKUP_ROOT/$STAMP/$(basename "$DB_PATH")'"
+[ -f "$BACKUP_ROOT/$STAMP/$(basename "$DB_PATH")" ] || die "数据库在线备份失败"
+systemctl stop "$SERVICE"
 for suffix in -wal -shm; do
     if [ -f "$DB_PATH$suffix" ]; then cp -a "$DB_PATH$suffix" "$BACKUP_ROOT/$STAMP/"; fi
 done
@@ -134,7 +136,27 @@ rollback() {
     rm -rf "$APP_DIR.failed-$STAMP"
     mv "$APP_DIR" "$APP_DIR.failed-$STAMP"
     mv "$OLD_DIR" "$APP_DIR"
+    # Restore the exact pre-upgrade data snapshot before running the old binary again.
+    rm -f "$DB_PATH" "$DB_PATH-wal" "$DB_PATH-shm"
+    cp -a "$BACKUP_ROOT/$STAMP/$(basename "$DB_PATH")" "$DB_PATH"
+    cp -a "$BACKUP_ROOT/$STAMP/master.key" "$DATA_DIR/master.key"
+    chmod 600 "$DATA_DIR/master.key"
+    if [ -d "$BACKUP_ROOT/$STAMP/attachments" ]; then
+        rm -rf "$DATA_DIR/attachments"
+        cp -a "$BACKUP_ROOT/$STAMP/attachments" "$DATA_DIR/attachments"
+    fi
+    chown -R "$SERVICE_USER":"$SERVICE_USER" "$DATA_DIR"
     systemctl start "$SERVICE" || true
+    RESTORED=""
+    j=0
+    while [ $j -lt 60 ]; do
+        RESTORED=$(curl -fsS -m 3 "$HEALTH_URL" 2>/dev/null || true)
+        [ -n "$RESTORED" ] && break
+        j=$((j + 1))
+        sleep 1
+    done
+    [ -n "$RESTORED" ] || echo "回滚后健康检查失败，保留备份 $BACKUP_ROOT/$STAMP，请人工检查。" >&2
+    echo "$RESTORED" >&2
     echo "已回滚。新目录保留在 $APP_DIR.failed-$STAMP，数据备份在 $BACKUP_ROOT/$STAMP" >&2
     echo "确认服务恢复：curl -fsS $HEALTH_URL" >&2
     exit 1

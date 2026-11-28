@@ -86,11 +86,16 @@ public static class ServerApplication
         builder.Services.AddSingleton<EmailCodeService>();
         builder.Services.AddSingleton<DeviceFlowService>();
         builder.Services.AddSingleton<MobilePairingService>();
+        builder.Services.AddSingleton<IAuthSessionValidator, AuthSessionValidator>();
+        builder.Services.AddSingleton<IAuthenticationHistoryCleanup, AuthenticationHistoryCleanup>();
         builder.Services.AddSingleton<BackupService>();
         builder.Services.AddSingleton<SyncService>();
         builder.Services.AddSingleton<V2CommandExecutor>();
         builder.Services.AddSingleton<V2SnapshotService>();
-        builder.Services.AddSingleton<AttachmentService>();
+        builder.Services.AddSingleton(services => new AttachmentService(database, options, timeProvider,
+            services.GetRequiredService<ILogger<AttachmentService>>()));
+        builder.Services.AddSingleton<IAttachmentStagingStore>(services => services.GetRequiredService<AttachmentService>());
+        builder.Services.AddHostedService<AuthenticationMaintenanceService>();
         builder.Services.AddSingleton<IEmailSender>(services => options.EmailSenderOverride
             ?? new SmtpEmailSender(services.GetRequiredService<ILogger<SmtpEmailSender>>()));
 

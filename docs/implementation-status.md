@@ -2043,3 +2043,62 @@ pwsh -File build/test-install.ps1
 
 ## 回滚
 回滚到 `8b829b1` 可移除 A 包；已有用户数据库需按备份恢复到迁移前状态。
+
+---
+
+## 阶段 1 C 包：客户端架构与工程安全（2026-11-28）
+
+### 根因
+
+- 桌面配对窗口 `MobilePairingWindow` 自建静态 `HttpClient`、`HttpClientHandler` 与 JSON DTO，绕过 `Mosaic.Auth.Http` 的 HTTPS/Bearer/超时/错误映射；`AuthService.AppVersion` 读取 `Assembly.GetEntryAssembly()`，使 UI/Core 与宿主版本耦合。
+- `SqliteStorageRelocation.ExecuteAsync` 在目标副本落盘后立即删除源库，此时 `storage.location` 尚未持久化；任一步失败只能停留在旧配置，源数据却已删除。
+- `HostSettingSource.PersistAsync` 在提交成功后立刻删除设置提交日志，崩溃或后续模块激活失败时没有可重放证据；现有日志没有可组合的 settings 恢复入口。
+- 服务端附件上传将字节临时文件与元数据分两次独立提交，下载不重新核验 bytes；`DELETE /v1/attachments/{id}` 仍执行无版本镜像删除，可能删除新版本 blob。
+- 重置密码先消费验证码，再独立改密、撤会话、拒绝设备；“改密成功、撤会话失败”会留下旧会话。认证历史与限流桶无回收。
+- 手机配对首次 approved poll 即 consumed，响应丢失后无法重新取回会话；claim 重放会覆盖 device code；恢复密钥曾以明文存入恢复表。
+- `MOSAIC_MASTER_KEY`/`master.key` 分别自行解码，非严格 base64/base64url 或非 32 字节输入没有统一拒绝。
+- Linux 升级失败只回滚程序目录，数据库、master.key、attachments 已迁移但没有用同一备份点恢复；运行中 `cp` SQLite 文件也不保证一致。
+- 两个 Compose 文件对 `server/Dockerfile` 使用不同 build context；`publish-linux.ps1` 参数错误，发布只产出散目录，没有 tar.gz/SHA256SUMS。
+
+### 改动位置
+
+- 认证边界：`src/Modules/Auth/Mosaic.Auth.Contracts/MobilePairingContracts.cs`；`Mosaic.Auth.Core/AuthModule.cs`、`Internal/AuthService.cs`、`Internal/MobilePairingService.cs`、`Internal/GuardedMobilePairingApi.cs`；`Mosaic.Auth.Http/HttpMobilePairingTransport.cs`、`HttpAuthModule.cs`；`Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs`、`Internal/AccountViewModel.cs`、`Internal/AuthViewFactory.cs`；`Mosaic.Desktop/BuiltInModuleCatalog.cs`。窗口和 Core 不再创建网络客户端，版本由宿主注入。
+- 设置/位置恢复：`Mosaic.Settings.Contracts/SettingsContracts.cs`、`Mosaic.Settings.Contracts.csproj`；`Mosaic.Settings.Sqlite/SettingsRestoreTransaction.cs`、`SettingsSqliteModule.cs`；`Storage.Sqlite/StorageRelocation.cs`；`Mosaic.Desktop/StartupStorageRelocation.cs`、`HostSettingSource.cs`。源库仅在新位置校验、配置持久化和调用方事务完成后清理；`storage-relocation.json` 记录阶段并 fsync。
+- 服务端附件：`server/src/Mosaic.Server/Attachments/IAttachmentStagingStore.cs`、`AttachmentService.cs`、`AttachmentEndpoints.cs`；数据迁移 `Data/Schema.cs`/`DatabaseMigrator.cs`。内容寻址最终 blob 不覆盖历史版本，legacy 文件名只读兼容。
+- 服务端认证：`Auth/EmailCodeService.cs`（验证码消费、改密、撤会话、拒设备同事务，认证历史清理）、`Auth/AuthEndpoints.cs`、`Auth/MobilePairingService.cs`、`Auth/MobilePairingEndpoints.cs`、`Auth/AuthenticationMaintenanceService.cs`、`RateLimiting/WindowLimiter.cs`、`ServerOptions.cs`、`Data/DatabaseMigrator.cs`。
+- 升级/发布：`server/deploy/upgrade-linux.sh`、`server/publish-linux.sh`、`server/publish-linux.ps1`、`server/Dockerfile`、`docker-compose.yml`。
+- 测试与接口清单：`tests/Mosaic.Architecture.Tests/BoundaryTests.cs`、`tests/Mosaic.Settings.Sqlite.Tests/SettingsRepositoryTests.cs`、`tests/Mosaic.Auth.Core.Tests/AuthServiceTests.cs`、`tests/Mosaic.Auth.Http.Tests/HttpAuthTransportTests.cs`、`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`、`tests/Mosaic.Wpf.Tests/TestPairing.cs`、`server/tests/Mosaic.Server.Tests/{AttachmentTests,AttachmentStagingTests,MobilePairingTests,SecurityTests}.cs`、`build/public-api.txt`、`build/project-boundaries.json`。
+
+### 接口清单（供 A/B 组合）
+
+- `IAttachmentStagingStore.PrepareAsync/VerifyAsync/AbortAsync/CleanupAsync`；`CommitForSyncAsync(SqliteConnection, SqliteTransaction, stagingId, expectedAttachmentRevision, serverRevision, taskId, ct)` 必须在 sync-core 的 `Database.WriteAsync` 回调内调用。版本不符返回 `attachment.revision_conflict`，元数据不符返回 `attachment.metadata_conflict`，旧镜像删除返回 `409 attachment.version_required`。
+- `ISettingsRestoreTransaction.PrepareAsync(operation, ISettingsApi settings, ISettingsRestoreValidator validator, ct)`、`Commit(ITransactionSession, operation, ct)`；`SettingsSqliteModule.CreateRestoreTransaction()`。
+  恢复回执 ID 只接受恢复编排 `restore-<32hex>-v<n>` 或服务端 v2 快照 `^[0-9a-f]{32}$`；两者都受约束，避免客户端任意字符串永久增长。Prepare 按公开设置定义校验键、类型与范围，并调用 Core 实现的 source 语义验证；只写用户设置，拒绝 host config，不触发即时应用。Commit 只写调用方现有事务，异常向上传播以回滚任务、设置和恢复日志。
+- `IAuthSessionValidator.ValidateAsync(accessToken)` 复用 `SessionService.AuthenticateAsync`。
+- `/v1/mobile/pairing/start` 接受可选 `{requestKey}`；同设备族同 key 返回同一 reference。`claim` 对同 reference 返回相同 deviceCode/shortCode；`poll` 在 approved 后 300 秒内重放同一加密保存的 session，状态仍为 approved，之后 consumed。
+- 设置恢复日志表 `settings_restore(restore_id PK, values_json, committed_at)`；服务端迁移 5 增加附件版本/tombstone 与配对恢复列。
+
+- 附件跨包补充：`FindStagedAsync(userId,id,sha256,ct)`、`FindCommittedAsync(userId,id,sha256,size,ct)`、`FindCommittedAsync(id,sha256,size,ct)` 只读定位已 staging/已提交 token；`PublishForSyncAsync(connection,tx,userId,id,expectedSha256,expectedSizeBytes,taskId,expectedAttachmentRevision,serverRevision,ct)` 在聚合事务内发布已上传字节版本，不新增 wire stagingId。
+- A 包 bd7da66 已集成后，C 发现其 restoreId 使用服务端 snapshotId，已由 fca3a99 放宽受约束格式并加测试；Attachment Release 构建及定向 10/10 已实测通过，Settings 定向测试待下一资源窗口复验。
+
+### 迁移与升级影响
+
+- 桌面设置迁移 3 新建 `settings_restore`；既有设置行不变。恢复日志按 `restoreId` 幂等，不改变普通保存路径。
+- 服务端迁移 5 对已有 `attachments` 添加 `server_revision`、`deleted` 默认值 0，旧附件元数据仍可列出；读取先找内容寻址 blob，找不到再退回旧文件名路径。旧二进制不理解新列，回退必须使用升级脚本生成的备份恢复数据库。
+- 数据库位置迁移保留源库；配置成功后才清理。崩溃后若目标存在，会先校验再继续，目标不同则拒绝覆盖。`storage-relocation.json` 旧格式无 phase 字段仍可读取。
+- 服务端升级脚本要求 `sqlite3`，先用 `.backup` 做一致备份；启动失败回滚同备份点的数据库、master.key、attachments，并再次执行健康检查。没有 `sqlite3` 时脚本停止，不会先停服务再冒风险。
+- 旧配对在 5 分钟窗口结束后自然过期；升级前已 approved 且响应丢失的旧行没有 recovery payload，无法补发，需要重新配对。
+
+### 测试与未验证项
+
+### 实际测试命令与结果（2026-11-28）
+
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --filter 'FullyQualifiedName~AuthFlowTests|FullyQualifiedName~MobilePairingTests|FullyQualifiedName~AttachmentTests|FullyQualifiedName~AttachmentStagingTests|FullyQualifiedName~SecurityTests' --verbosity minimal`：总计 49，失败 0，成功 49。
+- `dotnet test tests/Mosaic.Settings.Sqlite.Tests/Mosaic.Settings.Sqlite.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 9，失败 0，成功 9（含真实定义校验、未知键/错类型/越界、取消、重复恢复冲突、同事务提交/回滚）。
+- `dotnet test tests/Mosaic.Auth.Core.Tests/Mosaic.Auth.Core.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 29，失败 0，成功 29。
+- `dotnet test tests/Mosaic.Auth.Http.Tests/Mosaic.Auth.Http.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 39，失败 0，成功 39。
+- `dotnet run --project tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -- -class Mosaic.Desktop.SmokeTests.StartupStorageRelocationTests`：总计 4，错误 0，失败 0。
+- `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：通过，退出码 0（本轮复核未重跑，结果来自修正前同一签名路径）。
+- `sh -n server/deploy/upgrade-linux.sh server/publish-linux.sh`：通过，退出码 0。
+- `git diff --check 8b829b1..HEAD`：通过；锁文件差异仅为 `Settings.Contracts` 新增 `Storage.Contracts` 的 6 行必要更新。
+- 未验证：本机无 `docker`（`docker: command not found`），真实 `docker compose config`、`docker build` 未执行；Linux 升级/回滚未在真实 systemd 主机执行；MSI/桌面发布未构建。本阶段按要求不推送、不发布。

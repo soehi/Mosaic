@@ -166,7 +166,7 @@
       "mosaic.auth.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.15.3, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.contracts": {
@@ -175,29 +175,45 @@
       "mosaic.settings.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.15.3, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )"
+        }
+      },
+      "mosaic.storage.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.sync.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.15.3, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.sync.core": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Auth.Contracts": "[0.15.3, )",
-          "Mosaic.Contracts": "[0.15.3, )",
-          "Mosaic.Settings.Contracts": "[0.15.3, )",
-          "Mosaic.Sync.Contracts": "[0.15.3, )",
-          "Mosaic.Tasks.Contracts": "[0.15.3, )"
+          "Mosaic.Auth.Contracts": "[0.19.5, )",
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Sync.Contracts": "[0.19.5, )",
+          "Mosaic.Tasks.Contracts": "[0.19.5, )",
+          "Mosaic.Tasks.Persistence.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.tasks.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.15.3, )"
+          "Mosaic.Contracts": "[0.19.5, )"
+        }
+      },
+      "mosaic.tasks.persistence.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Tasks.Contracts": "[0.19.5, )"
         }
       }
     }

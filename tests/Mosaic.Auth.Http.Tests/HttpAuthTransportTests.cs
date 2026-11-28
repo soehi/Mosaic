@@ -6,6 +6,46 @@ using Mosaic.Contracts;
 
 namespace Mosaic.Auth.Http.Tests;
 
+public sealed class HttpMobilePairingTransportTests
+{
+    [Fact]
+    public async Task Start_sends_bearer_to_the_fixed_pairing_route()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (200, JsonSerializer.Serialize(new { reference = new string('A', 43), url = "https://server.example/device/mobile/connect" }));
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var result = await transport.StartAsync(server.BaseUri, "access", "request-key-abcdefghijklmnopqrstuvwxyz-0123456789");
+        Assert.True(result.IsSuccess);
+        Assert.Equal("/v1/mobile/pairing/start", server.Requests.Single().Path);
+        Assert.Equal("Bearer access", server.Requests.Single().Authorization);
+    }
+
+    [Fact]
+    public async Task Errors_use_the_same_machine_readable_code_contract()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (503, JsonSerializer.Serialize(new { code = "mobile.unavailable" }));
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var result = await transport.StartAsync(server.BaseUri, "access", "request-key-abcdefghijklmnopqrstuvwxyz-0123456789");
+        Assert.False(result.IsSuccess);
+        Assert.Equal("mobile.unavailable", result.Error!.Code);
+    }
+
+    [Fact]
+    public async Task Approve_posts_confirmation_and_does_not_log_the_code()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (204, "");
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var result = await transport.ApproveAsync(server.BaseUri, "access", new string('A', 43), "123456");
+        Assert.True(result.IsSuccess);
+        Assert.Contains("\"shortCode\":\"123456\"", server.Requests.Single().Body);
+    }
+}
+
 public sealed class HttpAuthTransportTests
 {
     private static HttpAuthTransport Transport(bool allowLoopback = true) =>

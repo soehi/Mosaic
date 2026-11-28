@@ -166,26 +166,26 @@
       "mosaic.auth.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.auth.windows": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Auth.Contracts": "[0.16.6, )",
-          "Mosaic.Contracts": "[0.16.6, )"
+          "Mosaic.Auth.Contracts": "[0.19.5, )",
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.auth.wpf": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Mosaic.Auth.Contracts": "[0.16.6, )",
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Wpf": "[0.16.6, )",
-          "Mosaic.Settings.Contracts": "[0.16.6, )",
-          "Mosaic.Sync.Contracts": "[0.16.6, )"
+          "Mosaic.Auth.Contracts": "[0.19.5, )",
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Wpf": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Sync.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.contracts": {
@@ -194,83 +194,83 @@
       "mosaic.desktoppresence.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.desktoppresence.core": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.DesktopPresence.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.DesktopPresence.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.desktoppresence.wpf": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.DesktopPresence.Contracts": "[0.16.6, )",
-          "Mosaic.DesktopPresence.Core": "[0.16.6, )",
-          "Mosaic.Presentation.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Wpf": "[0.16.6, )",
-          "Mosaic.Settings.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.DesktopPresence.Contracts": "[0.19.5, )",
+          "Mosaic.DesktopPresence.Core": "[0.19.5, )",
+          "Mosaic.Presentation.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Wpf": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.floatingwindows.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.floatingwindows.core": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.FloatingWindows.Contracts": "[0.16.6, )",
-          "Mosaic.FloatingWindows.Persistence.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.FloatingWindows.Contracts": "[0.19.5, )",
+          "Mosaic.FloatingWindows.Persistence.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.floatingwindows.persistence.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.FloatingWindows.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.FloatingWindows.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.floatingwindows.wpf": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.FloatingWindows.Contracts": "[0.16.6, )",
-          "Mosaic.FloatingWindows.Core": "[0.16.6, )",
-          "Mosaic.FloatingWindows.Persistence.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Wpf": "[0.16.6, )",
-          "Mosaic.Settings.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.FloatingWindows.Contracts": "[0.19.5, )",
+          "Mosaic.FloatingWindows.Core": "[0.19.5, )",
+          "Mosaic.FloatingWindows.Persistence.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Wpf": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.maintenance.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.maintenance.wpf": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.Maintenance.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Wpf": "[0.16.6, )",
-          "Mosaic.Settings.Contracts": "[0.16.6, )",
-          "Mosaic.Storage.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Maintenance.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Wpf": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.presentation.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.FloatingWindows.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.FloatingWindows.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.presentation.wpf": {
@@ -279,64 +279,65 @@
       "mosaic.settings.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.settings.core": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.Settings.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.settings.wpf": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Wpf": "[0.16.6, )",
-          "Mosaic.Settings.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Wpf": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.shell.wpf": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Wpf": "[0.16.6, )",
-          "Mosaic.Settings.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Wpf": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.storage.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.sync.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.tasks.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.tasks.wpf": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Mosaic.Contracts": "[0.16.6, )",
-          "Mosaic.FloatingWindows.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Contracts": "[0.16.6, )",
-          "Mosaic.Presentation.Wpf": "[0.16.6, )",
-          "Mosaic.Settings.Contracts": "[0.16.6, )",
-          "Mosaic.Tasks.Contracts": "[0.16.6, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.FloatingWindows.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Wpf": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Tasks.Contracts": "[0.19.5, )"
         }
       },
       "CommunityToolkit.Mvvm": {

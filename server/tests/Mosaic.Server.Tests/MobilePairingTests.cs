@@ -7,7 +7,19 @@ namespace Mosaic.Server.Tests;
 public sealed class MobilePairingTests
 {
     [Fact]
-    public async Task Pairing_requires_the_original_desktop_family_then_issues_a_session_once()
+    public async Task Lost_start_response_retries_to_the_same_reference()
+    {
+        await using var host = await TestServerHost.StartAsync(ConfigureRelease, https: true);
+        var (_, _, desktop) = await host.RegisterAsync();
+        var access = TestServerHost.AccessToken(desktop);
+        var request = new { requestKey = new string('K', 64) };
+        var first = await TestServerHost.JsonAsync(await host.PostAsync(Pair("start"), request, access));
+        var second = await TestServerHost.JsonAsync(await host.PostAsync(Pair("start"), request, access));
+        Assert.Equal(first.GetProperty("reference").GetString(), second.GetProperty("reference").GetString());
+    }
+
+    [Fact]
+    public async Task Pairing_requires_the_original_desktop_family_then_replays_the_same_session_during_recovery()
     {
         await using var host = await TestServerHost.StartAsync(ConfigureRelease, https: true);
         var (email, password, desktop) = await host.RegisterAsync();
@@ -74,8 +86,9 @@ public sealed class MobilePairingTests
         var pending = await TestServerHost.JsonAsync(await host.PostAsync(Pair("status"), new { reference }, access));
         Assert.Equal("pending", pending.GetProperty("state").GetString());
         Assert.False(pending.TryGetProperty("shortCode", out _));
-        using var duplicateClaim = await host.PostAsync(Pair("claim"), new { reference });
-        Assert.Equal(HttpStatusCode.NotFound, duplicateClaim.StatusCode);
+        var claimedAgain = await TestServerHost.JsonAsync(await host.PostAsync(Pair("claim"), new { reference }));
+        Assert.Equal(deviceCode, claimedAgain.GetProperty("deviceCode").GetString());
+        Assert.Equal(shortCode, claimedAgain.GetProperty("shortCode").GetString());
         using var wrongUser = await host.PostAsync(Pair("approve"), new { reference, shortCode }, TestServerHost.AccessToken(anotherUser));
         using var wrongDevice = await host.PostAsync(Pair("approve"), new { reference, shortCode }, TestServerHost.AccessToken(anotherDevice));
         using var wrongCode = await host.PostAsync(Pair("approve"), new { reference, shortCode = "wrong" }, access);
@@ -88,8 +101,11 @@ public sealed class MobilePairingTests
         Assert.Equal(HttpStatusCode.Conflict, repeated.StatusCode);
 
         var results = await Task.WhenAll(PollAsync(host, deviceCode), PollAsync(host, deviceCode));
-        var mobile = Assert.Single(results, result => result.GetProperty("status").GetString() == "approved").GetProperty("session");
-        Assert.Single(results, result => result.GetProperty("status").GetString() == "consumed");
+        var mobile = results[0].GetProperty("session");
+        Assert.All(results, result => Assert.Equal("approved", result.GetProperty("status").GetString()));
+        Assert.All(results, result => Assert.Equal(TestServerHost.RefreshToken(mobile), TestServerHost.RefreshToken(result.GetProperty("session"))));
+        var recovered = await PollAsync(host, deviceCode);
+        Assert.Equal(TestServerHost.RefreshToken(mobile), TestServerHost.RefreshToken(recovered.GetProperty("session")));
         Assert.Equal(email, mobile.GetProperty("user").GetProperty("email").GetString());
         var mobileAccess = TestServerHost.AccessToken(mobile);
         var latest = await TestServerHost.JsonAsync(await host.GetAsync("/v1/sync/snapshots/latest", mobileAccess));

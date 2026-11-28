@@ -13,6 +13,7 @@ internal sealed class AuthViewFactory(AuthUiDependencies dependencies) : IViewFa
         var view = new Views.AccountView();
         var model = new AccountViewModel(
             dependencies.Auth,
+            dependencies.Pairing ?? new UnavailableMobilePairing(),
             dependencies.Sync,
             dependencies.Settings,
             dependencies.Dialogs,

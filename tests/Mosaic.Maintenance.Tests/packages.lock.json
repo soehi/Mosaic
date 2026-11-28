@@ -169,39 +169,39 @@
       "mosaic.floatingwindows.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.0, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.maintenance.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.0, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.maintenance.windows": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.0, )",
-          "Mosaic.Maintenance.Contracts": "[0.17.0, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Maintenance.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.maintenance.wpf": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Mosaic.Contracts": "[0.17.0, )",
-          "Mosaic.Maintenance.Contracts": "[0.17.0, )",
-          "Mosaic.Presentation.Contracts": "[0.17.0, )",
-          "Mosaic.Presentation.Wpf": "[0.17.0, )",
-          "Mosaic.Settings.Contracts": "[0.17.0, )",
-          "Mosaic.Storage.Contracts": "[0.17.0, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Maintenance.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Contracts": "[0.19.5, )",
+          "Mosaic.Presentation.Wpf": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.presentation.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.0, )",
-          "Mosaic.FloatingWindows.Contracts": "[0.17.0, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.FloatingWindows.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.presentation.wpf": {
@@ -210,13 +210,14 @@
       "mosaic.settings.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.0, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.storage.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.0, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "CommunityToolkit.Mvvm": {

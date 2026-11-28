@@ -299,5 +299,12 @@ public static class Schema
         CREATE UNIQUE INDEX ux_sync_migration_source
             ON sync_migration_conflicts(user_id, source, kind, item_key, provenance_json)
             WHERE status = 'pending';
+
+        ALTER TABLE mobile_pairings ADD COLUMN claim_reference TEXT;
+        ALTER TABLE mobile_pairings ADD COLUMN recovery_expires_at INTEGER;
+        ALTER TABLE mobile_pairings ADD COLUMN recovery_key BLOB;
+        ALTER TABLE mobile_pairings ADD COLUMN device_code_cipher TEXT;
+        ALTER TABLE mobile_pairings ADD COLUMN recovery_payload TEXT;
+        CREATE INDEX ix_mobile_pairings_claim ON mobile_pairings(user_id, claim_reference);
         """;
 }

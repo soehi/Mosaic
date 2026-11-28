@@ -198,7 +198,9 @@ internal static class BuiltInModuleCatalog
                 context.Settings?.Api ?? throw new InvalidOperationException("Settings core was not assembled before account core."),
                 context.Clock,
                 new Mosaic.Kernel.ModuleExecutionGate(),
-                context.Diagnostics));
+                context.Diagnostics,
+                typeof(BuiltInModuleCatalog).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? "0.0.0",
+                context.AuthTransport?.PairingTransport ?? throw new InvalidOperationException("Pairing transport was not assembled before account core.")));
             return context.Auth;
         }),
         [HttpSyncModule.Definition.Id] = new(HttpSyncModule.Definition, context =>
@@ -226,6 +228,7 @@ internal static class BuiltInModuleCatalog
         {
             return new AuthUiModule(new(
                 context.Auth?.Api ?? throw new InvalidOperationException("Account API was not assembled before account UI."),
+                context.Auth?.Pairing ?? throw new InvalidOperationException("Pairing API was not assembled before account UI."),
                 context.Sync?.Api ?? throw new InvalidOperationException("Backup API was not assembled before account UI."),
                 context.Settings?.Api ?? throw new InvalidOperationException("Settings API was not assembled before account UI."),
                 context.Dispatcher,

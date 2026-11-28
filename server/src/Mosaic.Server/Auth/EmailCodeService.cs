@@ -7,6 +7,37 @@ using Mosaic.Server.Security;
 
 namespace Mosaic.Server.Auth;
 
+public interface IAuthSessionValidator
+{
+    Task<SessionPrincipal> ValidateAsync(string? accessToken, CancellationToken cancellationToken = default);
+}
+
+public sealed class AuthSessionValidator(SessionService sessions) : IAuthSessionValidator
+{
+    public Task<SessionPrincipal> ValidateAsync(string? accessToken, CancellationToken cancellationToken = default) => sessions.AuthenticateAsync(accessToken, cancellationToken);
+}
+
+public interface IAuthenticationHistoryCleanup
+{
+    Task<int> CleanupAsync(CancellationToken cancellationToken = default);
+}
+
+public sealed class AuthenticationHistoryCleanup(Database database, TimeProvider clock) : IAuthenticationHistoryCleanup
+{
+    public async Task<int> CleanupAsync(CancellationToken ct = default)
+    {
+        var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        return await database.WriteAsync(async (connection, transaction, token) =>
+        {
+            var removed = await connection.ExecuteAsync(transaction, """
+                DELETE FROM email_codes WHERE consumed_at IS NOT NULL AND consumed_at < $cutoff;
+                DELETE FROM device_auth WHERE state IN ('denied','consumed','expired') AND expires_at < $cutoff;
+                """, token, ("$cutoff", now - 7 * 86400)).ConfigureAwait(false);
+            return removed;
+        }, ct).ConfigureAwait(false);
+    }
+}
+
 public sealed record CodeRequestResult(int ResendAfterSeconds);
 
 /// <summary>
@@ -185,7 +216,54 @@ public sealed class EmailCodeService(
     /// JSON (currently "{}"). Every failure keeps a uniform message so callers
     /// cannot learn whether an account exists.
     /// </summary>
-    public async Task<string> ConsumeAsync(
+    public Task<string> ConsumeAsync(string? rawEmail, string purpose, string? code, CancellationToken cancellationToken) =>
+        ConsumeAsync(rawEmail, purpose, code, (_, _) => Task.FromResult(true), cancellationToken);
+
+    public async Task<string> ConsumeAsync(string? rawEmail, string purpose, string? code,
+        Func<string, CancellationToken, Task<bool>> authorized, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(authorized);
+        var email = EmailNormalizer.Normalize(rawEmail);
+        if (!await authorized(email, cancellationToken).ConfigureAwait(false)) throw InvalidCode();
+        return await ConsumeVerifiedAsync(rawEmail, purpose, code, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task ResetPasswordAsync(string? rawEmail, string? code, string password, CancellationToken cancellationToken)
+    {
+        if (password is null || password.EnumerateRunes().Count() is < PasswordPolicy.MinLength or > PasswordPolicy.MaxLength)
+            throw new ApiException(422, "auth.weak_password", $"密码需要 {PasswordPolicy.MinLength} 至 {PasswordPolicy.MaxLength} 个字符。");
+        var email = EmailNormalizer.Normalize(rawEmail);
+        var normalizedPurpose = NormalizePurpose(PurposeReset);
+        if (code is null || code.Length != 6 || !code.All(char.IsAsciiDigit)) throw InvalidCode();
+        var emailHash = hasher.EmailHash(email);
+        var expectedHash = hasher.CodeHash(emailHash, normalizedPurpose, code);
+        var (salt, passwordHash) = PasswordHasher.Hash(password);
+        var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+        return database.WriteAsync(async (connection, transaction, token) =>
+        {
+            var row = await LatestCodeAsync(connection, transaction, emailHash, normalizedPurpose, now, token).ConfigureAwait(false);
+            if (row is null || !hasher.FixedTimeEquals(expectedHash, row.CodeHash) || row.Attempts >= options.EmailCodeMaxAttempts) throw InvalidCode();
+            var updated = await connection.ExecuteAsync(transaction, """
+                UPDATE email_codes SET consumed_at=$now WHERE id=$id AND consumed_at IS NULL
+                """, token, ("$now", now), ("$id", row.Id), ("$hash", emailHash)).ConfigureAwait(false);
+            if (updated != 1) throw InvalidCode();
+            var userId = await connection.SingleAsync(transaction, "SELECT id FROM users WHERE email=$email", reader => reader.Str("id"), token, ("$email", email)).ConfigureAwait(false);
+            if (userId is null) throw InvalidCode();
+            await connection.ExecuteAsync(transaction, "UPDATE users SET password_salt=$salt,password_hash=$password WHERE id=$id", token, ("$salt", salt), ("$password", passwordHash), ("$id", userId)).ConfigureAwait(false);
+            await connection.ExecuteAsync(transaction, """
+                UPDATE sessions SET revoked_at=$now WHERE user_id=$id AND revoked_at IS NULL;
+                UPDATE refresh_tokens SET revoked_at=$now WHERE user_id=$id AND revoked_at IS NULL;
+                UPDATE device_auth SET state='denied',secret_cipher=NULL WHERE user_id=$id AND state IN ('pending','approved');
+                """, token, ("$now", now), ("$id", userId)).ConfigureAwait(false);
+            return 0;
+        }, cancellationToken);
+    }
+
+    private static async Task<CodeRow?> LatestCodeAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction transaction, string emailHash, string purpose, long now, CancellationToken token) =>
+        await connection.SingleAsync(transaction, "SELECT id, code_hash, payload_json, expires_at, attempts FROM email_codes WHERE email_hash=$hash AND purpose=$purpose AND consumed_at IS NULL AND expires_at>$now ORDER BY created_at DESC LIMIT 1",
+            reader => new CodeRow(reader.Str("id"), reader.Str("code_hash"), reader.Str("payload_json"), reader.Long("expires_at"), reader.Long("attempts")), token, ("$hash", emailHash), ("$purpose", purpose), ("$now", now)).ConfigureAwait(false);
+
+    private async Task<string> ConsumeVerifiedAsync(
         string? rawEmail,
         string purpose,
         string? code,
