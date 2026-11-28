@@ -130,8 +130,10 @@ Mosaic.Settings.Contracts.ISettingRepository
 Mosaic.Settings.Contracts.ISettingSource
 Mosaic.Settings.Contracts.ISettingsApi
 Mosaic.Settings.Contracts.ISettingsCommitJournal
+Mosaic.Settings.Contracts.ISettingsCore
 Mosaic.Settings.Contracts.ISettingsEditSession
 Mosaic.Settings.Contracts.ISettingsRestoreTransaction
+Mosaic.Settings.Contracts.ISettingsRestoreValidator
 Mosaic.Settings.Contracts.SettingApplyMode
 Mosaic.Settings.Contracts.SettingCategory
 Mosaic.Settings.Contracts.SettingDefinition
@@ -148,8 +150,8 @@ Mosaic.Settings.Contracts.SettingValueKind
 Mosaic.Settings.Contracts.SettingValueNormalizer
 Mosaic.Settings.Contracts.SettingsCommitJournalEntry
 Mosaic.Settings.Contracts.SettingsCommitResult
-Mosaic.Settings.Contracts.SettingsRestoreOperation
 Mosaic.Settings.Contracts.SettingsGroup
+Mosaic.Settings.Contracts.SettingsRestoreOperation
 Mosaic.Settings.Core.SettingsDependencies
 Mosaic.Settings.Core.SettingsModule
 Mosaic.Settings.Sqlite.SettingsRestoreTransaction

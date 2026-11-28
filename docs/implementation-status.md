@@ -2022,7 +2022,7 @@ pwsh -File build/test-install.ps1
 ### 接口清单（供 A/B 组合）
 
 - `IAttachmentStagingStore.PrepareAsync/VerifyAsync/AbortAsync/CleanupAsync`；`CommitForSyncAsync(SqliteConnection, SqliteTransaction, stagingId, expectedAttachmentRevision, serverRevision, taskId, ct)` 必须在 sync-core 的 `Database.WriteAsync` 回调内调用。版本不符返回 `attachment.revision_conflict`，元数据不符返回 `attachment.metadata_conflict`，旧镜像删除返回 `409 attachment.version_required`。
-- `ISettingsRestoreTransaction.PrepareAsync(operation, ISettingsApi settings, ct)`、`Commit(ITransactionSession, operation, ct)`；`SettingsSqliteModule.CreateRestoreTransaction()`。Prepare 按公开设置定义校验键、类型与范围，并调用已注册 source 的语义验证；只写用户设置，拒绝 host config，不触发即时应用。Commit 只写调用方现有事务，异常向上传播以回滚任务、设置和恢复日志。
+- `ISettingsRestoreTransaction.PrepareAsync(operation, ISettingsApi settings, ISettingsRestoreValidator validator, ct)`、`Commit(ITransactionSession, operation, ct)`；`SettingsSqliteModule.CreateRestoreTransaction()`。Prepare 按公开设置定义校验键、类型与范围，并调用 Core 实现的 source 语义验证；只写用户设置，拒绝 host config，不触发即时应用。Commit 只写调用方现有事务，异常向上传播以回滚任务、设置和恢复日志。
 - `IAuthSessionValidator.ValidateAsync(accessToken)` 复用 `SessionService.AuthenticateAsync`。
 - `/v1/mobile/pairing/start` 接受可选 `{requestKey}`；同设备族同 key 返回同一 reference。`claim` 对同 reference 返回相同 deviceCode/shortCode；`poll` 在 approved 后 300 秒内重放同一加密保存的 session，状态仍为 approved，之后 consumed。
 - 设置恢复日志表 `settings_restore(restore_id PK, values_json, committed_at)`；服务端迁移 5 增加附件版本/tombstone 与配对恢复列。
@@ -2040,11 +2040,11 @@ pwsh -File build/test-install.ps1
 ### 实际测试命令与结果（2026-11-28）
 
 - `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --filter 'FullyQualifiedName~AuthFlowTests|FullyQualifiedName~MobilePairingTests|FullyQualifiedName~AttachmentTests|FullyQualifiedName~AttachmentStagingTests|FullyQualifiedName~SecurityTests' --verbosity minimal`：总计 49，失败 0，成功 49。
-- `dotnet test tests/Mosaic.Settings.Sqlite.Tests/Mosaic.Settings.Sqlite.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 7，失败 0，成功 7（含同事务提交/回滚/幂等重放）。
+- `dotnet test tests/Mosaic.Settings.Sqlite.Tests/Mosaic.Settings.Sqlite.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 9，失败 0，成功 9（含真实定义校验、未知键/错类型/越界、取消、重复恢复冲突、同事务提交/回滚）。
 - `dotnet test tests/Mosaic.Auth.Core.Tests/Mosaic.Auth.Core.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 29，失败 0，成功 29。
 - `dotnet test tests/Mosaic.Auth.Http.Tests/Mosaic.Auth.Http.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 39，失败 0，成功 39。
 - `dotnet run --project tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -- -class Mosaic.Desktop.SmokeTests.StartupStorageRelocationTests`：总计 4，错误 0，失败 0。
-- `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：通过，退出码 0。
+- `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：通过，退出码 0（本轮复核未重跑，结果来自修正前同一签名路径）。
 - `sh -n server/deploy/upgrade-linux.sh server/publish-linux.sh`：通过，退出码 0。
-- `git diff --check`：通过（无关 lockfile 已恢复 HEAD 原格式，仅 Settings.Contracts 保留必要依赖更新）。
+- `git diff --check 8b829b1..HEAD`：通过；锁文件差异仅为 `Settings.Contracts` 新增 `Storage.Contracts` 的 6 行必要更新。
 - 未验证：本机无 `docker`（`docker: command not found`），真实 `docker compose config`、`docker build` 未执行；Linux 升级/回滚未在真实 systemd 主机执行；MSI/桌面发布未构建。本阶段按要求不推送、不发布。

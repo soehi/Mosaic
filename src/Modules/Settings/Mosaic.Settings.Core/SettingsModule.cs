@@ -39,6 +39,7 @@ public sealed class SettingsModule : IModuleActivation
     {
         get => _service.SourcesSnapshot();
     }
+    public ISettingsRestoreValidator Validator => _service;
     public ISettingsCore Api { get; }
     internal SettingsService Service => _service;
     public async Task ActivateAsync(CancellationToken cancellationToken = default)

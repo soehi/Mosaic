@@ -3,10 +3,22 @@ using Mosaic.Settings.Contracts;
 
 namespace Mosaic.Settings.Core.Internal;
 
-internal sealed partial class SettingsService(ISettingRepository repository, IHostSettingSource? hostSource) : ISettingsCore
+internal sealed partial class SettingsService(ISettingRepository repository, IHostSettingSource? hostSource) : ISettingsCore, ISettingsRestoreValidator
 {
     private readonly List<ISettingSource> _sources = [];
     private readonly object _gate = new();
+
+    public async Task<OperationResult> ValidateAsync(IReadOnlyDictionary<string, object?> effectiveValues, CancellationToken cancellationToken = default)
+    {
+        ISettingSource[] sources;
+        lock (_gate) sources = [.. _sources];
+        foreach (var source in sources)
+        {
+            var result = await source.ValidateAsync(effectiveValues, cancellationToken).ConfigureAwait(false);
+            if (!result.IsSuccess) return result;
+        }
+        return OperationResult.Success();
+    }
 
     public IReadOnlyList<ISettingSource> SourcesSnapshot() { lock (_gate) return [.. _sources]; }
 

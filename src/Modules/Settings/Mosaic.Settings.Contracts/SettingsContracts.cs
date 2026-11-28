@@ -21,9 +21,16 @@ public interface ISettingsRestoreTransaction
     Task<OperationResult<SettingsRestoreOperation>> PrepareAsync(
         SettingsRestoreOperation operation,
         ISettingsApi settings,
+        ISettingsRestoreValidator validator,
         CancellationToken cancellationToken = default);
     OperationResult Commit(ITransactionSession transaction, SettingsRestoreOperation operation, CancellationToken cancellationToken = default);
     Task<OperationResult> RollbackAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>Host-side semantic validation over a merged settings snapshot; implemented by Core.</summary>
+public interface ISettingsRestoreValidator
+{
+    Task<OperationResult> ValidateAsync(IReadOnlyDictionary<string, object?> effectiveValues, CancellationToken cancellationToken = default);
 }
 
 public sealed record SettingDefinition(

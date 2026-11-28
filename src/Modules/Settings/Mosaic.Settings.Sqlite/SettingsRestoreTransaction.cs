@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Mosaic.Contracts;
 using Mosaic.Settings.Contracts;
-using Mosaic.Settings.Core;
 using Mosaic.Storage.Contracts;
 
 namespace Mosaic.Settings.Sqlite;
@@ -17,29 +16,34 @@ public sealed class SettingsRestoreTransaction : ISettingsRestoreTransaction
     public async Task<OperationResult<SettingsRestoreOperation>> PrepareAsync(
         SettingsRestoreOperation operation,
         ISettingsApi settings,
+        ISettingsRestoreValidator validator,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(settings);
+        if (_prepared is { } previous && previous.RestoreId == operation.RestoreId &&
+            Canonical(previous.Values) != Canonical(new Dictionary<string, object?>(operation.Values, StringComparer.Ordinal)))
+            return Fail<SettingsRestoreOperation>(ErrorCodes.Conflict, "相同恢复标识不能重复准备不同内容。");
         if (string.IsNullOrWhiteSpace(operation.RestoreId) || operation.RestoreId.Length > 200)
-            return Fail(ErrorCodes.ValidationFailed, "恢复标识无效。");
+            return Fail<SettingsRestoreOperation>(ErrorCodes.ValidationFailed, "恢复标识无效。");
 
         var definitions = await settings.ListDefinitionsAsync(cancellationToken).ConfigureAwait(false);
         if (!definitions.IsSuccess) return OperationResult<SettingsRestoreOperation>.Failure(definitions.Error!);
         var byId = definitions.Value.Where(item => item.Persistence == SettingPersistence.UserSettings)
             .ToDictionary(item => item.Id, StringComparer.Ordinal);
-        if (byId.Count == 0) return Fail(ErrorCodes.ValidationFailed, "没有可恢复的用户设置定义。");
+        if (byId.Count == 0) return Fail<SettingsRestoreOperation>(ErrorCodes.ValidationFailed, "没有可恢复的用户设置定义。");
 
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (id, value) in operation.Values)
         {
             if (string.IsNullOrWhiteSpace(id) || !byId.TryGetValue(id, out var definition))
-                return Fail(ErrorCodes.InvalidRequest, "恢复包含未知或不可移植的设置项。", id);
+                return Fail<SettingsRestoreOperation>(ErrorCodes.InvalidRequest, "恢复包含未知或不可移植的设置项。", id);
             if (value is null)
-                return Fail(ErrorCodes.ValidationFailed, "恢复设置值不能为空。", id);
+                return Fail<SettingsRestoreOperation>(ErrorCodes.ValidationFailed, "恢复设置值不能为空。", id);
             var normalized = Normalize(definition, value);
             if (normalized is null || !IsAssignable(definition, normalized))
-                return Fail(ErrorCodes.ValidationFailed, "恢复设置值不符合定义。", id);
+                return Fail<SettingsRestoreOperation>(ErrorCodes.ValidationFailed, "恢复设置值不符合定义。", id);
             values[id] = normalized;
         }
 
@@ -47,11 +51,8 @@ public sealed class SettingsRestoreTransaction : ISettingsRestoreTransaction
         if (!baseline.IsSuccess) return OperationResult<SettingsRestoreOperation>.Failure(baseline.Error!);
         var effective = new Dictionary<string, object?>(baseline.Value, StringComparer.Ordinal);
         foreach (var (id, value) in values) effective[id] = value;
-        foreach (var source in settings is SettingsModule module ? module.RestoreSources : Array.Empty<ISettingSource>())
-        {
-            var validation = await source.ValidateAsync(effective, cancellationToken).ConfigureAwait(false);
-            if (!validation.IsSuccess) return OperationResult<SettingsRestoreOperation>.Failure(validation.Error!);
-        }
+        var semantic = await validator.ValidateAsync(effective, cancellationToken).ConfigureAwait(false);
+        if (!semantic.IsSuccess) return OperationResult<SettingsRestoreOperation>.Failure(semantic.Error!);
         _prepared = new(operation.RestoreId, values);
         return OperationResult<SettingsRestoreOperation>.Success(_prepared);
     }
@@ -116,6 +117,9 @@ public sealed class SettingsRestoreTransaction : ISettingsRestoreTransaction
         SettingValueKind.ProviderMap => value is IReadOnlyDictionary<string, string>,
         _ => false
     };
+
+    private static string Canonical(IReadOnlyDictionary<string, object?> values) =>
+        JsonSerializer.Serialize(values.OrderBy(item => item.Key, StringComparer.Ordinal).ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal));
 
     private static OperationResult<T> Fail<T>(string code, string message, string? field = null) =>
         OperationResult<T>.Failure(Failure(code, message, field).Error!);

@@ -133,7 +133,7 @@ public sealed class SettingsRepositoryTests
                 await settings.ActivateAsync();
                 Assert.True((await settings.Repository.SaveAsync(new Dictionary<string, object?>
                 {
-                    ["tasks.confirmDelete"] = false,
+                    ["appearance.theme"] = "Dark",
                     ["tasks.title.maxCharacters"] = 150,
                     ["appearance.theme"] = "Dark"
                 })).IsSuccess);
@@ -146,7 +146,7 @@ public sealed class SettingsRepositoryTests
                 await settings.ActivateAsync();
                 var loaded = await settings.Repository.LoadAsync();
                 Assert.True(loaded.IsSuccess);
-                Assert.Equal(false, loaded.Value!["tasks.confirmDelete"]);
+                Assert.Equal("Dark", loaded.Value!["appearance.theme"]);
                 Assert.Equal(150L, loaded.Value!["tasks.title.maxCharacters"]);
                 Assert.Equal("Dark", loaded.Value!["appearance.theme"]);
             }
@@ -166,12 +166,12 @@ public sealed class SettingsRepositoryTests
             await storage.ActivateAsync();
             await using var settings = new SettingsSqliteModule(new(storage.Session));
             await settings.ActivateAsync();
-            await using var settingsApi = new SettingsModule(new SettingsDependencies(settings.Repository));
+            await using var settingsApi = new SettingsModule(new SettingsDependencies(settings.Repository, DeferredSources: [new SettingsRestoreSource()]));
             await settingsApi.ActivateAsync();
             Assert.True((await storage.Session.ExecuteAsync(new("CREATE TABLE recovery_task(id TEXT PRIMARY KEY)"))).IsSuccess);
             var restore = settings.CreateRestoreTransaction();
-            var operation = new SettingsRestoreOperation("restore-1", new Dictionary<string, object?> { ["appearance.theme"] = "Dark" });
-            Assert.True((await restore.PrepareAsync(operation, settingsApi)).IsSuccess);
+            var operation = new SettingsRestoreOperation("restore-1", new Dictionary<string, object?> { ["tasks.confirmDelete"] = false });
+            Assert.True((await restore.PrepareAsync(operation, settingsApi.Api, settingsApi.Validator)).IsSuccess);
             var committed = await storage.Session.TransactionAsync(transaction =>
             {
                 transaction.Execute(new("INSERT INTO recovery_task(id) VALUES('task-1')"));
@@ -183,19 +183,19 @@ public sealed class SettingsRepositoryTests
             Assert.True(replay.IsSuccess);
             var rows = await storage.Session.QueryAsync(new("SELECT id FROM recovery_task"));
             Assert.Single(rows.Value);
-            Assert.Equal("Dark", (await settings.Repository.LoadAsync()).Value!["appearance.theme"]);
+            Assert.Equal(false, (await settings.Repository.LoadAsync()).Value!["tasks.confirmDelete"]);
 
             var rolledBack = await storage.Session.TransactionAsync<int>(transaction =>
             {
                 transaction.Execute(new("INSERT INTO recovery_task(id) VALUES('task-2')"));
-                var next = new SettingsRestoreOperation("restore-2", new Dictionary<string, object?> { ["appearance.theme"] = "Light" });
-                Assert.True(restore.PrepareAsync(next, settingsApi).GetAwaiter().GetResult().IsSuccess);
+                var next = new SettingsRestoreOperation("restore-2", new Dictionary<string, object?> { ["tasks.confirmDelete"] = true });
+                Assert.True(restore.PrepareAsync(next, settingsApi.Api, settingsApi.Validator).GetAwaiter().GetResult().IsSuccess);
                 Assert.True(restore.Commit(transaction, next).IsSuccess);
                 throw new InvalidOperationException("simulated task restore failure");
             });
             Assert.False(rolledBack.IsSuccess);
             Assert.Single((await storage.Session.QueryAsync(new("SELECT id FROM recovery_task"))).Value);
-            Assert.Equal("Dark", (await settings.Repository.LoadAsync()).Value!["appearance.theme"]);
+            Assert.Equal(false, (await settings.Repository.LoadAsync()).Value!["tasks.confirmDelete"]);
         }
         finally { File.Delete(path); }
     }
