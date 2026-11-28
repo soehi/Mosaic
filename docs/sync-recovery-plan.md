@@ -1,6 +1,6 @@
 # Mosaic 跨端同步、迁移与恢复契约（阶段 0）
 
-状态：**契约草案，冻结候选，未实现**。基线为 `fix/peek-detach-0.18.8@3b7617d`；本阶段只交付协议文档和 golden fixture 草案，不声称任何功能已经实现。阶段 1 的三个实现会话只能在本契约内补实现细节，变更 wire 或迁移语义必须先回到本文件。
+状态：**阶段 0 验收基线，功能未实现**。基线为 `fix/peek-detach-0.18.8@3b7617d`；本阶段只交付协议文档和 golden fixture，不声称任何功能已经实现。阶段 1 的三个实现会话只能在本契约内补实现细节，变更 wire 或迁移语义必须先回到本文件。当前没有已知的协议矛盾；第 10 节列出尚待实现与故障验证的开放风险。
 
 ## 1. 根因与不可破坏的不变量
 
@@ -60,10 +60,9 @@ CREATE TABLE legacy_backup_archives(
     import_state TEXT NOT NULL DEFAULT 'pending', -- pending|reviewed|adopted
     UNIQUE(user_id,device_id,content_sha256));
 
-    created_at INTEGER NOT NULL);
-
 CREATE TABLE sync_commands(
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    operation_id TEXT NOT NULL,
     device_id TEXT NOT NULL,
     base_server_revision INTEGER NOT NULL,
     base_proof_json TEXT NOT NULL,        -- 快照/已接受回执链的来源证据
@@ -357,7 +356,9 @@ command_queue(
 }
 ```
 
-不包含 accessToken、URL、createdAt、operationId 自身、重试次数或 `replayed`。服务端从解析后的字段构造上述对象，客户端持久化同一对象和摘要；收到同键不同摘要时绝不允许以“semantic same”人工绕过。`baseProof` 有三种确定形状：`{snapshotId,itemServerRevision}`、`{sourceOperation}`（本设备已收到的命令回执，operationId 为小写 N 格式）或 `{sourceSnapshot:{snapshotId,itemServerRevision},observedThroughCursor:"10"}`（本设备随后增量拉取到的版本）。`sourceOperation` 回执的 resultingServerRevision 或外层 `itemServerRevision` 必须等于 `baseServerRevision`；服务端确有该快照行或同 device 的已接受回执链。`observedThroughCursor` 必须位于该快照之后且覆盖 itemServerRevision 对应日志，并有该设备持久化拉取水位的证据。服务端持久化签发快照的每行版本及回执来源，附件变更使用同样证明。base=0 的新键没有来源基准，`baseProof=null`；正常增量客户端不能凭空声明 base=0 来覆盖已有项。
+不包含 accessToken、URL、createdAt、operationId 自身、重试次数或 `replayed`。服务端从解析后的字段构造上述对象，客户端持久化同一对象和摘要；收到同键不同摘要时绝不允许以“semantic same”人工绕过。`baseProof` **只有两种**确定形状：`{snapshotId,itemServerRevision}`（该设备读取过的已签发快照中，这一项本身就是 baseServerRevision 对应内容）或 `{sourceOperation}`（本设备已收到且 resultingServerRevision=baseServerRevision 的命令回执，operationId 为小写 N 格式）。服务端按 snapshotId+kind+key 核对签发时保存的完整行及版本，或按 deviceId+operationId 核对原始回执；不能用旧快照 r1 加后期 cursor 推导 r4，也不能引用其他设备的 operationId。附件变更使用同样证明。base=0 的新键没有来源基准，`baseProof=null`；正常增量客户端不能凭空声明 base=0 来覆盖已有项。
+
+若设备通过增量日志获得新版本而非自己的命令回执，必须先请求一份包含该版本的 v2 快照并持久化其行，再以 `{snapshotId,itemServerRevision}` 提交新意图。快照行保存 `{kind,key,serverRevision,deleted,payload,attachments}`，因此可以直接验证内容来源。
 
 Canonical JSON v2 同时用于请求摘要、快照内容、回执和 golden：
 
@@ -563,7 +564,7 @@ Resolve(conflictId, choice, expectedConflictVersion):
 | 6 | M 以 opM 原摘要重试 | 返回 r3 applied/replayed；M 确认完成，不清除更新的归档意图。 |
 | 7 | M 基于 r3 物化归档 opA2；提交 | 权威 r4：title=`A 编辑`、completed=true、archived=true。 |
 | 8 | B 选择复制本地副本 | 新 taskId T-copy、base=0、新 op；T 原任务不被覆盖。 |
-| 9 | A 从 bootstrapSnapshot 增量拉取至 cursor=7、收到 r4 后明确删除 T，base=r4 | baseProof=`sourceSnapshot(bootstrapSnapshot,r1)+observedThroughCursor=7`；权威 r6 tombstone（同一 aggregate 同时删除附件），M 停止旧意图。 |
+| 9 | A 拉取至 cursor=7 后请求并取得含 T=r4 的 `r4Snapshot`，再明确删除 T，base=r4 | baseProof=`{snapshotId:r4Snapshot,itemServerRevision:4}`，服务端直接核对该快照的 r4 行；权威 r6 tombstone（同一 aggregate 同时删除附件），M 停止旧意图。 |
 | 10 | 旧桌面整包上传 r2 | 返回 `backup.legacy_write_unsupported` 和隔离 `archiveId`，权威 r6 tombstone 不变；只有受控迁移可读取该归档。 |
 | 11 | 重建桌面/手机 | v2 快照含 T r6 tombstone、T-copy r5 和附件 r6 tombstone；cursor=`10`、epoch/hash 一致，迟到 r2/r3/r4 不复活。 |
 

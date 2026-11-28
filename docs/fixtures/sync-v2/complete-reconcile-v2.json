@@ -1,6 +1,6 @@
 {
   "format": "mosaic-sync-contract-fixture-v2",
-  "status": "draft-not-executable-proof",
+  "status": "phase-0-acceptance-baseline-not-implementation-proof",
   "description": "桌面 A 编辑、手机完成并离线归档、桌面 B 冲突编辑/删除、删除与快照重建。所有时间仅作展示，版本和 operationId 决定顺序。",
   "canonicalization": {
     "name": "mosaic-canonical-json-v2",
@@ -37,7 +37,8 @@
     "opArchive": "00000000-0000-4000-8000-00000000000e",
     "opCopy": "00000000-0000-4000-8000-00000000000f",
     "opDelete": "00000000-0000-4000-8000-000000000010",
-    "bootstrapSnapshot": "10000000000000000000000000000001"
+    "bootstrapSnapshot": "10000000000000000000000000000001",
+    "r4Snapshot": "10000000000000000000000000000005"
   },
   "payloads": {
     "r1": {
@@ -394,11 +395,8 @@
         }
       ],
       "baseProof": {
-        "sourceSnapshot": {
-          "snapshotId": "10000000000000000000000000000001",
-          "itemServerRevision": 1
-        },
-        "observedThroughCursor": "7"
+        "snapshotId": "10000000000000000000000000000005",
+        "itemServerRevision": 4
       }
     }
   ],
@@ -568,7 +566,12 @@
     },
     {
       "name": "legacy-empty-upload-does-not-clear-authority",
-      "request": {"method":"PUT","path":"/v1/backups","deviceId":"legacy-desktop","items":[]},
+      "request": {
+        "method": "PUT",
+        "path": "/v1/backups",
+        "deviceId": "legacy-desktop",
+        "items": []
+      },
       "expected": {
         "status": 409,
         "code": "backup.legacy_write_unsupported",
@@ -580,7 +583,10 @@
     },
     {
       "name": "new-empty-account-self-contained-snapshot",
-      "account": {"legacyBackupCount":0,"syncItemCount":0},
+      "account": {
+        "legacyBackupCount": 0,
+        "syncItemCount": 0
+      },
       "expected": {
         "status": 200,
         "format": "mosaic-sync-snapshot-v2",
@@ -594,7 +600,11 @@
     },
     {
       "name": "sync-only-account-without-backup",
-      "account": {"legacyBackupCount":0,"syncItemCount":1,"syncTombstoneCount":1},
+      "account": {
+        "legacyBackupCount": 0,
+        "syncItemCount": 1,
+        "syncTombstoneCount": 1
+      },
       "expected": {
         "legacySnapshotComparisonSkipped": true,
         "syncItemsPreserved": true,
@@ -605,9 +615,18 @@
     },
     {
       "name": "legacy-mobile-never-reads-v2-tombstone-as-empty-task",
-      "legacyRead": {"path":"/v1/backups/latest","containsV2Snapshots":false},
-      "legacyWrite": {"path":"/v1/sync/changes","protocol":1},
-      "v2Read": {"path":"/v1/sync/snapshots/latest","oldClientStatus":404},
+      "legacyRead": {
+        "path": "/v1/backups/latest",
+        "containsV2Snapshots": false
+      },
+      "legacyWrite": {
+        "path": "/v1/sync/changes",
+        "protocol": 1
+      },
+      "v2Read": {
+        "path": "/v1/sync/snapshots/latest",
+        "oldClientStatus": 404
+      },
       "expected": {
         "legacyWriteCode": "sync.protocol_required",
         "workerStops": true,
@@ -618,7 +637,12 @@
     },
     {
       "name": "snapshot-after-pruning-starts-at-own-cursor",
-      "snapshot": {"floor":"8","cursor":"10","startCursor":"10","selfContained":true},
+      "snapshot": {
+        "floor": "8",
+        "cursor": "10",
+        "startCursor": "10",
+        "selfContained": true
+      },
       "expected": {
         "nextPullAfter": "10",
         "pullFromZeroRequired": false,
@@ -1015,11 +1039,8 @@
           "deleted": true,
           "baseServerRevision": 4,
           "baseProof": {
-            "sourceSnapshot": {
-              "snapshotId": "10000000000000000000000000000001",
-              "itemServerRevision": 1
-            },
-            "observedThroughCursor": "7"
+            "snapshotId": "10000000000000000000000000000005",
+            "itemServerRevision": 4
           },
           "clientRevision": 5,
           "payload": null,
@@ -1032,7 +1053,7 @@
             }
           ]
         },
-        "requestSha256": "f5c6cc19aac10344b9f19a0da45f479b3a429f787b3c457ac6cbc43526c81334"
+        "requestSha256": "fa5fa97ac15519e9a58ece9c013c924d9d26cbf8e4a79e43a99af7f9b42200b6"
       }
     },
     "snapshotMaterial": {
@@ -1097,5 +1118,23 @@
     "offlineReplayIsMandatory": true,
     "pushReceiptHasEpochAckCursorAndFullChanges": true,
     "receiptRetentionOutlivesHistoryFloor": true
-  }
+  },
+  "baseProofEvidence": [
+    {
+      "snapshotId": "10000000000000000000000000000005",
+      "deviceId": "desktop-a",
+      "epochRef": "epoch",
+      "floor": "0",
+      "cursor": "7",
+      "startCursor": "7",
+      "selfContained": true,
+      "item": {
+        "kind": "task",
+        "keyRef": "task",
+        "serverRevision": 4,
+        "deleted": false,
+        "payloadRef": "r4"
+      }
+    }
+  ]
 }
