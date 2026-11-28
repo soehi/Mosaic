@@ -212,7 +212,10 @@ public sealed class PairingActivity : Activity
                 return session;
             }
 
-            if (result.Status == "expired")
+            // The server keeps approved responses replayable for 300 seconds so a
+            // lost response can be recovered. consumed means that window ended;
+            // the session cannot be recreated without a fresh user pairing.
+            if (result.Status is "expired" or "consumed")
             {
                 throw new PairingExpiredException();
             }
