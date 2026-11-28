@@ -38,7 +38,8 @@
     "opCopy": "00000000-0000-4000-8000-00000000000f",
     "opDelete": "00000000-0000-4000-8000-000000000010",
     "bootstrapSnapshot": "10000000000000000000000000000001",
-    "r4Snapshot": "10000000000000000000000000000005"
+    "r4Snapshot": "10000000000000000000000000000005",
+    "r2Snapshot": "10000000000000000000000000000006"
   },
   "payloads": {
     "r1": {
@@ -254,7 +255,8 @@
       },
       "attachmentChanges": [],
       "baseProof": {
-        "sourceOperation": "0000000000004000800000000000000a"
+        "snapshotId": "10000000000000000000000000000006",
+        "itemServerRevision": 2
       }
     },
     {
@@ -276,7 +278,8 @@
       },
       "attachmentChanges": [],
       "baseProof": {
-        "sourceOperation": "0000000000004000800000000000000a"
+        "snapshotId": "10000000000000000000000000000006",
+        "itemServerRevision": 2
       }
     },
     {
@@ -299,7 +302,8 @@
       },
       "attachmentChanges": [],
       "baseProof": {
-        "sourceOperation": "0000000000004000800000000000000a"
+        "snapshotId": "10000000000000000000000000000006",
+        "itemServerRevision": 2
       }
     },
     {
@@ -856,7 +860,8 @@
           "deleted": false,
           "baseServerRevision": 2,
           "baseProof": {
-            "sourceOperation": "0000000000004000800000000000000a"
+            "snapshotId": "10000000000000000000000000000006",
+            "itemServerRevision": 2
           },
           "clientRevision": 3,
           "payload": {
@@ -887,7 +892,7 @@
           },
           "attachments": []
         },
-        "requestSha256": "82d33a47d8ba0072ae3e0a72984bb508b68fbf6cb4d62685e9b34a2755576865"
+        "requestSha256": "7c282aba2f804b5740987b720afa1c1e730875499d8e0a39894e6fbb47ec5fdc"
       },
       "desktop-b-stale-edit": {
         "operationId": "0000000000004000800000000000000c",
@@ -899,7 +904,8 @@
           "deleted": false,
           "baseServerRevision": 2,
           "baseProof": {
-            "sourceOperation": "0000000000004000800000000000000a"
+            "snapshotId": "10000000000000000000000000000006",
+            "itemServerRevision": 2
           },
           "clientRevision": 3,
           "payload": {
@@ -930,7 +936,7 @@
           },
           "attachments": []
         },
-        "requestSha256": "a48ce58df6dae8270017051525d177c160f34635769a8e321fe1e9d31862092a"
+        "requestSha256": "1385abd99e480a86f02c0657b502db8ddc4eb7cbd7210e4813ac7b57a5fa3d17"
       },
       "desktop-b-stale-delete-after-pull": {
         "operationId": "0000000000004000800000000000000d",
@@ -942,13 +948,14 @@
           "deleted": true,
           "baseServerRevision": 2,
           "baseProof": {
-            "sourceOperation": "0000000000004000800000000000000a"
+            "snapshotId": "10000000000000000000000000000006",
+            "itemServerRevision": 2
           },
           "clientRevision": 4,
           "payload": null,
           "attachments": []
         },
-        "requestSha256": "e22c9c2e26b7fb76b34af67cd51c3ebb5344ed51306e78a4452ff2a0a315e7a2"
+        "requestSha256": "18b86785b776daedc39869593407f7dbe242c681efe46f3aefd24be5dde221e1"
       },
       "mobile-complete-same-key-retry": {
         "operationId": "0000000000004000800000000000000b",
@@ -1121,12 +1128,64 @@
   },
   "baseProofEvidence": [
     {
+      "type": "snapshot",
+      "snapshotId": "10000000000000000000000000000001",
+      "deviceId": "desktop-a",
+      "epochRef": "epoch",
+      "floor": "0",
+      "cursor": "1",
+      "startCursor": "1",
+      "selfContained": true,
+      "item": {
+        "kind": "task",
+        "keyRef": "task",
+        "serverRevision": 1,
+        "deleted": false,
+        "payloadRef": "r1"
+      }
+    },
+    {
+      "type": "snapshot",
+      "snapshotId": "10000000000000000000000000000006",
+      "deviceId": "mobile-m",
+      "epochRef": "epoch",
+      "floor": "0",
+      "cursor": "2",
+      "startCursor": "2",
+      "selfContained": true,
+      "item": {
+        "kind": "task",
+        "keyRef": "task",
+        "serverRevision": 2,
+        "deleted": false,
+        "payloadRef": "r2"
+      }
+    },
+    {
+      "type": "snapshot",
+      "snapshotId": "10000000000000000000000000000006",
+      "deviceId": "desktop-b",
+      "epochRef": "epoch",
+      "floor": "0",
+      "cursor": "2",
+      "startCursor": "2",
+      "selfContained": true,
+      "item": {
+        "kind": "task",
+        "keyRef": "task",
+        "serverRevision": 2,
+        "deleted": false,
+        "payloadRef": "r2"
+      }
+    },
+    {
+      "type": "snapshot",
       "snapshotId": "10000000000000000000000000000005",
       "deviceId": "desktop-a",
       "epochRef": "epoch",
       "floor": "0",
-      "cursor": "7",
-      "startCursor": "7",
+      "cursor": "4",
+      "startCursor": "4",
       "selfContained": true,
       "item": {
         "kind": "task",
@@ -1135,6 +1194,14 @@
         "deleted": false,
         "payloadRef": "r4"
       }
+    },
+    {
+      "type": "commandReceipt",
+      "deviceId": "mobile-m",
+      "operationRef": "opM",
+      "resultingServerRevision": 3,
+      "ackCursor": "5",
+      "requestDigestRef": "mobile-complete-response-lost"
     }
   ]
 }
