@@ -106,6 +106,18 @@ public sealed class AttachmentService(
         return matches.OrderByDescending(item => item.StagingId).FirstOrDefault();
     }
 
+    public async Task<(string StagingId, long CommittedRevision)?> FindCommittedAsync(
+        string userId, string attachmentId, string sha256, long sizeBytes, CancellationToken ct = default)
+    {
+        var staged = await FindStagedAsync(userId, attachmentId, sha256, ct).ConfigureAwait(false);
+        if (staged is null || staged.SizeBytes != sizeBytes) return null;
+        var metadata = await FindMetadataAsync(userId, staged.Id, ct).ConfigureAwait(false);
+        if (metadata is null || metadata.Value.Item.Sha256 != staged.Sha256 || metadata.Value.Item.SizeBytes != sizeBytes) return null;
+        try { await VerifyAsync(staged.StagingId, ct).ConfigureAwait(false); }
+        catch (ApiException) { return null; }
+        return (staged.StagingId, metadata.Value.Revision);
+    }
+
     public async Task<AttachmentStaged> VerifyAsync(string stagingId, CancellationToken ct = default)
     {
         var (directory, metadata) = await ReadStagedAsync(stagingId, ct).ConfigureAwait(false);
