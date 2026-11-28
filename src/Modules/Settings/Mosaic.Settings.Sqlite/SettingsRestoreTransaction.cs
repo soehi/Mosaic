@@ -120,7 +120,8 @@ public sealed class SettingsRestoreTransaction : ISettingsRestoreTransaction
     };
 
     private static bool IsValidRestoreId(string? id) =>
-        id is { Length: >= 43 and <= 80 } && Regex.IsMatch(id, @"^restore-[0-9a-f]{32}-v[0-9]{1,6}$", RegexOptions.CultureInvariant);
+        id is not null && Regex.IsMatch(id,
+            @"^(?:restore-[0-9a-f]{32}-v[0-9]{1,6}|[0-9a-f]{32})$", RegexOptions.CultureInvariant);
 
     private static string Canonical(IReadOnlyDictionary<string, object?> values) =>
         JsonSerializer.Serialize(values.OrderBy(item => item.Key, StringComparer.Ordinal).ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal));

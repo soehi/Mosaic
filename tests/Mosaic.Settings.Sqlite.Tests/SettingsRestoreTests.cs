@@ -23,6 +23,15 @@ public sealed class SettingsRestoreTests
     }
 
     [Fact]
+    public async Task Restore_accepts_server_snapshot_restore_id()
+    {
+        await using var layout = await Layout.CreateAsync();
+        var operation = new SettingsRestoreOperation("0123456789abcdef0123456789abcdef",
+            new Dictionary<string, object?> { ["tasks.confirmDelete"] = false });
+        Assert.True((await layout.Restore.PrepareAsync(operation, layout.Core.Api, layout.Core.Validator)).IsSuccess);
+    }
+
+    [Fact]
     public async Task Restore_honours_cancellation_and_replay_conflict()
     {
         await using var layout = await Layout.CreateAsync();
