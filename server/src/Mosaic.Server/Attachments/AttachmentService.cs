@@ -115,8 +115,9 @@ public sealed class AttachmentService(
                 reader => new CommittedOwner(reader.Str("user_id"), reader.Str("sha256"), reader.Long("size_bytes")), token, ("$id", NormalizeAttachmentId(attachmentId))).ConfigureAwait(false);
             return row;
         }, ct).ConfigureAwait(false);
-        if (owner.UserId is null || owner.Hash != sha256.ToLowerInvariant() || owner.Size != sizeBytes) return null;
-        return await FindCommittedAsync(owner.UserId, attachmentId, sha256, sizeBytes, ct).ConfigureAwait(false);
+        if (owner.UserId is null || owner.Sha256 != sha256.ToLowerInvariant() || owner.SizeBytes != sizeBytes) return null;
+        var committed = await FindCommittedAsync(owner.UserId, attachmentId, sha256, sizeBytes, ct).ConfigureAwait(false);
+        return committed ?? (null as (string StagingId, long CommittedRevision)?);
     }
 
     public async Task<(string StagingId, long CommittedRevision)?> FindCommittedAsync(
