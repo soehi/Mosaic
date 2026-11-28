@@ -73,7 +73,7 @@ public static class ApiPipeline
             {
                 var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
                     .CreateLogger("Mosaic.Server.Unhandled");
-                logger.LogError(
+                logger.LogError(exception,
                     "request.unhandled traceId={TraceId} path={Path} errorType={ErrorType}",
                     context.TraceIdentifier,
                     context.Request.Path.Value,

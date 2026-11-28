@@ -1,11 +1,8 @@
-using System.Net;
-using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Mosaic.Auth.Contracts;
+using Mosaic.Contracts;
 using Mosaic.Auth.Wpf.Internal;
 using Mosaic.Presentation.Wpf;
 
@@ -13,272 +10,147 @@ namespace Mosaic.Auth.Wpf.Views;
 
 internal sealed class MobilePairingWindow : Window
 {
-    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
-    {
-        Timeout = TimeSpan.FromSeconds(10),
-    };
-
     private readonly IAuthApi _auth;
-    private readonly AuthState _initial;
-    private readonly HttpClient _http;
-    private readonly CancellationTokenSource _lifetime = new();
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly Image _qr = new() { Width = 260, Height = 260, Margin = new Thickness(0, 16, 0, 16), Visibility = Visibility.Collapsed };
-    private readonly TextBox _code = new() { MaxLength = 6, MinHeight = 32, Width = 104, Margin = new Thickness(0, 0, 8, 0) };
-    private readonly Button _approve = new() { MinHeight = 32, Padding = new Thickness(12, 0, 12, 0), IsEnabled = false };
-    private readonly StackPanel _confirmation = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly IMobilePairingApi _pairing;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, MaxWidth = 400, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly Image _qr = new() { Width = 260, Height = 260, Margin = new Thickness(0, 18, 0, 18), Visibility = Visibility.Collapsed };
+    private readonly StackPanel _confirmation = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+    private readonly TextBox _code = new() { Width = 118, Height = 34, FontSize = 22, MaxLength = 6, HorizontalContentAlignment = HorizontalAlignment.Center };
+    private readonly Button _approve = new() { Content = "连接手机", Margin = new Thickness(12, 0, 0, 0), IsEnabled = false };
     private string? _reference;
-    private string? _bearer;
-    private bool _consumed;
-    private bool _closed;
-    private bool _approving;
+    private bool _closePending;
+    private bool _paired;
+    private bool _started;
 
-    public MobilePairingWindow(IAuthApi auth) : this(auth, Http) { }
-
-    internal MobilePairingWindow(IAuthApi auth, HttpClient http)
+    public MobilePairingWindow(IAuthApi auth, IMobilePairingApi pairing)
     {
         _auth = auth;
-        _http = http;
-        _initial = auth.State;
-        Title = Text("Title", "下载手机组件");
-        Width = 402;
+        _pairing = pairing;
+        Title = "连接 Mosaic 手机端";
+        Width = 460;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SetResourceReference(BackgroundProperty, MosaicTheme.SurfaceMutedBrushKey);
-        SetResourceReference(ForegroundProperty, MosaicTheme.TextSecondaryBrushKey);
         var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(_status);
         panel.Children.Add(_qr);
-        panel.Children.Add(_confirmation);
+        _code.TextChanged += (_, _) => _approve.IsEnabled = _code.Text.Length == 6;
+        _approve.Click += async (_, _) => await ApproveAsync();
         _confirmation.Children.Add(_code);
         _confirmation.Children.Add(_approve);
-        System.Windows.Automation.AutomationProperties.SetName(_code, Text("Code", "手机显示的 6 位配对码"));
-        _approve.Content = Text("Approve", "批准连接");
-        _approve.Click += Approve;
-        _code.TextChanged += (_, _) => UpdateApprove();
+        panel.Children.Add(_confirmation);
         Content = panel;
-        _status.Text = Text("Preparing", "正在向服务器申请配对二维码…");
-        _auth.StateChanged += AuthChanged;
-        Loaded += Start;
+        Loaded += async (_, _) => await StartAsync();
+        Closed += (_, _) =>
+        {
+            _auth.StateChanged -= OnAuthStateChanged;
+            if (!_paired && _reference is { } reference)
+                _ = _pairing.CancelAsync(reference, CancellationToken.None);
+            _stop.Cancel();
+            _stop.Dispose();
+        };
+        _auth.StateChanged += OnAuthStateChanged;
     }
 
-    protected override void OnClosed(EventArgs e)
+    internal async Task StartAsync()
     {
-        _closed = true;
-        _auth.StateChanged -= AuthChanged;
-        _lifetime.Cancel();
-        if (!_consumed && _reference is not null && _bearer is not null)
+        if (_started) return;
+        _started = true;
+        _status.Text = "正在准备安全配对…";
+        var result = await _pairing.StartAsync(null, _stop.Token);
+        if (_stop.IsCancellationRequested) return;
+        if (!result.IsSuccess)
         {
-            _ = CancelAsync(_reference, _bearer);
-        }
-        base.OnClosed(e);
-    }
-
-    private async void Start(object sender, RoutedEventArgs args)
-    {
-        Loaded -= Start;
-        try
-        {
-            if (_initial.Server?.Scheme != Uri.UriSchemeHttps)
-                throw new PairingUnavailableException("HttpsRequired");
-            if (!IsSameAccount())
-                throw new PairingUnavailableException("SignIn");
-            var token = await _auth.GetAccessTokenAsync(_lifetime.Token);
-            if (_closed) return;
-            if (!IsSameAccount() || token.Error?.Code is AuthErrorCodes.TokenInvalid or AuthErrorCodes.TokenExpired)
-                throw new PairingUnavailableException("SignIn");
-            if (!token.IsSuccess)
-                throw new PairingUnavailableException();
-            _bearer = token.Value;
-
-            // Let an in-flight start finish so closing the window can still cancel its reference.
-            using var start = await SendAsync("start", null, _bearer, CancellationToken.None);
-            using var data = await start.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>();
-            var root = data?.RootElement ?? throw new PairingUnavailableException();
-            _reference = root.GetProperty("reference").GetString();
-            var uri = new Uri(root.GetProperty("url").GetString()!, UriKind.Absolute);
-            if (_reference is not { Length: 43 } || uri.AbsolutePath != "/device/mobile/connect"
-                || uri.GetLeftPart(UriPartial.Authority) != _initial.Server.GetLeftPart(UriPartial.Authority)
-                || uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment != "#" + _reference)
-                throw new PairingUnavailableException();
-            if (_closed || !IsSameAccount())
-            {
-                await CancelAsync(_reference, _bearer);
-                return;
-            }
-
-            _qr.Source = PairingQrCode.Render(uri.AbsoluteUri);
-            RenderOptions.SetBitmapScalingMode(_qr, BitmapScalingMode.NearestNeighbor);
-            _qr.Visibility = Visibility.Visible;
-            _status.Text = Text("Scan", "用手机相机扫描二维码。安装后返回链接打开组件，然后在此批准。");
-            await PollAsync(_lifetime.Token);
-        }
-        catch (OperationCanceledException) when (_closed) { }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or PairingUnavailableException
-            or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException)
-        {
-            if (!_closed)
-            {
-                _qr.Visibility = Visibility.Collapsed;
-                _confirmation.Visibility = Visibility.Collapsed;
-                _status.Text = FailureText(error);
-            }
-        }
-        finally
-        {
-            if (!_consumed && _reference is not null && _bearer is not null)
-                await CancelAsync(_reference, _bearer);
-        }
-    }
-
-    private async Task PollAsync(CancellationToken ct)
-    {
-        while (true)
-        {
-            await Task.Delay(TimeSpan.FromSeconds(2), ct);
-            using var response = await SendAsync("status", new { reference = _reference }, _bearer!, ct);
-            var status = await response.Content.ReadFromJsonAsync<PairingStatus>(ct) ?? throw new PairingUnavailableException();
-            switch (status.State)
-            {
-                case "waiting":
-                    continue;
-                case "pending":
-                    if (_confirmation.Visibility != Visibility.Visible && !_approving)
-                        _status.Text = string.Format(Text("Confirm", "{0} 请求连接。输入手机显示的 6 位配对码。"), status.DeviceLabel ?? "Android");
-                    _qr.Visibility = Visibility.Collapsed;
-                    _confirmation.Visibility = Visibility.Visible;
-                    UpdateApprove();
-                    break;
-                case "approved":
-                    ShowApproved();
-                    break;
-                case "consumed":
-                    _consumed = true;
-                    _status.Text = Text("Connected", "手机已连接，正在同步任务。可以关闭此窗口。");
-                    _confirmation.Visibility = Visibility.Collapsed;
-                    return;
-                default:
-                    _status.Text = Text("Expired", "二维码已失效，请关闭窗口后重新生成。");
-                    _qr.Visibility = Visibility.Collapsed;
-                    _confirmation.Visibility = Visibility.Collapsed;
-                    return;
-            }
-        }
-    }
-
-    private async void Approve(object sender, RoutedEventArgs args)
-    {
-        if (!_approve.IsEnabled || !IsSameAccount())
+            ShowError(result.Error?.Code, result.Error?.Message);
             return;
-        _approving = true;
-        UpdateApprove();
-        try
-        {
-            using var approved = await SendAsync("approve", new { reference = _reference, shortCode = _code.Text }, _bearer!, _lifetime.Token);
-            if (!_closed && !_consumed) ShowApproved();
         }
-        catch (OperationCanceledException) when (_closed) { }
-        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Conflict)
-        {
-            if (!_closed && _confirmation.Visibility == Visibility.Visible)
-                _status.Text = Text("InvalidCode", "配对码不匹配或状态已变化。请核对手机显示的配对码。");
-        }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or PairingUnavailableException)
-        {
-            if (!_closed && !_consumed)
-                _status.Text = FailureText(error);
-        }
-        finally
-        {
-            _approving = false;
-            UpdateApprove();
-        }
+        _reference = result.Value.Reference;
+        _qr.Source = PairingQrCode.Render(result.Value.ConnectUri.AbsoluteUri);
+        _qr.Visibility = Visibility.Visible;
+        _status.Text = "用手机 Mosaic 扫描二维码，然后输入手机显示的 6 位确认码。";
+        _confirmation.Visibility = Visibility.Visible;
+        _ = MonitorAsync(_reference);
     }
 
-    private void ShowApproved()
+    private async Task ApproveAsync()
     {
-        _confirmation.Visibility = Visibility.Collapsed;
-        UpdateApprove();
-        _status.Text = Text("Approved", "已批准，等待手机确认。请保持此窗口打开。");
-    }
-
-    private void UpdateApprove() => _approve.IsEnabled = !_closed && !_approving
-        && _confirmation.Visibility == Visibility.Visible && _code.Text.Length == 6 && _code.Text.All(char.IsAsciiDigit);
-
-    private async Task CancelAsync(string reference, string bearer)
-    {
-        try { using var response = await SendAsync("cancel", new { reference }, bearer, CancellationToken.None); }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or PairingUnavailableException) { }
-    }
-
-    private async Task<HttpResponseMessage> SendAsync(string action, object? body, string bearer, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_initial.Server!, "/v1/mobile/pairing/" + action));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
-        if (body is not null) request.Content = JsonContent.Create(body);
-        var response = await _http.SendAsync(request, ct);
-        if (response.IsSuccessStatusCode) return response;
-        using (response)
+        if (_reference is null || _code.Text.Length != 6) return;
+        _approve.IsEnabled = false;
+        var result = await _pairing.ApproveAsync(_reference, _code.Text, _stop.Token);
+        if (_stop.IsCancellationRequested) return;
+        if (!result.IsSuccess)
         {
-            var status = response.StatusCode;
-            if (status == HttpStatusCode.Unauthorized)
-                throw new PairingUnavailableException("SignIn");
-            if (action == "start" && status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
-                throw new PairingUnavailableException("RouteMissing");
-            if (status == HttpStatusCode.ServiceUnavailable && response.Content.Headers.ContentType?.MediaType == "application/json")
+            _status.Text = result.Error?.Code == "mobile.approval_invalid" ? "确认码不匹配，请检查手机上的确认码。" : Explain(result.Error?.Code, result.Error?.Message);
+            _approve.IsEnabled = true;
+            return;
+        }
+        _status.Text = "已确认，正在等待手机完成连接。";
+    }
+
+    private async Task MonitorAsync(string reference)
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            var result = await _pairing.GetStatusAsync(reference, _stop.Token);
+            if (_stop.IsCancellationRequested) return;
+            if (!result.IsSuccess)
             {
-                PairingError? error;
-                try { error = await response.Content.ReadFromJsonAsync<PairingError>(ct); }
-                catch (Exception exception) when (exception is System.Text.Json.JsonException or InvalidOperationException)
-                {
-                    error = null;
-                }
-                if (error?.Code == "mobile.unavailable")
-                    throw new PairingUnavailableException("ReleaseMissing");
-                if (error?.Code == "mobile.https_required")
-                    throw new PairingUnavailableException("HttpsRequired");
+                _status.Text = Explain(result.Error?.Code, result.Error?.Message);
+                await DelayAsync();
+                continue;
             }
-
-            throw new HttpRequestException("手机组件配对请求失败。", null, status);
+            switch (result.Value.State)
+            {
+                case MobilePairingState.Approved:
+                case MobilePairingState.Consumed:
+                    _paired = true;
+                    _status.Text = "手机已连接，可以关闭此窗口。";
+                    _confirmation.Visibility = Visibility.Collapsed;
+                    return;
+                case MobilePairingState.Expired:
+                case MobilePairingState.Denied:
+                case MobilePairingState.Cancelled:
+                    _status.Text = "配对已失效，请关闭窗口后重试。";
+                    _confirmation.Visibility = Visibility.Collapsed;
+                    return;
+            }
+            await DelayAsync();
         }
     }
 
-    private void AuthChanged(object? sender, EventArgs e)
+    private async Task DelayAsync()
     {
-        Dispatcher.BeginInvoke(() =>
+        try { await Task.Delay(TimeSpan.FromSeconds(2), _stop.Token); }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    private void OnAuthStateChanged(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(() => OnAuthStateChanged(sender, e)); return; }
+        if (_auth.State.Status != AuthStatus.SignedIn && _closePending)
         {
-            if (_closed || IsSameAccount()) return;
-            // A rejected refresh signs out before GetAccessTokenAsync returns its error.
-            if (_bearer is null && _auth.State is { Status: AuthStatus.SignedOut } state && state.Server == _initial.Server)
-                return;
-            Close();
-        });
+            _closePending = false;
+            _status.Text = "登录状态已更新，配对窗口保持打开；重新登录后再试。";
+        }
     }
 
-    private bool IsSameAccount()
+    private void ShowError(string? code, string? message)
     {
-        var current = _auth.State;
-        return current.Status == AuthStatus.SignedIn && current.Server == _initial.Server && current.Account?.UserId == _initial.Account?.UserId;
+        _closePending = code == AuthErrorCodes.TokenExpired;
+        _status.Text = Explain(code, message);
     }
 
-    private static string Text(string key, string fallback) => AuthLocalization.Localize("Auth.Mobile." + key, fallback);
-
-    private static string FailureText(Exception error) => (error as PairingUnavailableException)?.Reason switch
+    private static string Explain(string? code, string? message) => code switch
     {
-        "SignIn" => Text("SignIn", "登录已失效。请在「账户与备份」重新登录后再打开此窗口。"),
-        "RouteMissing" => Text("RouteMissing", "当前服务器还未上线手机组件配对。服务器更新后请再试。"),
-        "ReleaseMissing" => Text("ReleaseMissing", "服务器已支持配对，但手机组件安装包或发布清单尚未就绪。"),
-        "HttpsRequired" => Text("HttpsRequired", "手机组件配对需要 HTTPS。请检查服务器地址和反向代理的 HTTPS 配置。"),
-        _ => Text("Failed", "无法连接配对服务，请关闭窗口后重试。"),
+        AuthErrorCodes.TokenExpired or AuthErrorCodes.ReauthRequired => "登录已过期，请重新登录后再试。",
+        "mobile.unavailable" => "服务器的手机组件安装包或发布清单尚未就绪。",
+        "mobile.https_required" => "请通过 HTTPS 或受信任反向代理使用配对。",
+        "mobile.approval_invalid" => "确认码或配对引用不正确。",
+        "mobile.rate_limited" => "请求过于频繁，请稍后再试。",
+        "network.unavailable" or "request.timeout" or AuthErrorCodes.NetworkUnavailable => "无法连接配对服务，请检查网络和服务器地址。",
+        ErrorCodes.NotFound or "MethodNotAllowed" => "此服务器还未上线手机配对功能。",
+        _ => message ?? "配对暂不可用，请稍后重试。",
     };
-
-    private sealed class PairingUnavailableException(string? reason = null) : Exception
-    {
-        public string? Reason { get; } = reason;
-    }
-
-    private sealed record PairingError(string? Code);
-    private sealed record PairingStatus(string State, string? DeviceLabel);
 }

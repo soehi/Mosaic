@@ -5,6 +5,7 @@
 <ProjectReference Include="..\..\src\Modules\Storage\Mosaic.Storage.Contracts\Mosaic.Storage.Contracts.csproj" />
 <ProjectReference Include="..\..\src\Modules\Storage\Mosaic.Storage.Sqlite\Mosaic.Storage.Sqlite.csproj" />
 <ProjectReference Include="..\..\src\Modules\Storage\Mosaic.Tasks.Sqlite\Mosaic.Tasks.Sqlite.csproj" />
+<ProjectReference Include="..\..\src\Modules\Sync\Mosaic.Sync.Contracts\Mosaic.Sync.Contracts.csproj" />
 <PackageReference Include="xunit.v3" />
 <PackageReference Include="xunit.runner.visualstudio" />
 <PackageReference Include="Microsoft.NET.Test.Sdk" />

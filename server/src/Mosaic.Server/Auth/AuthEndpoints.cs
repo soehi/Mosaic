@@ -257,15 +257,8 @@ public static class AuthEndpoints
             return await TracedAsync(logger, "password.reset", ipHash, null, async () =>
             {
                 var email = EmailNormalizer.Normalize(body.Email);
-                var password = body.NewPassword ?? body.Password;
-                PasswordPolicy.Validate(password);
-                await codes.ConsumeAsync(email, EmailCodeService.PurposeReset, body.Code, cancellationToken)
-                    .ConfigureAwait(false);
-                var user = await sessions.FindUserByEmailAsync(email, cancellationToken).ConfigureAwait(false)
-                    ?? throw InvalidCredentials();
-                await sessions.UpdatePasswordAsync(user.Id, password!, cancellationToken)
-                    .ConfigureAwait(false);
-                await sessions.RevokeAllAsync(user.Id, user.Email, cancellationToken).ConfigureAwait(false);
+                var password = body.NewPassword ?? body.Password;                PasswordPolicy.Validate(password);
+                await codes.ResetPasswordAsync(email, body.Code, password!, cancellationToken).ConfigureAwait(false);
                 return Results.Json(new { status = "password_reset" });
             }).ConfigureAwait(false);
         });
@@ -401,6 +394,7 @@ public static class AuthEndpoints
                             principal.User.Email,
                             EmailCodeService.PurposeDeleteAccount,
                             body.Code,
+                            async (email, _) => (await sessions.FindUserByEmailAsync(email, cancellationToken).ConfigureAwait(false))?.Id == principal.User.Id,
                             cancellationToken).ConfigureAwait(false);
                         verified = true;
                     }

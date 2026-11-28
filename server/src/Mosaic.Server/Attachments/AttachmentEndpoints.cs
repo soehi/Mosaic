@@ -87,8 +87,7 @@ public static class AttachmentEndpoints
             CancellationToken cancellationToken) =>
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
-            var file = await attachments.OpenAsync(user.Id, attachmentId, cancellationToken).ConfigureAwait(false)
-                ?? throw new ApiException(404, "attachment.not_found", "找不到该附件。");
+            var file = await attachments.OpenVerifiedAsync(user.Id, attachmentId, cancellationToken).ConfigureAwait(false);
             return Results.File(file.Path, "application/octet-stream", file.Item.FileName);
         });
 
@@ -101,7 +100,6 @@ public static class AttachmentEndpoints
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
             await attachments.DeleteAsync(user.Id, attachmentId, cancellationToken).ConfigureAwait(false);
-            return Results.NoContent();
-        });
+            return Results.NoContent();        });
     }
 }

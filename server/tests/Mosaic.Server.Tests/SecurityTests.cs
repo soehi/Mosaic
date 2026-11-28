@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.Configuration;
 using Mosaic.Server.Http;
 using Mosaic.Server.Security;
 
@@ -88,6 +89,19 @@ public sealed class SecurityTests
         bytes[20] ^= 0xFF;
         var tampered = Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         Assert.ThrowsAny<CryptographicException>(() => protector.Decrypt(tampered));
+    }
+
+    [Fact]
+    public void Environment_master_key_is_strict_base64_or_base64url_and_exactly_32_bytes()
+    {
+        static IConfiguration Config(string value) => new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["MOSAIC_MASTER_KEY"] = value })
+            .Build();
+        var validUrl = System.Buffers.Text.Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var options = ServerOptions.FromConfiguration(Config(validUrl));
+        Assert.Equal(32, options.MasterKey!.Length);
+        Assert.Throws<InvalidOperationException>(() => ServerOptions.FromConfiguration(Config(Convert.ToBase64String(RandomNumberGenerator.GetBytes(31)))));
+        Assert.Throws<InvalidOperationException>(() => ServerOptions.FromConfiguration(Config("not-a-base64-key")));
     }
 
     private static string Pad(string base64Url)

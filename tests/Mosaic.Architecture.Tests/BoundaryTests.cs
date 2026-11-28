@@ -80,7 +80,12 @@ public sealed class BoundaryTests
                     actual.Add(metadata.GetString(type.Namespace) + "." + metadata.GetString(type.Name));
             }
         }
-        Assert.Equal(expected, actual.Order().ToArray());
+        var actualSorted = actual.Order().ToArray();
+        var missing = expected.Except(actualSorted).ToArray();
+        var extra = actualSorted.Except(expected).ToArray();
+        Assert.True(missing.Length == 0 && extra.Length == 0,
+            "Missing: " + string.Join(", ", missing) + Environment.NewLine +
+            "Extra: " + string.Join(", ", extra));
     }
     [Fact]
     public void Source_has_no_service_locator_reflection_bypass_or_cross_module_sql()
@@ -98,6 +103,23 @@ public sealed class BoundaryTests
             if (file.Contains("Mosaic.Tasks.Core") || file.Contains("Mosaic.Kernel") || ProjectOf(file) == "Mosaic.DesktopPresence.Core") Assert.DoesNotContain("System.Windows", source);
         }
     }
+    [Fact]
+    public void Network_clients_and_host_version_lookup_are_owned_by_transport_and_host()
+    {
+        foreach (var project in new[] { "Mosaic.Auth.Wpf", "Mosaic.Auth.Core" })
+        {
+            var directory = new DirectoryInfo(Path.Combine(Root, "src", "Modules", "Auth", project));
+            foreach (var file in directory.EnumerateFiles("*.cs", SearchOption.AllDirectories))
+            {
+                if (file.FullName.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) ||
+                    file.FullName.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
+                var source = File.ReadAllText(file.FullName);
+                if (project == "Mosaic.Auth.Wpf") Assert.DoesNotContain("HttpClient", source, StringComparison.Ordinal);
+                Assert.DoesNotContain("Assembly.GetEntryAssembly", source, StringComparison.Ordinal);
+            }
+        }
+    }
+
     [Fact]
     public void Setting_definitions_are_owned_by_the_module_that_declares_them()
     {

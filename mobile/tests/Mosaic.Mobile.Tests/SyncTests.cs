@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Mosaic.Mobile.Core.Projection;
 using Mosaic.Mobile.Core.Sync;
 using Mosaic.Mobile.Wire;
@@ -37,7 +37,7 @@ public sealed class SyncTests : IDisposable
             Assert.Equal(1, result.TaskCount);
             var stored = await projection.FindAsync(Sample.TaskId, CancellationToken.None);
             Assert.NotNull(stored);
-            Assert.Equal(0, stored!.ServerRevision);
+            Assert.Equal(42, stored!.ServerRevision);
             Assert.Equal(2, stored.Revision);
             Assert.NotNull(projection.Baseline);
             Assert.Equal("snapshot-1", projection.Baseline!.SnapshotId);
@@ -87,6 +87,8 @@ public sealed class SyncTests : IDisposable
 
             var pageOne = new SyncChangePageDto
             {
+                Protocol = 2,
+                Epoch = "0123456789abcdef0123456789abcdef",
                 Changes =
                 [
                     new SyncChangeDto
@@ -103,6 +105,8 @@ public sealed class SyncTests : IDisposable
             };
             var pageTwo = new SyncChangePageDto
             {
+                Protocol = 2,
+                Epoch = "0123456789abcdef0123456789abcdef",
                 Changes =
                 [
                     new SyncChangeDto
@@ -155,7 +159,7 @@ public sealed class SyncTests : IDisposable
 
             var result = await new IncrementalSyncService().RunAsync(api, projection, "token", CancellationToken.None);
 
-            Assert.Equal(PullOutcome.NeedsSnapshot, result.Outcome);
+            Assert.Equal(PullOutcome.Protocol, result.Outcome);
         }
     }
 

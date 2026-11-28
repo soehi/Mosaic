@@ -24,5 +24,6 @@ public sealed class MosaicApplication : Application
         LegacyInstallCleanup.Run(this);
         WidgetSnapshotStore.RemoveRetiredFixture(this);
         MobileServices.Initialize(this);
+        SyncScheduler.SchedulePeriodic(this);
     }
 }

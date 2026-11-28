@@ -365,3 +365,48 @@ MuMu 的 `shots/80-final-verify.png` 中，列表物理高度为 234px，显示�
 `TaskWidgetService.OnDataSetChanged` 在 0.3.4 用 `.Take(_layout.Rows)` 截短原生列表，计算的像素行高也未应用到固定行高的 XML。0.3.5 由 `WidgetViewport.ForHost` 选宿主尺寸，`WidgetRenderer.BuildViews` 应用一行或两行视口，`TaskWidgetService.LoadRows` 保留完整分组数据。`AndroidServerConfigProvider` 原先只读私有配置，现由 `PairingActivity.ConnectAsync` 校验关联并安装同服务器、同账户会话。`WidgetSnapshotStore.RemoveRetiredFixture` 清理带旧测试标记的六个夹具 ID，保留其他任务、分组和投影。
 
 手机端测试通过 74 项。APK `app.mosaic.tasks` / `0.3.5` / `10`，支持 `arm64-v8a` 与 `x86_64`，已通过 v2/v3 验签。SHA-256 为 `02cab71ba014ea890ba5d28c6acd2f7f29ceaaf874f14d5e8f9ba5d82a3d6c09`。测试 APK 与 0.3.4 测试包证书一致。ADB 仍为 `offline`，覆盖安装和夹具升级、首次同步、各尺寸滚动、完成/只读交互和浅深主题截图需设备验收。完整文件位置、服务器迁移与验证见 [实施记录](../../docs/implementation-status.md) 和 [发布说明](../../docs/releases/v0.3.5-mobile.md)。
+
+
+## 阶段 1 B 包：Android/mobile 可靠性（本工作树）
+
+分支：`claude/mobile-reliability-569b0f`；契约基线：`8b829b1`。本包仅修改 `mobile/`，没有改 server、desktop Sync/Tasks/Auth、发布版本或签名配置。
+
+### 根因位置
+
+- `mobile/src/Mosaic.Mobile.Core/Projection/TaskProjection.cs`（基线 `SchemaSql`、`ApplyChangesAsync`、`RestoreAsync`）：v1 表没有 tombstone、逐项 serverRevision、附件元数据、命令队列和展示版本；旧快照把每项版本写成 0，迟到删除会复活任务。
+- `mobile/src/Mosaic.Mobile.Core/Commands/TaskCommandService.cs`（基线 `ExecuteAsync`）：每次点击生成新幂等键并立即发送，无本地 outbox；断网操作丢失，响应丢失时同键不能恢复。
+- `mobile/src/Mosaic.Mobile.Core/Sync/IncrementalSyncService.cs`（基线 `RunAsync`）：只有 v1 拉取，缺少 capabilities、epoch、cursor、回执校验与命令对账共用入口。
+- `mobile/src/Mosaic.Mobile.App/Widgets/WidgetActionReceiver.cs`、`TaskWidgetProvider.cs`（基线广播直接执行网络）：广播持有进程，无 WorkManager 唯一工作、网络约束和周期同步。
+- `mobile/src/Mosaic.Mobile.App/Platform/PairingActivity.cs`（基线 `OnCreate`/`OnNewIntent`）：配对只在进程内存态里等待审批，进程重建、响应丢失和配置提交失败均不可恢复。
+- `mobile/src/Mosaic.Mobile.Core/Auth/SessionManager.cs`（基线 `RestoreAsync`/刷新分支）：4xx 一律清凭证，违反“只清明确失效凭证”。
+
+### 改动位置
+
+- `mobile/src/Mosaic.Mobile.Core/Projection/TaskProjection.cs`：schema v2、`OpenAsync`、`EnqueueIntentAsync`、`MaterializeNextAsync`、`MarkDispatchAsync`、`RecoverInFlightAsync`、`ConfirmCommandAsync`、`ApplyAuthoritativeAsync`、`ReplaceSnapshotAsync`、`MarkConflictAsync`、`ReadDisplayAsync`、`ReadPayloadAttachments`、`QuarantineOnce`。
+- `mobile/src/Mosaic.Mobile.Core/Projection/ProjectionModels.cs`、`SyncedTask.cs`、`Cards/CardModel.cs`：展示状态、命令队列、冲突、附件元数据、renderVersion 与 owner 字段。
+- `mobile/src/Mosaic.Mobile.Core/Commands/TaskCommandService.cs`、`MobileKernel.cs`：先持久化用户意图，再尝试同步；新增 `EnqueueTaskIntentAsync`、`SynchronizeAsync`、`ReadTasksAsync`。
+- `mobile/src/Mosaic.Mobile.Core/Sync/CanonicalJsonV2.cs`（新增）、`AuthoritativeModels.cs`（新增）、`MosaicSyncTransport.cs`（新增）、`SyncCoordinator.cs`（新增）、`IncrementalSyncService.cs`、`WireError.cs`、`SyncDtos.cs`：v2 请求摘要、公共逐项 CAS、capabilities/commands/items/pull/snapshot 与错误分类。
+- `mobile/src/Mosaic.Mobile.App/Widgets/SyncScheduler.cs`（新增）、`TaskRowFactory.cs`（新增）、`TaskWidgetProvider.cs`、`WidgetActionReceiver.cs`、`TaskWidgetService.cs`、`WidgetRuntime.cs`、`AndroidManifest.xml`：WorkManager 唯一一次性/周期工作、网络约束、广播只入队并 Finish、每行读取同 owner SQLite。
+- `mobile/src/Mosaic.Mobile.Core/Auth/PairingRecovery.cs`（新增）、`mobile/src/Mosaic.Mobile.App/Platform/PairingActivity.cs`、`AndroidSecretStorage` 调用：加密保存 claim、过期时间、阶段与会话；配置提交失败按旧配置和旧 session 回滚。
+- `mobile/src/Mosaic.Mobile.Core/Auth/SessionManager.cs`：只有明确的 auth 失效码清凭证；其余 4xx 保留会话。
+- `mobile/tests/Mosaic.Mobile.Tests/`：新增 `CanonicalJsonTests`、`PersistenceV2Tests`、`PairingRecoveryTests`，迁移旧夹具到真实 serverRevision、零附件、v2 receipt/capabilities。
+
+### 迁移与升级影响
+
+- 数据库目录由 v1 的 `projections-v3` 改为 `projections-v4/<ownerHash>.db`，schema `user_version=2`。仅复制同 owner 的旧任务到 `legacy_tasks` 作为证据；不把旧 SharedPreferences 快照变成命令队列。
+- 原有安装首次进入 v2 是 `restoring` 状态，展示本地缓存但不发送，直到拿到 v2 快照。数据库损坏时原文件移入 `quarantine/` 并写 `.recovered` 标记，只隔离一次，不无限循环。
+- 不修改正式签名配置，正式包签名仍由集成发布包处理。
+
+### 配对服务端 wire 需求（交给 platform 包）
+
+现有 `POST /v1/mobile/pairing/poll {deviceCode}` 在响应丢失后没有可恢复读取。手机端保持旧请求字段兼容，需要服务端新增可选扩展：
+
+- `POST /v1/mobile/pairing/claim` 响应新增可选 `claimSha256`（claim 摘要，便于客户端核对持久化记录）。
+- `GET /v1/mobile/pairing/recovered?referenceSha256=<hex>` 或 `POST /v1/mobile/pairing/recovered {referenceSha256}`：返回 `{found:true,state:"pending|approved|expired",expiresIn,interval,session?}`，其中 `session` 与现有 `poll` 的 `approved` 响应同形；未找到返回 `{found:false}`。手机只在已持有同 origin 的加密 claim 记录时调用，不重启 claim；明确 expired 才清记录。
+- `referenceSha256` 是 UTF-8 reference 的 lowercase SHA-256。旧 `poll` 响应字段保持不变。
+
+### 验证
+
+- `dotnet test mobile/tests/Mosaic.Mobile.Tests/Mosaic.Mobile.Tests.csproj -c Release`：84 项全部通过，0 失败。
+- `ANDROID_HOME=D:/Android/Sdk ANDROID_SDK_ROOT=D:/Android/Sdk dotnet build mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj -c Release`：成功，0 警告 0 错误。
+- 未验证：真机覆盖安装、ADB 交互、WorkManager 在厂商省电策略下的执行、真实服务端 v2 端到端、配对恢复新 wire（待 platform 包实现）、正式签名验签；这些不能由单元测试推出。

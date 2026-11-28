@@ -77,6 +77,12 @@ public sealed class ServerOptions
     /// <summary>How long sync change history is kept before clients must fall back to a backup snapshot.</summary>
     public long SyncHistorySeconds { get; set; } = 90L * 24 * 60 * 60;
 
+    public long SyncTombstoneSeconds { get; set; } = 365L * 24 * 60 * 60;
+
+    public long SyncReceiptMaxPerUser { get; set; } = 100_000;
+
+    public int SyncSnapshotRetention { get; set; } = 20;
+
     /// <summary>Test seam: a deterministic clock.</summary>
     public TimeProvider? TimeProvider { get; set; }
 
@@ -118,6 +124,9 @@ public sealed class ServerOptions
             LoginFailureWindowSeconds = (int)Number(configuration, "MOSAIC_LOGIN_FAILURE_WINDOW_SECONDS", 900),
             DeviceCodeTtlSeconds = Number(configuration, "MOSAIC_DEVICE_TTL_SECONDS", 600),
             SyncHistorySeconds = Number(configuration, "MOSAIC_SYNC_HISTORY_DAYS", 90) * 24 * 60 * 60,
+            SyncTombstoneSeconds = Number(configuration, "MOSAIC_SYNC_TOMBSTONE_DAYS", 365) * 24 * 60 * 60,
+            SyncReceiptMaxPerUser = Number(configuration, "MOSAIC_SYNC_RECEIPT_MAX_PER_USER", 100_000),
+            SyncSnapshotRetention = (int)Number(configuration, "MOSAIC_SYNC_SNAPSHOT_RETENTION", 20),
             TrustedProxies = (Text(configuration, "MOSAIC_TRUSTED_PROXIES") ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             Email = new EmailSettings
@@ -143,6 +152,10 @@ public sealed class ServerOptions
             };
         }
 
+        if (configuration["MOSAIC_MASTER_KEY"] is { Length: > 0 } encodedKey)
+        {
+            options.MasterKey = DecodeMasterKey(encodedKey);
+        }
         options.Normalize();
         options.Validate();
         return options;
@@ -178,7 +191,8 @@ public sealed class ServerOptions
         }
 
         if (AccessTokenSeconds <= 0 || RefreshTokenSeconds <= 0 || DeviceCodeTtlSeconds <= 0
-            || EmailCodeTtlSeconds <= 0 || EmailCodeResendSeconds <= 0 || SyncHistorySeconds <= 0)
+            || EmailCodeTtlSeconds <= 0 || EmailCodeResendSeconds <= 0 || SyncHistorySeconds <= 0
+            || SyncTombstoneSeconds <= 0 || SyncReceiptMaxPerUser <= 0 || SyncSnapshotRetention < 1)
         {
             throw new InvalidOperationException("令牌与验证码有效期必须为正数。");
         }
@@ -208,6 +222,23 @@ public sealed class ServerOptions
         }
 
         PublicUrl = publicUri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+    }
+
+    private static byte[] DecodeMasterKey(string encoded)
+    {
+        try
+        {
+            var value = encoded.Trim();
+            var bytes = value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+                ? System.Buffers.Text.Base64Url.DecodeFromChars(value)
+                : Convert.FromBase64String(value);
+            if (bytes.Length != 32) throw new InvalidOperationException("MOSAIC_MASTER_KEY 必须严格解码为 32 字节。");
+            return bytes;
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("MOSAIC_MASTER_KEY 必须是有效的 base64 或 base64url 32 字节密钥。");
+        }
     }
 
     private static string? Text(IConfiguration configuration, string key)

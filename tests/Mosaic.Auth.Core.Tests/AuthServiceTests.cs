@@ -6,6 +6,14 @@ namespace Mosaic.Auth.Core.Tests;
 
 public sealed class AuthServiceTests
 {
+    private sealed class FakePairingTransport : IMobilePairingTransport
+    {
+        public Task<OperationResult<MobilePairingStart>> StartAsync(Uri server, string accessToken, string? requestKey, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<OperationResult<MobilePairingStatusDto>> GetStatusAsync(Uri server, string accessToken, string reference, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<OperationResult> ApproveAsync(Uri server, string accessToken, string reference, string shortCode, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<OperationResult> CancelAsync(Uri server, string accessToken, string reference, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+
     private const string ServerUrl = "https://sync.example.com/";
     private static readonly Uri Server = new(ServerUrl);
 
@@ -21,7 +29,7 @@ public sealed class AuthServiceTests
 
         public async Task<Fixture> StartAsync()
         {
-            Module = new AuthModule(new(Transport, Secrets, Settings, Clock, new Gate(), Diagnostics));
+            Module = new AuthModule(new(Transport, Secrets, Settings, Clock, new Gate(), Diagnostics, "1.2.3-test", new FakePairingTransport()));
             await Module.ActivateAsync();
             return this;
         }

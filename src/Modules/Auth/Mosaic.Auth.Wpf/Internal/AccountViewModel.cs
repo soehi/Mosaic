@@ -37,6 +37,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     private readonly IUserDialogService _dialogs;
     private readonly IUiDispatcher _dispatcher;
     private readonly IDiagnosticSink _diagnostics;
+    private readonly IMobilePairingApi _pairing;
     private readonly Action<Uri> _openUri;
     private readonly Action<string> _copyText;
 
@@ -80,6 +81,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
 
     public AccountViewModel(
         IAuthApi auth,
+    IMobilePairingApi pairing,
         ISyncApi sync,
         ISettingsApi settings,
         IUserDialogService dialogs,
@@ -93,6 +95,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         _offlineChosen = offlineChosen;
         _offlineChosenChanged = offlineChosenChanged;
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
+        _pairing = pairing;
         _sync = sync ?? throw new ArgumentNullException(nameof(sync));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
@@ -136,6 +139,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     public IAsyncRelayCommand UploadCommand { get; }
     public IAsyncRelayCommand DownloadCommand { get; }
     internal IAuthApi Auth => _auth;
+    internal IMobilePairingApi Pairing => _pairing;
     public IAsyncRelayCommand RefreshLatestCommand { get; }
     public IRelayCommand CopyDeviceCodeCommand { get; }
     public IRelayCommand OpenDeviceUriCommand { get; }

@@ -35,6 +35,11 @@ public sealed class SettingsModule : IModuleActivation
         [new("settings.repository", 1), new("sqlite.session", 1)],
         "Owns setting definitions, validation and persistence routing.");
     public ModuleManifest Manifest => Definition;
+    public IReadOnlyList<ISettingSource> RestoreSources
+    {
+        get => _service.SourcesSnapshot();
+    }
+    public ISettingsRestoreValidator Validator => _service;
     public ISettingsCore Api { get; }
     internal SettingsService Service => _service;
     public async Task ActivateAsync(CancellationToken cancellationToken = default)

@@ -4,6 +4,7 @@ using Mosaic.Settings.Contracts;
 using Mosaic.Sync.Contracts;
 using Mosaic.Sync.Core.Internal;
 using Mosaic.Tasks.Contracts;
+using Mosaic.Tasks.Persistence.Contracts;
 
 namespace Mosaic.Sync.Core;
 
@@ -11,9 +12,12 @@ public sealed record SyncDependencies(
     IAuthApi Auth,
     ISyncTransport Transport,
     ITaskTransferApi Tasks,
+    ILocalSyncStore Store,
     ISettingsCore Settings,
     IModuleExecutionGate Gate,
     IDiagnosticSink Diagnostics,
+    ISettingsRestoreTransaction? SettingsRestore = null,
+    ISettingsRestoreValidator? SettingsValidator = null,
     TimeProvider? Clock = null,
     ITaskChangeSource? TaskChanges = null);
 
@@ -45,15 +49,15 @@ public sealed class SyncModule : IModuleActivation
         _diagnostics = dependencies.Diagnostics;
         _clock = dependencies.Clock ?? TimeProvider.System;
         _taskChanges = dependencies.TaskChanges;
-        _service = new(dependencies.Auth, dependencies.Transport, dependencies.Tasks, dependencies.Settings, _options);
+        _service = new(dependencies.Auth, dependencies.Transport, dependencies.Store, _clock, dependencies.Settings, dependencies.SettingsRestore, dependencies.SettingsValidator);
         _api = new GuardedSyncApi(_service, dependencies.Gate, dependencies.Diagnostics);
     }
 
     public static ModuleManifest Definition { get; } = new(
         "sync-core",
         [new("sync.api", 1)],
-        [new("auth.api", 1), new("sync.transport", 1), new("tasks.transfer", 1), new("settings.api", 1)],
-        "Uploads and restores task and portable setting backups through the account server.");
+        [new("auth.api", 1), new("sync.transport", 1), new("tasks.transfer", 1), new("tasks.sync.store", 1), new("settings.api", 1)],
+        "Synchronizes tasks through durable v2 commands, receipts and snapshots.");
 
     public ModuleManifest Manifest => Definition;
 
@@ -181,7 +185,7 @@ public sealed class SyncModule : IModuleActivation
         // 未登录、备份开关关闭或自动备份关闭时静默跳过；这些都是用户可见的设置，不需要每轮报错。
         if (!_options.Enabled || !_options.AutoSyncEnabled) return;
         if (_auth.State is not { Status: AuthStatus.SignedIn, Server: not null }) return;
-        // 只上传任务与用户设置，不下载、不镜像附件：用户正在编辑的数据不能被后台备份覆盖。
-        await _api.UploadTasksAsync(cancellationToken).ConfigureAwait(false);
+        // 上传后拉取远端增量，不能在后台静默覆盖本机 pending 编辑。
+        await _api.SynchronizeAsync(cancellationToken).ConfigureAwait(false);
     }
 }

@@ -47,15 +47,38 @@ public sealed class Database
         return await work(connection, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<T> WriteAsync<T>(
+    private Task<T> InTransactionAsync<T>(
         Func<SqliteConnection, SqliteTransaction, CancellationToken, Task<T>> work,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool write)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return WithTransactionAsync(work, cancellationToken, write);
+    }
+
+    public Task<T> ReadTransactionAsync<T>(
+        Func<SqliteConnection, SqliteTransaction, CancellationToken, Task<T>> work,
+        CancellationToken cancellationToken) => InTransactionAsync(work, cancellationToken, write: false);
+
+    /// <summary>Read-only state initialization is a mutation and must use BEGIN IMMEDIATE.</summary>
+    public Task<T> EnsureTransactionAsync<T>(
+        Func<SqliteConnection, SqliteTransaction, CancellationToken, Task<T>> work,
+        CancellationToken cancellationToken) => InTransactionAsync(work, cancellationToken, write: true);
+
+    public Task<T> WriteAsync<T>(
+        Func<SqliteConnection, SqliteTransaction, CancellationToken, Task<T>> work,
+        CancellationToken cancellationToken) => InTransactionAsync(work, cancellationToken, write: true);
+
+    private async Task<T> WithTransactionAsync<T>(
+        Func<SqliteConnection, SqliteTransaction, CancellationToken, Task<T>> work,
+        CancellationToken cancellationToken,
+        bool write)
     {
         ArgumentNullException.ThrowIfNull(work);
         for (var attempt = 0; ; attempt++)
         {
             await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var transaction = connection.BeginTransaction(deferred: false);
+            await using var transaction = connection.BeginTransaction(deferred: !write);
             try
             {
                 var result = await work(connection, transaction, cancellationToken).ConfigureAwait(false);

@@ -51,7 +51,7 @@ public sealed class LoggingAndMigrationTests
             await connection.OpenAsync();
             await using var versions = connection.CreateCommand();
             versions.CommandText = "SELECT COUNT(*) FROM schema_migrations";
-            Assert.Equal(4L, Convert.ToInt64(await versions.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+            Assert.Equal(5L, Convert.ToInt64(await versions.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
 
             await using var pairing = connection.CreateCommand();
             pairing.CommandText = "SELECT name FROM schema_migrations WHERE version = 4";
@@ -166,7 +166,7 @@ public sealed class LoggingAndMigrationTests
             await command.ExecuteNonQueryAsync();
             command.CommandText = previousVersion == 2
                 ? "DROP TABLE attachments; DELETE FROM schema_migrations WHERE version = 3;"
-                : "INSERT INTO attachments SELECT 'attachment', id, 'task', 'existing.txt', 4, 'hash', 0, 0 FROM users;";
+                : "INSERT INTO attachments(id,user_id,task_id,file_name,size_bytes,sha256,created_at,updated_at) SELECT 'attachment', id, 'task', 'existing.txt', 4, 'hash', 0, 0 FROM users;";
             await command.ExecuteNonQueryAsync();
 
             await using var second = await TestServerHost.StartAsync(

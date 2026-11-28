@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using Mosaic.Mobile.Core.Projection;
 using Mosaic.Mobile.Wire;
@@ -36,22 +36,21 @@ public sealed class ProjectionTests : IDisposable
         await open.Projection!.DisposeAsync();
 
         var second = ProjectionIdentity.Create("https://mosaic.test/", "user-2");
-        var directory = Path.Combine(_directory.Path, "projections-v3");
+        var directory = Path.Combine(_directory.Path, "projections-v4");
         var source = Path.Combine(directory, first.OwnerKey + ".db");
         File.Copy(source, Path.Combine(directory, second.OwnerKey + ".db"), overwrite: true);
 
         var reopened = await TaskProjection.OpenAsync(second, _directory.Path, CancellationToken.None);
         Assert.False(reopened.IsOpened);
         Assert.Equal(ProjectionOpenStatus.OwnerMismatch, reopened.Status);
-        Assert.True(Directory.Exists(Path.Combine(directory, "quarantine")));
-        Assert.NotEmpty(Directory.GetFiles(Path.Combine(directory, "quarantine")));
+        Assert.True(File.Exists(source));
     }
 
     [Fact]
     public async Task A_corrupt_file_is_quarantined_instead_of_displayed()
     {
         var identity = ProjectionIdentity.Create("https://mosaic.test/", "user-1");
-        var directory = Path.Combine(_directory.Path, "projections-v3");
+        var directory = Path.Combine(_directory.Path, "projections-v4");
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, identity.OwnerKey + ".db"), "this is not sqlite");
 
@@ -99,21 +98,21 @@ public sealed class ProjectionTests : IDisposable
             var updated = Sample.Payload(Sample.TaskId, revision: 4, title: "更新后的标题");
             var changes = new[]
             {
-                new SyncChangeDto { Kind = SyncKinds.Task, Key = Sample.TaskId.ToString("D"), ServerRevision = 11, Payload = JsonDocument.Parse(updated).RootElement.Clone(), Cursor = "11" },
+                new SyncChangeDto { Kind = SyncKinds.Task, Key = Sample.TaskId.ToString("D"), ServerRevision = 43, Payload = JsonDocument.Parse(updated).RootElement.Clone(), Cursor = "43" },
                 new SyncChangeDto { Kind = SyncKinds.Setting, Key = "theme", ServerRevision = 12, Payload = JsonDocument.Parse("""{"value":"dark"}""").RootElement.Clone(), Cursor = "12" },
             };
 
-            await projection.ApplyChangesAsync(changes, "12", CancellationToken.None);
+            await projection.ApplyChangesAsync(changes, "44", CancellationToken.None);
 
             var stored = await projection.FindAsync(Sample.TaskId, CancellationToken.None);
             Assert.NotNull(stored);
             Assert.Equal("更新后的标题", stored!.Title);
-            Assert.Equal(11, stored.ServerRevision);
-            Assert.Equal("12", projection.Cursor);
+            Assert.Equal(43, stored.ServerRevision);
+            Assert.Equal("44", projection.Cursor);
 
             await projection.ApplyChangesAsync(
-                [new SyncChangeDto { Kind = SyncKinds.Task, Key = Sample.TaskId.ToString("D"), ServerRevision = 13, Deleted = true, Cursor = "13" }],
-                "13",
+                [new SyncChangeDto { Kind = SyncKinds.Task, Key = Sample.TaskId.ToString("D"), ServerRevision = 45, Deleted = true, Cursor = "45" }],
+                "45",
                 CancellationToken.None);
 
             Assert.Null(await projection.FindAsync(Sample.TaskId, CancellationToken.None));

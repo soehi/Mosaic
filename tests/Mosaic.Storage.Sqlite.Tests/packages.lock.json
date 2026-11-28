@@ -203,45 +203,54 @@
       "mosaic.settings.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.12, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.storage.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.12, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.storage.sqlite": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Data.Sqlite": "[10.0.9, )",
-          "Mosaic.Contracts": "[0.17.12, )",
-          "Mosaic.Settings.Contracts": "[0.17.12, )",
-          "Mosaic.Storage.Contracts": "[0.17.12, )",
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )"
+        }
+      },
+      "mosaic.sync.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.tasks.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.12, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.tasks.persistence.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.12, )",
-          "Mosaic.Tasks.Contracts": "[0.17.12, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Tasks.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.tasks.sqlite": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.17.12, )",
-          "Mosaic.Storage.Contracts": "[0.17.12, )",
-          "Mosaic.Tasks.Contracts": "[0.17.12, )",
-          "Mosaic.Tasks.Persistence.Contracts": "[0.17.12, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )",
+          "Mosaic.Tasks.Contracts": "[0.19.5, )",
+          "Mosaic.Tasks.Persistence.Contracts": "[0.19.5, )"
         }
       },
       "Microsoft.Data.Sqlite": {
