@@ -81,6 +81,31 @@ public sealed class AttachmentService(
         catch { TryDeleteDirectory(directory); throw; }
     }
 
+    public async Task<AttachmentStaged?> FindStagedAsync(string userId, string id, string sha256, CancellationToken ct = default)
+    {
+        if (!IsHash(sha256) || !Directory.Exists(StagingRoot)) return null;
+        var normalizedId = Guid.TryParse(id, out var parsed) ? parsed.ToString("D") : id;
+        var matches = new List<AttachmentStaged>();
+        foreach (var directory in Directory.GetDirectories(StagingRoot))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out _)) continue;
+            try
+            {
+                var metadata = System.Text.Json.JsonSerializer.Deserialize<StagingMetadata>(
+                    await File.ReadAllTextAsync(Path.Combine(directory, "metadata.json"), ct).ConfigureAwait(false));
+                if (metadata is null || metadata.UserId != userId || metadata.Id != normalizedId || metadata.Sha256 != sha256.ToLowerInvariant()) continue;
+                if (await File.ReadAllTextAsync(Path.Combine(directory, "complete"), ct).ConfigureAwait(false) != MarkerVersion) continue;
+                matches.Add(new(Path.GetFileName(directory), metadata.Id, metadata.SizeBytes, metadata.Sha256));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                // An incomplete or unreadable staging entry is never a valid commit token.
+            }
+        }
+        return matches.OrderByDescending(item => item.StagingId).FirstOrDefault();
+    }
+
     public async Task<AttachmentStaged> VerifyAsync(string stagingId, CancellationToken ct = default)
     {
         var (directory, metadata) = await ReadStagedAsync(stagingId, ct).ConfigureAwait(false);

@@ -9,6 +9,8 @@ public sealed record AttachmentStaged(string StagingId, string Id, long SizeByte
 public interface IAttachmentStagingStore
 {
     Task<AttachmentStaged> PrepareAsync(string userId, string id, string taskId, string fileName, long sizeBytes, string? sha256, Stream content, CancellationToken cancellationToken = default);
+    /// <summary>Read-only lookup for a completed staging entry produced by an earlier upload.</summary>
+    Task<AttachmentStaged?> FindStagedAsync(string userId, string id, string sha256, CancellationToken cancellationToken = default);
     Task<AttachmentItem> CommitAsync(string stagingId, CancellationToken cancellationToken = default);
     Task<AttachmentItem> CommitForSyncAsync(string stagingId, long expectedAttachmentRevision, long serverRevision, string taskId, CancellationToken cancellationToken = default);
     Task<AttachmentItem> CommitForSyncAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction transaction, string stagingId, long expectedAttachmentRevision, long serverRevision, string taskId, CancellationToken cancellationToken = default);
