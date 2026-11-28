@@ -200,6 +200,37 @@ public sealed class AttachmentService(
         return new(staged.Id, taskId, staged.FileName, staged.SizeBytes, staged.Sha256, existing?.Created ?? now, now);
     }
 
+    public async Task<AttachmentItem> PublishForSyncAsync(
+        Microsoft.Data.Sqlite.SqliteConnection connection,
+        Microsoft.Data.Sqlite.SqliteTransaction transaction,
+        string userId,
+        string id,
+        string expectedSha256,
+        long expectedSizeBytes,
+        string taskId,
+        long expectedAttachmentRevision,
+        long serverRevision,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(transaction);
+        if (!IsHash(expectedSha256) || expectedSizeBytes <= 0)
+            throw new ApiException(400, "attachment.invalid", "附件 hash/size 无效。");
+        var attachmentId = NormalizeAttachmentId(id);
+        var existing = await connection.SingleAsync(transaction, "SELECT id,user_id,task_id,file_name,size_bytes,sha256,created_at,updated_at,server_revision FROM attachments WHERE id=$id",
+            reader => new Existing(reader.Str("id"), reader.Str("user_id"), reader.Str("task_id"), reader.Str("file_name"), reader.Long("size_bytes"), reader.Str("sha256"), reader.Long("created_at"), reader.Long("updated_at"), reader.Long("server_revision")), ct, ("$id", attachmentId)).ConfigureAwait(false);
+        if (existing is null || existing.UserId != userId || existing.Revision != expectedAttachmentRevision)
+            throw new ApiException(409, "attachment.revision_conflict", "附件不存在或版本已变化。");
+        if (existing.Task != taskId || existing.Hash != expectedSha256.ToLowerInvariant() || existing.Size != expectedSizeBytes)
+            throw new ApiException(409, "attachment.metadata_conflict", "附件元数据与同步命令不一致。");
+        var file = await OpenVerifiedAsync(userId, attachmentId, ct).ConfigureAwait(false);
+        if (file.Item.Sha256 != expectedSha256.ToLowerInvariant() || file.Item.SizeBytes != expectedSizeBytes)
+            throw new ApiException(409, "attachment.blob_corrupt", "附件字节与同步命令不一致。");
+        await connection.ExecuteAsync(transaction, "UPDATE attachments SET server_revision=$revision,updated_at=$now WHERE id=$id AND user_id=$user AND server_revision=$expected",
+            ct, ("$revision", serverRevision), ("$now", clock.GetUtcNow().ToUnixTimeSeconds()), ("$id", attachmentId), ("$user", userId), ("$expected", expectedAttachmentRevision)).ConfigureAwait(false);
+        return new(attachmentId, taskId, existing.Name, existing.Size, existing.Hash, existing.Created, clock.GetUtcNow().ToUnixTimeSeconds());
+    }
+
     public async Task<AttachmentFile> OpenVerifiedAsync(string userId, string attachmentId, CancellationToken ct)
     {
         var metadata = await FindMetadataAsync(userId, NormalizeAttachmentId(attachmentId), ct).ConfigureAwait(false);

@@ -12,6 +12,8 @@ public interface IAttachmentStagingStore
     Task<AttachmentItem> CommitAsync(string stagingId, CancellationToken cancellationToken = default);
     Task<AttachmentItem> CommitForSyncAsync(string stagingId, long expectedAttachmentRevision, long serverRevision, string taskId, CancellationToken cancellationToken = default);
     Task<AttachmentItem> CommitForSyncAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction transaction, string stagingId, long expectedAttachmentRevision, long serverRevision, string taskId, CancellationToken cancellationToken = default);
+    /// <summary>Publishes an already-uploaded attachment version inside the sync aggregate transaction without requiring stagingId in wire.</summary>
+    Task<AttachmentItem> PublishForSyncAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction transaction, string userId, string id, string expectedSha256, long expectedSizeBytes, string taskId, long expectedAttachmentRevision, long serverRevision, CancellationToken cancellationToken = default);
     Task<AttachmentStaged> VerifyAsync(string stagingId, CancellationToken cancellationToken = default);
     Task AbortAsync(string stagingId, CancellationToken cancellationToken = default);
     Task<int> CleanupAsync(CancellationToken cancellationToken = default);
