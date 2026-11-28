@@ -109,10 +109,10 @@ public sealed class AttachmentService(
     public async Task<(string StagingId, long CommittedRevision)?> FindCommittedAsync(
         string attachmentId, string sha256, long sizeBytes, CancellationToken ct = default)
     {
-        var owner = await database.ReadAsync<(string? UserId, string? Hash, long Size)>(async (connection, token) =>
+        var owner = await database.ReadAsync<CommittedOwner>(async (connection, token) =>
         {
             var row = await connection.SingleAsync(null, "SELECT user_id,sha256,size_bytes FROM attachments WHERE id=$id AND deleted=0",
-                reader => (reader.Str("user_id"), reader.Str("sha256"), reader.Long("size_bytes")), token, ("$id", NormalizeAttachmentId(attachmentId))).ConfigureAwait(false);
+                reader => new CommittedOwner(reader.Str("user_id"), reader.Str("sha256"), reader.Long("size_bytes")), token, ("$id", NormalizeAttachmentId(attachmentId))).ConfigureAwait(false);
             return row;
         }, ct).ConfigureAwait(false);
         if (owner.UserId is null || owner.Hash != sha256.ToLowerInvariant() || owner.Size != sizeBytes) return null;
@@ -352,6 +352,7 @@ public sealed class AttachmentService(
     private static bool IsHash(string value) => value.Length == 64 && value.All(Uri.IsHexDigit);
     private static void TryDeleteDirectory(string directory)
     { try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { } }
+    private sealed record CommittedOwner(string UserId, string Sha256, long SizeBytes);
     private sealed record StagingMetadata(string UserId, string Id, string TaskId, string FileName, long SizeBytes, string Sha256, long CreatedAt);
     private sealed record Existing(string Id, string UserId, string Task, string Name, long Size, string Hash, long Created, long Updated, long Revision);
 }
