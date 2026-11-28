@@ -72,7 +72,7 @@ public sealed class BackupService(Database database, ServerOptions options, Time
         if (v2 is not null)
         {
             using var doc = JsonDocument.Parse(v2.Body);
-            var content = doc.RootElement.GetProperty("content");
+            var content = doc.RootElement.TryGetProperty("content", out var nested) ? nested : doc.RootElement;
             var items = content.GetProperty("items").EnumerateArray().Select(item => new BackupItem(
                 item.GetProperty("kind").GetString()!, item.GetProperty("key").GetString()!, item.GetProperty("serverRevision").GetInt64(),
                 item.TryGetProperty("payload", out var payload) ? payload.Clone() : default)).ToArray();

@@ -26,31 +26,38 @@ public sealed class V2SnapshotService(Database database, ServerOptions options, 
                 FROM sync_items WHERE user_id=$user ORDER BY kind,item_key
                 """, r => new SnapshotRow(r.Str("kind"), r.Str("item_key"), r.Long("server_revision"), r.Flag("deleted"), r.NullableStr("payload_json"), r.NullableStr("origin_operation_id")), ct, ("$user", userId)).ConfigureAwait(false);
             var attachments = await connection.QueryAsync(tx, """
-                SELECT id,task_id,sha256,size_bytes,deleted,server_revision
+                SELECT id,task_id,sha256,size_bytes,file_name,deleted,server_revision,added_at_utc
                 FROM attachments WHERE user_id=$user ORDER BY id
-                """, r => new AttachmentState(r.Str("id"), r.NullableStr("task_id"), r.Str("sha256"), r.Long("size_bytes"), r.Flag("deleted"), r.Long("server_revision")), ct, ("$user", userId)).ConfigureAwait(false);
+                """, r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "", r.Long("server_revision"), r.Flag("deleted")), ct, ("$user", userId)).ConfigureAwait(false);
             var snapshotId = V2State.NewId();
             var now = clock.GetUtcNow().ToUnixTimeSeconds();
             var sequence = await connection.ScalarInt64Async(tx, "SELECT COALESCE(MAX(sequence),0)+1 FROM sync_snapshots WHERE user_id=$user", ct, ("$user", userId)).ConfigureAwait(false);
             var attachmentLookup = attachments.Where(a => a.TaskId is not null && !a.Deleted)
                 .GroupBy(a => a.TaskId!, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => (IReadOnlyList<AttachmentState>)g.ToList(), StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<AttachmentRef>)g.ToList(), StringComparer.OrdinalIgnoreCase);
             var items = rows.Select(r => new Dictionary<string, object?>
             {
-                ["kind"] = r.Kind, ["key"] = r.Key, ["serverRevision"] = r.ServerRevision,
+                ["kind"] = r.Kind, ["key"] = r.Key, ["serverRevision"] = r.ServerRevision, ["revision"] = r.ServerRevision,
                 ["deleted"] = r.Deleted, ["payload"] = V2State.Parse(r.PayloadJson),
                 ["attachments"] = r.Kind == V2Validation.TaskKind && attachmentLookup.TryGetValue(V2Validation.TaskId(V2State.Parse(r.PayloadJson), r.Key, r.Deleted), out var refs)
                     ? refs : [],
             }).ToArray();
-            var content = new Dictionary<string, object?>
+            var hashInput = new Dictionary<string, object?>
             {
-                ["format"] = "mosaic-backup-v2", ["schemaVersion"] = "2.0", ["epoch"] = state.Epoch,
-                ["snapshotId"] = snapshotId, ["sequence"] = sequence, ["cursor"] = state.Cursor,
-                ["floor"] = state.Floor, ["items"] = items, ["attachments"] = attachments,
+                ["format"] = "mosaic-sync-snapshot-v2", ["epoch"] = state.Epoch,
+                ["cursor"] = state.Cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), ["items"] = items,
             };
-            var canonical = JsonCanonicalizer.CanonicalString(JsonDocument.Parse(JsonSerializer.Serialize(content)).RootElement);
+            var canonical = JsonCanonicalizer.CanonicalString(JsonDocument.Parse(JsonSerializer.Serialize(hashInput, V2Json.Options)).RootElement);
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
-            var body = JsonSerializer.Serialize(new { format = "mosaic-backup-v2", schemaVersion = "2.0", content, contentSha256 = hash, cursor = state.Cursor, epoch = state.Epoch, floor = state.Floor, migrationState = state.MigrationState });
+            var body = JsonSerializer.Serialize(new
+            {
+                protocol = 2, format = "mosaic-sync-snapshot-v2", snapshotId, sequence, epoch = state.Epoch,
+                floor = state.Floor.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                cursor = state.Cursor.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                startCursor = state.Cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), selfContained = true,
+                createdAt = TimeFormat.Iso(now), contentSha256 = hash,
+                items, pendingConflictCount = 0,
+            }, V2Json.Options);
             await connection.ExecuteAsync(tx, """
                 INSERT INTO sync_snapshots(id,user_id,sequence,epoch,floor,cursor,content_sha256,body_json,created_at)
                 VALUES($id,$user,$sequence,$epoch,$floor,$cursor,$hash,$body,$now)
@@ -71,12 +78,17 @@ public sealed class V2SnapshotService(Database database, ServerOptions options, 
         }, token).ConfigureAwait(false);
     }
 
-    public async Task<(string Id, string Body)> GetAsync(string userId, string snapshotId, CancellationToken token) =>
-        await database.ReadTransactionAsync(async (connection, tx, ct) =>
-        {
-            var row = await connection.SingleAsync(tx, "SELECT id,body_json FROM sync_snapshots WHERE user_id=$user AND id=$id", r => new SnapshotIdentity(r.Str("id"), r.Str("body_json")), ct, ("$user", userId), ("$id", snapshotId)).ConfigureAwait(false);
-            return row is null ? throw new ApiException(404, "backup.not_found", "找不到该 v2 快照。") : (row.Id, row.Body);
-        }, token).ConfigureAwait(false);
+    public async Task<SnapshotResult?> LatestAsync(string userId, CancellationToken token) =>
+        await database.ReadAsync(async (connection, ct) => await connection.SingleAsync(null,
+            "SELECT id,sequence,cursor,content_sha256,created_at,body_json FROM sync_snapshots WHERE user_id=$user ORDER BY sequence DESC LIMIT 1",
+            r => new SnapshotResult(r.Str("id"), r.Long("sequence"), r.Long("cursor"), r.Str("body_json")), ct, ("$user", userId)).ConfigureAwait(false), token).ConfigureAwait(false);
+
+    public async Task<SnapshotResult> GetAsync(string userId, string snapshotId, CancellationToken token) =>
+        await database.ReadAsync(async (connection, ct) => await connection.SingleAsync(null,
+            "SELECT id,sequence,cursor,content_sha256,created_at,body_json FROM sync_snapshots WHERE user_id=$user AND id=$id",
+            r => new SnapshotResult(r.Str("id"), r.Long("sequence"), r.Long("cursor"), r.Str("body_json")), ct,
+            ("$user", userId), ("$id", snapshotId)).ConfigureAwait(false), token).ConfigureAwait(false)
+        ?? throw new ApiException(404, "sync.snapshot_not_found", "找不到该 v2 快照。");
 }
 
 public sealed record SnapshotResult(string Id, long Sequence, long Cursor, string Body);

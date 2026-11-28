@@ -23,11 +23,11 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
             if ((epoch is not null && epoch != state.Epoch) || cursor < state.Floor || cursor > state.Cursor)
                 throw new ApiException(409, "sync.cursor_reset", "同步游标已失效，请获取自包含 v2 快照。");
             var rows = await connection.QueryAsync(tx, """
-                SELECT server_revision AS seq,server_revision,kind,item_key,deleted,payload_json,epoch,created_at
+                SELECT server_revision AS seq,server_revision,kind,item_key,deleted,payload_json,device_id,origin_operation_id,epoch,created_at
                 FROM sync_changes WHERE user_id=$user AND server_revision>$cursor ORDER BY server_revision LIMIT $limit
-                """, r => new PageChange(r.Long("seq"), r.Long("server_revision"), r.Str("kind"), r.Str("item_key"), r.Flag("deleted"),
-                    V2State.Parse(r.NullableStr("payload_json")), r.Str("epoch"), r.Long("created_at")), ct, ("$user", userId), ("$cursor", cursor), ("$limit", limit)).ConfigureAwait(false);
-            var next = rows.Count == 0 ? cursor : rows[^1].Seq;
+                """, r => new PageChange(r.Long("seq").ToString(System.Globalization.CultureInfo.InvariantCulture), r.Long("server_revision"), r.Str("kind"), r.Str("item_key"), r.Flag("deleted"),
+                    V2State.Parse(r.NullableStr("payload_json")), r.NullableStr("device_id") ?? "", TimeFormat.Iso(r.Long("created_at")), r.NullableStr("origin_operation_id"), r.NullableStr("epoch") ?? "ready"), ct, ("$user", userId), ("$cursor", cursor), ("$limit", limit)).ConfigureAwait(false);
+            var next = rows.Count == 0 ? cursor : long.Parse(rows[^1].Cursor, System.Globalization.CultureInfo.InvariantCulture);
             foreach (var row in rows)
                 await connection.ExecuteAsync(tx, """
                     INSERT INTO sync_read_proofs(user_id,device_id,kind,item_key,server_revision,deleted,payload_json)
@@ -42,13 +42,13 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
     public async Task<SyncPullResult> PullAsync(string userId, long cursor, int limit, CancellationToken token) =>
         await database.ReadAsync(async (connection, ct) =>
         {
-            var floor = await connection.ScalarInt64Async(null, "SELECT floor FROM sync_cursors WHERE user_id=$user", ct, ("$user", userId)).ConfigureAwait(false);
+            var floor = 0L;
             var rows = await connection.QueryAsync(null, """
-                SELECT seq,server_revision,kind,item_key,deleted,payload_json,device_id,created_at,epoch
+                SELECT seq,server_revision,kind,item_key,deleted,payload_json,device_id,origin_operation_id,created_at,epoch
                 FROM sync_changes WHERE user_id=$user AND server_revision>$cursor ORDER BY server_revision LIMIT $limit
-                """, r => new PageChange(r.Long("seq"), r.Long("server_revision"), r.Str("kind"), r.Str("item_key"), r.Flag("deleted"),
-                    V2State.Parse(r.NullableStr("payload_json")), r.NullableStr("epoch") ?? "legacy", r.Long("created_at")), ct, ("$user", userId), ("$cursor", cursor), ("$limit", Math.Clamp(limit, 1, MaxPageSize))).ConfigureAwait(false);
-            return new SyncPullResult(rows, rows.Count == 0 ? cursor : rows[^1].Seq, rows.Count == limit, floor, "legacy");
+                """, r => new PageChange(r.Long("seq").ToString(System.Globalization.CultureInfo.InvariantCulture), r.Long("server_revision"), r.Str("kind"), r.Str("item_key"), r.Flag("deleted"),
+                    V2State.Parse(r.NullableStr("payload_json")), r.NullableStr("device_id") ?? "", TimeFormat.Iso(r.Long("created_at")), r.NullableStr("origin_operation_id"), r.NullableStr("epoch") ?? "ready"), ct, ("$user", userId), ("$cursor", cursor), ("$limit", Math.Clamp(limit, 1, MaxPageSize))).ConfigureAwait(false);
+            return new SyncPullResult(rows, rows.Count == 0 ? cursor : long.Parse(rows[^1].Cursor, System.Globalization.CultureInfo.InvariantCulture), rows.Count == limit, floor, "legacy");
         }, token).ConfigureAwait(false);
 
     public async Task<CurrentItemDto?> CurrentItemAsync(string userId, string kind, string key, CancellationToken token) =>
@@ -65,8 +65,8 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
                 (SELECT server_revision FROM sync_items WHERE user_id=$user AND kind=c.kind AND item_key=c.item_key) AS current_revision
             FROM sync_migration_conflicts c WHERE user_id=$user AND status='pending' ORDER BY created_at,kind,item_key
             """, r => new SyncConflict(r.Str("kind"), r.Str("item_key"), r.Long("base_server_revision"),
-                new(r.Str("kind"), r.Str("item_key"), r.Long("current_revision"), r.NullableStr("current_payload") is null, V2State.Parse(r.NullableStr("current_payload")), []),
-                V2State.Parse(r.NullableStr("local_payload_json")), r.Long("local_client_revision"), r.Str("source"), r.NullableStr("provenance_json")), ct, ("$user", userId)).ConfigureAwait(false), token).ConfigureAwait(false);
+                new CurrentItemDto(r.Str("kind"), r.Str("item_key"), r.Long("current_revision"), r.NullableStr("current_payload") is null, V2State.Parse(r.NullableStr("current_payload")), []),
+                r.Str("source"), r.NullableStr("provenance_json")), ct, ("$user", userId)).ConfigureAwait(false), token).ConfigureAwait(false);
 
     public async Task<MigrationResult> ImportAsync(string userId, string deviceId, string source, BackupSnapshot snapshot, IReadOnlyList<long> knownRevisions, CancellationToken token)
     {
@@ -132,8 +132,8 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
             INSERT INTO sync_changes(user_id,seq,server_revision,kind,item_key,deleted,payload_json,device_id,created_at,epoch,origin_operation_id,schema_version)
             VALUES($user,$revision,$revision,$kind,$key,0,$payload,$device,$now,$epoch,$origin,2)
             """, token, ("$user", userId), ("$revision", cursor), ("$kind", item.Kind), ("$key", item.Key), ("$payload", item.Payload.GetRawText()), ("$device", deviceId), ("$now", now), ("$epoch", epoch), ("$origin", digest)).ConfigureAwait(false);
-        await connection.ExecuteAsync(tx, "INSERT INTO sync_cursors(user_id,cursor,floor,updated_at) VALUES($user,$cursor,0,$now) ON CONFLICT(user_id) DO UPDATE SET cursor=excluded.cursor,updated_at=excluded.updated_at", token,
-            ("$user", userId), ("$cursor", cursor), ("$now", now)).ConfigureAwait(false);
+        await connection.ExecuteAsync(tx, "INSERT INTO sync_cursors(user_id,device_id,cursor,updated_at) VALUES($user,$device,$cursor,$now) ON CONFLICT(user_id,device_id) DO UPDATE SET cursor=excluded.cursor,updated_at=excluded.updated_at", token,
+            ("$user", userId), ("$device", deviceId), ("$cursor", cursor), ("$now", now)).ConfigureAwait(false);
     }
 
     private static async Task<string?> PayloadAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction tx, string userId, BackupItem item, CancellationToken token) =>

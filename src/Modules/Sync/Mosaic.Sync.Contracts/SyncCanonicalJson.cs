@@ -9,7 +9,14 @@ public static class SyncCanonicalJson
     public static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.Never };
     public static string Hash(SyncCommand command)
     {
-        var json = JsonSerializer.Serialize(command, Options);
+        var canonical = new Dictionary<string, object?>
+        {
+            ["protocol"] = command.Protocol, ["deviceId"] = command.DeviceId, ["kind"] = command.Kind,
+            ["key"] = command.Key, ["deleted"] = command.Deleted, ["baseServerRevision"] = command.BaseServerRevision,
+            ["baseProof"] = command.BaseProof, ["clientRevision"] = command.ClientRevision,
+            ["payload"] = command.Payload, ["attachments"] = command.Attachments,
+        };
+        var json = JsonSerializer.Serialize(canonical, Options);
         using var doc = JsonDocument.Parse(json);
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Canonicalize(doc.RootElement))).ToLowerInvariant();
     }

@@ -21,8 +21,8 @@ public static class V2State
             "SELECT kind,item_key,server_revision,origin_operation_id FROM sync_items WHERE user_id=$user ORDER BY kind,item_key",
             r => (Kind: r.Str("kind"), Key: r.Str("item_key"), State: new CurrentState(r.Long("server_revision"), r.NullableStr("origin_operation_id"))), token, ("$user", userId)).ConfigureAwait(false);
         var attachments = await connection.QueryAsync(tx,
-            "SELECT id,task_id,sha256,size_bytes,deleted,server_revision FROM attachments WHERE user_id=$user ORDER BY id",
-            r => new AttachmentState(r.Str("id"), r.NullableStr("task_id"), r.Str("sha256"), r.Long("size_bytes"), r.Flag("deleted"), r.Long("server_revision")), token, ("$user", userId)).ConfigureAwait(false);
+            "SELECT id,task_id,sha256,size_bytes,file_name,deleted,server_revision,added_at_utc FROM attachments WHERE user_id=$user ORDER BY id",
+            r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "", r.Long("server_revision"), r.Flag("deleted")), token, ("$user", userId)).ConfigureAwait(false);
         return new(epoch.Epoch, epoch.MigrationState, floor, cursor,
             items.ToDictionary(i => i.Kind + "\0" + i.Key, i => i.State, StringComparer.Ordinal), attachments);
     }
@@ -76,16 +76,18 @@ public static class V2State
             "SELECT server_revision,deleted,payload_json FROM sync_items WHERE user_id=$user AND kind=$kind AND item_key=$key",
             r => new StoredItem(r.Long("server_revision"), r.Flag("deleted"), r.NullableStr("payload_json")), token,
             ("$user", userId), ("$kind", kind), ("$key", key)).ConfigureAwait(false);
-        if (current is null) throw new ApiException(500, "sync.receipt_missing", "同步回执不完整。");
+        if (current is null) throw new ApiException(404, "sync.item_not_found", "项目从未存在。");
         var taskId = kind == V2Validation.TaskKind ? V2Validation.TaskId(Parse(current.PayloadJson), key, current.Deleted) : key;
-        var attachments = await connection.QueryAsync(tx,
-            "SELECT id,task_id,sha256,size_bytes,deleted,server_revision FROM attachments WHERE user_id=$user AND task_id=$task AND deleted=0 ORDER BY id",
-            r => new AttachmentState(r.Str("id"), r.NullableStr("task_id"), r.Str("sha256"), r.Long("size_bytes"), r.Flag("deleted"), r.Long("server_revision")), token,
+        var attachments = current.Deleted ? new List<AttachmentRef>() : await connection.QueryAsync(tx,
+            "SELECT id,task_id,sha256,size_bytes,file_name,deleted,server_revision,added_at_utc FROM attachments WHERE user_id=$user AND task_id=$task ORDER BY id",
+            r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "", r.Long("server_revision"), r.Flag("deleted")), token,
             ("$user", userId), ("$task", taskId)).ConfigureAwait(false);
         return new(kind, key, current.ServerRevision, current.Deleted, Parse(current.PayloadJson), attachments);
     }
+
 }
 
 public sealed record ReceiptRecord(string OperationId, string DeviceId, string RequestSha256, string ReceiptJson, string Outcome);
+public sealed record StoredAttachment(string Id, string? TaskId, string Sha256, long SizeBytes, string FileName, bool Deleted, long Revision);
 public sealed record StoredItem(long ServerRevision, bool Deleted, string? PayloadJson);
 public sealed record EpochRecord(string Epoch, string MigrationState, long Cursor, long Floor);

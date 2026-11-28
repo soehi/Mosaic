@@ -15,20 +15,49 @@ public sealed class MobilePairingTests
         var anotherDevice = await TestServerHost.JsonAsync(await host.PostAsync("/v1/auth/login", new { email, password }));
         var access = TestServerHost.AccessToken(desktop);
         var tasks = Enumerable.Range(1, 5).Select(index => Guid.NewGuid().ToString("D")).ToArray();
-        using var upload = await host.PutAsync("/v1/backups", new
+        var taskPayloads = tasks.Take(4).Select((key, index) => new
+        {
+            id = key,
+            title = $"验收任务 {index + 1}",
+            notes = "", isCompleted = false,
+            createdAtUtc = "2026-01-01T00:00:00Z", updatedAtUtc = "2026-01-01T00:00:00Z",
+            revision = 1, completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+            attachments = Array.Empty<object>(),
+        }).ToArray();
+        using var legacy = await host.PutAsync("/v1/backups", new
         {
             deviceId = "desktop-test",
-            items = tasks.Take(4).Select((key, index) => new
-            {
-                kind = "task", key, revision = 1, payload = new { title = $"验收任务 {index + 1}" },
-            }),
+            items = tasks.Take(4).Select((key, index) => new { kind = "task", key, revision = 1, payload = new { title = $"验收任务 {index + 1}" } }),
         }, access);
-        Assert.Equal(HttpStatusCode.Created, upload.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, legacy.StatusCode);
+        for (var index = 0; index < taskPayloads.Length; index++)
+        {
+            using var seed = await host.PostAsync("/v1/sync/changes", new
+            {
+                protocol = 2, deviceId = "desktop-test", kind = "task", key = "task." + tasks[index],
+                payload = taskPayloads[index], deleted = false, baseServerRevision = 0, clientRevision = 1,
+                clientOperationId = $"0000000000004000800000000000000{index + 1}",
+                idempotencyKey = $"0000000000004000800000000000000{index + 1}",
+                attachments = Array.Empty<object>(),
+            }, access);
+            Assert.Equal(HttpStatusCode.OK, seed.StatusCode);
+        }
+        using var upload = await host.PostAsync("/v1/sync/snapshots", new { deviceId = "desktop-test" }, access);
+        Assert.Equal(HttpStatusCode.OK, upload.StatusCode);
         var backup = await TestServerHost.JsonAsync(upload);
         using var push = await host.PostAsync("/v1/sync/changes", new
         {
-            deviceId = "desktop-test", kind = "task", key = tasks[4], payload = new { title = "增量任务" },
-            baseServerRevision = 0, clientRevision = 1, idempotencyKey = "pairing-sync-test",
+            protocol = 2, deviceId = "desktop-test", kind = "task", key = "task." + tasks[4],
+            payload = new
+            {
+                id = tasks[4], title = "增量任务", notes = "", isCompleted = false,
+                createdAtUtc = "2026-01-01T00:00:00Z", updatedAtUtc = "2026-01-01T00:00:00Z",
+                revision = 1, completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+                attachments = Array.Empty<object>(),
+            },
+            deleted = false, baseServerRevision = 0, clientRevision = 1,
+            clientOperationId = "00000000000040008000000000000005", idempotencyKey = "00000000000040008000000000000005",
+            attachments = Array.Empty<object>(),
         }, access);
         Assert.Equal(HttpStatusCode.OK, push.StatusCode);
         var reference = await StartAsync(host, access);
@@ -63,16 +92,16 @@ public sealed class MobilePairingTests
         Assert.Single(results, result => result.GetProperty("status").GetString() == "consumed");
         Assert.Equal(email, mobile.GetProperty("user").GetProperty("email").GetString());
         var mobileAccess = TestServerHost.AccessToken(mobile);
-        var latest = await TestServerHost.JsonAsync(await host.GetAsync("/v1/backups/latest", mobileAccess));
+        var latest = await TestServerHost.JsonAsync(await host.GetAsync("/v1/sync/snapshots/latest", mobileAccess));
         var snapshotId = latest.GetProperty("snapshotId").GetString();
         Assert.Equal(backup.GetProperty("snapshotId").GetString(), snapshotId);
-        var snapshot = await TestServerHost.JsonAsync(await host.GetAsync($"/v1/backups/{snapshotId}", mobileAccess));
-        Assert.Equal(tasks.Take(4).Order(), snapshot.GetProperty("items").EnumerateArray()
+        var snapshot = await TestServerHost.JsonAsync(await host.GetAsync($"/v1/sync/snapshots/{snapshotId}", mobileAccess));
+        Assert.Equal(tasks.Take(4).Select(key => "task." + key).Order(), snapshot.GetProperty("items").EnumerateArray()
             .Select(item => item.GetProperty("key").GetString()).Order());
         var cursor = latest.GetProperty("cursor").GetString();
-        var changes = await TestServerHost.JsonAsync(await host.GetAsync($"/v1/sync/changes?cursor={cursor}", mobileAccess));
+        var changes = await TestServerHost.JsonAsync(await host.GetAsync($"/v1/sync/changes?after={cursor}&epoch=ready", mobileAccess));
         var change = Assert.Single(changes.GetProperty("changes").EnumerateArray());
-        Assert.Equal(tasks[4], change.GetProperty("key").GetString());
+        Assert.Equal("task." + tasks[4], change.GetProperty("key").GetString());
         var log = string.Join('\n', host.Logs.Messages);
         Assert.DoesNotContain(reference, log, StringComparison.Ordinal);
         Assert.DoesNotContain(deviceCode, log, StringComparison.Ordinal);

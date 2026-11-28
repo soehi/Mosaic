@@ -38,14 +38,14 @@ public sealed class SyncTests
         var (_, _, session) = await host.RegisterAsync();
         var token = TestServerHost.AccessToken(session);
         var rejected = await host.PostAsync("/v1/sync/changes", Push("task-1", 0, new { title = "A" }), token);
-        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
         using var request = new HttpRequestMessage(HttpMethod.Get, "/v1/sync/pull?deviceId=device-1&cursor=0&limit=100");
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         using var response = await host.Client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var pull = await TestServerHost.JsonAsync(response);
-        Assert.Equal(0, pull.GetProperty("items").GetArrayLength());
-        Assert.Equal(0, pull.GetProperty("nextCursor").GetInt64());
+        Assert.Equal(0, pull.GetProperty("changes").GetArrayLength());
+        Assert.Equal(0, long.Parse(pull.GetProperty("nextCursor").GetString()!));
     }
 
 }

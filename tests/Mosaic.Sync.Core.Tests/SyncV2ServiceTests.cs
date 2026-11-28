@@ -41,7 +41,7 @@ public sealed class SyncV2ServiceTests
     public async Task Late_older_receipt_does_not_clear_newer_edit()
     {
         var store = new Store(); await store.AddAsync(2);
-        var transport = new Transport { Outcome = "Committed" };
+        var transport = new Transport { Outcome = "applied" };
         var service = Create(store, transport);
         var result = await service.UploadTasksAsync();
         Assert.True(result.IsSuccess);
@@ -52,7 +52,7 @@ public sealed class SyncV2ServiceTests
     public async Task First_launch_unpushed_task_survives_pull_and_records_conflict()
     {
         var store = new Store { ProtectPending = true }; await store.AddAsync();
-        var transport = new Transport { Outcome = "Conflict" };
+        var transport = new Transport { Outcome = "conflict" };
         var service = Create(store, transport);
         var result = await service.SynchronizeAsync();
         Assert.True(result.IsSuccess);
@@ -64,7 +64,7 @@ public sealed class SyncV2ServiceTests
     public void Golden_request_digest_matches_contract()
     {
         using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
-        var command = new SyncCommand("00000000-0000-4000-8000-000000000001", null, "task", "task." + Id, payload.RootElement, false, 0, 1, "2.0", null, []);
+        var command = new SyncCommand(2, "desktop-a", "task", "task." + Id, payload.RootElement, false, 0, 1, "00000000000040008000000000000001", "00000000000040008000000000000001", null, []);
         var digest = SyncCanonicalJson.Hash(command);
         Assert.Equal(64, digest.Length);
         Assert.Equal(digest, SyncCanonicalJson.Hash(command with { }));
@@ -86,18 +86,18 @@ public sealed class SyncV2ServiceTests
     }
     private sealed class Transport : ISyncTransport
     {
-        public bool Offline; public string Outcome = "Committed"; public int Pulls; public List<string> Calls = []; public List<SyncCommand> Commands = [];
-        public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, "mosaic-canonical-json-v2", [], 2));
+        public bool Offline; public string Outcome = "applied"; public int Pulls; public List<string> Calls = []; public List<SyncCommand> Commands = [];
+        public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, 2, "epoch", "ready", [], false, "test"));
         public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
         {
             Calls.Add("push"); Commands.Add(command);
             if (Offline) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("SYNC_NETWORK", "offline")));
             var item = new SyncAuthoritative(command.Kind, command.Key, command.BaseServerRevision + 1, command.Deleted, command.Payload, []);
-            return Result(new SyncCommandResult(command.OperationId, Outcome, new(Outcome, Outcome == "Committed" ? item.ServerRevision : null, item, [], 0, "v2")));
+            return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, "1", "1", null, []), "1", "1", [item], null, "epoch"));
         }
         public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
-        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, long cursor, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); return Result(new SyncPage([], cursor, false, 0, epoch)); }
-        public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) => Result(new SyncSnapshot("s", 1, "epoch", 0, 0, [], []));
+        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); return Result(new SyncPage([], long.Parse(after), false, 0, epoch)); }
+        public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) => Result(new SyncSnapshot("s", 1, "epoch", "0", "0", [], []));
         public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
         private static Task<OperationResult<T>> Result<T>(T value) => Task.FromResult(OperationResult<T>.Success(value));
     }

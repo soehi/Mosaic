@@ -2,56 +2,36 @@ using System.Text.Json;
 
 namespace Mosaic.Server.Sync;
 
-/// <summary>One v2 change, including an atomic task-and-attachment aggregate.</summary>
+/// <summary>Flat v2 command body for POST /v1/sync/changes (plan §3.4).</summary>
 public sealed record V2SyncCommand(
-    string? OperationId,
-    string? SourceOperation,
+    int? Protocol,
+    string? DeviceId,
     string? Kind,
     string? Key,
     JsonElement Payload,
     bool Deleted,
     long? BaseServerRevision,
     long? ClientRevision,
-    string? SchemaVersion,
+    string? ClientOperationId,
+    string? IdempotencyKey,
     V2BaseProof? BaseProof,
     IReadOnlyList<V2AttachmentChange>? Attachments);
 
-public sealed record V2BaseProof(
-    string? SourceKind,
-    string? SourceOperation,
-    string? SourceDeviceId,
-    string? SourceSnapshotId,
-    long? SourceServerRevision,
-    long? SourceSnapshotSequence,
-    string? SourceItemKey);
-
-public sealed record V2AttachmentChange(
-    string? Operation,
-    string? Id,
-    string? Sha256,
-    long? SizeBytes,
-    string? FileName,
-    DateTimeOffset? AddedAtUtc);
-
-public sealed record SyncStateSnapshot(
-    string Epoch,
-    string MigrationState,
-    long Floor,
-    long Cursor,
-    IReadOnlyDictionary<string, CurrentState> Items,
-    IReadOnlyList<AttachmentState> Attachments);
-
+public sealed record V2BaseProof(string? SnapshotId, long? ItemServerRevision, string? SourceOperation);
+public sealed record V2AttachmentChange(string? Id, long? BaseServerRevision, bool? Deleted, JsonElement Payload);
+public sealed record AttachmentRef(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, string AddedAtUtc, long ServerRevision, bool Deleted);
+public sealed record CurrentItemDto(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<AttachmentRef> Attachments);
+public sealed record SyncConflict(string Kind, string Key, long BaseServerRevision, CurrentItemDto Current, string? Source = null, string? Provenance = null);
+public sealed record PageChange(string Cursor, long ServerRevision, string Kind, string Key, bool Deleted, JsonElement? Payload, string DeviceId, string CreatedAt, string? OriginOperationId, string Epoch);
+public sealed record SyncStateSnapshot(string Epoch, string MigrationState, long Floor, long Cursor, IReadOnlyDictionary<string, CurrentState> Items, IReadOnlyList<AttachmentRef> Attachments);
 public sealed record CurrentState(long ServerRevision, string? OriginOperationId);
-public sealed record AttachmentState(string Id, string? TaskId, string Sha256, long SizeBytes, bool Deleted, long Revision);
-
 public sealed record V2Receipt(
+    string OperationId,
+    string RequestSha256,
     string Outcome,
-    long? ServerRevision,
-    CurrentItemDto? Authoritative,
-    IReadOnlyList<SyncConflict>? Conflicts,
-    long? Cursor,
-    string? MigrationState);
-
-public sealed record CurrentItemDto(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<AttachmentState> Attachments);
-public sealed record SyncConflict(string Kind, string Key, long BaseServerRevision, CurrentItemDto Authoritative, JsonElement? LocalPayload, long LocalClientRevision, string? Source, string? Provenance);
-public sealed record PageChange(long Seq, long ServerRevision, string Kind, string Key, bool Deleted, JsonElement? Payload, string Epoch, long CreatedAt);
+    long ServerRevision,
+    string Cursor,
+    string AckCursor,
+    CurrentItemDto Change,
+    IReadOnlyList<PageChange> Changes,
+    bool Replayed = false);

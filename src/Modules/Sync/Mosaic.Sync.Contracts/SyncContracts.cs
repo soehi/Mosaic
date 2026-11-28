@@ -14,16 +14,19 @@ public static class SyncErrorCodes
     public const string SnapshotInvalid = "SYNC_SNAPSHOT_INVALID";
     public const string CursorReset = "SYNC_CURSOR_RESET";
 }
-public sealed record SyncAttachmentRef(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, string AddedAtUtc, bool Deleted);
-public sealed record SyncAttachmentChange(string Operation, string Id, string Sha256, long SizeBytes, string? FileName, DateTimeOffset? AddedAtUtc);
-public sealed record SyncCommand(string OperationId, string? SourceOperation, string Kind, string Key, JsonElement? Payload, bool Deleted,
-    long BaseServerRevision, long ClientRevision, string SchemaVersion, JsonElement? BaseProof, IReadOnlyList<SyncAttachmentChange> Attachments);
-public sealed record SyncAuthoritative(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<SyncAttachmentRef> Attachments);
-public sealed record SyncConflict(string Kind, string Key, long BaseServerRevision, SyncAuthoritative Authoritative, JsonElement? LocalPayload, long LocalClientRevision);
-public sealed record SyncReceipt(string Outcome, long? ServerRevision, SyncAuthoritative? Authoritative, IReadOnlyList<SyncConflict> Conflicts, long? Cursor, string? MigrationState);
-public sealed record SyncCommandResult(string OperationId, string Outcome, SyncReceipt Receipt);
-public sealed record SyncCapabilities(int SyncProtocol, string Canonicalization, IReadOnlyList<string> Features, int MinSupportedProtocol);
-public sealed record SyncSnapshot(string SnapshotId, long Sequence, string Epoch, long Cursor, long Floor, IReadOnlyList<SyncAuthoritative> Items, IReadOnlyList<SyncAttachmentRef> Attachments);
+public sealed record SyncAttachmentRef(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, string AddedAtUtc, bool Deleted, long ServerRevision = 0);
+public sealed record SyncAttachmentChange(string Id, long BaseServerRevision, bool? Deleted, JsonElement? Payload);
+public sealed record SyncCommand(int Protocol, string DeviceId, string Kind, string Key, JsonElement? Payload, bool Deleted,
+    long BaseServerRevision, long ClientRevision, string ClientOperationId, string IdempotencyKey, JsonElement? BaseProof, IReadOnlyList<SyncAttachmentChange> Attachments);
+public sealed record SyncAuthoritative(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<SyncAttachmentRef> Attachments, long Revision = 0)
+{
+    public IReadOnlyList<SyncAttachmentRef> AttachmentList => Attachments ?? [];
+}
+public sealed record SyncConflict(string Kind, string Key, long BaseServerRevision, SyncAuthoritative Current);
+public sealed record SyncReceipt(string OperationId, string RequestSha256, string Outcome, long ServerRevision, string Cursor, string AckCursor, JsonElement? Change, IReadOnlyList<JsonElement> Changes);
+public sealed record SyncCommandResult(int Protocol, string Outcome, bool Replayed, SyncReceipt Receipt, string Cursor, string AckCursor, IReadOnlyList<SyncAuthoritative> Changes, JsonElement? Change, string Epoch);
+public sealed record SyncCapabilities(int Protocol, int MinClientProtocol, string Epoch, string MigrationState, IReadOnlyList<string> Features, bool LegacyWritesAccepted, string ServerVersion);
+public sealed record SyncSnapshot(string SnapshotId, long Sequence, string Epoch, string Cursor, string Floor, IReadOnlyList<SyncAuthoritative> Items, IReadOnlyList<SyncAttachmentRef> Attachments);
 public sealed record SyncPage(IReadOnlyList<SyncAuthoritative> Items, long NextCursor, bool HasMore, long Floor, string Epoch);
 public sealed record SyncStatus(bool IsRunning, int PendingOperations, int ConflictCount, long Cursor, string? Epoch, DateTimeOffset? LastAttemptAtUtc, DateTimeOffset? LastSuccessAtUtc, string? LastError);
 public sealed record SyncRunSummary(int Pushed, int Pulled, int Conflicts, bool ResetRequired, string? Detail = null);
@@ -32,7 +35,7 @@ public interface ISyncTransport
     Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint endpoint, string accessToken, string operationId, CancellationToken cancellationToken = default);
-    Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint endpoint, string accessToken, string deviceId, long cursor, string epoch, int limit, CancellationToken cancellationToken = default);
+    Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint endpoint, string accessToken, string deviceId, string after, string epoch, int limit, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken cancellationToken = default);
 }

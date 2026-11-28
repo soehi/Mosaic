@@ -19,7 +19,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
 
     public async Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken cancellationToken = default)
     {
-        var result = await database.QueryAsync(new("SELECT id,server_revision,deleted,payload_json,source_operation FROM task_sync_state ORDER BY id"), cancellationToken).ConfigureAwait(false);
+        var result = await database.QueryAsync(new("SELECT id,server_revision,deleted,payload_json,source_operation,base_proof_json FROM task_sync_state ORDER BY id"), cancellationToken).ConfigureAwait(false);
         if (!result.IsSuccess) return OperationResult<IReadOnlyList<TaskSyncRecord>>.Failure(result.Error!);
         var items = new List<TaskSyncRecord>();
         foreach (var row in result.Value)
@@ -27,7 +27,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             var task = ParseTask(row.String("payload_json"));
             var attachments = await AttachmentsAsync(task.Id, cancellationToken).ConfigureAwait(false);
             if (!attachments.IsSuccess) return OperationResult<IReadOnlyList<TaskSyncRecord>>.Failure(attachments.Error!);
-            items.Add(new(task, row.Int64("deleted") == 1, row.Int64("server_revision"), row.NullableString("source_operation"), attachments.Value));
+            items.Add(new(task, row.Int64("deleted") == 1, row.Int64("server_revision"), row.NullableString("source_operation"), attachments.Value, row.NullableString("base_proof_json")));
         }
         return OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(items.AsReadOnly());
     }
@@ -58,7 +58,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             var task = ParseTask(row[0].String("command_json"));
             var newer = session.Query(new("SELECT operation_id FROM sync_outbox WHERE kind='task' AND item_key=$key AND operation_id<>$operation AND rowid > (SELECT rowid FROM sync_outbox WHERE operation_id=$operation)", new Dictionary<string, object?> { ["$key"] = row[0].String("item_key"), ["$operation"] = operationId }));
             if (newer.Count > 0) return OperationResult.Success();
-            session.Execute(new("UPDATE task_sync_state SET server_revision=$revision,deleted=0,source_operation=$operation WHERE task_id=$id", new Dictionary<string, object?> { ["$revision"] = serverRevision, ["$operation"] = operationId, ["$id"] = task.Id.ToString() }));
+            session.Execute(new("UPDATE task_sync_state SET server_revision=$revision,source_operation=$operation WHERE task_id=$id", new Dictionary<string, object?> { ["$revision"] = serverRevision, ["$operation"] = operationId, ["$id"] = task.Id.ToString() }));
             session.Execute(new("DELETE FROM sync_outbox WHERE operation_id=$operation", new Dictionary<string, object?> { ["$operation"] = operationId }));
             return OperationResult.Success();
         }, cancellationToken).ConfigureAwait(false);
@@ -75,7 +75,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             session.Execute(new("DELETE FROM sync_restore_stage"));
             foreach (var record in records)
             {
-                session.Execute(new("INSERT INTO sync_restore_stage(kind,item_key,payload_json,server_revision,deleted,attachments_json) VALUES('task',$key,$payload,$revision,$deleted,'[]')", new Dictionary<string, object?> { ["$key"] = "task." + record.Task.Id, ["$payload"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task), SyncJson.Options), ["$revision"] = record.ServerRevision, ["$deleted"] = record.Deleted ? 1L : 0L }));
+                session.Execute(new("INSERT INTO sync_restore_stage(kind,item_key,payload_json,server_revision,deleted,attachments_json) VALUES('task',$key,$payload,$revision,$deleted,'[]')", new Dictionary<string, object?> { ["$key"] = "task." + record.Task.Id, ["$payload"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options), ["$revision"] = record.ServerRevision, ["$deleted"] = record.Deleted ? 1L : 0L }));
             }
             session.Execute(new("INSERT INTO sync_restore_meta(key,value) VALUES('epoch',$epoch) ON CONFLICT(key) DO UPDATE SET value=excluded.value", new Dictionary<string, object?> { ["$epoch"] = epoch }));
             return OperationResult.Success();
@@ -125,7 +125,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                     var pending = session.Query(new("SELECT operation_id FROM sync_outbox WHERE item_key=$key", new Dictionary<string, object?> { ["$key"] = "task." + id }));
                     if (pending.Count > 0 && record.ServerRevision >= local[0].Int64("server_revision"))
                     {
-                        session.Execute(new("INSERT OR IGNORE INTO sync_conflicts(operation_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,created_at) VALUES($operation,'task',$key,$base,$authoritative,$local,$now)", new Dictionary<string, object?> { ["$operation"] = pending[0].String("operation_id"), ["$key"] = "task." + id, ["$base"] = record.ServerRevision, ["$authoritative"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task), SyncJson.Options), ["$local"] = local[0].NullableString("payload_json"), ["$now"] = DateTimeOffset.UtcNow.ToString("O") }));
+                        session.Execute(new("INSERT OR IGNORE INTO sync_conflicts(operation_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,created_at) VALUES($operation,'task',$key,$base,$authoritative,$local,$now)", new Dictionary<string, object?> { ["$operation"] = pending[0].String("operation_id"), ["$key"] = "task." + id, ["$base"] = record.ServerRevision, ["$authoritative"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options), ["$local"] = local[0].NullableString("payload_json"), ["$now"] = DateTimeOffset.UtcNow.ToString("O"), ["$baseProof"] = record.BaseProofJson }));
                         continue;
                     }
                 }
@@ -142,15 +142,15 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         var id = record.Task.Id.ToString();
         if (record.Deleted) session.Execute(new("DELETE FROM tasks WHERE id=$id", new Dictionary<string, object?> { ["$id"] = id }));
         else session.Execute(new("INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at) VALUES($id,$title,$notes,$completed,$created,$updated,$revision,$completedAt,$archivedAt,$restoredAt) ON CONFLICT(id) DO UPDATE SET title=excluded.title,notes=excluded.notes,completed=excluded.completed,created_at=excluded.created_at,updated_at=excluded.updated_at,revision=excluded.revision,completed_at=excluded.completed_at,archived_at=excluded.archived_at,restored_at=excluded.restored_at", SqliteTaskRepository.Values(record.Task)));
-        session.Execute(new("INSERT INTO task_sync_state(task_id,server_revision,deleted,tombstone_revision,source_operation,payload_json,updated_at) VALUES($id,$revision,$deleted,$tombstone,$source,$payload,$now) ON CONFLICT(task_id) DO UPDATE SET server_revision=excluded.server_revision,deleted=excluded.deleted,tombstone_revision=MAX(task_sync_state.tombstone_revision,excluded.tombstone_revision),source_operation=excluded.source_operation,payload_json=excluded.payload_json,updated_at=excluded.updated_at", new Dictionary<string, object?> { ["$id"] = id, ["$revision"] = record.ServerRevision, ["$deleted"] = record.Deleted ? 1L : 0L, ["$tombstone"] = record.Deleted ? record.ServerRevision : 0L, ["$source"] = record.SourceOperation, ["$payload"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task), SyncJson.Options), ["$now"] = DateTimeOffset.UtcNow.ToString("O") }));
+        session.Execute(new("INSERT INTO task_sync_state(task_id,server_revision,deleted,tombstone_revision,source_operation,payload_json,updated_at,base_proof_json) VALUES($id,$revision,$deleted,$tombstone,$source,$payload,$now,$baseProof) ON CONFLICT(task_id) DO UPDATE SET server_revision=excluded.server_revision,deleted=excluded.deleted,tombstone_revision=MAX(task_sync_state.tombstone_revision,excluded.tombstone_revision),source_operation=excluded.source_operation,payload_json=excluded.payload_json,updated_at=excluded.updated_at,base_proof_json=excluded.base_proof_json", new Dictionary<string, object?> { ["$id"] = id, ["$revision"] = record.ServerRevision, ["$deleted"] = record.Deleted ? 1L : 0L, ["$tombstone"] = record.Deleted ? record.ServerRevision : 0L, ["$source"] = record.SourceOperation, ["$payload"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options), ["$now"] = DateTimeOffset.UtcNow.ToString("O"), ["$baseProof"] = record.BaseProofJson }));
         session.Execute(new("DELETE FROM sync_outbox WHERE item_key=$key", new Dictionary<string, object?> { ["$key"] = "task." + id }));
     }
     private async Task<OperationResult<IReadOnlyList<TaskSyncAttachment>>> AttachmentsAsync(Guid id, CancellationToken token)
     {
         var table = await database.QueryAsync(new("SELECT name FROM sqlite_master WHERE type='table' AND name='task_attachments'"), token).ConfigureAwait(false);
         if (table.IsSuccess && table.Value.Count == 0) return OperationResult<IReadOnlyList<TaskSyncAttachment>>.Success([]);
-        var result = await database.QueryAsync(new("SELECT id,file_name,stored_path,size_bytes,added_at FROM task_attachments WHERE task_id=$id ORDER BY added_at,id", new Dictionary<string, object?> { ["$id"] = id.ToString() }), token).ConfigureAwait(false);
-        return result.IsSuccess ? OperationResult<IReadOnlyList<TaskSyncAttachment>>.Success(result.Value.Select(r => new TaskSyncAttachment(r.String("id"), r.String("file_name"), r.String("stored_path"), r.Int64("size_bytes"), DateTimeOffset.Parse(r.String("added_at"), CultureInfo.InvariantCulture))).ToArray()) : OperationResult<IReadOnlyList<TaskSyncAttachment>>.Failure(result.Error!);
+        var result = await database.QueryAsync(new("SELECT id,file_name,stored_path,size_bytes,added_at,server_revision FROM task_attachments WHERE task_id=$id ORDER BY added_at,id", new Dictionary<string, object?> { ["$id"] = id.ToString() }), token).ConfigureAwait(false);
+        return result.IsSuccess ? OperationResult<IReadOnlyList<TaskSyncAttachment>>.Success(result.Value.Select(r => new TaskSyncAttachment(r.String("id"), r.String("file_name"), r.String("stored_path"), r.Int64("size_bytes"), DateTimeOffset.Parse(r.String("added_at"), CultureInfo.InvariantCulture), null, false, r.Int64("server_revision"))).ToArray()) : OperationResult<IReadOnlyList<TaskSyncAttachment>>.Failure(result.Error!);
     }
     private static TaskItemDto ParseTask(string json)
     {

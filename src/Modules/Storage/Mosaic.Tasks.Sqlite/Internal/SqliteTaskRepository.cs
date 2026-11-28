@@ -119,12 +119,13 @@ internal sealed class SqliteTaskRepository(IDatabaseSession database) : ITaskRep
 
 internal static class SyncTaskFlatten
 {
-    public static Dictionary<string, object?> Flat(TaskItemDto task) => new()
+    public static Dictionary<string, object?> Flat(TaskItemDto task, IReadOnlyList<TaskSyncAttachment>? attachments = null) => new()
     {
         ["id"] = task.Id.ToString(), ["title"] = task.Title, ["notes"] = task.Notes, ["isCompleted"] = task.IsCompleted,
-        ["createdAtUtc"] = task.CreatedAtUtc.ToString("O"), ["updatedAtUtc"] = task.UpdatedAtUtc.ToString("O"), ["revision"] = task.Revision,
-        ["completedAtUtc"] = task.CompletedAtUtc?.ToString("O"), ["archivedAtUtc"] = task.ArchivedAtUtc?.ToString("O"), ["restoredAtUtc"] = task.RestoredAtUtc?.ToString("O"),
+        ["createdAtUtc"] = WireDate(task.CreatedAtUtc), ["updatedAtUtc"] = WireDate(task.UpdatedAtUtc), ["revision"] = task.Revision,
+        ["completedAtUtc"] = task.CompletedAtUtc is null ? null : WireDate(task.CompletedAtUtc.Value), ["archivedAtUtc"] = task.ArchivedAtUtc is null ? null : WireDate(task.ArchivedAtUtc.Value), ["restoredAtUtc"] = task.RestoredAtUtc is null ? null : WireDate(task.RestoredAtUtc.Value),
     };
+    private static string WireDate(DateTimeOffset value) => value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 }
 internal static class SyncMutation
 {
@@ -132,10 +133,12 @@ internal static class SyncMutation
     {
         var id = task.Id.ToString();
         var operationId = task.Id.ToString("N") + "-" + task.Revision.ToString(CultureInfo.InvariantCulture);
-        var payload = JsonSerializer.Serialize(SyncTaskFlatten.Flat(task), SyncJson.Options);
+        var attachments = session.Query(new("SELECT id,file_name,stored_path,size_bytes,added_at FROM task_attachments WHERE task_id=$task ORDER BY added_at,id", new Dictionary<string, object?> { ["$task"] = task.Id.ToString() }))
+            .Select(r => new TaskSyncAttachment(r.String("id"), r.String("file_name"), r.String("stored_path"), r.Int64("size_bytes"), DateTimeOffset.Parse(r.String("added_at"), CultureInfo.InvariantCulture))).ToArray();
+        var payload = JsonSerializer.Serialize(SyncTaskFlatten.Flat(task, attachments), SyncJson.Options);
         var now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
-        session.Execute(new("INSERT INTO task_sync_state(task_id,deleted,tombstone_revision,payload_json,updated_at) VALUES($id,$deleted,$revision,$payload,$now) ON CONFLICT(task_id) DO UPDATE SET deleted=excluded.deleted,tombstone_revision=MAX(task_sync_state.tombstone_revision,excluded.tombstone_revision),payload_json=excluded.payload_json,updated_at=excluded.updated_at", new Dictionary<string, object?> { ["$id"] = id, ["$deleted"] = deleted ? 1L : 0L, ["$revision"] = task.Revision, ["$payload"] = payload, ["$now"] = now }));
-        session.Execute(new("INSERT INTO sync_outbox(operation_id,kind,item_key,command_json,created_at) VALUES($operation,'task',$key,$payload,$now) ON CONFLICT(operation_id) DO NOTHING", new Dictionary<string, object?> { ["$operation"] = operationId, ["$key"] = "task." + id, ["$payload"] = payload, ["$now"] = now }));
+        session.Execute(new("INSERT INTO task_sync_state(task_id,deleted,tombstone_revision,payload_json,updated_at,base_proof_json) VALUES($id,$deleted,$revision,$payload,$now,(SELECT base_proof_json FROM task_sync_state WHERE task_id=$id)) ON CONFLICT(task_id) DO UPDATE SET deleted=excluded.deleted,tombstone_revision=MAX(task_sync_state.tombstone_revision,excluded.tombstone_revision),payload_json=excluded.payload_json,updated_at=excluded.updated_at", new Dictionary<string, object?> { ["$id"] = id, ["$deleted"] = deleted ? 1L : 0L, ["$revision"] = task.Revision, ["$payload"] = payload, ["$now"] = now, ["$id"] = id }));
+        session.Execute(new("INSERT INTO sync_outbox(operation_id,kind,item_key,command_json,base_proof_json,created_at) VALUES($operation,'task',$key,$payload,(SELECT base_proof_json FROM task_sync_state WHERE task_id=$id),$now) ON CONFLICT(operation_id) DO NOTHING", new Dictionary<string, object?> { ["$operation"] = operationId, ["$key"] = "task." + id, ["$payload"] = payload, ["$now"] = now, ["$id"] = id }));
     }
 }
 internal static class SyncResultExtensions

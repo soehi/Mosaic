@@ -15,7 +15,7 @@ public static class BackupEndpoints
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
             var deviceId = V2Validation.DeviceId(body.DeviceId);
             var archiveId = await backups.ArchiveLegacyAsync(user.Id, deviceId, body, token).ConfigureAwait(false);
-            throw new ApiException(409, "legacy_snapshot_quarantined", "旧整包备份已隔离归档，必须迁移到 syncProtocol=2。", new { archiveId, deviceId });
+            throw new ApiException(409, "backup.legacy_write_unsupported", "旧整包备份已隔离归档，必须迁移到 syncProtocol=2。", new { requiresProtocol = 2, archiveId, archived = true, migrationRequired = true });
         });
         app.MapGet("/v1/backups/latest", async (HttpContext http, SessionService sessions, BackupService backups, CancellationToken token) =>
         {

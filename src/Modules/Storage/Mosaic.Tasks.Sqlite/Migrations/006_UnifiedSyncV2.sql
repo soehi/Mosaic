@@ -1,3 +1,4 @@
+ALTER TABLE task_attachments ADD COLUMN server_revision INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE sync_meta (
   key TEXT PRIMARY KEY NOT NULL,
   value TEXT NOT NULL
@@ -9,6 +10,7 @@ CREATE TABLE task_sync_state (
   deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN(0,1)),
   tombstone_revision INTEGER NOT NULL DEFAULT 0 CHECK(tombstone_revision >= 0),
   source_operation TEXT,
+  base_proof_json TEXT,
   payload_json TEXT,
   updated_at TEXT NOT NULL
 );
