@@ -216,6 +216,8 @@ internal static class BuiltInModuleCatalog
                 context.Settings?.Api ?? throw new InvalidOperationException("Settings core was not assembled before backup core."),
                 new Mosaic.Kernel.ModuleExecutionGate(),
                 context.Diagnostics,
+                context.SettingsRepository?.CreateRestoreTransaction(),
+                context.Settings?.Validator,
                 context.Clock,
                 context.Tasks?.Changes));
             return context.Sync;

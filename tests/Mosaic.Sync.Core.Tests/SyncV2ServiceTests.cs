@@ -74,8 +74,8 @@ public sealed class SyncV2ServiceTests
         var auth = new Auth();
         var type = Type.GetType("Mosaic.Sync.Core.Internal.SyncService, Mosaic.Sync.Core")!;
         var constructor = type.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
-            .Single(c => c.GetParameters().Length == 4 && c.GetParameters()[0].ParameterType == typeof(IAuthApi));
-        var service = constructor.Invoke([auth, transport, store, TimeProvider.System]);
+            .Single(c => c.GetParameters().Length == 7 && c.GetParameters()[0].ParameterType == typeof(IAuthApi));
+        var service = constructor.Invoke([auth, transport, store, TimeProvider.System, null, null, null]);
         return new SyncService(service);
     }
     private sealed class SyncService(object inner)
@@ -128,7 +128,7 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
         public Task<OperationResult<int>> ConflictsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<int>.Success(ConflictCount));
         public Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
-        public Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
+        public Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, Mosaic.Settings.Contracts.SettingsRestoreOperation? settings, Mosaic.Settings.Contracts.ISettingsRestoreTransaction? settingsRestore, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
     }
     private sealed class Auth : IAuthApi
     {

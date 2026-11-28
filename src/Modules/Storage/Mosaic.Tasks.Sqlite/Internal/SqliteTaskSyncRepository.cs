@@ -82,7 +82,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         }, cancellationToken).ConfigureAwait(false);
         return result.Map();
     }
-    public async Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default)
+    public async Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, Mosaic.Settings.Contracts.SettingsRestoreOperation? settings, Mosaic.Settings.Contracts.ISettingsRestoreTransaction? settingsRestore, CancellationToken cancellationToken = default)
     {
         var staged = await database.QueryAsync(new("SELECT kind,item_key,payload_json,server_revision,deleted FROM sync_restore_stage"), cancellationToken).ConfigureAwait(false);
         if (!staged.IsSuccess) return OperationResult.Failure(staged.Error!);
@@ -96,6 +96,11 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             }
             session.Execute(new("DELETE FROM task_attachments")); session.Execute(new("DELETE FROM tasks")); session.Execute(new("DELETE FROM task_sync_state")); session.Execute(new("DELETE FROM sync_outbox")); session.Execute(new("DELETE FROM sync_conflicts"));
             foreach (var record in records) WriteRecord(session, record);
+            if (settings is not null && settingsRestore is not null)
+            {
+                var committed = settingsRestore.Commit(session, settings, cancellationToken);
+                if (!committed.IsSuccess) return OperationResult.Failure(committed.Error!);
+            }
             session.Execute(new("DELETE FROM sync_restore_stage")); session.Execute(new("DELETE FROM sync_restore_meta"));
             SetMeta(session, "epoch", epoch);
             return OperationResult.Success();

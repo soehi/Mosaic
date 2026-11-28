@@ -52,7 +52,7 @@ public sealed class SyncV2PersistenceTests
             var snapshot = new TaskSyncRecord(new(Guid.NewGuid(), "snapshot-task", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1), false, 1, null, []);
             await tasks.SyncStore.PrepareRestoreAsync([snapshot], "epoch");
             var mismatch = new TaskSyncRecord(new(Guid.NewGuid(), "other-task", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1), false, 1, null, []);
-            var result = await tasks.SyncStore.CommitRestoreAsync([mismatch], "epoch");
+            var result = await tasks.SyncStore.CommitRestoreAsync([mismatch], "epoch", null, null);
             Assert.False(result.IsSuccess);
             var query = await tasks.Repository.QueryAsync(new());
             Assert.True(query.IsSuccess);

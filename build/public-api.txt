@@ -130,6 +130,9 @@ Mosaic.Settings.Contracts.SettingsGroup
 Mosaic.Settings.Contracts.SettingApplyMode
 Mosaic.Settings.Contracts.SettingPersistence
 Mosaic.Settings.Contracts.SettingPreviewMode
+Mosaic.Settings.Contracts.SettingsRestoreOperation
+Mosaic.Settings.Contracts.ISettingsRestoreTransaction
+Mosaic.Settings.Contracts.ISettingsRestoreValidator
 Mosaic.Settings.Contracts.SettingDefinition
 Mosaic.Settings.Contracts.SettingPreviewResult
 Mosaic.Settings.Contracts.SettingsCommitResult
@@ -151,6 +154,7 @@ Mosaic.Settings.Contracts.SettingInitialization
 Mosaic.Settings.Contracts.ISettingRepository
 Mosaic.Settings.Core.SettingsDependencies
 Mosaic.Settings.Core.SettingsModule
+Mosaic.Settings.Sqlite.SettingsRestoreTransaction
 Mosaic.Settings.Sqlite.SettingsSqliteDependencies
 Mosaic.Settings.Sqlite.SettingsSqliteModule
 Mosaic.Settings.Wpf.SettingsUiDependencies

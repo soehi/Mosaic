@@ -22,6 +22,7 @@ public sealed class SettingsSqliteModule : IModuleActivation, ICapabilityProvide
     public ModuleManifest Manifest => Definition;
     public object? GetCapability(CapabilityId capability) =>
         capability == new CapabilityId("settings.repository", 1) ? Repository : null;
+    public SettingsRestoreTransaction CreateRestoreTransaction() => new();
     public ISettingRepository Repository => _repository ?? throw new InvalidOperationException("Settings storage is not active.");
 
     public async Task ActivateAsync(CancellationToken cancellationToken = default)
@@ -31,7 +32,8 @@ public sealed class SettingsSqliteModule : IModuleActivation, ICapabilityProvide
         var migration = await _session.MigrateAsync(Definition.Id,
             [
                 new(1, Embedded.Get("Mosaic.Settings.Sqlite.Migrations.001_CreateSettings.sql")),
-                new(2, Embedded.Get("Mosaic.Settings.Sqlite.Migrations.002_RemoveAccountChoice.sql"))
+                new(2, Embedded.Get("Mosaic.Settings.Sqlite.Migrations.002_RemoveAccountChoice.sql")),
+                new(3, "CREATE TABLE settings_restore(restore_id TEXT PRIMARY KEY, values_json TEXT NOT NULL, committed_at INTEGER NOT NULL);")
             ], cancellationToken).ConfigureAwait(false);
         if (!migration.IsSuccess) throw new InvalidOperationException("Settings migration failed.", new Exception(migration.Error?.Message));
     }

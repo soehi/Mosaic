@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Mosaic.Contracts;
 using Mosaic.Tasks.Contracts;
+using Mosaic.Settings.Contracts;
 
 namespace Mosaic.Tasks.Persistence.Contracts;
 
@@ -17,5 +18,5 @@ public interface ILocalSyncStore
     Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
     Task<OperationResult<int>> ConflictsAsync(CancellationToken cancellationToken = default);
     Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
-    Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
+    Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, SettingsRestoreOperation? settings, ISettingsRestoreTransaction? settingsRestore, CancellationToken cancellationToken = default);
 }

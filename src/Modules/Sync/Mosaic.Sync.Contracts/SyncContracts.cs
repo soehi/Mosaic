@@ -12,6 +12,7 @@ public static class SyncErrorCodes
     public const string NetworkUnavailable = "SYNC_NETWORK";
     public const string ServerUntrusted = "SYNC_SERVER_UNTRUSTED";
     public const string SnapshotInvalid = "SYNC_SNAPSHOT_INVALID";
+    public const string SettingsInvalid = "SYNC_SETTINGS_INVALID";
     public const string CursorReset = "SYNC_CURSOR_RESET";
 }
 public sealed record SyncAttachmentRef(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, string AddedAtUtc, bool Deleted, long ServerRevision = 0);
@@ -26,7 +27,7 @@ public sealed record SyncConflict(string Kind, string Key, long BaseServerRevisi
 public sealed record SyncReceipt(string OperationId, string RequestSha256, string Outcome, long ServerRevision, string Cursor, string AckCursor, JsonElement? Change, IReadOnlyList<JsonElement> Changes);
 public sealed record SyncCommandResult(int Protocol, string Outcome, bool Replayed, SyncReceipt Receipt, string Cursor, string AckCursor, IReadOnlyList<SyncAuthoritative> Changes, JsonElement? Change, string Epoch);
 public sealed record SyncCapabilities(int Protocol, int MinClientProtocol, string Epoch, string MigrationState, IReadOnlyList<string> Features, bool LegacyWritesAccepted, string ServerVersion);
-public sealed record SyncSnapshot(string SnapshotId, long Sequence, string Epoch, string Cursor, string Floor, IReadOnlyList<SyncAuthoritative> Items, IReadOnlyList<SyncAttachmentRef> Attachments);
+public sealed record SyncSnapshot(string SnapshotId, long Sequence, string Epoch, string Cursor, string Floor, IReadOnlyList<SyncAuthoritative> Items, IReadOnlyList<SyncAttachmentRef> Attachments, IReadOnlyDictionary<string, object?>? Settings = null);
 public sealed record SyncPage(IReadOnlyList<SyncAuthoritative> Items, long NextCursor, bool HasMore, long Floor, string Epoch, string? SnapshotId = null);
 public sealed record SyncStatus(bool IsRunning, int PendingOperations, int ConflictCount, long Cursor, string? Epoch, DateTimeOffset? LastAttemptAtUtc, DateTimeOffset? LastSuccessAtUtc, string? LastError);
 public sealed record SyncRunSummary(int Pushed, int Pulled, int Conflicts, bool ResetRequired, string? Detail = null);

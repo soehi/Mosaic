@@ -1,3 +1,4 @@
+using Mosaic.Settings.Contracts;
 using System.Text.Json;
 using Mosaic.Auth.Contracts;
 using Mosaic.Contracts;
@@ -15,7 +16,10 @@ internal sealed class SyncService(
     IAuthApi auth,
     ISyncTransport transport,
     ILocalSyncStore store,
-    TimeProvider clock) : ISyncApi
+    TimeProvider clock,
+    ISettingsApi? settings = null,
+    ISettingsRestoreTransaction? settingsRestore = null,
+    ISettingsRestoreValidator? settingsValidator = null) : ISyncApi
 {
     private readonly SemaphoreSlim _mutex = new(1, 1);
     private SyncStatus _status = new(false, 0, 0, 0, null, null, null, null);
@@ -53,11 +57,25 @@ internal sealed class SyncService(
         if (!snapshot.IsSuccess) return OperationResult<RestoreSummary>.Failure(snapshot.Error!);
         var records = Records(snapshot.Value.Items);
         if (!records.IsSuccess) return OperationResult<RestoreSummary>.Failure(records.Error!);
+        var settingsOperation = snapshot.Value.Settings is null ? null
+            : new SettingsRestoreOperation(snapshot.Value.SnapshotId, snapshot.Value.Settings);
+        if (settingsOperation is not null)
+        {
+            if (settings is null || settingsRestore is null || settingsValidator is null)
+                return OperationResult<RestoreSummary>.Failure(new(SyncErrorCodes.SettingsInvalid, "设置恢复事务不可用，旧数据未修改。"));
+            var prepared = await settingsRestore.PrepareAsync(settingsOperation, settings, settingsValidator, token).ConfigureAwait(false);
+            if (!prepared.IsSuccess) return OperationResult<RestoreSummary>.Failure(prepared.Error!);
+            settingsOperation = prepared.Value;
+        }
         var staged = await store.PrepareRestoreAsync(records.Value, snapshot.Value.Epoch, token).ConfigureAwait(false);
-        if (!staged.IsSuccess) return OperationResult<RestoreSummary>.Failure(staged.Error!);
-        var committed = await store.CommitRestoreAsync(records.Value, snapshot.Value.Epoch, token).ConfigureAwait(false);
+        if (!staged.IsSuccess)
+        {
+            if (settingsOperation is not null) await settingsRestore!.RollbackAsync(token).ConfigureAwait(false);
+            return OperationResult<RestoreSummary>.Failure(staged.Error!);
+        }
+        var committed = await store.CommitRestoreAsync(records.Value, snapshot.Value.Epoch, settingsOperation, settingsRestore, token).ConfigureAwait(false);
         if (!committed.IsSuccess) return OperationResult<RestoreSummary>.Failure(committed.Error!);
-        var summary = new RestoreSummary(records.Value.Count, 0, snapshot.Value.Attachments.Count);
+        var summary = new RestoreSummary(records.Value.Count, settingsOperation?.Values.Count ?? 0, snapshot.Value.Attachments.Count);
         State = State with { LastRestore = summary }; StateChanged?.Invoke(this, EventArgs.Empty);
         return OperationResult<RestoreSummary>.Success(summary);
     }

@@ -2031,9 +2031,13 @@ pwsh -File build/test-install.ps1
 - `src/Mosaic.Desktop/Mosaic.Desktop.csproj` Debug 构建通过。
 - 未验证：真机手机、Kestrel 跨端、MSI/APK、部署、全量解决方案。
 
+## C 接口引用与集成说明
+- 设置恢复类型/实现取自 `claude/platform-hardening-852207@9de77ba`：只引入 `Settings.Contracts`、`SettingsService`/`SettingsModule`、`SettingsRestoreTransaction`、`SettingsSqliteModule` 的必要声明，不覆盖本分支的 `docs/implementation-status.md`、sync 契约或发布脚本。
+- 附件 staging 只读查询与同事务接口取自同一提交：`IAttachmentStagingStore.FindCommittedAsync` 与 `CommitForSyncAsync(connection,transaction,...)`；未复制 bytes 写入逻辑，服务端通过注入的 staging store 调用。
+
 ## 待完成（阻断三包衔接）
 1. 拉取后本地编辑的 snapshot baseProof 自动生成：源码已实现——pull 响应携带 snapshotId，`ApplyChangesAsync` 写入 `task_sync_state.base_proof_json/snapshot_id`，编辑时 outbox 继承并在命令中发送 `{snapshotId,itemServerRevision}`；待测试许可后验证。
-2. 设置恢复接入 C 7c38a18：`PrepareAsync(operation, ISettingsApi, ISettingsRestoreValidator, ct)` 与 `Commit(ITransactionSession, operation, ct)`；本分支尚未包含 C 的 Settings.Contracts 改动，接入时不得直接写设置 Sqlite。
+2. 设置恢复已接入 C 的 `SettingsRestoreOperation`/`ISettingsRestoreTransaction`：`PrepareAsync(operation, ISettingsApi, ISettingsRestoreValidator, ct)` 校验后，`Commit(ITransactionSession, operation, ct)` 在 `SqliteTaskSyncRepository.CommitRestoreAsync` 的同一 `IDatabaseSession.TransactionAsync` 内执行；失败由事务回滚，不直接写设置 Sqlite。
 3. 附件 staging 接口缺口：正文 wire 只有附件 id，无 stagingId。需 C 提供按 attachmentId+SHA+size 查询已 staging/提交 token 的最小只读接口；A 不绕过 staging 写 bytes。
 4. 未运行真机/Kestrel/发布验证。
 

@@ -16,6 +16,8 @@ public sealed record SyncDependencies(
     ISettingsCore Settings,
     IModuleExecutionGate Gate,
     IDiagnosticSink Diagnostics,
+    ISettingsRestoreTransaction? SettingsRestore = null,
+    ISettingsRestoreValidator? SettingsValidator = null,
     TimeProvider? Clock = null,
     ITaskChangeSource? TaskChanges = null);
 
@@ -47,7 +49,7 @@ public sealed class SyncModule : IModuleActivation
         _diagnostics = dependencies.Diagnostics;
         _clock = dependencies.Clock ?? TimeProvider.System;
         _taskChanges = dependencies.TaskChanges;
-        _service = new(dependencies.Auth, dependencies.Transport, dependencies.Store, _clock);
+        _service = new(dependencies.Auth, dependencies.Transport, dependencies.Store, _clock, dependencies.Settings, dependencies.SettingsRestore, dependencies.SettingsValidator);
         _api = new GuardedSyncApi(_service, dependencies.Gate, dependencies.Diagnostics);
     }
 
