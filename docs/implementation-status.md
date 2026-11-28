@@ -37,6 +37,44 @@
 - 桌面任务库追加 `006_UnifiedSyncV2.sql`；手机投影升级到 schema v2。升级前应保留 SQLite 备份；回滚不能只回退二进制。
 - 正式 APK 发布被签名私钥缺失阻断。不得用 Debug 证书、并行包或签名轮换替代；必须先找回并验证历史正式私钥，再做同包名覆盖安装测试。
 
+**签名私钥阻断与恢复验收（硬闸门）**
+
+- 目标正式证书：`87a5986a8199c97ae94ff6a380707ef6690273d26c54c6904909a2e81f797add`（历史 `4255516` 的 `deploy/release.json`）。
+- 当前包证书：`dc422bdb365ce732ad10e08f1f1dbd739b53a28a9761889121b532830c1d0dbd`，DN `CN=Android Debug`，只能用于测试，不能覆盖正式用户。
+- 已查找位置：`C:\Users\ASUS\.android`、`C:\Users\ASUS\AppData\Local\Xamarin\Mono for Android`、`C:\Users\ASUS\AppData\Roaming\Charles\data\certs`、`C:\Users\ASUS\Desktop`、`Documents`、`Downloads`、`D:\Code`（深度 4）和整个用户目录（深度 6）。只发现 Debug keystore、Charles 代理证书和无关项目的 `D:\Code\chat_ai\apk_work\patch\my.jks`；`my.jks` 未提供口令且与 Mosaic 无关，不能作为正式私钥证据。
+- 不能替代：公开证书无法推导私钥；Debug 证书同包名会拒绝覆盖；签名轮换需要旧私钥生成 proof-of-rotation，缺失时无法伪造；并行包会丢失现有本地数据并争用 App Link。以上都不是可接受的正式升级路径。
+- 找到私钥并确认其证书指纹后，才允许执行以下验收（口令只从环境读取，不写入命令历史或仓库）：
+
+```powershell
+$env:MOSAIC_KEYSTORE = '<path-to-release-keystore>'
+$env:MOSAIC_KEY_ALIAS = '<alias>'
+$env:MOSAIC_STORE_PASS = '<store-password>'
+$env:MOSAIC_KEY_PASS = '<key-password>'
+dotnet publish mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj -c Release `
+  -p:AndroidPackageFormat=apk -p:AndroidKeyStore=true `
+  -p:AndroidSigningKeyStore=$env:MOSAIC_KEYSTORE -p:AndroidSigningKeyAlias=$env:MOSAIC_KEY_ALIAS `
+  -p:AndroidSigningStorePass=$env:MOSAIC_STORE_PASS -p:AndroidSigningKeyPass=$env:MOSAIC_KEY_PASS `
+  -p:AndroidVersionCode=11
+$apk = Get-ChildItem mobile/src/Mosaic.Mobile.App/bin/Release/net10.0-android -Recurse -Filter '*.apk' |
+  Where-Object Name -NotLike '*-unsigned*' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+& 'D:\Android\Sdk\build-tools\36.0.0\apksigner.bat' verify --print-certs $apk.FullName
+& 'D:\Android\Sdk\build-tools\36.0.0\aapt2.exe' dump badging $apk.FullName
+Get-FileHash -Algorithm SHA256 $apk.FullName
+Copy-Item $apk.FullName 'deploy/mosaic-mobile-0.3.6-release.apk' -Force
+```
+
+- 只有 `apksigner` 输出包含 `87a5986a8199c97ae94ff6a380707ef6690273d26c54c6904909a2e81f797add`、包名为 `app.mosaic.tasks`、versionCode 递增时，才更新 `deploy/release.json` 的 `apk`/`sha256`/`certificateSha256` 和 `deploy/assetlinks.json` 的同一证书指纹。
+- 部署镜像与下载镜像必须一致：构镜像后核对 `/opt/mosaic-mobile/mosaic-mobile-0.3.6-release.apk` 与 `deploy/` 文件 SHA-256 相同；上线后执行：
+
+```bash
+curl -fsSL https://mosaic.bansonic.top/device/mobile.apk -o /tmp/mosaic-mobile.apk
+sha256sum /tmp/mosaic-mobile.apk
+curl -fsSL https://mosaic.bansonic.top/.well-known/assetlinks.json
+curl -fsSL https://mosaic.bansonic.top/health
+```
+
+- 最终用一台已安装旧正式包的设备执行覆盖安装，确认无需卸载、Keystore/投影/Widget 分组保留；再完成首次同步、后台刷新和弱网补交。未通过上述任一项，不得把 APK 标为正式发布。
+
 ## 0.19.5 正式发布与手机组件上线（2026-11-28）
 
 **根因位置**
