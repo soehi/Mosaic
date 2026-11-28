@@ -501,10 +501,15 @@ public sealed class TaskProjection : IAsyncDisposable
         try
         {
             await using var transaction = await BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            // dispatch_stage is the durable proof of whether the request could
+            // have left the device. Only sent requests become Unknown; a crash
+            // before send returns to the pending queue with the same key/body.
             await ExecuteAsync("""
-                UPDATE command_queue SET state='unknown',dispatch_stage='sent',last_error_code='sync.process_recovered'
+                UPDATE command_queue SET state=CASE WHEN dispatch_stage='sent' THEN 'unknown' ELSE 'pending' END,
+                    last_error_code=CASE WHEN dispatch_stage='sent' THEN 'sync.process_recovered' ELSE last_error_code END,
+                    updated_at_utc=$now
                 WHERE owner_key=$owner AND state='in_flight';
-                """, transaction, cancellationToken).ConfigureAwait(false);
+                """, transaction, cancellationToken, ("$now", WireTime(DateTimeOffset.UtcNow))).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
         finally

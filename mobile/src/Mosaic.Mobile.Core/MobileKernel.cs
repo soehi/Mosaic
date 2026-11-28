@@ -100,6 +100,11 @@ public sealed class MobileKernel
             {
                 return CardModelBuilder.Status(CardState.SessionExpired, _fluidCloud.Status, "会话已失效，请重新配对");
             }
+            if (result.Outcome == SyncActionOutcome.CapabilityUnsupported)
+            {
+                return CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status,
+                    "服务端不支持同步协议 v2，离线操作已保留；请升级服务端后重试");
+            }
 
             var model = await BuildAsync(projection, cancellationToken).ConfigureAwait(false);
             if (result.Outcome is SyncActionOutcome.Offline or SyncActionOutcome.Unknown)

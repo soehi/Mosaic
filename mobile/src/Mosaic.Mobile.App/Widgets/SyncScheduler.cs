@@ -72,8 +72,14 @@ public sealed class MobileSyncWorker : Worker
     {
         try
         {
-            var task = MobileServices.Kernel.SynchronizeAsync(CancellationToken.None);
-            task.GetAwaiter().GetResult();
+            var model = MobileServices.Kernel.SynchronizeAsync(CancellationToken.None).GetAwaiter().GetResult();
+            // Protocol/capability errors are terminal until the server is upgraded.
+            // Retrying them would replay the whole queue and break the frozen wire.
+            if (model.State == Mosaic.Mobile.Core.Cards.CardState.Unavailable
+                && model.Detail.Contains("同步协议 v2", StringComparison.Ordinal))
+            {
+                return Result.InvokeFailure();
+            }
             return Result.InvokeSuccess();
         }
         catch (OperationCanceledException)

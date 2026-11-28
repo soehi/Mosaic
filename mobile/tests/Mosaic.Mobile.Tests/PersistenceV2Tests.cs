@@ -64,6 +64,47 @@ public sealed class PersistenceV2Tests : IDisposable
     }
 
     [Fact]
+    public async Task Crash_before_dispatch_returns_to_pending_with_the_same_key()
+    {
+        await using var projection = await OpenAsync("one");
+        await SeedAsync(projection, 3);
+        await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Complete, "device", DateTimeOffset.UtcNow, CancellationToken.None);
+        var materialized = await projection.MaterializeNextAsync("device", CancellationToken.None);
+        await projection.RecoverInFlightAsync(CancellationToken.None);
+        var queue = await projection.GetQueueAsync(Sample.TaskId, CancellationToken.None);
+        Assert.Equal("pending", queue!.State);
+        Assert.Equal(materialized.OperationId, queue.OperationId);
+        Assert.Equal(materialized.RequestSha256, queue.RequestSha256);
+        Assert.Null(queue.NextIntentJson);
+
+        // Once dispatch is recorded, the state is already Unknown; recovery must
+        // not reset it or change the immutable request.
+        await projection.MarkDispatchAsync(materialized.OperationId, CommandDispatchStage.Sent, CancellationToken.None);
+        await projection.RecoverInFlightAsync(CancellationToken.None);
+        queue = await projection.GetQueueAsync(Sample.TaskId, CancellationToken.None);
+        Assert.Equal("unknown", queue!.State);
+        Assert.Equal(materialized.OperationId, queue.OperationId);
+        Assert.Equal(materialized.RequestSha256, queue.RequestSha256);
+    }
+
+    [Fact]
+    public async Task Capability_unsupported_keeps_unknown_and_pending_separate()
+    {
+        await using var projection = await OpenAsync("one");
+        await SeedAsync(projection, 3);
+        await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Complete, "device", DateTimeOffset.UtcNow, CancellationToken.None);
+        var materialized = await projection.MaterializeNextAsync("device", CancellationToken.None);
+        await projection.MarkDispatchAsync(materialized.OperationId, CommandDispatchStage.Sent, CancellationToken.None);
+        await projection.MarkCapabilityUnsupportedAsync("sync.capability_unsupported", CancellationToken.None);
+        var queue = await projection.GetQueueAsync(Sample.TaskId, CancellationToken.None);
+        Assert.Equal("unknown", queue!.State);
+        Assert.Equal(materialized.OperationId, queue.OperationId);
+        Assert.Equal(materialized.RequestSha256, queue.RequestSha256);
+        var display = await projection.ReadDisplayAsync(CancellationToken.None);
+        Assert.Equal("sync.capability_unsupported", display.BlockedError);
+    }
+
+    [Fact]
     public async Task Stale_resurrection_and_cursor_or_epoch_regression_are_refused()
     {
         await using var projection = await OpenAsync("one");
