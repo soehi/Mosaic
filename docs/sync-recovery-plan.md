@@ -28,12 +28,12 @@
 2. **快照只是一致物化**：`backup_items` 不得独立演化。v2 快照项及 cursor 从同一 SQLite 事务的同一一致性视图生成；每项真实 `serverRevision>0`，不得写 0、客户端 Revision 或快照级版本替代。变更日志需保留一条连续 `seq` 链；删除历史时只推进 floor，不能留下“游标附近缺一行但客户端不知情”的静默空洞。
 3. **版本只增不倒退**：账户级 `sync_counters.revision` 是一次原子命令的分配序号；`sync_changes.seq` 是每条 change 的日志 cursor。同一 aggregate 的 task/attachments 共享一个 serverRevision，因此服务端事务修订与 cursor 数值不再保证相等。cursor 对客户端是不透明十进制字符串，不能按时间解释。
 4. **基准是内容来源证明**：`baseServerRevision` 必须等于客户端实际读取并据此生成 payload 的权威版本。若 B 编辑的是 r2 内容，即使后来已拉取 r3，也不能把 base 改成 r3；base=r3 只适用于明确基于 r3 内容重新物化的新意图。拉取/acknowledgement 不等于接受合并。服务端还要持久化已接受命令的 `{baseServerRevision,requestSha256,resultingServerRevision}` 证据；只有同一来源快照或已被接受的基准链能证明“自动可合并”，否则即使客户端拉取过最新版本，首次差异上传仍进入冲突确认，不能静默覆盖。
-4. **删除是一等状态**：服务端和桌面保留 tombstone；手机展示投影可移除行，但必须保留版本墓碑。相同 ID 的新创建只有显式携带已见 tombstone 版本才能进行，不能由旧快照缺行推导删除。
-5. **离线用户意图持久化**：本地任务变更和 outbox 同事务提交。手机断网也能完成/归档并显示“待同步”；超时、断连、进程死亡均为 Unknown 或待重试，绝不显示“确定未提交”。
-6. **重放不比摘要不得成功**：`clientOperationId` 与旧 `idempotencyKey` 同值；同键同摘要返回原回执，同键不同摘要永远 `409 sync.idempotency_mismatch`。
-7. **冲突不静默覆盖**：本地意图、权威项及基准都保留到用户处理或明确的冲突策略完成。禁止“收到 409 就删除 outbox/覆盖本地意图”。
-8. **恢复不先破坏**：任务、设置、同步元数据、附件全部下载并校验到暂存区后，一次本地事务切换；任一点失败或取消，原库不变。
-9. **不承诺新旧无损混用**：保留 `/v1` 旧读取和响应字段，新服务端拒绝旧整包写入。新旧客户端混合部署是受限升级窗口，不是支持的长期拓扑。
+5. **删除是一等状态**：服务端和桌面保留 tombstone；手机展示投影可移除行，但必须保留版本墓碑。相同 ID 的新创建只有显式携带已见 tombstone 版本才能进行，不能由旧快照缺行推导删除。
+6. **离线用户意图持久化**：本地任务变更和 outbox 同事务提交。手机断网也能完成/归档并显示“待同步”；超时、断连、进程死亡均为 Unknown 或待重试，绝不显示“确定未提交”。
+7. **重放不比摘要不得成功**：`clientOperationId` 与旧 `idempotencyKey` 同值；同键同摘要返回原回执，同键不同摘要永远 `409 sync.idempotency_mismatch`。
+8. **冲突不静默覆盖**：本地意图、权威项及基准都保留到用户处理或明确的冲突策略完成。禁止“收到 409 就删除 outbox/覆盖本地意图”。
+9. **恢复不先破坏**：任务、设置、同步元数据、附件全部下载并校验到暂存区后，一次本地事务切换；任一点失败或取消，原库不变。
+10. **不承诺新旧无损混用**：保留 `/v1` 旧读取和响应字段，新服务端拒绝旧整包写入。新旧客户端混合部署是受限升级窗口，不是支持的长期拓扑。
 
 ## 2. 数据模型与规范化
 
@@ -60,8 +60,10 @@ CREATE TABLE legacy_backup_archives(
     import_state TEXT NOT NULL DEFAULT 'pending', -- pending|reviewed|adopted
     UNIQUE(user_id,device_id,content_sha256));
 
+    created_at INTEGER NOT NULL);
+
+CREATE TABLE sync_commands(
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    operation_id TEXT NOT NULL,
     device_id TEXT NOT NULL,
     base_server_revision INTEGER NOT NULL,
     base_proof_json TEXT NOT NULL,        -- 快照/已接受回执链的来源证据
@@ -70,11 +72,9 @@ CREATE TABLE legacy_backup_archives(
     request_sha256 TEXT NOT NULL,        -- 64 位小写 hex
     outcome TEXT NOT NULL,               -- applied|conflict|rejected
     server_revision INTEGER,             -- applied 时为该项真实版本
-    receipt_json TEXT NOT NULL,          -- 规范化 CommandReceipt；不依赖 change log 存活
+    receipt_json TEXT NOT NULL,          -- 含完整原始 changes；账户生命周期内物理保留
     created_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL,          -- 仅用于提示，不可提前物理删除
     PRIMARY KEY(user_id, operation_id));
-CREATE INDEX ix_sync_commands_expiry ON sync_commands(user_id, expires_at);
 
 -- 本阶段统一 attachments 增加同步版本，而不是客户端全库镜像。
 ALTER TABLE attachments ADD COLUMN server_revision INTEGER NOT NULL DEFAULT 0;
@@ -107,7 +107,7 @@ CREATE INDEX ix_sync_migration_pending
 **索引与事务约束**：
 
 - `sync_items PRIMARY KEY(user_id,kind,item_key)`；`sync_changes UNIQUE(user_id,seq)`，索引 `(user_id,server_revision,seq)`；v2 行 `server_revision>0`。同一原子命令可产生多条 change，共享一个 serverRevision，但每条有唯一 seq。附件在 `sync_items` 以 `kind=attachment,item_key=id` 保存，现有 `attachments` 表是 blob/元数据的实现投影，不能成为另一份可独立推进的同步事实源。
-- `sync_commands` 回执独立保存；日志裁剪不得删回执。`sync_items.origin_operation_id` 必须有索引 `(user_id,origin_operation_id)`，以支持 Unknown 对账；不是每个设备一条记录的唯一约束。
+- `sync_commands` 回执独立保存；日志裁剪不得删回执。**本协议不设日期过期，回执在账户生命周期内物理保留**，仅账户删除或显式销毁整账户同步数据时级联删除。`sync_items.origin_operation_id` 必须有索引 `(user_id,origin_operation_id)`，以支持 Unknown 对账；不是每个设备一条记录的唯一约束。
 - 成功命令在**一个 `Database.WriteAsync` 事务**中依次完成：校验回执摘要 → 读当前项 → 比较基准 → 分配版本 → 写 `sync_items` → 写 `sync_changes` → 写 `sync_commands.receipt_json`。任何一步失败都整体回滚。
 - 生成快照在**同一个读事务**中读取 epoch、`MAX(seq)`、`sync_items` 当前行、附件 tombstone 和保留的迁移冲突数；先固定 `cursor`，再只读 `seq<=cursor` 对应状态。禁止先取 MAX 后另开连接读内容。
 - 服务端时间只用于展示、过期和审计，不参与“谁更新谁赢”。
@@ -142,7 +142,7 @@ sync_meta(owner_key,epoch,cursor,baseline_snapshot_id,render_version,migration_s
 
 - `local_revision` 仅本机递增，绝不当全局版本。`server_revision=0` 只表示本机从未见过该项，不是可上传整个数据库的许可。
 - 每次本地创建/更新/完成/归档/删除，任务数据、`sync_local_items` 和 outbox 必须同库事务提交。删除写 `deleted=1,payload_json=NULL`，保留 `base_payload_json` 供冲突展示。
-- 每个新意图生成一个随机 `clientOperationId`；重试复用完整 `request_json`。登录前也可入队；未登录不访问网络。
+- **意图与已物化命令分开标识**：`intentId/intentGeneration` 标识用户最新意图；`clientOperationId` 标识一条不可变 HTTP 命令。未发送且尚未物化请求的意图可以合并/替换，此时可复用尚未发送的 operationId，并在最终物化时一次性生成 request/digest。请求一旦物化（尤其进入 `in_flight/unknown`）operationId/request/digest 永久不可变；confirmed 之后的新意图必须使用新 operationId。重试永远复用完整 `request_json`。登录前也可入队；未登录不访问网络。
 - 每项 only-one-inflight；严格按 `depends_on` 和创建顺序发送。收到 confirmed 后原子地删除/标记回执、更新基准并推进下一项；拉取不能越过未处理 dirty 项直接清除本地意图。
 - `sync_conflicts` 至少保存“保留远端、保留本地、复制本地副本、放弃删除”所需的原始数据，不能只保存一句错误文案。
 
@@ -164,7 +164,7 @@ command_queue(
 同任务只保留**一条未确认意图**，`intent_generation` 本机严格递增：
 
 1. 点击时先读最新任务和队列，再在一个事务中更新展示意图与队列。
-2. 无在途请求时，新的 `complete/archive` 替换同一未发送意图；重复相同目标为 no-op，不新增请求。
+2. 无 `ready/in_flight/unknown` 请求时，新的 `complete/archive` 合并同一**尚未发送**意图，保留该未发送命令的 operationId 占位并更新 intentGeneration；若请求已物化但尚未发送，必须重新物化请求和摘要，保留 operationId 只表示同一次尚未发出的操作。重复相同目标为 no-op，不新增请求。
 3. 已有 `in_flight/unknown` 时，旧请求的 `operation_id/request_json` **永不修改**；新点击只更新 `intent_json/intent_generation`，旧请求保持唯一 in-flight。
 4. 旧请求 confirmed 后，在同事务落权威项并比较展示意图：若最新意图已满足则清空队列，否则以刚确认的 `server_revision` 重新物化一条新请求、生成新 operationId，再发送。
 5. `complete → archive` 的 archive 在已展示完成的基础上保留 `isCompleted/completedAtUtc`；`archive → complete` 只修改完成字段，不擅自取消归档。需要“恢复未归档”是另一个显式操作，不由 complete 隐式实现。
@@ -213,7 +213,9 @@ command_queue(
 - 必须字段：`id,title,notes,isCompleted,createdAtUtc,updatedAtUtc,revision,attachments`；可空时间字段必须存在或为 null。未知扩展字段保留，但服务端不把 `attachmentCount/hasAttachments` 当权威。
 - 通用上限：title ≤200、notes ≤20,000 个 Unicode scalar；revision 为正整数；附件每任务 ≤10，文件名 ≤260，sizeBytes ≥0，sha256 为小写 hex。桌面可配置更严格限制，仍由桌面自己执行，服务端不复制这些配置。
 - `key` 必须与 `payload.id` 完全一致；`taskId` 必须与所属任务一致；附件 ID 在该任务内唯一。`isCompleted=false ⇒ completedAtUtc=null`；`isCompleted=true ⇒ completedAtUtc` 必填。`archivedAtUtc=null ⇒ restoredAtUtc=null`；有 restoredAtUtc 时 archivedAtUtc 必填。
-- 手机完成：设 `isCompleted=true,completedAtUtc=now,updatedAtUtc=now,revision=old+1`，保留归档及其他字段；手机归档：设 `archivedAtUtc=now,updatedAtUtc=now,revision=old+1`，不改变完成字段。
+- 手机完成：设 `isCompleted=true,completedAtUtc=now,updatedAtUtc=now,revision=old+1`，保留归档及其他字段；手机归档：设 `archivedAtUtc=now,updatedAtUtc=now,revision=old+1`，不改变完成字段。**两种操作都完整预读该任务的 payload 及 attachments 元数据，原样回传完整保留清单**；顶层 `attachments=[]` 只表示无元数据变更，不表示删除附件。
+- 手机 bootstrap/pull 必须同时持久化每个引用附件的 `{id,taskId,fileName,sizeBytes,sha256,addedAtUtc,serverRevision}`。若任务有 `attachmentCount>0` 而本地元数据不完整，禁止生成完成/归档命令，状态为 `blocked=attachment_metadata_required`；先按任务查询完整 v2 项，不能上传空附件清单。
+- 服务端以任务 base 读取该版本对应的完整附件集合，并与 payload 清单逐项比对；除本命令变更集显式新增/删除的附件外，服务端重建并保留原有引用。任何未被引用的当前附件、清单缺少既有附件或错误 taskId 都返回 `409 sync.attachment_conflict`，禁止用服务端当前清单静默补全客户端未读内容。
 - `setting` 保持 `{value:<json 标量>}`，键仍使用既有 14 项白名单；手机忽略设置。setting 删除用 tombstone，恢复默认值的语义由桌面定义，不能用缺行推断。
 - 二进制仍不进任务 payload 或快照 body；`attachments` 是完整元数据集合。没有附件时为 `[]`。v2 必须携带该集合，避免元数据与任务状态分叉。
 
@@ -237,7 +239,8 @@ command_queue(
 - `404`、`405` 或响应缺少 `protocol=2` ⇒ `capability_unsupported`，队列保持 pending/Unknown，不发送 v1 写请求、不把路由 404 当操作失败。
 - 服务端升级后 legacy `PUT /v1/backups` **只允许隔离归档，绝不允许修改 `sync_items/sync_changes/sync_counters`**。服务端将原始 body、来源 deviceId、contentSha256 和接收时间写入 `legacy_backup_archives`，返回 `409 backup.legacy_write_unsupported`，details 为 `{requiresProtocol:2,archiveId,archived:true,migrationRequired:true}`。相同 deviceId+contentSha256 重复上传只复用 archiveId，不重复归档。归档成功不等于接受任务状态；归档失败返回 5xx，不得伪装已保存。禁止再调用旧 `SaveItemsAsync` 写入可恢复备份链。
 - 受控迁移通过 `POST /v1/sync/migrations/legacy-backups/{archiveId}/import` 发起，body 为 `{mode:"review"|"adopt",clientOperationId,idempotencyKey,decisions?:[{conflictId,choice,expectedServerRevision,payload?}]}`。`review` 只生成冲突/预览；`adopt` 只接受已经 review 且有显式 decisions 的项，每一项仍经过 v2 schema、来源基准、CAS 和回执事务，禁止整包 replace。用户“采用旧备份”的选择只决定冲突处理方向，不是跳过版本校验的授权；一旦权威版本变化，继续返回冲突。归档文件永不进入 `/v1/backups/latest` 的可恢复候选。
-- 新桌面/手机可使用 `/v1/backups/latest`、`/v1/backups/{id}` 读取旧快照**仅用于迁移证据或人工导出**，不得把其 cursor 当作 v2 已覆盖游标。
+- **legacy 读取与 v2 读取完全分离**：`GET /v1/backups/latest`、`GET /v1/backups/{id}` 永久只返回升级前已经写入的 legacy `backups`，`hasSnapshot` 的语义不变。新服务端不再向该表写可恢复快照，隔离归档和 v2 快照都不进入 latest；老客户端因此只能看到旧静态内容，可能陈旧但不会误读 v2 tombstone。旧手机继续从该入口 bootstrap 时必须视为只读/不兼容，收到 v1 写的 `sync.protocol_required` 后停止 Worker，不能用本地空清单覆盖服务端。
+- 新客户端只使用 `POST /v1/sync/snapshots`、`GET /v1/sync/snapshots/latest`、`GET /v1/sync/snapshots/{snapshotId}`。这些响应含 `protocol=2,format,epoch,floor,cursor,items`；只有它们可以含 tombstone。老客户端若直接请求新入口得到 404/405/机器错误，不能当空快照。
 - `GET /v1/sync/changes` 保留原查询/响应字段，新增 `epoch,protocol`；v2 客户端必须校验 epoch。`POST /v1/sync/changes` 接受 v2 单命令；`protocol=2` 时执行本契约，否则在 ready 服务端返回 `409 sync.protocol_required`，不走旧的无摘要写入。即使旧手机继续以 v1 格式 POST，服务端也一律拒绝，不能为了保持兼容而开放无摘要旧写。
 
 ### 3.4 命令请求、响应与查询
@@ -333,7 +336,7 @@ command_queue(
 - 查询命令：`GET /v1/sync/commands/{operationId}` → `{found:true,receipt}`；没有记录 `404 {code:"sync.command_not_found"}`。与反向代理/旧路由的裸 404 区分。
 - 查询当前项：`GET /v1/sync/items/{kind}/{key}` → `{item,epoch}`；当前**从未存在**才 `404 sync.item_not_found`，tombstone 返回 200。
 - 对账顺序：命令查询 → 有回执按回执处理；无回执再查当前项。若当前项 `originOperationId` 相同且 payload 摘要匹配，可补建“已观察”本地确认，但不得修改服务端原回执；否则保持 Unknown。禁止仅凭“当前内容看起来一样”推断本操作成功。
-- 客户端可重试原 POST 获取原 applied 回执；超出确认保留期后命令查询返回 `410 sync.receipt_expired`，继续保持 Unknown 并请求人工核对，不自动生成新键。
+- 对账顺序：命令查询 → 有回执按回执处理；无回执再查当前项。若当前项 `originOperationId` 相同且 payload 摘要匹配，可补建“已观察”本地确认，但不得修改服务端原回执；否则保持 Unknown。只有本地发送日志明确证明请求从未离开设备时，404 才允许重新发送原键原摘要；已经发送或发送结果不可知的 404 只允许继续原键查询/人工核对，不能直接重新 POST，因为可能存在回执写入失败但业务已提交的旧故障。禁止仅凭“当前内容看起来一样”推断本操作成功。
 
 ### 3.5 请求摘要与 canonical JSON
 
@@ -354,7 +357,7 @@ command_queue(
 }
 ```
 
-不包含 accessToken、URL、createdAt、operationId 自身、重试次数或 `replayed`。服务端从解析后的字段构造上述对象，客户端持久化同一对象和摘要；收到同键不同摘要时绝不允许以“semantic same”人工绕过。`baseProof` 有两种确定形状：`{snapshotId,itemServerRevision}` 或 `{sourceOperation}`；后者的值是 operationId 的小写 N 格式。其版本必须等于 `baseServerRevision`，且服务端确有该快照行或同 device 的已接受回执链。服务端持久化签发快照的每行版本及回执来源，附件变更使用同样证明。base=0 的新键没有来源基准，`baseProof=null`；正常增量客户端不能凭空声明 base=0 来覆盖已有项。
+不包含 accessToken、URL、createdAt、operationId 自身、重试次数或 `replayed`。服务端从解析后的字段构造上述对象，客户端持久化同一对象和摘要；收到同键不同摘要时绝不允许以“semantic same”人工绕过。`baseProof` 有三种确定形状：`{snapshotId,itemServerRevision}`、`{sourceOperation}`（本设备已收到的命令回执，operationId 为小写 N 格式）或 `{sourceSnapshot:{snapshotId,itemServerRevision},observedThroughCursor:"10"}`（本设备随后增量拉取到的版本）。`sourceOperation` 回执的 resultingServerRevision 或外层 `itemServerRevision` 必须等于 `baseServerRevision`；服务端确有该快照行或同 device 的已接受回执链。`observedThroughCursor` 必须位于该快照之后且覆盖 itemServerRevision 对应日志，并有该设备持久化拉取水位的证据。服务端持久化签发快照的每行版本及回执来源，附件变更使用同样证明。base=0 的新键没有来源基准，`baseProof=null`；正常增量客户端不能凭空声明 base=0 来覆盖已有项。
 
 Canonical JSON v2 同时用于请求摘要、快照内容、回执和 golden：
 
@@ -365,7 +368,7 @@ Canonical JSON v2 同时用于请求摘要、快照内容、回执和 golden：
 
 ### 3.6 快照、分页与确认保留
 
-`POST /v1/sync/snapshots` 请求 `{deviceId,baseSnapshotId?}`，不需要上传 items；服务端按当前权威状态生成 v2 快照。`GET /v1/backups/latest` 和 `/v1/backups/{id}` 对 v2 快照新增：
+`POST /v1/sync/snapshots` 请求 `{deviceId,baseSnapshotId?}`，不需要上传 items；服务端按当前权威状态生成 v2 快照。`GET /v1/sync/snapshots/latest` 返回最大 sequence 的 v2 manifest，`GET /v1/sync/snapshots/{snapshotId}` 返回同一 manifest 和 body。响应形状：
 
 ```json
 {
@@ -374,7 +377,10 @@ Canonical JSON v2 同时用于请求摘要、快照内容、回执和 golden：
   "snapshotId":"32 位小写 hex",
   "sequence":42,
   "epoch":"32 位小写 hex",
+  "floor":"0",
   "cursor":"12",
+  "startCursor":"12",
+  "selfContained":true,
   "createdAt":"2026-01-01T00:00:00Z",
   "contentSha256":"64 位小写 hex",
   "items":[{
@@ -386,18 +392,20 @@ Canonical JSON v2 同时用于请求摘要、快照内容、回执和 golden：
 ```
 
 - `sequence` 服务端全局单调分配，不能用 createdAt 选 latest。`revision` 是为旧 DTO 保留的别名，必须等于该项 `serverRevision`，不是客户端本地 Revision。
+- **快照是自包含状态，不是增量差异**：cursor 只需落在 `[floor,生成时最大seq]`，且快照完整包含该一致性视图的所有当前项/tombstone。客户端忽略本地旧 cursor，以该快照重建整个 owner 投影后设置 `cursor=startCursor=cursor`，下一次 `GET /v1/sync/changes?after=cursor` 只需快照之后的日志；**绝不要求客户端从 0 拉取到 snapshot.cursor**。若 floor>0，快照之前的日志永久不需要。
+- 快照校验要求 `0<=floor<=cursor<=head`、`startCursor==cursor`、`selfContained=true`、epoch 匹配。若恢复后 after=cursor 因并发裁剪而落后新 floor，返回 410 并重新取 latest v2 快照，不得从 0 补洞。legacy cursor 不具备上述语义，不能传入此入口。
 - 快照包含全部当前项，包括 tombstone；`deleted=true ⇒ payload=null,attachments=[]`。hash 输入为 `{"format":"mosaic-sync-snapshot-v2","epoch":...,"cursor":...,"items":[...]}`，item 按 kind/key ordinal 排序，**不包含 snapshotId/createdAt/sequence**。去重键必须包含完整 hash 输入（尤其 `epoch+cursor`），不能只比较 items：即使 items 字节完全相同，只要 cursor 或 epoch 不同就必须生成新 snapshotId/sequence 并返回新 cursor，禁止返回旧快照的旧 cursor。每行包含 kind,key,serverRevision,revision,deleted,payload,attachments。
 - v1 旧快照 `revision` 的含义保持不变，不能改写历史文件。v2 客户端只有 `format` 正确、hash 正确、每项版本 >0、cursor/epoch 匹配时才可作为增量基线。
 - 拉取页 `{protocol,epoch,changes,nextCursor,hasMore}` 内每项含真实版本；一页和 cursor 在客户端一个事务提交。重复/迟到项只有 `serverRevision` 大于该项已知值才可改权威基线；等于则幂等跳过，小于则忽略并保留墓碑。
 - 客户端完成一页后才持久化 cursor。服务端 `sync_cursors` 的 MAX 只用于诊断，不代表内容已被客户端安全恢复。
-- **裁剪只能删除 floor 之前的 change，不能删除或改写 `sync_commands`**。清理任务必须在独立事务先核验最低回执保留期；若回执缺失、回执指向已裁剪日志或客户端 cursor 落后 floor，分别返回 `sync.receipt_expired` / `sync.cursor_invalid`，绝不允许把原命令当成新命令再执行。applied 回执即使关联日志已清理仍返回原 outcome；需要 `changes` 而日志不可得时返回 `receiptStatus:"confirmed_history_pruned"`、`requiresSnapshot:true`，客户端以快照恢复，不能重新提交新 operationId。
+- **裁剪只能删除 floor 之前的 change，不能删除或改写 `sync_commands`**。清理事务只检查日志 floor，不检查回执日期。回执存在时永远返回原始完整回执（含原 `ackCursor` 和完整 `changes`），不依赖日志补数据。客户端若发现本地 cursor 落后 floor，则忽略回执中无法连续应用的旧日志、以自包含 v2 快照恢复；回执查询本身仍可附 `receiptStatus:"confirmed_history_pruned"` 和 `requiresSnapshot:true`，但 HTTP 结果仍为 200 applied/replayed，绝不能重新提交新 operationId。回执物理不存在只表示从未接受该 operationId，不能证明已发送请求未提交；按 Unknown 规则处理。
 
 **保留配置（实现必须显式配置并暴露下限）**：
 
 - `MOSAIC_SYNC_HISTORY_DAYS=90`：日志保留目标，可再受每账户条数/字节上限约束；裁剪推进 floor，不删除当前项或 tombstone。
-- `MOSAIC_SYNC_RECEIPT_DAYS=365`：确认回执最低保留目标；`MOSAIC_SYNC_RECEIPT_MAX_PER_USER=100000` 是存储预算告警/限流阈值，**不得作为提前删除未过期回执的理由**。
-- `MOSAIC_SYNC_TOMBSTONE_DAYS=365`：tombstone 最低在线保留期；到期只有在生成新一致快照并推进 epoch 后才可物理清理。旧 epoch 客户端必须全量重建，Unknown 回执仍按自身保留期处理。
-- 回执过期查询返回 410；不能从日志已删推断可安全重做。超期离线操作进入 `unknown_expired`，显示“结果无法确认，请人工核对”，不自动重放新 operationId。
+- **回执物理保留=账户生命周期**：`sync_commands` 不按日期/条数清理，没有 `expires_at` 或 `receipt_expired` 状态。`MOSAIC_SYNC_RECEIPT_MAX_PER_USER=100000` 是存储预算告警/新写入限流阈值；达到阈值可暂停新命令并显示容量错误，但绝不能删除旧回执、修改原回执或让原 operationId 重新执行。
+- `MOSAIC_SYNC_TOMBSTONE_DAYS=365`：tombstone 最低在线保留期；到期只有在生成新一致快照并推进 epoch 后才可物理清理。旧 epoch 客户端必须全量重建，Unknown 回执仍永久可查。
+- 裁剪后可确定存在两种响应：有原始完整回执 ⇒ 200 applied/replayed；确实从未有 operationId ⇒ 404 `sync.command_not_found`。后者只允许重试**原键原摘要**，不自动生成新键；若无法证明请求未发送则只查询、不主动 POST，保持 Unknown 供用户核对。
 - 服务端超限先拒绝新非关键快照/新账户写入并报警，不得悄悄删命令回执、当前项、冲突或唯一墓碑。所有清理保留审计计数。
 
 ## 4. 状态机与冲突恢复
@@ -413,7 +421,8 @@ InFlight ─2xx applied/replayed + 摘要匹配───────────
 InFlight ─超时/断连/进程死亡/5xx/无法解析的 2xx────────> Unknown
 Unknown ─原 operationId 重试/查询得到 applied─────────> Confirmed
 Unknown ─404 sync.command_not_found──────────────────> Queued（原键原摘要）
-Unknown ─410 receipt_expired/无法证明───────────────> UnknownExpired（人工核对）
+Unknown ─对账无回执且已确认原请求未发送─────────────> Queued（原键原摘要）
+Unknown ─对账无回执但请求可能已发送─────────────────> Unknown（持续原键查询/人工核对）
 InFlight/Unknown ─409 conflict───────────────────────> Conflict（保留本地意图）
 InFlight/Unknown ─409 idempotency_mismatch───────────> Blocked（本地 bug，禁止重试）
 InFlight/Unknown ─400 invalid/413 quota──────────────> Rejected（可解释，不自动重写）
@@ -458,6 +467,8 @@ Resolve(conflictId, choice, expectedConflictVersion):
 **任务与引用附件是一个原子 aggregate 命令**：`POST /v1/sync/changes` 的 `attachments` 数组每项为 `{id,baseServerRevision,payload,deleted}`，顶层 `baseServerRevision` 只属于任务；服务端先逐项比较真实 base，再一次分配新的服务端事务修订。此次涉及的 task/attachment 当前行都得到该 serverRevision，并分别写 change 行和 cursor，任一项冲突则全部不变。任务 payload 的附件集合必须与未删除 attachment 元数据完全一致，不能删元数据却保留引用。
 
 客户端 outbox 的一个 operationId 对应这个 aggregate，而不是分别发送可能半成功的任务/附件请求。服务端可为一个操作持久化多行内部审计，但对外只有一个命令回执、一个 operationId 和同一原子修订。桌面/手机读取本任务时保存每个附件的真实版本；首次从 v1 迁移的附件版本由服务端接管时分配。
+
+**空变更集的确定语义**：`payload.attachments` 始终是任务在 base 上完整预读并保留的引用清单；顶层 `attachments` 只列新增/删除元数据变更，`[]` 表示保留所有原引用。服务端在同一事务读取 base 对应的附件集合：无变更时逐一核对客户端完整清单后保留，不向附件行分配新版本；有变更时要求清单等于“base 集合 + 新增 − 删除”，仅对变更附件和任务分配新原子修订。手机 complete/archive 因无附件变更而 attachments=[] 时仍必须回传完整 payload 清单，不会删除附件。若客户端不想预读附件，服务端不提供 Merge Patch 捷径，必须返回 `sync.attachment_metadata_required`，不得代替客户端猜测合并。
 
 上传顺序：
 
@@ -510,6 +521,9 @@ Resolve(conflictId, choice, expectedConflictVersion):
    - 增量 tombstone：保留 tombstone，快照活体只能进入冲突，禁止复活。
 4. 对确实从未有增量且能证明只有单一桌面来源的账户，可由管理员执行显式“采用该快照”迁移：为每项分配新 serverRevision、写当前项+变更+迁移回执；来源不是用户确认时仍进入 pending。
 5. 附件 legacy 行补 serverRevision=0、source=legacy，先作为未版本化候选；与任务引用冲突时保留文件并生成冲突，不能删除字节。
+   - 旧桌面空上传 `items=[]`：只保存隔离归档和 hash，不生成 adopted 项、不删除任何权威项、不推进版本。
+   - 全新空账户且无任何备份/增量：直接建立空权威状态与 `items=[]` 的自包含 v2 快照，snapshotId/epoch 合法，版本不增加。
+   - 无备份 sync-only：跳过 legacy 快照比较，保留所有 sync_items/changes 和 tombstone；为已有附件与任务建立真实版本，不制造“无备份=空账户”的清除操作。
 6. 检查 `counter >= MAX(serverRevision)`、每个 change 对应当前版本链、cursor 未越过已物化内容、所有 task key/id/附件引用有效。迁移失败回滚该账户批次并保留 legacy 状态。
 7. 全部检查完成后置 `migration_state=ready`，生成新 epoch 与第一份 v2 快照；`pendingConflictCount` 可非零，但不能隐藏。pending 项不自动成为权威，客户端必须处理。
 8. 迁移回执保存规则、源 snapshotId/hash、增量 cursor、冲突 ID 和时间；重复运行幂等，不重复分配版本。
@@ -549,7 +563,7 @@ Resolve(conflictId, choice, expectedConflictVersion):
 | 6 | M 以 opM 原摘要重试 | 返回 r3 applied/replayed；M 确认完成，不清除更新的归档意图。 |
 | 7 | M 基于 r3 物化归档 opA2；提交 | 权威 r4：title=`A 编辑`、completed=true、archived=true。 |
 | 8 | B 选择复制本地副本 | 新 taskId T-copy、base=0、新 op；T 原任务不被覆盖。 |
-| 9 | A 明确删除 T，base=r4 | 权威 r6 tombstone（同一 aggregate 同时删除附件）；M 停止旧意图并保留删除提示。 |
+| 9 | A 从 bootstrapSnapshot 增量拉取至 cursor=7、收到 r4 后明确删除 T，base=r4 | baseProof=`sourceSnapshot(bootstrapSnapshot,r1)+observedThroughCursor=7`；权威 r6 tombstone（同一 aggregate 同时删除附件），M 停止旧意图。 |
 | 10 | 旧桌面整包上传 r2 | 返回 `backup.legacy_write_unsupported` 和隔离 `archiveId`，权威 r6 tombstone 不变；只有受控迁移可读取该归档。 |
 | 11 | 重建桌面/手机 | v2 快照含 T r6 tombstone、T-copy r5 和附件 r6 tombstone；cursor=`10`、epoch/hash 一致，迟到 r2/r3/r4 不复活。 |
 
@@ -565,14 +579,14 @@ Resolve(conflictId, choice, expectedConflictVersion):
 | Unknown | 已提交后丢响应、杀进程、重启、5xx/429/取消 | 原键对账，状态不写成未提交，不重复执行。 |
 | 连续意图 | 手机 complete→archive、双击、archive→complete、在途冲突 | 单 in-flight；旧键不变；最终意图明确；冲突不静默覆盖。 |
 | 版本 | 重复页、迟到响应、删除后旧写、同 base 双桌面 | 旧版本不倒退/不复活；删除需最新基准；冲突可恢复。 |
-| 迁移 | 快照+增量相同/不同、增量 tombstone、空账户、旧桌面 dirty | 增量优先保留；未知先后为 pending；旧 dirty 不丢；旧整包写拒绝。 |
-| 游标 | 多页、坏 cursor、floor 过期、epoch 改变 | 页与 cursor 原子；410 后走 v2 快照，outbox 保留。 |
+| 迁移 | 快照+增量相同/不同、增量 tombstone、旧桌面空上传、全新空账户、无备份 sync-only、旧桌面 dirty | 空上传不改权威；全新账户零项快照合法；sync-only 跳过 legacy 接管保留增量；未知先后为 pending；旧 dirty 不丢。 |
+| 游标 | 多页、坏 cursor、floor 过期、快照 cursor>floor、epoch 改变 | 页与 cursor 原子；快照从 startCursor=cursor 续拉，绝不从 0 补裁剪前历史；410 后走 v2 快照，outbox 保留。 |
 | 回执 | 日志裁剪、回执保留期内/后查询、重放旧响应 | 裁剪不丢回执；超期仍 Unknown，不换键自动重做；重放返回原始 ackCursor/完整 changes，本地版本与 cursor 不倒退。 |
 | schema | 缺 id/时间、key/id 不一致、错附件 taskId、未知扩展 | 坏命令拒绝且不堵其他任务；扩展字段保留并参与摘要。 |
 | golden | server/desktop/mobile 消费同一 fixture | canonical bytes、requestSha256、snapshotSha256、最终 r6 状态一致。 |
 | 恢复 | 每个取消点、缺附件、hash 错、磁盘满、权限失败 | 原任务/设置/附件/outbox 不变，无半套状态。 |
-| 附件 | 旧设备镜像、同 ID 不同 hash、重复上传、孤儿清理 | 不删新文件；冲突可见；元数据引用不指向缺 blob。 |
-| 能力 | 旧服务端无 capabilities、旧客户端 PUT、代理裸 404 | 不伪装成功/未提交；legacy 写明确拒绝；本地队列保留。 |
+| 附件 | 手机 complete/archive 空变更集、元数据未完整预读、旧设备镜像、同 ID 不同 hash | 空变更集保留完整 payload 清单和现有附件；未预读返回 attachment_metadata_required；不删新文件；无缺失引用。 |
+| 能力 | 旧服务端无 capabilities、旧客户端 PUT、legacy latest 与 v2 tombstone、代理裸 404 | legacy latest 永不返回 v2 tombstone；老手机写被拒后停 Worker，不能清空任务；新入口 404 不当空快照；本地队列保留。 |
 | 认证 | 真正撤销/过期、403、TLS/JSON 错、账户切换 | 只有明确凭证失效清会话；owner 隔离，无跨账号队列。 |
 | 手机 | API 26/31/新版及目标 OEM、进程回收/Worker 被杀 | 离线意图与 owner 不丢；不承诺后台准实时。 |
 | 升级 | 旧 APK 覆盖、旧私钥验证、Keystore/Widget 保留 | 正式证书匹配历史指纹；未验证不得发布。 |
@@ -590,8 +604,8 @@ Resolve(conflictId, choice, expectedConflictVersion):
 | 永久拒绝 | 400 sync.invalid、413 quota、422 schema | Rejected，保留错误和本地内容，其他项继续。 |
 | 协议不兼容 | capabilities 404/非 v2、sync.protocol_required、backup.legacy_write_unsupported | 停止写，保留队列，提示升级；不清本地数据。 |
 | 游标过期 | 410 sync.cursor_invalid | 保留 outbox，重建 v2 快照，不能当作写失败。 |
-| 回执不可考 | 410 sync.receipt_expired | UnknownExpired，人工核对，不自动新键。 |
-| 命令不存在 | 404 sync.command_not_found | 仅 v2 已协商且响应机器码可信时原键重试。 |
+| 回执不可考 | 回执在账户生命周期内保留；v2 不提供 `sync.receipt_expired` | 持续原键查询，无法确认时人工核对，不自动新键。 |
+| 命令不存在 | 404 sync.command_not_found | 仅 v2 已协商且机器码可信，且本地能证明原请求未发送时才原键原摘要重发；否则保持 Unknown 并查询。 |
 | 路由不存在 | 无机器码的 404/405/HTML | capability_unsupported 或 Unknown，不当作 command_not_found。 |
 | 凭证失效 | 401/403 且 code=auth.required/session_revoked/session_expired/invalid_refresh | 停止调度、保留队列、清会话；重新登录同 owner 后补交。 |
 | 权限/其他 401/403 | 非上述明确码、代理页面 | 保持 Unknown/Blocked，不清会话，先诊断。 |
@@ -607,31 +621,34 @@ Resolve(conflictId, choice, expectedConflictVersion):
 4. 桌面提供 `ILocalSyncStore.CommitLocalAsync`（任务/tombstone/outbox 同一事务）、`ApplyAuthoritativeAsync`（逐项版本+单调 cursor）、`ISyncTransport` v2 方法、`SyncOrchestrator.PushThenPullAsync`、`FirstRunMigrationCoordinator.ReconcileAsync`、`ConflictResolver`、`RestoreCoordinator`。
 5. Tasks 提供同步专用事务接口：读取/写入原始 TaskItemDto+附件元数据+本地版本+tombstone，不通过 UI Revision 猜测；`ITasksApi` 现有签名可保持。
 6. 与 C 约定 `IAttachmentStagingStore`/`AttachmentCommitCoordinator`：任务命令只提交已 staged 并验证的 blob 引用。
-7. 交付服务端迁移 fixture、桌面旧库 fixture、golden consumer 和本矩阵中 A 范围测试；不能只做 BackupService 的额外覆盖。
+7. **所有权**：A 负责 `server Sync/Backups/Data`、桌面 `Sync/Tasks/Tasks.Sqlite` 和同步迁移，不直接修改 `Settings.Core/Settings.Sqlite`、Attachment 或 Auth 的实现。A 只消费 C 冻结的 `ISettingsRestoreTransaction`、`IAttachmentStagingStore`、`IAuthSessionValidator` 接口；跨模块 DTO 放现有 Contracts，不在 C 文件上叠加实现。
+8. 交付服务端迁移 fixture、桌面旧库 fixture、golden consumer 和本矩阵中 A 范围测试；不能只做 BackupService 的额外覆盖。
 
 ### B. `mobile-reliability`（Android + 手机协议适配）
 
 1. 实现第 2.3 owner SQLite、command_queue、task_tombstones、renderVersion 与同任务连续意图规则；完成/归档永远先本地持久化。
-2. 实现 `IMosaicSyncTransport`：`Capabilities/Push/GetCommand/GetItem/Pull/LatestSnapshot/Download`；DTO 严格使用第 3 节字段，digest 与 golden 一致。
+2. 实现 `IMosaicSyncTransport`：`Capabilities/Push/GetCommand/GetItem/Pull/LatestV2Snapshot/DownloadV2Snapshot`；DTO 严格使用第 3 节字段，digest 与 golden 一致。不得再调用 legacy `/v1/backups/latest` 构建 v2 基线。
 3. 实现 `TaskCommandService.EnqueueIntentAsync`、`SyncWorker.ReconcileUnknownAsync/PushThenPullAsync`、`Projection.ApplyAuthoritativeAsync`；Push/Pull 共用该应用入口，必须校验 epoch、真实逐项 serverRevision 和单调 ackCursor，旧响应不得覆盖新投影。禁止在点击路径生成后即丢的随机键。
 4. 接入第 8 节错误分类；只有明确失效凭证清会话；切换 owner、退出和旧 PendingIntent 不串队列。
 5. SharedPreferences 只保留非权威配置；手机保留任务未知字段与附件元数据，不能清空桌面内容。
-6. 配对恢复、WorkManager、广播、投影和真机脚本沿用主计划范围；不改正式签名配置。
+6. **所有权**：B 负责 `mobile/src/Mosaic.Mobile.Core/Sync/Commands/Projection/Api`、Wire/Storage、移动端配对调用与调度。B 不改服务端 Auth；服务端配对端点由 C 实现，B 只按 `MobilePairingEndpoints` 的冻结 request/response、错误码与恢复语义调用。
+7. 配对恢复、WorkManager、广播、投影和真机脚本沿用主计划范围；不改正式签名配置。
 
 ### C. `platform-hardening`（认证、附件、平台）
 
 1. 提供附件 staged blob 接口：`PrepareAsync(id,taskId,size,sha256,stream)`、`CommitAsync(stagingId,expectedAttachmentRevision)`、`AbortAsync`、`VerifyAsync`、`OpenVerifiedAsync`；提交版本由 A 的命令事务决定。
 2. 旧 `DELETE /v1/attachments/{id}` 在 v2 模式下不得无版本镜像删除；实现带 `baseServerRevision/clientOperationId` 的 tombstone 或明确 409 要求走同步命令。
 3. 附件文件名/大小/hash 与所属任务验证、配额、同卷临时文件、旧 blob 保留、垃圾回收、崩溃恢复与清理指标符合第 5 节。
-4. 提供恢复原子性所需存储/设置事务和恢复日志；认证、主密钥、配对公开 transport 等仍按主计划，不另改同步 wire。
-5. 与 A 联合验证缺 blob/hash 错/磁盘满/权限失败时 DB 与文件均无可观察半套状态。
+4. **所有权**：C 负责 `Settings.Core/Settings.Sqlite`、`Attachments`、服务端 `Auth/MobilePairing/BackupCrypto/Storage` 与平台加固；A/B 不修改这些文件。C 独占实现 `ISettingsRestoreTransaction.PrepareAsync/CommitAsync/RollbackAsync`、`IAttachmentStagingStore`、`IAuthSessionValidator`、`MobilePairingEndpoints`，并保证同一 owner 的恢复日志与崩溃恢复。
+5. **接口评审冻结**：A+C 在实现前冻结 `ISettingsRestoreTransaction`、`IAttachmentStagingStore`、`IAuthSessionValidator` 的 DTO/事务边界；B+C 冻结配对 wire 后，B 不再另建服务端 Auth 端点。评审只确定接口，不引入第三方共享可变状态。
+6. 与 A 联合验证缺 blob/hash 错/磁盘满/权限失败时 DB 与文件均无可观察半套状态。
 
 ## 10. 开放风险与发布闸门
 
 1. **迁移无法自动证明历史先后**：旧桌面整包和手机增量没有时间链可安全比较；因此本契约选择 pending 冲突而非“自动合并”。首轮需要用户处理，不能宣称零操作迁移。
 2. **旧手机在途写无法完整取证**：旧实现没有持久 operation 请求体；升级必须停旧 Worker 并读权威项，不能恢复一个从未持久化的精确请求。
 3. **SQLite 与文件系统不是单一事务**：附件原子性依赖 staging+旧 blob 保留+启动恢复日志；必须实际故障注入，不能只靠 `File.Move` 注释宣称一致。
-4. **回执长期存储成本**：365 天和每账户预算需要容量监测；不能在超预算时破坏“同键不同请求不误判成功”。达到预算必须限流/告警并保留 Unknown 语义。
+4. **回执长期存储成本**：回执在账户生命周期内保留，每账户预算需要容量监测；不能在超预算时破坏“同键不同请求不误判成功”。达到预算必须限流/告警并保留 Unknown 语义，产品需另行评估冷存储归档，但冷归档仍须可查，不能视为可重做。
 5. **历史字段扩展**：任务未知字段由手机保留但服务端通用 schema 只冻结现有字段；新增关联实体必须先升级 schema/golden，不能塞入隐式本机状态。
 6. **设置与任务跨表恢复**：需现有 Settings 事务与 Tasks `IDatabaseSession` 真正可组合；若当前实现不能同库同事务，应先改造再开放原子恢复，不得部分成功。
 7. **发布与签名**：本阶段不验证私钥、不构建 APK/MSI、不部署。正式发布仍以旧证书验明、覆盖升级和跨端真实 Kestrel/SQLite 验收为闸门。

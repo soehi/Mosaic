@@ -243,7 +243,13 @@
         "cursor": "5",
         "clientObserved": "unknown",
         "ackCursor": "5",
-        "epochRef": "epoch"
+        "epochRef": "epoch",
+        "payloadAttachmentIds": [
+          "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        ],
+        "topLevelAttachmentChanges": [],
+        "existingAttachmentsRetained": true,
+        "clientFullMetadataPreloadRequired": true
       },
       "attachmentChanges": [],
       "baseProof": {
@@ -326,7 +332,13 @@
         "serverRevision": 4,
         "cursor": "7",
         "ackCursor": "7",
-        "epochRef": "epoch"
+        "epochRef": "epoch",
+        "payloadAttachmentIds": [
+          "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        ],
+        "topLevelAttachmentChanges": [],
+        "existingAttachmentsRetained": true,
+        "clientFullMetadataPreloadRequired": true
       },
       "attachmentChanges": [],
       "baseProof": {
@@ -382,7 +394,11 @@
         }
       ],
       "baseProof": {
-        "sourceOperation": "0000000000004000800000000000000e"
+        "sourceSnapshot": {
+          "snapshotId": "10000000000000000000000000000001",
+          "itemServerRevision": 1
+        },
+        "observedThroughCursor": "7"
       }
     }
   ],
@@ -544,8 +560,70 @@
         "replayed": true,
         "receiptStatus": "confirmed_history_pruned",
         "requiresSnapshot": true,
+        "ackCursor": "5",
+        "completeChangesReplayed": true,
         "newChangeCreated": false,
         "newOperationIdMustNotBeGenerated": true
+      }
+    },
+    {
+      "name": "legacy-empty-upload-does-not-clear-authority",
+      "request": {"method":"PUT","path":"/v1/backups","deviceId":"legacy-desktop","items":[]},
+      "expected": {
+        "status": 409,
+        "code": "backup.legacy_write_unsupported",
+        "archived": true,
+        "adoptedItemCount": 0,
+        "deletedAuthorityCount": 0,
+        "authoritativeRevisionUnchanged": 6
+      }
+    },
+    {
+      "name": "new-empty-account-self-contained-snapshot",
+      "account": {"legacyBackupCount":0,"syncItemCount":0},
+      "expected": {
+        "status": 200,
+        "format": "mosaic-sync-snapshot-v2",
+        "items": [],
+        "floor": "0",
+        "cursor": "0",
+        "startCursor": "0",
+        "selfContained": true,
+        "nextPullAfter": "0"
+      }
+    },
+    {
+      "name": "sync-only-account-without-backup",
+      "account": {"legacyBackupCount":0,"syncItemCount":1,"syncTombstoneCount":1},
+      "expected": {
+        "legacySnapshotComparisonSkipped": true,
+        "syncItemsPreserved": true,
+        "tombstonesPreserved": true,
+        "authorityCleared": false,
+        "realItemRevisionsRetained": true
+      }
+    },
+    {
+      "name": "legacy-mobile-never-reads-v2-tombstone-as-empty-task",
+      "legacyRead": {"path":"/v1/backups/latest","containsV2Snapshots":false},
+      "legacyWrite": {"path":"/v1/sync/changes","protocol":1},
+      "v2Read": {"path":"/v1/sync/snapshots/latest","oldClientStatus":404},
+      "expected": {
+        "legacyWriteCode": "sync.protocol_required",
+        "workerStops": true,
+        "localProjectionCleared": false,
+        "emptyTaskCreatedFromTombstone": false,
+        "v2SnapshotRequestedFromLegacyEndpoint": false
+      }
+    },
+    {
+      "name": "snapshot-after-pruning-starts-at-own-cursor",
+      "snapshot": {"floor":"8","cursor":"10","startCursor":"10","selfContained":true},
+      "expected": {
+        "nextPullAfter": "10",
+        "pullFromZeroRequired": false,
+        "completeCurrentStateInstalled": true,
+        "preFloorHistoryRequired": false
       }
     },
     {
@@ -685,7 +763,7 @@
   },
   "derived": {
     "canonicalizerUsedForDraft": "Python and .NET System.Text.Json cross-checked on 2026-11-28; ordinal object keys, UTF-8, no BOM",
-    "snapshotCanonicalSha256": "5994e14df01c2bc46fa313f8bec06d0813d07cd0ef5c6bc3bd034bcbad220307",
+    "snapshotCanonicalSha256": "b8a8383574814c9976c4eff05d5807605b49542bec874c66e856b3f426f803dc",
     "commands": {
       "desktop-a-edit": {
         "operationId": "0000000000004000800000000000000a",
@@ -937,7 +1015,11 @@
           "deleted": true,
           "baseServerRevision": 4,
           "baseProof": {
-            "sourceOperation": "0000000000004000800000000000000e"
+            "sourceSnapshot": {
+              "snapshotId": "10000000000000000000000000000001",
+              "itemServerRevision": 1
+            },
+            "observedThroughCursor": "7"
           },
           "clientRevision": 5,
           "payload": null,
@@ -950,7 +1032,7 @@
             }
           ]
         },
-        "requestSha256": "1e9c9b0f5a198736b4a036869a66a02064f91339aab1c875bc2dc707f8dc51ae"
+        "requestSha256": "f5c6cc19aac10344b9f19a0da45f479b3a429f787b3c457ac6cbc43526c81334"
       }
     },
     "snapshotMaterial": {
@@ -1001,7 +1083,10 @@
           },
           "attachments": []
         }
-      ]
+      ],
+      "floor": "0",
+      "startCursor": "10",
+      "selfContained": true
     }
   },
   "acceptanceAdditions": {
