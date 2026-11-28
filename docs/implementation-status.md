@@ -2022,10 +2022,14 @@ pwsh -File build/test-install.ps1
 ### 接口清单（供 A/B 组合）
 
 - `IAttachmentStagingStore.PrepareAsync/VerifyAsync/AbortAsync/CleanupAsync`；`CommitForSyncAsync(SqliteConnection, SqliteTransaction, stagingId, expectedAttachmentRevision, serverRevision, taskId, ct)` 必须在 sync-core 的 `Database.WriteAsync` 回调内调用。版本不符返回 `attachment.revision_conflict`，元数据不符返回 `attachment.metadata_conflict`，旧镜像删除返回 `409 attachment.version_required`。
-- `ISettingsRestoreTransaction.PrepareAsync(operation, ISettingsApi settings, ISettingsRestoreValidator validator, ct)`、`Commit(ITransactionSession, operation, ct)`；`SettingsSqliteModule.CreateRestoreTransaction()`。Prepare 按公开设置定义校验键、类型与范围，并调用 Core 实现的 source 语义验证；只写用户设置，拒绝 host config，不触发即时应用。Commit 只写调用方现有事务，异常向上传播以回滚任务、设置和恢复日志。
+- `ISettingsRestoreTransaction.PrepareAsync(operation, ISettingsApi settings, ISettingsRestoreValidator validator, ct)`、`Commit(ITransactionSession, operation, ct)`；`SettingsSqliteModule.CreateRestoreTransaction()`。
+  恢复回执 ID 只接受恢复编排 `restore-<32hex>-v<n>` 或服务端 v2 快照 `^[0-9a-f]{32}$`；两者都受约束，避免客户端任意字符串永久增长。Prepare 按公开设置定义校验键、类型与范围，并调用 Core 实现的 source 语义验证；只写用户设置，拒绝 host config，不触发即时应用。Commit 只写调用方现有事务，异常向上传播以回滚任务、设置和恢复日志。
 - `IAuthSessionValidator.ValidateAsync(accessToken)` 复用 `SessionService.AuthenticateAsync`。
 - `/v1/mobile/pairing/start` 接受可选 `{requestKey}`；同设备族同 key 返回同一 reference。`claim` 对同 reference 返回相同 deviceCode/shortCode；`poll` 在 approved 后 300 秒内重放同一加密保存的 session，状态仍为 approved，之后 consumed。
 - 设置恢复日志表 `settings_restore(restore_id PK, values_json, committed_at)`；服务端迁移 5 增加附件版本/tombstone 与配对恢复列。
+
+- 附件跨包补充：`FindStagedAsync(userId,id,sha256,ct)`、`FindCommittedAsync(userId,id,sha256,size,ct)`、`FindCommittedAsync(id,sha256,size,ct)` 只读定位已 staging/已提交 token；`PublishForSyncAsync(connection,tx,userId,id,expectedSha256,expectedSizeBytes,taskId,expectedAttachmentRevision,serverRevision,ct)` 在聚合事务内发布已上传字节版本，不新增 wire stagingId。
+- A 包 bd7da66 已集成后，C 发现其 restoreId 使用服务端 snapshotId，已由 fca3a99 放宽受约束格式并加测试；Attachment Release 构建及定向 10/10 已实测通过，Settings 定向测试待下一资源窗口复验。
 
 ### 迁移与升级影响
 
