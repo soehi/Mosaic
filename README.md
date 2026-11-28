@@ -2,9 +2,9 @@
 
 本地优先的 Windows 桌面任务工作台：任务、速览、浮窗、账户与备份、设置、维护集中在同一个模块化应用里。数据默认保存在本机 SQLite，账户与同步可选。
 
-当前版本 **0.19.4**：修复在任务速览内拖动任务条时的闪屏，拖拽气泡与预览窗只在几何真正变化时重绘，并降低拖动与桌面驻留期间的内存占用；0.19.2 的自动登录与自动备份保持不变。
+当前版本 **0.19.6**：任务同步改为统一版本化协议，修复多设备间旧快照覆盖新状态、已删除任务复活和手机操作误报未提交的问题；离线完成可在恢复网络后补交，冲突不再静默覆盖。
 
-Windows 安装包：[下载 Mosaic 0.19.4](https://github.com/soehi/Mosaic/releases/download/v0.19.4/Mosaic-0.19.4-win-x64.msi)。安装包自带 .NET 10 运行时，无需安装 SDK。
+Windows 安装包：[下载 Mosaic 0.19.6](https://github.com/soehi/Mosaic/releases/download/v0.19.6/Mosaic-0.19.6-win-x64.msi)。安装包自带 .NET 10 运行时，无需安装 SDK。
 
 ---
 
@@ -202,6 +202,8 @@ build/package.ps1
 
 **版本**
 
+- [0.19.6 发布说明](docs/releases/v0.19.6.md)
+- [0.19.5 发布说明](docs/releases/v0.19.5.md)
 - [0.19.4 发布说明](docs/releases/v0.19.4.md)
 - [0.19.3 发布说明](docs/releases/v0.19.3.md)
 - [0.19.2 发布说明](docs/releases/v0.19.2.md)

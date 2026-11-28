@@ -19,7 +19,8 @@ internal sealed record AppConfiguration(
     private const string FloatingMigration="floating-windows-v1";
     private const string AuthSyncMigration = "auth-sync-v1";
     private const string MaintenanceMigration = "maintenance-v1";
-    private static readonly string[] KnownMigrations = [PresenceMigration, ReleaseSummaryMigration,FloatingMigration,AuthSyncMigration,MaintenanceMigration];
+    private const string TaskSyncStoreMigration = "task-sync-store-v1";
+    private static readonly string[] KnownMigrations = [PresenceMigration, ReleaseSummaryMigration,FloatingMigration,AuthSyncMigration,MaintenanceMigration,TaskSyncStoreMigration];
 
     internal static AppConfiguration Load(AppPaths paths)
     {
@@ -58,6 +59,12 @@ internal sealed record AppConfiguration(
 
         if (!appliedMigrations.Contains(MaintenanceMigration, StringComparer.Ordinal))
             configuration = ApplyMaintenanceMigration(configuration);
+
+        // 0.19.6 moved the local sync store capability to tasks-sqlite. Installs that already
+        // recorded auth-sync-v1 never re-run that migration, so the tasks.sync.store@1 binding
+        // would stay missing and ModuleGraph.Resolve would refuse to start.
+        if (!appliedMigrations.Contains(TaskSyncStoreMigration, StringComparer.Ordinal))
+            configuration = ApplyTaskSyncStoreMigration(configuration);
 
         if (configuration != original)
         {
@@ -337,6 +344,7 @@ internal sealed record AppConfiguration(
             // Provided capability, so existing installs failed to start with
             // "Provider binding is missing or incompatible: tasks.transfer-repository@1".
             providers.TryAdd("tasks.transfer-repository@1", "tasks-sqlite");
+            providers.TryAdd("tasks.sync.store@1", "tasks-sqlite");
             providers.TryAdd("tasks.transfer@1", "tasks-core");
         }
         if (overrideModules) settings["host.modules"] = JsonSerializer.SerializeToElement(modules.ToArray());
@@ -384,6 +392,29 @@ internal sealed record AppConfiguration(
             .Append(migration)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+
+    // Adds the tasks.sync.store@1 binding introduced by the 0.19.6 unified sync model. Older
+    // installs recorded auth-sync-v1 before that capability existed and would otherwise keep a
+    // permanently missing binding: ModuleGraph.Resolve refuses to start without it.
+    private static AppConfiguration ApplyTaskSyncStoreMigration(AppConfiguration configuration)
+    {
+        var settings = configuration.Settings is null
+            ? new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            : new Dictionary<string, JsonElement>(configuration.Settings, StringComparer.Ordinal);
+        var overrideProviders = settings.ContainsKey("host.providers");
+        var providers = new Dictionary<string, string>(ReadProviderOverride(configuration) ?? configuration.Providers, StringComparer.Ordinal);
+        if (providers.TryGetValue("tasks.sync.store@1", out var bound) && bound == "tasks-sqlite")
+            return configuration with { AppliedMigrations = MarkMigration(configuration, TaskSyncStoreMigration) };
+        providers["tasks.sync.store@1"] = "tasks-sqlite";
+        if (overrideProviders)
+            settings["host.providers"] = JsonSerializer.SerializeToElement(providers);
+        return configuration with
+        {
+            Providers = overrideProviders ? configuration.Providers : providers,
+            Settings = settings,
+            AppliedMigrations = MarkMigration(configuration, TaskSyncStoreMigration)
+        };
+    }
 
     private static string[]? ReadModuleOverride(AppConfiguration configuration)
     {
