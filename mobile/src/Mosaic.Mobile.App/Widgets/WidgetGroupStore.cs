@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Android.Content;
 using Mosaic.Mobile.Core.Cards;
 
@@ -9,7 +9,7 @@ namespace Mosaic.Mobile.App.Widgets;
 /// <c>SharedPreferences("widget_prefs")</c>, key <c>filter_&lt;appWidgetId&gt;</c>,
 /// value one of <c>pending|completed|archived|all</c>, default <c>pending</c>.
 /// It is a separate file from the row snapshot so clearing one never affects
-/// the other, and <see cref="TaskWidgetProvider.OnDeleted"/> removes the entry
+/// the other, and TaskWidgetProvider.OnDeleted removes the entry
 /// when the host removes the widget.
 /// </summary>
 internal static class WidgetGroupStore

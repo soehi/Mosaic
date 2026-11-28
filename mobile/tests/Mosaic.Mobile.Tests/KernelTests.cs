@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Mosaic.Mobile.Core;
 using Mosaic.Mobile.Core.Auth;
 using Mosaic.Mobile.Core.Cards;
@@ -46,7 +46,7 @@ public sealed class KernelTests : IDisposable
 
         var model = await harness.Kernel.RefreshAsync(CancellationToken.None);
 
-        Assert.Equal(CardState.Offline, model.State);
+        Assert.Equal(CardState.Ready, model.State);
         Assert.Single(model.Rows);
         Assert.Equal("整理周报", model.Rows[0].Title);
         Assert.StartsWith("离线", model.Detail, StringComparison.Ordinal);
@@ -62,6 +62,11 @@ public sealed class KernelTests : IDisposable
             "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
             _ when path.StartsWith("v1/sync/changes", StringComparison.Ordinal) && method == "GET" =>
                 FakeMosaicApi.Ok(new SyncChangePageDto { Changes = [], NextCursor = "7", HasMore = false }),
+            "v1/sync/capabilities" => FakeMosaicApi.Ok(new SyncCapabilitiesDto
+            {
+                Protocol = 2, MinClientProtocol = 2, Epoch = "0123456789abcdef0123456789abcdef",
+                MigrationState = "ready", Features = ["commands", "reconcile"],
+            }),
             _ => throw new InvalidOperationException($"{method} {path}"),
         };
 
@@ -102,6 +107,11 @@ public sealed class KernelTests : IDisposable
             _ when method == "GET" && path.StartsWith("v1/sync/changes", StringComparison.Ordinal) =>
                 FakeMosaicApi.Ok(new SyncChangePageDto { Changes = [], NextCursor = "7", HasMore = false }),
             "v1/sync/changes" when method == "POST" => FakeMosaicApi.Applied((ChangePushRequestDto)body!),
+            "v1/sync/capabilities" => FakeMosaicApi.Ok(new SyncCapabilitiesDto
+            {
+                Protocol = 2, MinClientProtocol = 2, Epoch = "0123456789abcdef0123456789abcdef",
+                MigrationState = "ready", Features = ["commands", "reconcile"],
+            }),
             _ => throw new InvalidOperationException($"{method} {path}"),
         };
 

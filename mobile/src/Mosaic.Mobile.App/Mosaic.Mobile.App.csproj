@@ -33,6 +33,9 @@
     <RuntimeHostConfigurationOption Include="System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault" Value="true" Trim="false" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Xamarin.AndroidX.Work.Runtime" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Mosaic.Mobile.Core\Mosaic.Mobile.Core.csproj" />
     <ProjectReference Include="..\Mosaic.Mobile.Wire\Mosaic.Mobile.Wire.csproj" />
   </ItemGroup>

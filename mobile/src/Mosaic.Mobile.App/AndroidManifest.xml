@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <!-- The mobile client talks to the configured server over HTTPS only. -->
   <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
   <application android:allowBackup="false"
                android:fullBackupContent="false"
@@ -11,6 +13,17 @@
                android:supportsRtl="true"
                android:usesCleartextTraffic="false">
     <meta-data android:name="mosaicAppLinkHost" android:value="${mosaicAppLinkHost}" />
+    <service android:name="app.mosaic.tasks.MobileSyncWorker"
+             android:exported="false"
+             android:permission="android.permission.BIND_JOB_SERVICE" />
+    <receiver android:name="app.mosaic.tasks.SyncBootReceiver"
+              android:exported="true"
+              android:enabled="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
     <activity android:name="app.mosaic.tasks.PairingActivity" android:exported="true" android:excludeFromRecents="true" android:noHistory="false">
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />

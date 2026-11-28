@@ -29,6 +29,13 @@ public sealed record SyncedTask
 
     public required DateTimeOffset CreatedAtUtc { get; init; }
 
+    public DateTimeOffset UpdatedAtUtc { get; init; }
+
+    /// <summary>Untouched server payload used for provenance and conflict display.</summary>
+    public string AuthoritativePayloadJson { get; init; } = string.Empty;
+
+    public string? BaseProofJson { get; init; }
+
     public bool IsArchived => ArchivedAtUtc is not null;
 }
 

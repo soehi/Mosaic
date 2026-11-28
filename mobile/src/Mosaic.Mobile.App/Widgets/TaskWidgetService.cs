@@ -134,10 +134,8 @@ internal sealed class TaskRowFactory : Java.Lang.Object, RemoteViewsService.IRem
 
     private static IReadOnlyList<WidgetRow> LoadRows(Context context, WidgetTaskGroup group)
     {
-        var source = WidgetSnapshotStore.LoadItems(context);
-        return WidgetTaskSelector
-            .Select(source, group)
-            .Select(WidgetRowFactory.ToRow)
+        return TaskRowReader.LoadAsync(group, CancellationToken.None).GetAwaiter().GetResult()
+            .Select(item => new WidgetRow(item.Id.ToString("D"), item.Title, item.IsCompleted, item.IsArchived, item.UpdatedAtUtc))
             .ToList();
     }
 }

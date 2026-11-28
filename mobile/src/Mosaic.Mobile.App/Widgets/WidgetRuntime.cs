@@ -46,11 +46,6 @@ internal static class WidgetRuntime
             try
             {
                 var refresh = await MobileServices.Kernel.RefreshWidgetAsync(budget.Token).ConfigureAwait(false);
-                if (refresh.Items is { } items)
-                {
-                    WidgetSnapshotStore.Save(context, items);
-                }
-
                 return Remember(refresh.Model);
             }
             finally
@@ -78,11 +73,6 @@ internal static class WidgetRuntime
             try
             {
                 var result = await MobileServices.Kernel.ExecuteAsync(taskId, action, budget.Token).ConfigureAwait(false);
-                if (result.WidgetItems is { } items)
-                {
-                    WidgetSnapshotStore.Save(context, items);
-                }
-
                 Remember(result.Model);
                 WidgetRenderer.NotifyRowsChanged(context);
                 return result;
