@@ -21,7 +21,7 @@ public sealed class HttpSyncModule : IModuleActivation, IDisposable
             // （JSON 60 秒、附件 30 分钟），handler 本身不再设超时。
             Timeout = Timeout.InfiniteTimeSpan,
         };
-        _transport = new(_client, clock);
+        _transport = new(_client);
     }
 
     public static ModuleManifest Definition { get; } = new(

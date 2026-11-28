@@ -212,6 +212,7 @@ internal static class BuiltInModuleCatalog
                 context.Auth?.Api ?? throw new InvalidOperationException("Account API was not assembled before backup core."),
                 context.SyncTransport?.Transport ?? throw new InvalidOperationException("Backup transport was not assembled before backup core."),
                 context.Tasks?.Transfer ?? throw new InvalidOperationException("Task transfer was not assembled before backup core."),
+                context.Repository?.SyncStore ?? throw new InvalidOperationException("Task sync store was not assembled before sync core."),
                 context.Settings?.Api ?? throw new InvalidOperationException("Settings core was not assembled before backup core."),
                 new Mosaic.Kernel.ModuleExecutionGate(),
                 context.Diagnostics,

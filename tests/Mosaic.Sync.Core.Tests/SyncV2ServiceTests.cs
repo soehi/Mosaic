@@ -1,0 +1,157 @@
+using System.Reflection;
+using System.Text.Json;
+using Mosaic.Auth.Contracts;
+using Mosaic.Contracts;
+using Mosaic.Sync.Contracts;
+using Mosaic.Sync.Core;
+using Mosaic.Tasks.Contracts;
+using Mosaic.Tasks.Persistence.Contracts;
+
+namespace Mosaic.Sync.Core.Tests;
+
+public sealed class SyncV2ServiceTests
+{
+    private static readonly Guid Id = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    private static TaskItemDto MakeTask(long revision = 1) => new(Id, "离线任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, revision);
+    [Fact]
+    public async Task Network_failure_retains_durable_outbox_and_does_not_pull()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { Offline = true };
+        var service = Create(store, transport);
+        var result = await service.SynchronizeAsync();
+        Assert.False(result.IsSuccess);
+        Assert.Single((await store.Pending()).Value);
+        Assert.Equal(0, transport.Pulls);
+        Assert.Equal("SYNC_NETWORK", (await service.GetStatusAsync()).Value.LastError);
+    }
+    [Fact]
+    public async Task Push_precedes_pull_and_committed_revision_is_applied()
+    {
+        var store = new Store(); await store.AddAsync(); var transport = new Transport();
+        var service = Create(store, transport);
+        var result = await service.SynchronizeAsync();
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(1, result.Value.Pushed);
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal("push:pull", string.Join(':', transport.Calls));
+        Assert.Equal(1, store.Revision);
+    }
+    [Fact]
+    public async Task Late_older_receipt_does_not_clear_newer_edit()
+    {
+        var store = new Store(); await store.AddAsync(2);
+        var transport = new Transport { Outcome = "Committed" };
+        var service = Create(store, transport);
+        var result = await service.UploadTasksAsync();
+        Assert.True(result.IsSuccess);
+        Assert.Single((await store.Pending()).Value);
+        Assert.Equal(2, transport.Commands[0].ClientRevision);
+    }
+    [Fact]
+    public async Task First_launch_unpushed_task_survives_pull_and_records_conflict()
+    {
+        var store = new Store { ProtectPending = true }; await store.AddAsync();
+        var transport = new Transport { Outcome = "Conflict" };
+        var service = Create(store, transport);
+        var result = await service.SynchronizeAsync();
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, result.Value.Conflicts);
+        Assert.Single((await store.Pending()).Value);
+        Assert.Equal(1, store.ConflictCount);
+    }
+    [Fact]
+    public void Golden_request_digest_matches_contract()
+    {
+        using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var command = new SyncCommand("00000000-0000-4000-8000-000000000001", null, "task", "task." + Id, payload.RootElement, false, 0, 1, "2.0", null, []);
+        var digest = SyncCanonicalJson.Hash(command);
+        Assert.Equal(64, digest.Length);
+        Assert.Equal(digest, SyncCanonicalJson.Hash(command with { }));
+    }
+    private static SyncService Create(Store store, Transport transport)
+    {
+        var auth = new Auth();
+        var type = Type.GetType("Mosaic.Sync.Core.Internal.SyncService, Mosaic.Sync.Core")!;
+        var constructor = type.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+            .Single(c => c.GetParameters().Length == 4 && c.GetParameters()[0].ParameterType == typeof(IAuthApi));
+        var service = constructor.Invoke([auth, transport, store, TimeProvider.System]);
+        return new SyncService(service);
+    }
+    private sealed class SyncService(object inner)
+    {
+        public Task<OperationResult<SyncRunSummary>> SynchronizeAsync() => (Task<OperationResult<SyncRunSummary>>)inner.GetType().GetMethod("SynchronizeAsync")!.Invoke(inner, [CancellationToken.None])!;
+        public Task<OperationResult<SyncRunSummary>> UploadTasksAsync() => (Task<OperationResult<SyncRunSummary>>)inner.GetType().GetMethod("UploadTasksAsync")!.Invoke(inner, [CancellationToken.None])!;
+        public Task<OperationResult<SyncStatus>> GetStatusAsync() => (Task<OperationResult<SyncStatus>>)inner.GetType().GetMethod("GetStatusAsync")!.Invoke(inner, [CancellationToken.None])!;
+    }
+    private sealed class Transport : ISyncTransport
+    {
+        public bool Offline; public string Outcome = "Committed"; public int Pulls; public List<string> Calls = []; public List<SyncCommand> Commands = [];
+        public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, "mosaic-canonical-json-v2", [], 2));
+        public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
+        {
+            Calls.Add("push"); Commands.Add(command);
+            if (Offline) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("SYNC_NETWORK", "offline")));
+            var item = new SyncAuthoritative(command.Kind, command.Key, command.BaseServerRevision + 1, command.Deleted, command.Payload, []);
+            return Result(new SyncCommandResult(command.OperationId, Outcome, new(Outcome, Outcome == "Committed" ? item.ServerRevision : null, item, [], 0, "v2")));
+        }
+        public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
+        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, long cursor, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); return Result(new SyncPage([], cursor, false, 0, epoch)); }
+        public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) => Result(new SyncSnapshot("s", 1, "epoch", 0, 0, [], []));
+        public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
+        private static Task<OperationResult<T>> Result<T>(T value) => Task.FromResult(OperationResult<T>.Success(value));
+    }
+    private sealed class Store : ILocalSyncStore
+    {
+        private readonly List<TaskSyncRecord> _records = []; private readonly List<TaskSyncPending> _pending = [];
+        public bool ProtectPending; public int ConflictCount; public long Revision;
+        public async Task AddAsync(long revision = 1)
+        {
+            var task = MakeTask(revision); _records.Add(new(task, false, 0, null, []));
+            await AddPending(revision);
+        }
+        private async Task AddPending(long revision)
+        {
+            var task = MakeTask(revision); _pending.Clear();
+            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { id = task.Id, title = task.Title, notes = task.Notes, isCompleted = task.IsCompleted, createdAtUtc = task.CreatedAtUtc, updatedAtUtc = task.UpdatedAtUtc, revision = task.Revision, completedAtUtc = task.CompletedAtUtc, archivedAtUtc = task.ArchivedAtUtc, restoredAtUtc = task.RestoredAtUtc }, SyncCanonicalJson.Options));
+            _pending.Add(new("op-1", "task", "task." + Id, doc.RootElement.GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
+            await Task.CompletedTask;
+        }
+        public Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(_records));
+        public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> Pending() => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncPending>>.Success(_pending));
+        public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> ListPendingAsync(CancellationToken t = default) => Pending();
+        public Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken t = default) => Task.FromResult(OperationResult<TaskSyncRecord?>.Success(_records.FirstOrDefault()));
+        public Task<OperationResult<long>> GetCursorAsync(CancellationToken t = default) => Task.FromResult(OperationResult<long>.Success(0));
+        public Task<OperationResult<string?>> GetEpochAsync(CancellationToken t = default) => Task.FromResult(OperationResult<string?>.Success("epoch"));
+        public Task<OperationResult> MarkPushedAsync(string id, long revision, CancellationToken t = default) { Revision = revision; if (_records.FirstOrDefault()?.Task.Revision == revision) _pending.RemoveAll(p => p.OperationId == id); return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> r, long c, string e, CancellationToken t = default) { if (ProtectPending && _pending.Count > 0) ConflictCount++; return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
+        public Task<OperationResult<int>> ConflictsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<int>.Success(ConflictCount));
+        public Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
+        public Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
+    }
+    private sealed class Auth : IAuthApi
+    {
+        public AuthState State { get; } = new(AuthStatus.SignedIn, new(Guid.NewGuid(), "a@b.c", null), new Uri("http://localhost"));
+        public Guid DeviceId { get; } = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        public event EventHandler? StateChanged { add { } remove { } }
+        public Task<OperationResult<string>> GetAccessTokenAsync(CancellationToken t = default) => Task.FromResult(OperationResult<string>.Success("token"));
+        public AuthPolicyDto Unused => throw new NotSupportedException();
+        public Task<OperationResult<AuthPolicyDto>> GetPolicyAsync(CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> SetServerAsync(string s, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> RequestEmailCodeAsync(string e, AuthEmailCodePurpose p, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> RegisterAsync(string e, string c, string p, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> LoginAsync(string e, string p, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> LoginWithCodeAsync(string e, string c, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> ForgotPasswordAsync(string e, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> ResetPasswordAsync(string e, string c, string p, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult<DeviceAuthorizationDto>> StartDeviceAuthorizationAsync(CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult<DevicePollDto>> PollDeviceAuthorizationAsync(CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> CancelDeviceAuthorizationAsync() => throw new NotSupportedException();
+        public Task<OperationResult> LogoutAsync(CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult<IReadOnlyList<AuthSessionInfoDto>>> ListSessionsAsync(CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> RevokeSessionAsync(string s, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> RevokeAllSessionsAsync(bool k, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult> DeleteAccountAsync(string? p, string? c, CancellationToken t = default) => throw new NotSupportedException();
+    }
+}

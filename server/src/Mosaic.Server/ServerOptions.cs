@@ -77,6 +77,12 @@ public sealed class ServerOptions
     /// <summary>How long sync change history is kept before clients must fall back to a backup snapshot.</summary>
     public long SyncHistorySeconds { get; set; } = 90L * 24 * 60 * 60;
 
+    public long SyncTombstoneSeconds { get; set; } = 365L * 24 * 60 * 60;
+
+    public long SyncReceiptMaxPerUser { get; set; } = 100_000;
+
+    public int SyncSnapshotRetention { get; set; } = 20;
+
     /// <summary>Test seam: a deterministic clock.</summary>
     public TimeProvider? TimeProvider { get; set; }
 
@@ -118,6 +124,9 @@ public sealed class ServerOptions
             LoginFailureWindowSeconds = (int)Number(configuration, "MOSAIC_LOGIN_FAILURE_WINDOW_SECONDS", 900),
             DeviceCodeTtlSeconds = Number(configuration, "MOSAIC_DEVICE_TTL_SECONDS", 600),
             SyncHistorySeconds = Number(configuration, "MOSAIC_SYNC_HISTORY_DAYS", 90) * 24 * 60 * 60,
+            SyncTombstoneSeconds = Number(configuration, "MOSAIC_SYNC_TOMBSTONE_DAYS", 365) * 24 * 60 * 60,
+            SyncReceiptMaxPerUser = Number(configuration, "MOSAIC_SYNC_RECEIPT_MAX_PER_USER", 100_000),
+            SyncSnapshotRetention = (int)Number(configuration, "MOSAIC_SYNC_SNAPSHOT_RETENTION", 20),
             TrustedProxies = (Text(configuration, "MOSAIC_TRUSTED_PROXIES") ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             Email = new EmailSettings
@@ -178,7 +187,8 @@ public sealed class ServerOptions
         }
 
         if (AccessTokenSeconds <= 0 || RefreshTokenSeconds <= 0 || DeviceCodeTtlSeconds <= 0
-            || EmailCodeTtlSeconds <= 0 || EmailCodeResendSeconds <= 0 || SyncHistorySeconds <= 0)
+            || EmailCodeTtlSeconds <= 0 || EmailCodeResendSeconds <= 0 || SyncHistorySeconds <= 0
+            || SyncTombstoneSeconds <= 0 || SyncReceiptMaxPerUser <= 0 || SyncSnapshotRetention < 1)
         {
             throw new InvalidOperationException("令牌与验证码有效期必须为正数。");
         }

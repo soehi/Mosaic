@@ -181,6 +181,7 @@
     "Mosaic.Auth.Contracts",
     "Mosaic.Sync.Contracts",
     "Mosaic.Tasks.Contracts",
+    "Mosaic.Tasks.Persistence.Contracts",
     "Mosaic.Settings.Contracts"
   ],
   "Mosaic.Sync.Http": [

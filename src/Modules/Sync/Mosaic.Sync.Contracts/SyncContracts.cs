@@ -1,94 +1,60 @@
+using System.Text.Json;
 using Mosaic.Contracts;
 
 namespace Mosaic.Sync.Contracts;
 
-public static class SyncItemKinds
-{
-    public const string Task = "task";
-    public const string Setting = "setting";
-}
-
+public static class SyncItemKinds { public const string Task = "task"; public const string Setting = "setting"; }
 public static class SyncErrorCodes
 {
     public const string NotSignedIn = "SYNC_NOT_SIGNED_IN";
-    public const string SettingsInvalid = "SYNC_SETTINGS_INVALID";
-    public const string SnapshotInvalid = "SYNC_SNAPSHOT_INVALID";
-    public const string TasksImportFailed = "SYNC_TASKS_IMPORT_FAILED";
     public const string Disabled = "SYNC_DISABLED";
+    public const string Conflict = "SYNC_CONFLICT";
+    public const string NetworkUnavailable = "SYNC_NETWORK";
     public const string ServerUntrusted = "SYNC_SERVER_UNTRUSTED";
-    public const string NetworkUnavailable = "SYNC_NETWORK_UNAVAILABLE";
-    public const string AttachmentHashMismatch = "SYNC_ATTACHMENT_HASH_MISMATCH";
-    public const string AttachmentsInvalid = "SYNC_ATTACHMENTS_INVALID";
+    public const string SnapshotInvalid = "SYNC_SNAPSHOT_INVALID";
+    public const string CursorReset = "SYNC_CURSOR_RESET";
 }
-
-public sealed record BackupItemDto(string Kind, string Key, string Payload, long Revision);
-
-public sealed record BackupSnapshotDto(
-    string SnapshotId,
-    DateTimeOffset CreatedAtUtc,
-    int ItemCount,
-    string ContentSha256,
-    long TotalBytes,
-    long ServerRevision = 0,
-    string? Cursor = null,
-    // 服务器清单里 task 条目的数量；旧服务器不返回时为 -1，调用方应跳过空任务保护。
-    int TaskCount = -1);
-
-public sealed record BackupSnapshotContentDto(BackupSnapshotDto Snapshot, IReadOnlyList<BackupItemDto> Items);
-
-public sealed record BackupUploadResult(
-    string SnapshotId, int TaskCount, int SettingCount, long TotalBytes, long ServerRevision = 0, string? Cursor = null,
-    int AttachmentCount = 0, int DeletedAttachmentCount = 0);
-
-public sealed record RestoreSummary(int TaskCount, int SettingCount, int AttachmentCount = 0);
-
-/// <summary>服务器端附件元数据（来自 /v1/attachments 清单）。</summary>
-public sealed record RemoteAttachmentDto(Guid Id, Guid TaskId, string FileName, long SizeBytes, string Sha256, DateTimeOffset AddedAtUtc = default);
-
-/// <summary>当前账号在服务器上的附件清单与配额。</summary>
-public sealed record AttachmentManifestDto(
-    IReadOnlyList<RemoteAttachmentDto> Items, long UsageBytes, long QuotaBytes, long MaxBytes);
-
-public sealed record SyncState(
-    bool IsSignedIn,
-    bool IsBusy,
-    BackupSnapshotDto? LatestSnapshot,
-    RestoreSummary? LastRestore,
-    string? LastMessageKey);
-
+public sealed record SyncAttachmentRef(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, string AddedAtUtc, bool Deleted);
+public sealed record SyncAttachmentChange(string Operation, string Id, string Sha256, long SizeBytes, string? FileName, DateTimeOffset? AddedAtUtc);
+public sealed record SyncCommand(string OperationId, string? SourceOperation, string Kind, string Key, JsonElement? Payload, bool Deleted,
+    long BaseServerRevision, long ClientRevision, string SchemaVersion, JsonElement? BaseProof, IReadOnlyList<SyncAttachmentChange> Attachments);
+public sealed record SyncAuthoritative(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<SyncAttachmentRef> Attachments);
+public sealed record SyncConflict(string Kind, string Key, long BaseServerRevision, SyncAuthoritative Authoritative, JsonElement? LocalPayload, long LocalClientRevision);
+public sealed record SyncReceipt(string Outcome, long? ServerRevision, SyncAuthoritative? Authoritative, IReadOnlyList<SyncConflict> Conflicts, long? Cursor, string? MigrationState);
+public sealed record SyncCommandResult(string OperationId, string Outcome, SyncReceipt Receipt);
+public sealed record SyncCapabilities(int SyncProtocol, string Canonicalization, IReadOnlyList<string> Features, int MinSupportedProtocol);
+public sealed record SyncSnapshot(string SnapshotId, long Sequence, string Epoch, long Cursor, long Floor, IReadOnlyList<SyncAuthoritative> Items, IReadOnlyList<SyncAttachmentRef> Attachments);
+public sealed record SyncPage(IReadOnlyList<SyncAuthoritative> Items, long NextCursor, bool HasMore, long Floor, string Epoch);
+public sealed record SyncStatus(bool IsRunning, int PendingOperations, int ConflictCount, long Cursor, string? Epoch, DateTimeOffset? LastAttemptAtUtc, DateTimeOffset? LastSuccessAtUtc, string? LastError);
+public sealed record SyncRunSummary(int Pushed, int Pulled, int Conflicts, bool ResetRequired, string? Detail = null);
 public interface ISyncTransport
 {
-    Task<OperationResult<BackupSnapshotDto>> UploadAsync(
-        Uri server,
-        string accessToken,
-        Guid deviceId,
-        IReadOnlyList<BackupItemDto> items,
-        CancellationToken cancellationToken = default);
-    Task<OperationResult<BackupSnapshotDto?>> GetLatestAsync(Uri server, string accessToken, CancellationToken cancellationToken = default);
-    Task<OperationResult<BackupSnapshotContentDto>> DownloadAsync(Uri server, string accessToken, string snapshotId, CancellationToken cancellationToken = default);
-
-    /// <summary>读取当前账号在服务器上的附件清单（GET /v1/attachments）。</summary>
-    Task<OperationResult<AttachmentManifestDto>> ListAttachmentsAsync(Uri server, string accessToken, CancellationToken cancellationToken = default);
-
-    /// <summary>上传单个附件内容（PUT /v1/attachments/{id}），<paramref name="sha256"/> 用于服务器端完整性校验。</summary>
-    Task<OperationResult> UploadAttachmentAsync(Uri server, string accessToken, Guid taskId, Guid attachmentId, string fileName,
-        Stream content, string sha256, CancellationToken cancellationToken = default);
-
-    /// <summary>把附件内容流式写入 <paramref name="targetPath"/> 并校验 SHA-256；不符时删除落地文件并返回 <see cref="SyncErrorCodes.AttachmentHashMismatch"/>。</summary>
-    Task<OperationResult> DownloadAttachmentAsync(Uri server, string accessToken, Guid attachmentId, string targetPath,
-        string expectedSha256, CancellationToken cancellationToken = default);
-
-    /// <summary>删除服务器上的附件；服务器返回 404 视为成功（幂等）。</summary>
-    Task<OperationResult> DeleteAttachmentAsync(Uri server, string accessToken, Guid attachmentId, CancellationToken cancellationToken = default);
+    Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default);
+    Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken cancellationToken = default);
+    Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint endpoint, string accessToken, string operationId, CancellationToken cancellationToken = default);
+    Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint endpoint, string accessToken, string deviceId, long cursor, string epoch, int limit, CancellationToken cancellationToken = default);
+    Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, CancellationToken cancellationToken = default);
+    Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken cancellationToken = default);
 }
-
+public sealed record ServerEndpoint(Uri BaseAddress);
+public static class SyncDefaults { public const int Protocol = 2; public const string Canonicalization = "mosaic-canonical-json-v2"; public const string DeviceId = "desktop-a"; public const string SchemaVersion = "2.0"; }
 public interface ISyncApi
 {
-    SyncState State { get; }
     event EventHandler? StateChanged;
-
-    Task<OperationResult<BackupSnapshotDto?>> RefreshLatestAsync(CancellationToken cancellationToken = default);
+    SyncState State { get; }
+    Task<OperationResult<SyncRunSummary>> SynchronizeAsync(CancellationToken cancellationToken = default);
+    Task<OperationResult<SyncStatus>> GetStatusAsync(CancellationToken cancellationToken = default);
     Task<OperationResult<BackupUploadResult>> UploadAsync(bool includeSettings, CancellationToken cancellationToken = default);
-    // Replaces all local tasks with the downloaded backup. Callers must confirm with the user first.
+    Task<OperationResult<SyncRunSummary>> UploadTasksAsync(CancellationToken cancellationToken = default);
     Task<OperationResult<RestoreSummary>> DownloadAndReplaceAsync(CancellationToken cancellationToken = default);
+    Task<OperationResult<BackupSnapshotDto?>> RefreshLatestAsync(CancellationToken cancellationToken = default);
+}
+public sealed record BackupSnapshotDto(string SnapshotId, DateTimeOffset CreatedAtUtc, long ItemCount, long TotalBytes, long Cursor);
+public sealed record BackupUploadResult(int TaskCount, int SettingCount, int AttachmentCount);
+public sealed record RestoreSummary(int TaskCount, int SettingCount, int AttachmentCount);
+public sealed record SyncState(bool IsBusy, BackupSnapshotDto? LatestSnapshot, RestoreSummary? LastRestore, int PendingOperations = 0, int ConflictCount = 0);
+public static class SyncErrorCodeCompatibility
+{
+    public const string NetworkUnavailable = "SYNC_NETWORK";
+    public const string ServerUntrusted = "SYNC_SERVER_UNTRUSTED";
 }

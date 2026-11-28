@@ -1,0 +1,21 @@
+using System.Text.Json;
+using Mosaic.Contracts;
+using Mosaic.Tasks.Contracts;
+
+namespace Mosaic.Tasks.Persistence.Contracts;
+
+/// <summary>Local v2 sync state and durable outbox. Implemented by the task storage module.</summary>
+public interface ILocalSyncStore
+{
+    Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken cancellationToken = default);
+    Task<OperationResult<IReadOnlyList<TaskSyncPending>>> ListPendingAsync(CancellationToken cancellationToken = default);
+    Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken cancellationToken = default);
+    Task<OperationResult<long>> GetCursorAsync(CancellationToken cancellationToken = default);
+    Task<OperationResult<string?>> GetEpochAsync(CancellationToken cancellationToken = default);
+    Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, CancellationToken cancellationToken = default);
+    Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, CancellationToken cancellationToken = default);
+    Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
+    Task<OperationResult<int>> ConflictsAsync(CancellationToken cancellationToken = default);
+    Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
+    Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
+}

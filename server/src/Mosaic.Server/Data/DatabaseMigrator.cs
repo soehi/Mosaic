@@ -11,6 +11,7 @@ public sealed class DatabaseMigrator(Database database, TimeProvider timeProvide
         (2, "session_management_and_sync_floor", Schema.Migration2),
         (3, "attachments", Schema.Migration3),
         (4, "mobile_pairing", Schema.Migration4),
+        (5, "unified_sync_v2", Schema.Migration5),
     ];
 
     public async Task ApplyAsync(CancellationToken cancellationToken = default)
@@ -24,9 +25,12 @@ public sealed class DatabaseMigrator(Database database, TimeProvider timeProvide
                     CREATE TABLE IF NOT EXISTS schema_migrations(
                         version INTEGER PRIMARY KEY,
                         name TEXT NOT NULL,
-                        applied_at INTEGER NOT NULL);
+                        applied_at INTEGER NOT NULL,
+                        sha256 TEXT NOT NULL DEFAULT '');
                     """,
                     token).ConfigureAwait(false);
+                if (await connection.ScalarInt64Async(transaction, "SELECT COUNT(*) FROM pragma_table_info('schema_migrations') WHERE name='sha256'", token).ConfigureAwait(false) == 0)
+                    await connection.ExecuteAsync(null, "ALTER TABLE schema_migrations ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''", token).ConfigureAwait(false);
                 return 0;
             },
             cancellationToken).ConfigureAwait(false);
@@ -63,7 +67,7 @@ public sealed class DatabaseMigrator(Database database, TimeProvider timeProvide
                     await connection.ExecuteAsync(transaction, migration.Sql, token).ConfigureAwait(false);
                     await connection.ExecuteAsync(
                         transaction,
-                        "INSERT INTO schema_migrations(version, name, applied_at) VALUES($version, $name, $at)",
+                        "INSERT INTO schema_migrations(version, name, applied_at, sha256) VALUES($version, $name, $at, '')",
                         token,
                         ("$version", migration.Version),
                         ("$name", migration.Name),

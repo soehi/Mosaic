@@ -1,6 +1,6 @@
 namespace Mosaic.Server.Data;
 
-internal static class Schema
+public static class Schema
 {
     /// <summary>
     /// Migration 1. Never edit once released: append a new migration instead.
@@ -192,5 +192,112 @@ internal static class Schema
             short_code TEXT,
             cancelled_at INTEGER);
         CREATE INDEX ix_mobile_pairings_expires ON mobile_pairings(expires_at);
+        """;
+
+    /// <summary>
+    /// v2 is append-only: legacy snapshots remain readable as evidence, while current
+    /// sync_items and immutable command receipts form the authoritative data plane.
+    /// </summary>
+    public const string Migration5 = """
+        ALTER TABLE sync_items ADD COLUMN client_revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sync_items ADD COLUMN device_id TEXT NOT NULL DEFAULT '';
+        ALTER TABLE sync_items ADD COLUMN origin_operation_id TEXT;
+        ALTER TABLE sync_items ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 2;
+        ALTER TABLE sync_changes ADD COLUMN epoch TEXT;
+        ALTER TABLE sync_changes ADD COLUMN origin_operation_id TEXT;
+        ALTER TABLE sync_changes ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 2;
+        ALTER TABLE attachments ADD COLUMN server_revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE attachments ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE attachments ADD COLUMN deleted_at INTEGER;
+        ALTER TABLE attachments ADD COLUMN added_at_utc TEXT;
+
+        CREATE INDEX IF NOT EXISTS ix_sync_changes_user_seq ON sync_changes(user_id, seq);
+        CREATE INDEX ix_sync_changes_revision ON sync_changes(user_id, server_revision, seq);
+        CREATE INDEX ix_sync_items_origin ON sync_items(user_id, origin_operation_id);
+
+        CREATE TABLE sync_epochs(
+            user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            epoch TEXT NOT NULL,
+            migration_state TEXT NOT NULL,
+            cursor INTEGER NOT NULL DEFAULT 0,
+            floor INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL);
+        CREATE TABLE legacy_backup_archives(
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            device_id TEXT NOT NULL,
+            content_sha256 TEXT NOT NULL,
+            body_json TEXT NOT NULL,
+            received_at INTEGER NOT NULL,
+            import_state TEXT NOT NULL DEFAULT 'pending',
+            UNIQUE(user_id, device_id, content_sha256));
+        CREATE TABLE sync_commands(
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            operation_id TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            base_server_revision INTEGER NOT NULL,
+            base_proof_json TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            item_key TEXT NOT NULL,
+            request_sha256 TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            server_revision INTEGER,
+            receipt_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY(user_id, operation_id));
+        CREATE INDEX ix_sync_commands_origin ON sync_commands(user_id, device_id, operation_id);
+        CREATE TABLE sync_read_proofs(
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            device_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            item_key TEXT NOT NULL,
+            server_revision INTEGER NOT NULL,
+            deleted INTEGER NOT NULL,
+            payload_json TEXT,
+            PRIMARY KEY(user_id,device_id,kind,item_key));
+        CREATE TABLE sync_snapshots(
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            sequence INTEGER NOT NULL,
+            epoch TEXT NOT NULL,
+            floor INTEGER NOT NULL,
+            cursor INTEGER NOT NULL,
+            content_sha256 TEXT NOT NULL,
+            body_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            UNIQUE(user_id, sequence));
+        CREATE TABLE sync_snapshot_items(
+            snapshot_id TEXT NOT NULL REFERENCES sync_snapshots(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            device_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            item_key TEXT NOT NULL,
+            server_revision INTEGER NOT NULL,
+            deleted INTEGER NOT NULL,
+            payload_json TEXT,
+            attachments_json TEXT NOT NULL DEFAULT '[]',
+            PRIMARY KEY(snapshot_id, kind, item_key));
+        CREATE INDEX ix_sync_snapshot_revision
+            ON sync_snapshot_items(snapshot_id, kind, item_key, server_revision);
+        CREATE TABLE sync_migration_conflicts(
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,
+            item_key TEXT NOT NULL,
+            base_server_revision INTEGER NOT NULL,
+            authoritative_json TEXT,
+            local_payload_json TEXT,
+            local_client_revision INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            provenance_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            resolved_at INTEGER,
+            resolution_operation_id TEXT);
+        CREATE INDEX ix_sync_migration_pending
+            ON sync_migration_conflicts(user_id, status, kind, item_key);
+        CREATE UNIQUE INDEX ux_sync_migration_source
+            ON sync_migration_conflicts(user_id, source, kind, item_key, provenance_json)
+            WHERE status = 'pending';
         """;
 }

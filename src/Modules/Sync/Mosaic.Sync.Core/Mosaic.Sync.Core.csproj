@@ -5,6 +5,7 @@
 <ProjectReference Include="..\Mosaic.Sync.Contracts\Mosaic.Sync.Contracts.csproj" />
 <ProjectReference Include="..\..\Auth\Mosaic.Auth.Contracts\Mosaic.Auth.Contracts.csproj" />
 <ProjectReference Include="..\..\Tasks\Mosaic.Tasks.Contracts\Mosaic.Tasks.Contracts.csproj" />
+<ProjectReference Include="..\..\Tasks\Mosaic.Tasks.Persistence.Contracts\Mosaic.Tasks.Persistence.Contracts.csproj" />
 <ProjectReference Include="..\..\Settings\Mosaic.Settings.Contracts\Mosaic.Settings.Contracts.csproj" />
 </ItemGroup>
 </Project>

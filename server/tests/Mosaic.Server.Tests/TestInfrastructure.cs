@@ -84,6 +84,8 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
             if (exception is not null)
             {
                 line += " | " + exception.GetType().Name + ": " + exception.Message;
+                if (exception.InnerException is not null) line += " | " + exception.InnerException;
+                line += " | " + exception.StackTrace;
             }
 
             owner.Messages.Enqueue(line);

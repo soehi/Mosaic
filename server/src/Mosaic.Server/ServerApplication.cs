@@ -88,6 +88,8 @@ public static class ServerApplication
         builder.Services.AddSingleton<MobilePairingService>();
         builder.Services.AddSingleton<BackupService>();
         builder.Services.AddSingleton<SyncService>();
+        builder.Services.AddSingleton<V2CommandExecutor>();
+        builder.Services.AddSingleton<V2SnapshotService>();
         builder.Services.AddSingleton<AttachmentService>();
         builder.Services.AddSingleton<IEmailSender>(services => options.EmailSenderOverride
             ?? new SmtpEmailSender(services.GetRequiredService<ILogger<SmtpEmailSender>>()));
