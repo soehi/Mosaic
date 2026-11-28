@@ -170,7 +170,7 @@ public sealed class SettingsRepositoryTests
             await settingsApi.ActivateAsync();
             Assert.True((await storage.Session.ExecuteAsync(new("CREATE TABLE recovery_task(id TEXT PRIMARY KEY)"))).IsSuccess);
             var restore = settings.CreateRestoreTransaction();
-            var operation = new SettingsRestoreOperation("restore-1", new Dictionary<string, object?> { ["tasks.confirmDelete"] = false });
+            var operation = new SettingsRestoreOperation("restore-00000000000000000000000000000001-v1", new Dictionary<string, object?> { ["tasks.confirmDelete"] = false });
             Assert.True((await restore.PrepareAsync(operation, settingsApi.Api, settingsApi.Validator)).IsSuccess);
             var committed = await storage.Session.TransactionAsync(transaction =>
             {

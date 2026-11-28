@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using Mosaic.Contracts;
 using Mosaic.Settings.Contracts;
@@ -25,8 +26,8 @@ public sealed class SettingsRestoreTransaction : ISettingsRestoreTransaction
         if (_prepared is { } previous && previous.RestoreId == operation.RestoreId &&
             Canonical(previous.Values) != Canonical(new Dictionary<string, object?>(operation.Values, StringComparer.Ordinal)))
             return Fail<SettingsRestoreOperation>(ErrorCodes.Conflict, "相同恢复标识不能重复准备不同内容。");
-        if (string.IsNullOrWhiteSpace(operation.RestoreId) || operation.RestoreId.Length > 200)
-            return Fail<SettingsRestoreOperation>(ErrorCodes.ValidationFailed, "恢复标识无效。");
+        if (!IsValidRestoreId(operation.RestoreId))
+            return Fail<SettingsRestoreOperation>(ErrorCodes.ValidationFailed, "恢复标识必须由恢复编排发放（restore-<hex32>-v<数字>）。");
 
         var definitions = await settings.ListDefinitionsAsync(cancellationToken).ConfigureAwait(false);
         if (!definitions.IsSuccess) return OperationResult<SettingsRestoreOperation>.Failure(definitions.Error!);
@@ -61,9 +62,9 @@ public sealed class SettingsRestoreTransaction : ISettingsRestoreTransaction
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(transaction);
-        if (_prepared is null || _prepared.RestoreId != operation.RestoreId || JsonSerializer.Serialize(_prepared.Values) != JsonSerializer.Serialize(operation.Values))
+        if (_prepared is null || _prepared.RestoreId != operation.RestoreId || Canonical(_prepared.Values) != Canonical(operation.Values))
             return Failure(ErrorCodes.ValidationFailed, "恢复事务尚未准备或提交内容不同。");
-        var serialized = JsonSerializer.Serialize(operation.Values);
+        var serialized = Canonical(operation.Values);
         var inserted = transaction.Execute(new("""
             INSERT INTO settings_restore(restore_id,values_json,committed_at)
             VALUES($restoreId,$values,strftime('%s','now'))
@@ -117,6 +118,9 @@ public sealed class SettingsRestoreTransaction : ISettingsRestoreTransaction
         SettingValueKind.ProviderMap => value is IReadOnlyDictionary<string, string>,
         _ => false
     };
+
+    private static bool IsValidRestoreId(string? id) =>
+        id is { Length: >= 43 and <= 80 } && Regex.IsMatch(id, @"^restore-[0-9a-f]{32}-v[0-9]{1,6}$", RegexOptions.CultureInvariant);
 
     private static string Canonical(IReadOnlyDictionary<string, object?> values) =>
         JsonSerializer.Serialize(values.OrderBy(item => item.Key, StringComparer.Ordinal).ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal));

@@ -16,10 +16,10 @@ public sealed class SettingsRestoreTests
     {
         await using var layout = await Layout.CreateAsync();
         var restore = layout.Restore;
-        Assert.False((await restore.PrepareAsync(new("bad-1", new Dictionary<string, object?> { ["no.such.setting"] = 1 }), layout.Core.Api, layout.Core.Validator)).IsSuccess);
-        Assert.False((await restore.PrepareAsync(new("bad-2", new Dictionary<string, object?> { ["tasks.title.maxCharacters"] = "not-a-number" }), layout.Core.Api, layout.Core.Validator)).IsSuccess);
-        Assert.False((await restore.PrepareAsync(new("bad-3", new Dictionary<string, object?> { ["tasks.title.maxCharacters"] = -1L }), layout.Core.Api, layout.Core.Validator)).IsSuccess);
-        Assert.False((await restore.PrepareAsync(new("bad-4", new Dictionary<string, object?> { ["storage.location"] = "/tmp/db" }), layout.Core.Api, layout.Core.Validator)).IsSuccess);
+        Assert.False((await restore.PrepareAsync(new("bad-not-a-restore-id", new Dictionary<string, object?> { ["no.such.setting"] = 1 }), layout.Core.Api, layout.Core.Validator)).IsSuccess);
+        Assert.False((await restore.PrepareAsync(new("bad-not-a-restore-id", new Dictionary<string, object?> { ["tasks.title.maxCharacters"] = "not-a-number" }), layout.Core.Api, layout.Core.Validator)).IsSuccess);
+        Assert.False((await restore.PrepareAsync(new("bad-not-a-restore-id", new Dictionary<string, object?> { ["tasks.title.maxCharacters"] = -1L }), layout.Core.Api, layout.Core.Validator)).IsSuccess);
+        Assert.False((await restore.PrepareAsync(new("bad-not-a-restore-id", new Dictionary<string, object?> { ["storage.location"] = "/tmp/db" }), layout.Core.Api, layout.Core.Validator)).IsSuccess);
     }
 
     [Fact]
@@ -29,10 +29,10 @@ public sealed class SettingsRestoreTests
         var restore = layout.Restore;
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        var cancelledOperation = new SettingsRestoreOperation("cancel", new Dictionary<string, object?> { ["appearance.theme"] = "Dark" });
+        var cancelledOperation = new SettingsRestoreOperation("restore-00000000000000000000000000000002-v1", new Dictionary<string, object?> { ["appearance.theme"] = "Dark" });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => restore.PrepareAsync(cancelledOperation, layout.Core.Api, layout.Core.Validator, cancelled.Token));
 
-        var operation = new SettingsRestoreOperation("restore-1", new Dictionary<string, object?> { ["tasks.confirmDelete"] = false });
+        var operation = new SettingsRestoreOperation("restore-00000000000000000000000000000001-v1", new Dictionary<string, object?> { ["tasks.confirmDelete"] = false });
         Assert.True((await restore.PrepareAsync(operation, layout.Core.Api, layout.Core.Validator)).IsSuccess);
         var first = await layout.Session.TransactionAsync(transaction =>
             restore.Commit(transaction, operation) is { IsSuccess: true } ? 1 : 0);
@@ -40,14 +40,14 @@ public sealed class SettingsRestoreTests
         var replay = await layout.Session.TransactionAsync(transaction =>
             restore.Commit(transaction, operation) is { IsSuccess: true } ? 1 : 0);
         Assert.Equal(1, replay.Value);
-        var different = new SettingsRestoreOperation("restore-1", new Dictionary<string, object?> { ["tasks.title.maxCharacters"] = 200L });
+        var different = new SettingsRestoreOperation("restore-00000000000000000000000000000001-v1", new Dictionary<string, object?> { ["tasks.title.maxCharacters"] = 200L });
         var conflict = await restore.PrepareAsync(different, layout.Core.Api, layout.Core.Validator);
         Assert.False(conflict.IsSuccess);
         Assert.Equal(ErrorCodes.Conflict, conflict.Error?.Code);
 
         var rollback = await layout.Session.TransactionAsync<int>(transaction =>
         {
-            var rollbackOperation = new SettingsRestoreOperation("rollback", new Dictionary<string, object?> { ["tasks.confirmDelete"] = true });
+            var rollbackOperation = new SettingsRestoreOperation("restore-00000000000000000000000000000003-v1", new Dictionary<string, object?> { ["tasks.confirmDelete"] = true });
             Assert.True(restore.PrepareAsync(rollbackOperation, layout.Core.Api, layout.Core.Validator).GetAwaiter().GetResult().IsSuccess);
             Assert.True(restore.Commit(transaction, rollbackOperation).IsSuccess);
             throw new InvalidOperationException("simulated task restore failure");
