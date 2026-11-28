@@ -49,7 +49,9 @@ public static class V2Validation
         try { command = body.Deserialize<V2SyncCommand>(V2Json.Options) ?? throw new ApiException(400, "sync.invalid", "同步命令无效。"); }
         catch (JsonException) { throw new ApiException(400, "sync.invalid", "同步命令字段类型无效。"); }
         Validate(command);
-        return command;
+        return command.Kind == TaskKind
+            ? command with { Key = TaskId(command.Payload, command.Key!, command.Deleted) }
+            : command;
     }
 
     public static void Validate(V2SyncCommand command)
@@ -76,7 +78,9 @@ public static class V2Validation
 
         if (command.Kind == TaskKind)
         {
-            if (command.Key != "task." + TaskId(command.Payload, command.Key, command.Deleted))
+            var taskId = TaskId(command.Payload, command.Key, command.Deleted);
+            if (!Guid.TryParseExact(taskId, "D", out _)
+                || (command.Key != taskId && command.Key != "task." + taskId))
                 throw Invalid("key", "key 与 payload.id 不一致。");
             if (!command.Deleted) ValidateTask(command.Payload);
         }

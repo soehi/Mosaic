@@ -17,7 +17,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
         ArgumentNullException.ThrowIfNull(projection);
         await projection.RecoverInFlightAsync(cancellationToken).ConfigureAwait(false);
         var capabilities = await transport.CapabilitiesAsync(cancellationToken).ConfigureAwait(false);
-        var failed = await MapFailureAsync(projection, null, capabilities, cancellationToken).ConfigureAwait(false);
+        var failed = await MapFailureAsync(projection, null, capabilities, deviceId, cancellationToken).ConfigureAwait(false);
         if (failed is not null)
         {
             return failed;
@@ -25,7 +25,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
 
         if (!string.Equals(capabilities.Value!.Epoch, projection.Epoch, StringComparison.Ordinal) || projection.Baseline is null)
         {
-            var restored = await RestoreSnapshotAsync(projection, cancellationToken).ConfigureAwait(false);
+            var restored = await RestoreSnapshotAsync(projection, deviceId, cancellationToken).ConfigureAwait(false);
             if (restored is not null)
             {
                 return restored;
@@ -50,7 +50,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
 
             if (queue.State is "unknown" or "in_flight")
             {
-                var reconciled = await ReconcileUnknownAsync(projection, queue, cancellationToken).ConfigureAwait(false);
+                var reconciled = await ReconcileUnknownAsync(projection, queue, deviceId, cancellationToken).ConfigureAwait(false);
                 if (reconciled is not null)
                 {
                     return reconciled;
@@ -94,7 +94,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
             await projection.MarkDispatchAsync(command.OperationId, CommandDispatchStage.Sent, cancellationToken).ConfigureAwait(false);
             var pushed = await transport.PushAsync(command, CommandDispatchStage.Sent, cancellationToken).ConfigureAwait(false);
             var queueForPush = await projection.GetQueueAsync(Guid.Parse(command.Request.Key), cancellationToken).ConfigureAwait(false);
-            var failedPush = await MapFailureAsync(projection, queueForPush, pushed, cancellationToken).ConfigureAwait(false);
+            var failedPush = await MapFailureAsync(projection, queueForPush, pushed, deviceId, cancellationToken).ConfigureAwait(false);
             if (failedPush is not null)
             {
                 return failedPush;
@@ -108,12 +108,12 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
             confirmed++;
         }
 
-        return await PullAsync(projection, cancellationToken).ConfigureAwait(false) is { } pull
+        return await PullAsync(projection, deviceId, cancellationToken).ConfigureAwait(false) is { } pull
             ? new SyncRunResult(pull.Outcome, pull.ErrorCode, pull.Applied, confirmed)
             : new SyncRunResult(SyncActionOutcome.Completed, null, 0, confirmed);
     }
 
-    public async Task<SyncRunResult?> ReconcileUnknownAsync(TaskProjection projection, CommandQueueView queue, CancellationToken cancellationToken)
+    public async Task<SyncRunResult?> ReconcileUnknownAsync(TaskProjection projection, CommandQueueView queue, string deviceId, CancellationToken cancellationToken)
     {
         if (queue.OperationId is null || queue.RequestJson is null || queue.RequestSha256 is null)
         {
@@ -122,7 +122,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
         }
 
         var lookup = await transport.GetCommandAsync(queue.OperationId, cancellationToken).ConfigureAwait(false);
-        var failed = await MapFailureAsync(projection, queue, lookup, cancellationToken).ConfigureAwait(false);
+        var failed = await MapFailureAsync(projection, queue, lookup, deviceId, cancellationToken).ConfigureAwait(false);
         if (failed is not null)
         {
             return failed;
@@ -148,7 +148,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
         }
 
         var item = await transport.GetItemAsync(SyncKinds.Task, queue.ItemKey, cancellationToken).ConfigureAwait(false);
-        failed = await MapFailureAsync(projection, queue, item, cancellationToken).ConfigureAwait(false);
+        failed = await MapFailureAsync(projection, queue, item, deviceId, cancellationToken).ConfigureAwait(false);
         if (failed is not null)
         {
             return failed;
@@ -174,13 +174,13 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
         return null;
     }
 
-    public async Task<SyncRunResult> PullAsync(TaskProjection projection, CancellationToken cancellationToken)
+    public async Task<SyncRunResult> PullAsync(TaskProjection projection, string deviceId, CancellationToken cancellationToken)
     {
         var applied = 0;
         for (var page = 0; page < MaxPagesPerRun; page++)
         {
-            var response = await transport.PullAsync(projection.Cursor ?? "0", cancellationToken).ConfigureAwait(false);
-            var failed = await MapFailureAsync(projection, null, response, cancellationToken).ConfigureAwait(false);
+            var response = await transport.PullAsync(deviceId, projection.Cursor ?? "0", projection.Epoch, cancellationToken).ConfigureAwait(false);
+            var failed = await MapFailureAsync(projection, null, response, deviceId, cancellationToken).ConfigureAwait(false);
             if (failed is not null)
             {
                 return failed with { Applied = applied };
@@ -207,10 +207,10 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
         return new SyncRunResult(SyncActionOutcome.Unknown, "sync.too_many_pages", applied);
     }
 
-    private async Task<SyncRunResult?> RestoreSnapshotAsync(TaskProjection projection, CancellationToken cancellationToken)
+    private async Task<SyncRunResult?> RestoreSnapshotAsync(TaskProjection projection, string deviceId, CancellationToken cancellationToken)
     {
-        var latest = await transport.LatestV2SnapshotAsync(cancellationToken).ConfigureAwait(false);
-        var failed = await MapFailureAsync(projection, null, latest, cancellationToken).ConfigureAwait(false);
+        var latest = await transport.CreateV2SnapshotAsync(deviceId, cancellationToken).ConfigureAwait(false);
+        var failed = await MapFailureAsync(projection, null, latest, deviceId, cancellationToken).ConfigureAwait(false);
         if (failed is not null)
         {
             return failed;
@@ -218,7 +218,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
 
         var manifest = latest.Value!;
         var body = await transport.DownloadV2SnapshotAsync(manifest.SnapshotId ?? string.Empty, cancellationToken).ConfigureAwait(false);
-        failed = await MapFailureAsync(projection, null, body, cancellationToken).ConfigureAwait(false);
+        failed = await MapFailureAsync(projection, null, body, deviceId, cancellationToken).ConfigureAwait(false);
         if (failed is not null)
         {
             return failed;
@@ -257,7 +257,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
         return response.Changes.Select(AuthoritativeChange.From).ToArray();
     }
 
-    private async Task<SyncRunResult?> MapFailureAsync<T>(TaskProjection projection, CommandQueueView? queue, SyncTransportResult<T> response, CancellationToken cancellationToken)
+    private async Task<SyncRunResult?> MapFailureAsync<T>(TaskProjection projection, CommandQueueView? queue, SyncTransportResult<T> response, string deviceId, CancellationToken cancellationToken)
     {
         switch (response.Failure)
         {
@@ -307,7 +307,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
                 await projection.MarkCapabilityUnsupportedAsync(response.ErrorCode ?? "sync.capability_unsupported", cancellationToken).ConfigureAwait(false);
                 return new SyncRunResult(SyncActionOutcome.CapabilityUnsupported, response.ErrorCode);
             case SyncTransportFailure.CursorInvalid:
-                var restored = await RestoreSnapshotAsync(projection, cancellationToken).ConfigureAwait(false);
+                var restored = await RestoreSnapshotAsync(projection, deviceId, cancellationToken).ConfigureAwait(false);
                 return restored ?? new SyncRunResult(SyncActionOutcome.Completed, null);
             default:
                 return new SyncRunResult(SyncActionOutcome.Unknown, response.ErrorCode);

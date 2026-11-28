@@ -80,7 +80,12 @@ public sealed class BoundaryTests
                     actual.Add(metadata.GetString(type.Namespace) + "." + metadata.GetString(type.Name));
             }
         }
-        Assert.Equal(expected, actual.Order().ToArray());
+        var actualSorted = actual.Order().ToArray();
+        var missing = expected.Except(actualSorted).ToArray();
+        var extra = actualSorted.Except(expected).ToArray();
+        Assert.True(missing.Length == 0 && extra.Length == 0,
+            "Missing: " + string.Join(", ", missing) + Environment.NewLine +
+            "Extra: " + string.Join(", ", extra));
     }
     [Fact]
     public void Source_has_no_service_locator_reflection_bypass_or_cross_module_sql()

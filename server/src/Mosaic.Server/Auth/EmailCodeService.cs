@@ -254,7 +254,8 @@ public sealed class EmailCodeService(
                 UPDATE sessions SET revoked_at=$now WHERE user_id=$id AND revoked_at IS NULL;
                 UPDATE refresh_tokens SET revoked_at=$now WHERE user_id=$id AND revoked_at IS NULL;
                 UPDATE device_auth SET state='denied',secret_cipher=NULL WHERE user_id=$id AND state IN ('pending','approved');
-                """, token, ("$now", now), ("$id", userId)).ConfigureAwait(false);
+                DELETE FROM email_codes WHERE email_hash=$hash;
+                """, token, ("$now", now), ("$id", userId), ("$hash", emailHash)).ConfigureAwait(false);
             return 0;
         }, cancellationToken);
     }

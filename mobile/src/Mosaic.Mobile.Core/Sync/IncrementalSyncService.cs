@@ -33,7 +33,7 @@ public sealed class IncrementalSyncService
 
         try
         {
-            var result = await new SyncCoordinator(transport).PullAsync(projection, cancellationToken).ConfigureAwait(false);
+            var result = await new SyncCoordinator(transport).PullAsync(projection, "legacy-mobile", cancellationToken).ConfigureAwait(false);
             return new PullResult(result.Outcome switch
             {
                 SyncActionOutcome.Completed => PullOutcome.Completed,

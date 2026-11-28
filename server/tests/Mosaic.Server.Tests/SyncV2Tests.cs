@@ -6,35 +6,11 @@ namespace Mosaic.Server.Tests;
 
 public sealed class SyncV2Tests
 {
-    private static object Command(
-        string key,
-        string operationId,
-        long baseRevision,
-        object? payload = null,
-        object? baseProof = null,
-        bool deleted = false,
-        long clientRevision = 1,
-        object[]? attachments = null) => new
+    private static object TaskPayload(Guid id, string title = "任务", long revision = 1, bool isCompleted = false) => new
     {
-        protocol = 2,
-        deviceId = "desktop-a",
-        kind = "task",
-        key,
-        payload = deleted ? null : payload,
-        deleted,
-        baseServerRevision = baseRevision,
-        clientRevision,
-        clientOperationId = operationId,
-        idempotencyKey = operationId,
-        baseProof,
-        attachments = attachments ?? Array.Empty<object>(),
-    };
-
-    private static object TaskPayload(Guid id, string title = "任务", long revision = 1) => new
-    {
-        id = id.ToString(), title, notes = "", isCompleted = false,
-        createdAtUtc = "2026-01-01T00:00:00Z", updatedAtUtc = "2026-01-01T00:00:00Z",
-        revision, completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+        id = id.ToString(), title, notes = "", isCompleted,
+        createdAtUtc = "2026-01-01T00:00:00Z", updatedAtUtc = isCompleted ? "2026-01-01T02:00:00Z" : "2026-01-01T00:00:00Z",
+        revision, completedAtUtc = isCompleted ? "2026-01-01T02:00:00Z" : null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
         attachments = Array.Empty<object>(),
     };
 
@@ -152,6 +128,83 @@ public sealed class SyncV2Tests
         await scalar.DisposeAsync(); await verify.DisposeAsync(); SqliteConnection.ClearAllPools();
         File.Delete(path);
     }
+
+    [Fact]
+    public async Task Cross_device_flow_converges_after_snapshot_rebuild()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var token = (await server.RegisterAsync("v2-cross-device@example.com", "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        var id = Guid.NewGuid();
+        var key = id.ToString("D");
+
+        var desktopCreate = Command(key, "00000000000040008000000000000031", 0, TaskPayload(id), deviceId: "desktop-a");
+        Assert.Equal(HttpStatusCode.OK, (await server.PostAsync("/v1/sync/changes", desktopCreate, token)).StatusCode);
+
+        var snapshot = await server.PostAsync("/v1/sync/snapshots", new { deviceId = "mobile-m" }, token);
+        using var snapshotBody = JsonDocument.Parse(await snapshot.Content.ReadAsStringAsync());
+        var snapshotId = snapshotBody.RootElement.GetProperty("snapshotId").GetString();
+
+        var mobileComplete = Command(key, "00000000000040008000000000000032", 1,
+            TaskPayload(id, "手机完成", 2, isCompleted: true),
+            new { snapshotId, itemServerRevision = 1 }, clientRevision: 2, deviceId: "mobile-m");
+        Assert.Equal(HttpStatusCode.OK, (await server.PostAsync("/v1/sync/changes", mobileComplete, token)).StatusCode);
+
+        var pulls = await server.GetAsync("/v1/sync/pull?deviceId=desktop-a&cursor=0", token);
+        using var page = JsonDocument.Parse(await pulls.Content.ReadAsStringAsync());
+        var mobileChange = page.RootElement.GetProperty("changes").EnumerateArray()
+            .Last(item => item.GetProperty("key").GetString() == key && item.GetProperty("serverRevision").GetInt64() == 2);
+        Assert.True(mobileChange.GetProperty("payload").GetProperty("isCompleted").GetBoolean());
+
+        var desktopSnapshotResponse = await server.PostAsync("/v1/sync/snapshots", new { deviceId = "desktop-a" }, token);
+        using var desktopSnapshot = JsonDocument.Parse(await desktopSnapshotResponse.Content.ReadAsStringAsync());
+        var desktopSnapshotId = desktopSnapshot.RootElement.GetProperty("snapshotId").GetString();
+        var desktopDelete = Command(key, "00000000000040008000000000000033", 2, null,
+            new { snapshotId = desktopSnapshotId, itemServerRevision = 2 }, deleted: true, clientRevision: 3, deviceId: "desktop-a");
+        Assert.Equal(HttpStatusCode.OK, (await server.PostAsync("/v1/sync/changes", desktopDelete, token)).StatusCode);
+
+        var rebuilt = await server.PostAsync("/v1/sync/snapshots", new { deviceId = "desktop-b" }, token);
+        using var rebuiltBody = JsonDocument.Parse(await rebuilt.Content.ReadAsStringAsync());
+        var item = rebuiltBody.RootElement.GetProperty("items").EnumerateArray()
+            .Single(entry => entry.GetProperty("key").GetString() == key);
+        Assert.True(item.GetProperty("deleted").GetBoolean());
+        Assert.Equal(3, item.GetProperty("serverRevision").GetInt64());
+        Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_items WHERE kind='task' AND deleted=0")));
+
+        var legacy = await server.PutAsync("/v1/backups", new
+        {
+            deviceId = "desktop-old",
+            items = new[] { new { kind = "task", key, revision = 1L, payload = TaskPayload(id) } },
+        }, token);
+        Assert.Equal(HttpStatusCode.Conflict, legacy.StatusCode);
+        using var rebuiltAfterLegacy = JsonDocument.Parse(await (await server.PostAsync("/v1/sync/snapshots", new { deviceId = "desktop-b" }, token)).Content.ReadAsStringAsync());
+        Assert.True(rebuiltAfterLegacy.RootElement.GetProperty("items").EnumerateArray()
+            .Single(entry => entry.GetProperty("key").GetString() == key).GetProperty("deleted").GetBoolean());
+    }
+
+    private static object Command(
+        string key,
+        string operationId,
+        long baseRevision,
+        object? payload = null,
+        object? baseProof = null,
+        bool deleted = false,
+        long clientRevision = 1,
+        object[]? attachments = null,
+        string deviceId = "desktop-a") => new
+    {
+        protocol = 2,
+        deviceId,
+        kind = "task",
+        key,
+        payload = deleted ? null : payload,
+        deleted,
+        baseServerRevision = baseRevision,
+        clientRevision,
+        clientOperationId = operationId,
+        idempotencyKey = operationId,
+        baseProof,
+        attachments = attachments ?? Array.Empty<object>(),
+    };
 
     private static async Task<object> ScalarAsync(TestServerHost server, string text)
     {

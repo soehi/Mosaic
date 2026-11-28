@@ -6,152 +6,88 @@ namespace Mosaic.Auth.Http.Tests;
 
 public sealed class HttpSyncTransportTests
 {
-    private const string SnapshotJson =
-        """{"snapshotId":"snap-1","createdAt":"2026-11-19T08:00:00Z","itemCount":2,"contentSha256":"sha-1","sizeBytes":2048,"taskCount":1,"settingCount":1}""";
-
-    private static HttpSyncTransport Transport(bool allowLoopback = true) =>
-        new(new HttpClient(), clock: null, allowInsecureLoopback: allowLoopback);
-
-    [Fact]
-    public async Task Upload_requires_https_and_rejects_plain_http_remotes()
+    private static readonly Uri Server = new("http://127.0.0.1/");
+    private static (HttpSyncTransport Transport, StubHandler Handler) Transport(bool reachable = true)
     {
-        await using var server = new LoopbackServer();
+        var handler = new StubHandler(reachable);
+        return (new HttpSyncTransport(new HttpClient(handler)), handler);
+    }
 
-        var result = await Transport(allowLoopback: false).UploadAsync(
-            server.BaseUri, "access-1", Guid.NewGuid(), [new(SyncItemKinds.Task, "k", "{}", 1)]);
+    private sealed class StubHandler(bool reachable) : HttpMessageHandler
+    {
+        public string? Method { get; private set; }
+        public string? Path { get; private set; }
+        public string? Body { get; private set; }
+        public string? Authorization { get; private set; }
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal(SyncErrorCodes.ServerUntrusted, result.Error!.Code);
-        Assert.Empty(server.Requests);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (!reachable) throw new HttpRequestException("offline");
+            Method = request.Method.Method;
+            Path = request.RequestUri!.AbsolutePath;
+            Authorization = request.Headers.Authorization?.ToString();
+            Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            var json = Path switch
+            {
+                "/v1/sync/capabilities" => """{"protocol":2,"minClientProtocol":2,"epoch":"0123456789abcdef0123456789abcdef","migrationState":"ready","features":["commands","reconcile"],"legacyWritesAccepted":false,"serverVersion":"0.1.2"}""",
+                "/v1/sync/changes" => """{"protocol":2,"outcome":"applied","replayed":false,"receipt":{"operationId":"0000000000004000800000000000000a","requestSha256":"abc","outcome":"applied","serverRevision":2,"cursor":"3","ackCursor":"3","change":{"seq":3,"serverRevision":2,"kind":"task","key":"k"},"changes":[]},"cursor":"3","ackCursor":"3","changes":[],"change":null,"epoch":"0123456789abcdef0123456789abcdef"}""",
+                "/v1/sync/commands/operation-1" => """{"found":true,"receipt":{"operationId":"operation-1","requestSha256":"abc","outcome":"applied","serverRevision":2,"cursor":"3","ackCursor":"3","change":null,"changes":[]}}""",
+                "/v1/sync/pull" => """{"protocol":2,"epoch":"0123456789abcdef0123456789abcdef","changes":[],"nextCursor":"3","hasMore":false,"floor":"0","snapshotId":null}""",
+                "/v1/sync/snapshots" or "/v1/backups/snap-1" => """{"protocol":2,"format":"mosaic-sync-snapshot-v2","snapshotId":"snap-1","sequence":1,"epoch":"0123456789abcdef0123456789abcdef","floor":"0","cursor":"3","contentSha256":"abc","content":{"snapshotId":"snap-1","sequence":1,"epoch":"0123456789abcdef0123456789abcdef","floor":"0","cursor":"3","items":[],"attachments":[]}}""",
+                _ => "{}",
+            };
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) };
+        }
     }
 
     [Fact]
-    public async Task Upload_sends_the_device_identity_and_object_items()
+    public async Task Capabilities_reads_protocol_and_epoch()
     {
-        await using var server = new LoopbackServer();
-        server.Handler = (_, _) => (200, SnapshotJson);
-
-        var result = await Transport().UploadAsync(
-            server.BaseUri, "access-1", Guid.Parse("22222222-2222-2222-2222-222222222222"),
-            [
-                new(SyncItemKinds.Task, "33333333-3333-3333-3333-333333333333", """{"id":"33333333-3333-3333-3333-333333333333"}""", 7),
-                new(SyncItemKinds.Setting, "appearance.theme", """{"value":"Dark"}""", 1)
-            ]);
+        var (transport, handler) = Transport();
+        var result = await transport.CapabilitiesAsync(new(Server), "access", CancellationToken.None);
 
         Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.Equal("snap-1", result.Value.SnapshotId);
-        Assert.Equal(2, result.Value.ItemCount);
-        var request = Assert.Single(server.Requests);
-        Assert.Equal("PUT", request.Method);
-        Assert.Equal("/v1/backups", request.Path);
-        Assert.Equal("Bearer access-1", request.Authorization);
-        using var body = JsonDocument.Parse(request.Body);
-        Assert.Equal("22222222222222222222222222222222", body.RootElement.GetProperty("deviceId").GetString());
-        var items = body.RootElement.GetProperty("items");
-        Assert.Equal(2, items.GetArrayLength());
-        Assert.Equal("task", items[0].GetProperty("kind").GetString());
-        Assert.Equal(7, items[0].GetProperty("revision").GetInt64());
-        Assert.Equal("Dark", items[1].GetProperty("payload").GetProperty("value").GetString());
+        Assert.Equal(2, result.Value.Protocol);
+        Assert.Equal("ready", result.Value.MigrationState);
+        Assert.Equal("/v1/sync/capabilities", handler.Path);
+        Assert.Equal("Bearer access", handler.Authorization);
     }
 
     [Fact]
-    public async Task Upload_refuses_payloads_that_are_not_json_objects()
+    public async Task Command_uses_flat_wire_and_reads_receipt()
     {
-        await using var server = new LoopbackServer();
-
-        var notJson = await Transport().UploadAsync(server.BaseUri, "access-1", Guid.NewGuid(), [new(SyncItemKinds.Task, "k", "{oops", 1)]);
-        var notObject = await Transport().UploadAsync(server.BaseUri, "access-1", Guid.NewGuid(), [new(SyncItemKinds.Task, "k", "[1,2]", 1)]);
-
-        Assert.Equal(SyncErrorCodes.SnapshotInvalid, notJson.Error!.Code);
-        Assert.Equal(SyncErrorCodes.SnapshotInvalid, notObject.Error!.Code);
-        Assert.Empty(server.Requests);
-    }
-
-    [Fact]
-    public async Task Latest_returns_null_when_the_server_has_no_backup()
-    {
-        await using var server = new LoopbackServer();
-        server.Handler = (_, _) => (404, """{"code":"backup.not_found","message":"还没有备份。"}""");
-
-        var result = await Transport().GetLatestAsync(server.BaseUri, "access-1");
+        var (transport, handler) = Transport();
+        var command = new SyncCommand(2, "desktop-a", "task", "k", null, false, 1, 2,
+            "operation-1", "idem-1", null, []);
+        var result = await transport.SendCommandAsync(new(Server), "access", "desktop-a", command, CancellationToken.None);
 
         Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.Null(result.Value);
-        Assert.Equal("/v1/backups/latest", Assert.Single(server.Requests).Path);
+        Assert.Equal("applied", result.Value.Outcome);
+        Assert.Equal("3", result.Value.Receipt.Cursor);
+        Assert.Equal("POST", handler.Method);
+        Assert.Equal("/v1/sync/changes", handler.Path);
+        using var body = JsonDocument.Parse(handler.Body!);
+        Assert.Equal(2, body.RootElement.GetProperty("protocol").GetInt32());
+        Assert.Equal("operation-1", body.RootElement.GetProperty("clientOperationId").GetString());
+        Assert.Equal("idem-1", body.RootElement.GetProperty("idempotencyKey").GetString());
     }
 
     [Fact]
-    public async Task Latest_returns_the_snapshot_metadata()
+    public async Task Receipt_pull_and_snapshot_use_contract_paths()
     {
-        await using var server = new LoopbackServer();
-        server.Handler = (_, _) => (200, SnapshotJson);
-
-        var result = await Transport().GetLatestAsync(server.BaseUri, "access-1");
-
-        Assert.True(result.IsSuccess);
-        Assert.Equal("snap-1", result.Value!.SnapshotId);
-        Assert.Equal(2, result.Value.ItemCount);
-        Assert.Equal(2048, result.Value.TotalBytes);
-        Assert.Equal(1, result.Value.TaskCount);
-    }
-
-    [Fact]
-    public async Task Download_escapes_the_snapshot_id_and_reads_items()
-    {
-        await using var server = new LoopbackServer();
-        server.Handler = (_, _) => (200, $$"""{"snapshotId":"snap 1","items":[{"kind":"task","key":"k","payload":{"id":"1"},"revision":3}]}""");
-
-        var result = await Transport().DownloadAsync(server.BaseUri, "access-1", "snap 1");
-
-        Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.Equal("/v1/backups/snap%201", Assert.Single(server.Requests).Path);
-        var item = Assert.Single(result.Value.Items);
-        Assert.Equal(SyncItemKinds.Task, item.Kind);
-        Assert.Equal(3, item.Revision);
-        Assert.Contains("\"id\"", item.Payload);
-    }
-
-    [Fact]
-    public async Task Unauthorized_responses_map_to_not_signed_in()
-    {
-        await using var server = new LoopbackServer();
-        server.Handler = (_, _) => (401, """{"code":"auth.required"}""");
-
-        var result = await Transport().DownloadAsync(server.BaseUri, "expired", "snap-1");
-
-        Assert.False(result.IsSuccess);
-        Assert.Equal(SyncErrorCodes.NotSignedIn, result.Error!.Code);
-    }
-
-    [Fact]
-    public async Task Rate_limiting_is_reported_distinctly()
-    {
-        await using var server = new LoopbackServer();
-        server.Handler = (_, _) => (429, "");
-
-        var result = await Transport().GetLatestAsync(server.BaseUri, "access-1");
-
-        Assert.False(result.IsSuccess);
-        Assert.Equal("SYNC_RATE_LIMITED", result.Error!.Code);
-    }
-
-    [Fact]
-    public async Task Invalid_snapshot_responses_are_rejected()
-    {
-        await using var server = new LoopbackServer();
-        server.Handler = (_, _) => (200, """{"createdAt":"2026-11-19T08:00:00Z"}""");
-
-        var result = await Transport().GetLatestAsync(server.BaseUri, "access-1");
-
-        Assert.False(result.IsSuccess);
-        Assert.Equal(SyncErrorCodes.SnapshotInvalid, result.Error!.Code);
+        var (transport, _) = Transport();
+        var endpoint = new ServerEndpoint(Server);
+        Assert.Equal("operation-1", (await transport.GetReceiptAsync(endpoint, "access", "operation-1", CancellationToken.None)).Value.OperationId);
+        Assert.Equal(3L, (await transport.PullAsync(endpoint, "access", "desktop-a", "0", "0123456789abcdef0123456789abcdef", 200, CancellationToken.None)).Value.NextCursor);
+        Assert.Equal("snap-1", (await transport.CreateSnapshotAsync(endpoint, "access", "desktop-a", CancellationToken.None)).Value.SnapshotId);
+        Assert.Equal("snap-1", (await transport.DownloadSnapshotAsync(endpoint, "access", "snap-1", CancellationToken.None)).Value.SnapshotId);
     }
 
     [Fact]
     public async Task Unreachable_server_reports_network_unavailable()
     {
-        var result = await Transport().GetLatestAsync(LoopbackServer.ClosedUri(), "access-1");
-
+        var (transport, _) = Transport(reachable: false);
+        var result = await transport.CapabilitiesAsync(new(Server), "access", CancellationToken.None);
         Assert.False(result.IsSuccess);
         Assert.Equal(SyncErrorCodes.NetworkUnavailable, result.Error!.Code);
     }

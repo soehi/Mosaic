@@ -96,16 +96,22 @@ public sealed class AccountViewModelTests
 
     private sealed class FakeSync : ISyncApi
     {
-        public SyncState State { get; set; } = new(false, false, null, null, null);
+        public SyncState State { get; set; } = new(false, null, null);
         public event EventHandler? StateChanged { add { } remove { } }
         public int UploadCalls, DownloadCalls, RefreshCalls;
         public bool? LastIncludeSettings;
         public Task<OperationResult<BackupSnapshotDto?>> RefreshLatestAsync(CancellationToken cancellationToken = default)
         { RefreshCalls++; return Task.FromResult(OperationResult<BackupSnapshotDto?>.Success(State.LatestSnapshot)); }
         public Task<OperationResult<BackupUploadResult>> UploadAsync(bool includeSettings, CancellationToken cancellationToken = default)
-        { UploadCalls++; LastIncludeSettings = includeSettings; return Task.FromResult(OperationResult<BackupUploadResult>.Success(new("snap-1", 2, 1, 100))); }
+        { UploadCalls++; LastIncludeSettings = includeSettings; return Task.FromResult(OperationResult<BackupUploadResult>.Success(new(2, 1, 0))); }
         public Task<OperationResult<RestoreSummary>> DownloadAndReplaceAsync(CancellationToken cancellationToken = default)
-        { DownloadCalls++; State = State with { LastRestore = new(3, 2) }; return Task.FromResult(OperationResult<RestoreSummary>.Success(new(3, 2))); }
+        { DownloadCalls++; State = State with { LastRestore = new(3, 2, 0) }; return Task.FromResult(OperationResult<RestoreSummary>.Success(new(3, 2, 0))); }
+        public Task<OperationResult<SyncRunSummary>> SynchronizeAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<SyncRunSummary>.Success(new(0, 0, 0, false)));
+        public Task<OperationResult<SyncStatus>> GetStatusAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<SyncStatus>.Success(new(State.IsBusy, State.PendingOperations, State.ConflictCount, 0, null, null, null, null)));
+        public Task<OperationResult<SyncRunSummary>> UploadTasksAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<SyncRunSummary>.Success(new(0, 0, 0, false)));
     }
 
     private sealed class FakeSettings : ISettingsApi
@@ -176,7 +182,7 @@ public sealed class AccountViewModelTests
         public Task<Fixture> StartAsync(bool signedIn = false)
         {
             Auth.State = signedIn ? new AuthState(AuthStatus.SignedIn, Account, Server) : AuthState.SignedOut(Server);
-            Sync.State = new(signedIn, false, null, null, null);
+            Sync.State = new(signedIn, null, null);
             ViewModel = new AccountViewModel(Auth, new TestPairing(), Sync, Settings, Dialogs, new Dispatcher(), Diagnostics,
                 Opened.Add, Copied.Add);
             return Task.FromResult(this);
@@ -860,8 +866,8 @@ public sealed class AccountViewModelTests
         [
             new AuthSessionInfoDto("session-1", "Windows", "Windows 11", now.AddDays(-1), now, now.AddDays(30), true)
         ];
-        fixture.Sync.State = new(true, false,
-            new BackupSnapshotDto("snap-1", now, 3, "sha256", 100), new RestoreSummary(3, 2), null);
+        fixture.Sync.State = new(true,
+            new BackupSnapshotDto("snap-1", now, 3, 100, 7), new RestoreSummary(3, 2, 0));
         await fixture.ViewModel.InitializeAsync();
         Assert.True(fixture.ViewModel.HasRestore);
 

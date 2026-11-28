@@ -112,12 +112,12 @@ public sealed class MobilePairingTests
         var snapshotId = latest.GetProperty("snapshotId").GetString();
         Assert.Equal(backup.GetProperty("snapshotId").GetString(), snapshotId);
         var snapshot = await TestServerHost.JsonAsync(await host.GetAsync($"/v1/sync/snapshots/{snapshotId}", mobileAccess));
-        Assert.Equal(tasks.Take(4).Select(key => "task." + key).Order(), snapshot.GetProperty("items").EnumerateArray()
+        Assert.Equal(tasks.Take(4).Order(), snapshot.GetProperty("items").EnumerateArray()
             .Select(item => item.GetProperty("key").GetString()).Order());
         var cursor = latest.GetProperty("cursor").GetString();
         var changes = await TestServerHost.JsonAsync(await host.GetAsync($"/v1/sync/changes?after={cursor}&epoch=ready", mobileAccess));
         var change = Assert.Single(changes.GetProperty("changes").EnumerateArray());
-        Assert.Equal("task." + tasks[4], change.GetProperty("key").GetString());
+        Assert.Equal(tasks[4], change.GetProperty("key").GetString());
         var log = string.Join('\n', host.Logs.Messages);
         Assert.DoesNotContain(reference, log, StringComparison.Ordinal);
         Assert.DoesNotContain(deviceCode, log, StringComparison.Ordinal);

@@ -185,14 +185,10 @@ Mosaic.Storage.Sqlite.SqliteModule
 Mosaic.Storage.Sqlite.SqliteOptions
 Mosaic.Storage.Sqlite.SqliteStorageRelocation
 Mosaic.Storage.Sqlite.StorageSettingSource
-Mosaic.Sync.Contracts.AttachmentManifestDto
-Mosaic.Sync.Contracts.BackupItemDto
-Mosaic.Sync.Contracts.BackupSnapshotContentDto
 Mosaic.Sync.Contracts.BackupSnapshotDto
 Mosaic.Sync.Contracts.BackupUploadResult
 Mosaic.Sync.Contracts.ISyncApi
 Mosaic.Sync.Contracts.ISyncTransport
-Mosaic.Sync.Contracts.RemoteAttachmentDto
 Mosaic.Sync.Contracts.RestoreSummary
 Mosaic.Sync.Contracts.ServerEndpoint
 Mosaic.Sync.Contracts.SyncAttachmentChange

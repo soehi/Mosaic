@@ -23,7 +23,7 @@ internal sealed class FakeMosaicApi : IMosaicApi
         {
             "v1/sync/capabilities" => Capabilities(),
         _ when path.StartsWith("v1/sync/snapshots/", StringComparison.Ordinal) => EmptySnapshot(),
-        _ when path.StartsWith("v1/sync/changes", StringComparison.Ordinal) && method == "GET" =>
+        _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) && method == "GET" =>
                 Ok(new SyncChangePageDto { Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef", Changes = [], NextCursor = "0", HasMore = false }),
             _ => throw new InvalidOperationException($"No response configured for {method} {path}."),
         };
@@ -94,9 +94,9 @@ internal sealed class FakeMosaicApi : IMosaicApi
     public static object RespondByPath(string path) => path switch
     {
         "v1/sync/capabilities" => Capabilities(),
-        _ when path.StartsWith("v1/sync/changes", StringComparison.Ordinal) => Ok(new SyncChangePageDto
+        _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) => Ok(new SyncChangePageDto
         {
-            Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef", Changes = [], NextCursor = path.Split("cursor=", StringSplitOptions.None).LastOrDefault() ?? "0", HasMore = false,
+            Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef", Changes = [], NextCursor = "0", HasMore = false,
         }),
         _ => throw new InvalidOperationException(path),
     };

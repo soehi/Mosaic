@@ -10,7 +10,8 @@ public interface IMosaicSyncTransport
     Task<SyncTransportResult<ChangePushResponseDto>> PushAsync(CommandMaterialization command, CommandDispatchStage stage, CancellationToken cancellationToken);
     Task<SyncTransportResult<CommandLookupDto>> GetCommandAsync(string operationId, CancellationToken cancellationToken);
     Task<SyncTransportResult<ItemLookupDto>> GetItemAsync(string kind, string key, CancellationToken cancellationToken);
-    Task<SyncTransportResult<SyncChangePageDto>> PullAsync(string cursor, CancellationToken cancellationToken);
+    Task<SyncTransportResult<SyncChangePageDto>> PullAsync(string deviceId, string cursor, string? epoch, CancellationToken cancellationToken);
+    Task<SyncTransportResult<SnapshotV2Dto>> CreateV2SnapshotAsync(string deviceId, CancellationToken cancellationToken);
     Task<SyncTransportResult<SnapshotV2Dto>> LatestV2SnapshotAsync(CancellationToken cancellationToken);
     Task<SyncTransportResult<SnapshotV2Dto>> DownloadV2SnapshotAsync(string snapshotId, CancellationToken cancellationToken);
 }
@@ -122,7 +123,7 @@ public sealed class MosaicSyncTransport(IMosaicApi api, IAccessTokenSource token
         return await ClassifyAsync(response, CommandDispatchStage.Sent, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<SyncTransportResult<SyncChangePageDto>> PullAsync(string cursor, CancellationToken cancellationToken)
+    public async Task<SyncTransportResult<SyncChangePageDto>> PullAsync(string deviceId, string cursor, string? epoch, CancellationToken cancellationToken)
     {
         var token = await tokens.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
         if (token is null)
@@ -130,7 +131,27 @@ public sealed class MosaicSyncTransport(IMosaicApi api, IAccessTokenSource token
             return Failed<SyncChangePageDto>(SyncTransportFailure.NotSent, 0, "sync.session_unavailable");
         }
 
-        var response = await api.GetAsync<SyncChangePageDto>("v1/sync/changes?protocol=2&limit=200&cursor=" + Uri.EscapeDataString(cursor), token, cancellationToken).ConfigureAwait(false);
+        var path = "v1/sync/pull?deviceId=" + Uri.EscapeDataString(deviceId)
+            + "&cursor=" + Uri.EscapeDataString(cursor)
+            + "&limit=200";
+        if (!string.IsNullOrEmpty(epoch))
+        {
+            path += "&epoch=" + Uri.EscapeDataString(epoch);
+        }
+
+        var response = await api.GetAsync<SyncChangePageDto>(path, token, cancellationToken).ConfigureAwait(false);
+        return await ClassifyAsync(response, CommandDispatchStage.NotSent, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<SyncTransportResult<SnapshotV2Dto>> CreateV2SnapshotAsync(string deviceId, CancellationToken cancellationToken)
+    {
+        var token = await tokens.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+        if (token is null)
+        {
+            return Failed<SnapshotV2Dto>(SyncTransportFailure.NotSent, 0, "sync.session_unavailable");
+        }
+
+        var response = await api.PostAsync<SnapshotV2Dto>("v1/sync/snapshots", new { deviceId }, token, cancellationToken).ConfigureAwait(false);
         return await ClassifyAsync(response, CommandDispatchStage.NotSent, cancellationToken).ConfigureAwait(false);
     }
 

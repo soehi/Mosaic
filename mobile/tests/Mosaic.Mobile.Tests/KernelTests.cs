@@ -60,7 +60,7 @@ public sealed class KernelTests : IDisposable
         harness.Api.Responder = (method, path, _) => path switch
         {
             "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
-            _ when path.StartsWith("v1/sync/changes", StringComparison.Ordinal) && method == "GET" =>
+            _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) && method == "GET" =>
                 FakeMosaicApi.Ok(new SyncChangePageDto { Changes = [], NextCursor = "7", HasMore = false }),
             "v1/sync/capabilities" => FakeMosaicApi.Ok(new SyncCapabilitiesDto
             {
@@ -104,7 +104,7 @@ public sealed class KernelTests : IDisposable
         harness.Api.Responder = (method, path, body) => path switch
         {
             "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
-            _ when method == "GET" && path.StartsWith("v1/sync/changes", StringComparison.Ordinal) =>
+            _ when method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal) =>
                 FakeMosaicApi.Ok(new SyncChangePageDto { Changes = [], NextCursor = "7", HasMore = false }),
             "v1/sync/changes" when method == "POST" => FakeMosaicApi.Applied((ChangePushRequestDto)body!),
             "v1/sync/capabilities" => FakeMosaicApi.Ok(new SyncCapabilitiesDto

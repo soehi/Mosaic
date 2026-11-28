@@ -7,6 +7,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\..\src\Mosaic.Server\Mosaic.Server.csproj" />
+    <ProjectReference Include="..\..\..\mobile\src\Mosaic.Mobile.Core\Mosaic.Mobile.Core.csproj" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />

@@ -1,5 +1,42 @@
 # Mosaic：实施与验证记录
 
+## 阶段 2 跨包集成验收（2026-11-28）
+
+**根因位置**
+
+- 阶段 1 三包分别开发，旧测试仍按已移除的 `/v1/backups`、旧 `BackupSnapshotDto` 与旧 `HttpSyncTransport` 构造：`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`、`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs`。
+- 设置恢复事务收敛后，`server/src/Mosaic.Server/Auth/EmailCodeService.cs` 的 `ResetPasswordAsync` 只消费当前重置码，未撤销同邮箱其他用途验证码；原密码重置测试要求全部邮件码失效。
+- 手机 v2 拉取仍调用旧 `GET /v1/sync/changes`，而服务端 v2 为 `GET /v1/sync/pull`；恢复时使用 latest 快照却没有该设备的读取证明；服务端又允许 `task.<guid>` 作为任务 key，手机投影要求 GUID，导致真实跨端补交被判冲突或协议错误。
+- 数据库位置迁移改为“复制并验证 → 持久化位置 → 再删除源库”两阶段，旧测试仍期望复制后立即删除源库：`tests/Mosaic.Storage.Sqlite.Tests/StorageRelocationTests.cs`。
+- 合并公开 API 清单时带入 4 个已删除的旧同步 DTO，架构测试与实际导出的程序集不一致。
+- 旧正式 APK 私钥在本机未找到；当前 `deploy/mosaic-mobile-0.3.5-release.apk` 为 `CN=Android Debug`，证书 SHA-256 为 `dc422bdb365ce732ad10e08f1f1dbd739b53a28a9761889121b532830c1d0dbd`，不是历史正式证书 `87a5986a8199c97ae94ff6a380707ef6690273d26c54c6904909a2e81f797add`。
+
+**改动位置**
+
+- `server/src/Mosaic.Server/Data/Schema.cs`：`Migration5` 合并同步 v2 与平台恢复结构；`DatabaseMigrator.cs` 使用 `unified_sync_v2_and_recoverable_platform_state`。
+- `server/src/Mosaic.Server/ServerApplication.cs`：同一容器注册 `V2CommandExecutor`、`V2SnapshotService`、`AttachmentService`/`IAttachmentStagingStore` 与认证清理后台服务。
+- `server/src/Mosaic.Server/Auth/EmailCodeService.cs` `ResetPasswordAsync`：改密事务内删除该邮箱全部 `email_codes`。
+- `server/src/Mosaic.Server/Sync/V2Validation.cs`：任务 key 在入口规范为 32 位 GUID，接受旧 `task.<guid>` 输入但不再把它写入权威状态。
+- `mobile/src/Mosaic.Mobile.Core/Sync/MosaicSyncTransport.cs`：拉取改走 `/v1/sync/pull` 并携带 deviceId/epoch；新增设备快照创建。`SyncCoordinator.cs` 在恢复与 Cursor 失效时使用本设备快照，`IncrementalSyncService.cs` 兼容入口传入独立设备标识。
+- `server/src/Mosaic.Server/Attachments/IAttachmentStagingStore.cs`：合并上传暂存、同步提交与权威只读查找接口。
+- `src/Modules/Settings/Mosaic.Settings.Contracts/Mosaic.Settings.Contracts.csproj`：去重 Storage.Contracts 引用；`SettingsRestoreTransaction.cs` 同时接受 `restore-…-vN` 与服务端 32 位 hex snapshotId。
+- `tests/Mosaic.Server.Tests/SyncV2Tests.cs`：新增桌面创建 → 手机读取自己的快照并完成 → 桌面读取自己的快照并删除 → 快照重建已删除 → legacy PUT 409 后仍不复活。
+- `tests/Mosaic.Server.Tests/MobileCrossEndTests.cs`：真实 Kestrel + 手机 Core，覆盖手机快照引导、离线完成入队、关闭并重开投影、同键补交、服务端当前项确认。
+- `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`、`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs`、`tests/Mosaic.Storage.Sqlite.Tests/StorageRelocationTests.cs`、`tests/Mosaic.Architecture.Tests/BoundaryTests.cs`：更新到 v2 API、两阶段迁移语义与精确 API 差异报告。
+- `build/public-api.txt`：合并两包新增 API，移除已删除的旧同步 DTO。
+
+**验证结果**
+
+- 服务端 `Mosaic.Server.Tests` 91/91（含真实 Kestrel + 手机 Core 离线队列补交）；手机 `Mosaic.Mobile.Tests` 87/87；`Mosaic.Wpf.Tests` 187/187；`Mosaic.Auth.Http.Tests` 33/33。
+- `Mosaic.Sync.Core.Tests` 5/5、`Mosaic.Storage.Sqlite.Tests` 31/31、`Mosaic.Settings.Sqlite.Tests` 10/10、`Mosaic.Tasks.Core.Tests` 39/39、`Mosaic.Architecture.Tests` 5/5。
+- 桌面集成解决方案构建通过；手机 Android Release 宿主与服务端项目构建通过。真实 Android 设备、厂商后台策略、MSI/APK 正式产物和实际部署未验证。
+
+**迁移与回滚**
+
+- 服务端已有生产库从迁移 4 升至 5；同一次迁移包含同步 v2 与配对恢复结构，旧备份表保留只读。回滚需停服并恢复升级前一致性 SQLite 备份与主密钥，备份后的写入会丢失。
+- 桌面任务库追加 `006_UnifiedSyncV2.sql`；手机投影升级到 schema v2。升级前应保留 SQLite 备份；回滚不能只回退二进制。
+- 正式 APK 发布被签名私钥缺失阻断。不得用 Debug 证书、并行包或签名轮换替代；必须先找回并验证历史正式私钥，再做同包名覆盖安装测试。
+
 ## 0.19.5 正式发布与手机组件上线（2026-11-28）
 
 **根因位置**
