@@ -8,6 +8,8 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
     private readonly List<ISettingSource> _sources = [];
     private readonly object _gate = new();
 
+    public IReadOnlyList<ISettingSource> SourcesSnapshot() { lock (_gate) return [.. _sources]; }
+
     public IDisposable Register(ISettingSource source)
     {
         ArgumentNullException.ThrowIfNull(source);

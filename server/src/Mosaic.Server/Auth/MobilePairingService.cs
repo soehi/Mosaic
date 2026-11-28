@@ -140,7 +140,18 @@ internal sealed class MobilePairingService(
             var row = await FindAsync(connection, transaction, "d.device_code_hash", hash, token) ?? throw Invalid();
             var now = Now();
             if (row.RecoveryPayload is not null && row.RecoveryExpiresAt >= now && !row.Cancelled)
-                return new DevicePollResult("approved", DecryptSession(row.RecoveryKey, row.RecoveryPayload));
+            {
+                var wrapped = row.RecoveryKey is { Length: > 0 } bytes
+                    ? protector.Decrypt(System.Text.Encoding.UTF8.GetString(bytes))
+                    : throw Invalid();
+                return new DevicePollResult("approved", DecryptSession(Convert.FromBase64String(wrapped), row.RecoveryPayload));
+            }
+            if (row.RecoveryPayload is not null || row.RecoveryKey is not null)
+            {
+                await connection.ExecuteAsync(transaction,
+                    "UPDATE mobile_pairings SET recovery_expires_at=NULL,recovery_key=NULL,recovery_payload=NULL WHERE reference_hash=$ref",
+                    token, ("$ref", row.ReferenceHash));
+            }
             if (row.State == "consumed")
             {
                 return new DevicePollResult("consumed", null);
@@ -167,12 +178,13 @@ internal sealed class MobilePairingService(
             var session = await sessions.CreateWithinTransactionAsync(connection, transaction, row.User,
                 row.DeviceLabel ?? string.Empty, "android", token);
             var recoveryKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+            var wrappedKey = protector.Encrypt(Convert.ToBase64String(recoveryKey));
             await connection.ExecuteAsync(transaction, """
                 UPDATE device_auth SET state='consumed', consumed_at=$now WHERE id=$id;
                 UPDATE mobile_pairings SET recovery_expires_at=$until,recovery_key=$key,recovery_payload=$payload
                 WHERE reference_hash=$ref;
                 """, token, ("$now", now), ("$id", row.DeviceId), ("$until", now + RecoverySeconds),
-                ("$key", recoveryKey), ("$payload", EncryptSession(recoveryKey, session)), ("$ref", row.ReferenceHash));
+                ("$key", System.Text.Encoding.UTF8.GetBytes(wrappedKey)), ("$payload", EncryptSession(recoveryKey, session)), ("$ref", row.ReferenceHash));
             return new DevicePollResult("approved", session);
         }, ct);
     }

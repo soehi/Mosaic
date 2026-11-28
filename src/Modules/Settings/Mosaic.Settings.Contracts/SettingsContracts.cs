@@ -18,7 +18,10 @@ public sealed record SettingsRestoreOperation(string RestoreId, IReadOnlyDiction
 /// <summary>Commit must execute inside the caller's existing IDatabaseSession transaction.</summary>
 public interface ISettingsRestoreTransaction
 {
-    Task<OperationResult<SettingsRestoreOperation>> PrepareAsync(SettingsRestoreOperation operation, CancellationToken cancellationToken = default);
+    Task<OperationResult<SettingsRestoreOperation>> PrepareAsync(
+        SettingsRestoreOperation operation,
+        ISettingsApi settings,
+        CancellationToken cancellationToken = default);
     OperationResult Commit(ITransactionSession transaction, SettingsRestoreOperation operation, CancellationToken cancellationToken = default);
     Task<OperationResult> RollbackAsync(CancellationToken cancellationToken = default);
 }

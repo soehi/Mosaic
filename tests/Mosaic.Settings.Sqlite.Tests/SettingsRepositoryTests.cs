@@ -166,10 +166,12 @@ public sealed class SettingsRepositoryTests
             await storage.ActivateAsync();
             await using var settings = new SettingsSqliteModule(new(storage.Session));
             await settings.ActivateAsync();
+            await using var settingsApi = new SettingsModule(new SettingsDependencies(settings.Repository));
+            await settingsApi.ActivateAsync();
             Assert.True((await storage.Session.ExecuteAsync(new("CREATE TABLE recovery_task(id TEXT PRIMARY KEY)"))).IsSuccess);
             var restore = settings.CreateRestoreTransaction();
             var operation = new SettingsRestoreOperation("restore-1", new Dictionary<string, object?> { ["appearance.theme"] = "Dark" });
-            Assert.True((await restore.PrepareAsync(operation)).IsSuccess);
+            Assert.True((await restore.PrepareAsync(operation, settingsApi)).IsSuccess);
             var committed = await storage.Session.TransactionAsync(transaction =>
             {
                 transaction.Execute(new("INSERT INTO recovery_task(id) VALUES('task-1')"));
@@ -187,7 +189,7 @@ public sealed class SettingsRepositoryTests
             {
                 transaction.Execute(new("INSERT INTO recovery_task(id) VALUES('task-2')"));
                 var next = new SettingsRestoreOperation("restore-2", new Dictionary<string, object?> { ["appearance.theme"] = "Light" });
-                Assert.True(restore.PrepareAsync(next).GetAwaiter().GetResult().IsSuccess);
+                Assert.True(restore.PrepareAsync(next, settingsApi).GetAwaiter().GetResult().IsSuccess);
                 Assert.True(restore.Commit(transaction, next).IsSuccess);
                 throw new InvalidOperationException("simulated task restore failure");
             });

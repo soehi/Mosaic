@@ -2005,7 +2005,7 @@ pwsh -File build/test-install.ps1
 - `HostSettingSource.PersistAsync` 在提交成功后立刻删除设置提交日志，崩溃或后续模块激活失败时没有可重放证据；现有日志没有可组合的 settings 恢复入口。
 - 服务端附件上传将字节临时文件与元数据分两次独立提交，下载不重新核验 bytes；`DELETE /v1/attachments/{id}` 仍执行无版本镜像删除，可能删除新版本 blob。
 - 重置密码先消费验证码，再独立改密、撤会话、拒绝设备；“改密成功、撤会话失败”会留下旧会话。认证历史与限流桶无回收。
-- 手机配对首次 approved poll 即 consumed，响应丢失后无法重新取回会话；claim 重放会覆盖 device code。
+- 手机配对首次 approved poll 即 consumed，响应丢失后无法重新取回会话；claim 重放会覆盖 device code；恢复密钥曾以明文存入恢复表。
 - `MOSAIC_MASTER_KEY`/`master.key` 分别自行解码，非严格 base64/base64url 或非 32 字节输入没有统一拒绝。
 - Linux 升级失败只回滚程序目录，数据库、master.key、attachments 已迁移但没有用同一备份点恢复；运行中 `cp` SQLite 文件也不保证一致。
 - 两个 Compose 文件对 `server/Dockerfile` 使用不同 build context；`publish-linux.ps1` 参数错误，发布只产出散目录，没有 tar.gz/SHA256SUMS。
@@ -2022,7 +2022,7 @@ pwsh -File build/test-install.ps1
 ### 接口清单（供 A/B 组合）
 
 - `IAttachmentStagingStore.PrepareAsync/VerifyAsync/AbortAsync/CleanupAsync`；`CommitForSyncAsync(SqliteConnection, SqliteTransaction, stagingId, expectedAttachmentRevision, serverRevision, taskId, ct)` 必须在 sync-core 的 `Database.WriteAsync` 回调内调用。版本不符返回 `attachment.revision_conflict`，元数据不符返回 `attachment.metadata_conflict`，旧镜像删除返回 `409 attachment.version_required`。
-- `ISettingsRestoreTransaction.PrepareAsync`、`Commit(ITransactionSession, operation)`；`SettingsSqliteModule.CreateRestoreTransaction()`。`Commit` 只写调用方现有事务，异常向上传播以回滚任务、设置和恢复日志。
+- `ISettingsRestoreTransaction.PrepareAsync(operation, ISettingsApi settings, ct)`、`Commit(ITransactionSession, operation, ct)`；`SettingsSqliteModule.CreateRestoreTransaction()`。Prepare 按公开设置定义校验键、类型与范围，并调用已注册 source 的语义验证；只写用户设置，拒绝 host config，不触发即时应用。Commit 只写调用方现有事务，异常向上传播以回滚任务、设置和恢复日志。
 - `IAuthSessionValidator.ValidateAsync(accessToken)` 复用 `SessionService.AuthenticateAsync`。
 - `/v1/mobile/pairing/start` 接受可选 `{requestKey}`；同设备族同 key 返回同一 reference。`claim` 对同 reference 返回相同 deviceCode/shortCode；`poll` 在 approved 后 300 秒内重放同一加密保存的 session，状态仍为 approved，之后 consumed。
 - 设置恢复日志表 `settings_restore(restore_id PK, values_json, committed_at)`；服务端迁移 5 增加附件版本/tombstone 与配对恢复列。
