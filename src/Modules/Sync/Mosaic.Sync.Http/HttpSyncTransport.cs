@@ -64,7 +64,8 @@ public sealed class HttpSyncTransport : ISyncTransport
                     long.Parse(document.RootElement.GetProperty("nextCursor").GetString()!, System.Globalization.CultureInfo.InvariantCulture),
                     document.RootElement.GetProperty("hasMore").GetBoolean(),
                     long.Parse(document.RootElement.GetProperty("floor").GetString()!, System.Globalization.CultureInfo.InvariantCulture),
-                    document.RootElement.GetProperty("epoch").GetString()!);
+                    document.RootElement.GetProperty("epoch").GetString()!,
+                    document.RootElement.TryGetProperty("snapshotId", out var sid) ? sid.GetString() : null);
                 return OperationResult<T>.Success((T)(object)page);
             }
             if (typeof(T) == typeof(SyncSnapshot))

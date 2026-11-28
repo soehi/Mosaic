@@ -3,7 +3,7 @@ using Mosaic.Contracts;
 namespace Mosaic.Tasks.Contracts;
 
 public sealed record TaskSyncAttachment(string Id, string FileName, string StoredPath, long SizeBytes, DateTimeOffset AddedAtUtc, string? Sha256 = null, bool Deleted = false, long ServerRevision = 0);
-public sealed record TaskSyncRecord(TaskItemDto Task, bool Deleted, long ServerRevision, string? SourceOperation, IReadOnlyList<TaskSyncAttachment> Attachments, string? BaseProofJson = null);
+public sealed record TaskSyncRecord(TaskItemDto Task, bool Deleted, long ServerRevision, string? SourceOperation, IReadOnlyList<TaskSyncAttachment> Attachments, string? BaseProofJson = null, string? SnapshotId = null);
 public sealed record TaskSyncPending(string OperationId, string Kind, string Key, string PayloadJson, string? BaseProofJson, int Attempts, DateTimeOffset CreatedAtUtc);
 
 /// <summary>Task data-plane API; changes and durable outbox writes commit together.</summary>
@@ -14,6 +14,6 @@ public interface ITaskSyncApi
     Task<OperationResult<long>> CursorAsync(CancellationToken cancellationToken = default);
     Task<OperationResult<string?>> EpochAsync(CancellationToken cancellationToken = default);
     Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, CancellationToken cancellationToken = default);
-    Task<OperationResult> ApplyAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, CancellationToken cancellationToken = default);
+    Task<OperationResult> ApplyAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, string? snapshotId, CancellationToken cancellationToken = default);
     Task<OperationResult> ReplaceAllAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
 }

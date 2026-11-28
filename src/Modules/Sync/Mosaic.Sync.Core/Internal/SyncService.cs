@@ -126,7 +126,7 @@ internal sealed class SyncService(
                         return Failed<SyncRunSummary>(new(SyncErrorCodes.CursorReset, "同步响应游标或 epoch 倒退，未应用。"));
                     var pageRecords = Records(page.Value.Items);
                     if (!pageRecords.IsSuccess) return Failed<SyncRunSummary>(pageRecords.Error!);
-                    var applied = await store.ApplyChangesAsync(pageRecords.Value, page.Value.NextCursor, page.Value.Epoch, token).ConfigureAwait(false);
+                    var applied = await store.ApplyChangesAsync(pageRecords.Value, page.Value.NextCursor, page.Value.Epoch, page.Value.SnapshotId, token).ConfigureAwait(false);
                     if (!applied.IsSuccess) return Failed<SyncRunSummary>(applied.Error!);
                     pulled += pageRecords.Value.Count;
                     if (!page.Value.HasMore || page.Value.Items.Count == 0) break;
@@ -158,6 +158,8 @@ internal sealed class SyncService(
         JsonElement? proof = null;
         if (pending.BaseProofJson is not null)
             proof = JsonDocument.Parse(pending.BaseProofJson).RootElement.Clone();
+        else if (record.BaseProofJson is not null)
+            proof = JsonDocument.Parse(record.BaseProofJson).RootElement.Clone();
         else if (record.SourceOperation is not null)
             proof = JsonSerializer.SerializeToElement(new { sourceOperation = record.SourceOperation }, SyncCanonicalJson.Options);
         var changes = record.Deleted ? [] : record.Attachments.Where(a => a.Sha256 is not null).Select(a => new SyncAttachmentChange(a.Id, a.ServerRevision, false, JsonSerializer.SerializeToElement(new { taskId = id, a.FileName, a.SizeBytes, a.Sha256, a.AddedAtUtc }, SyncCanonicalJson.Options))).ToArray();

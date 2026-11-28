@@ -35,7 +35,7 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
                     ON CONFLICT(user_id,device_id,kind,item_key) DO NOTHING
                     """, ct, ("$snapshot", state.Epoch + ":" + deviceId), ("$user", userId), ("$device", deviceId),
                     ("$kind", row.Kind), ("$key", row.Key), ("$revision", row.ServerRevision), ("$deleted", row.Deleted ? 1 : 0), ("$payload", row.Payload?.GetRawText())).ConfigureAwait(false);
-            return new SyncPullResult(rows, next, rows.Count == limit, state.Floor, state.Epoch);
+            return new SyncPullResult(rows, next, rows.Count == limit, state.Floor, state.Epoch, state.Epoch);
         }, token).ConfigureAwait(false);
     }
 
@@ -144,5 +144,5 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
 
 public sealed record SyncChangeRequest(string? DeviceId, string? Kind, string? Key, JsonElement Payload, bool? Deleted, long? BaseServerRevision, long? ClientRevision, string? IdempotencyKey);
 public sealed record SyncChange(long Seq, long ServerRevision, string Kind, string Key, bool Deleted, JsonElement? Payload, string DeviceId, long CreatedAt);
-public sealed record SyncPullResult(IReadOnlyList<PageChange> Changes, long Cursor, bool HasMore, long Floor, string? Epoch = null);
+public sealed record SyncPullResult(IReadOnlyList<PageChange> Changes, long Cursor, bool HasMore, long Floor, string? Epoch = null, string? SnapshotId = null);
 public sealed record MigrationResult(string Epoch, int Imported, int Conflicts, int Unchanged);

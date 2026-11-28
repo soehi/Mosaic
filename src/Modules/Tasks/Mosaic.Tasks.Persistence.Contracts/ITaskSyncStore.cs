@@ -13,7 +13,7 @@ public interface ILocalSyncStore
     Task<OperationResult<long>> GetCursorAsync(CancellationToken cancellationToken = default);
     Task<OperationResult<string?>> GetEpochAsync(CancellationToken cancellationToken = default);
     Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, CancellationToken cancellationToken = default);
-    Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, CancellationToken cancellationToken = default);
+    Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, string? snapshotId, CancellationToken cancellationToken = default);
     Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
     Task<OperationResult<int>> ConflictsAsync(CancellationToken cancellationToken = default);
     Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);

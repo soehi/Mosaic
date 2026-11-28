@@ -27,7 +27,7 @@ public sealed record SyncReceipt(string OperationId, string RequestSha256, strin
 public sealed record SyncCommandResult(int Protocol, string Outcome, bool Replayed, SyncReceipt Receipt, string Cursor, string AckCursor, IReadOnlyList<SyncAuthoritative> Changes, JsonElement? Change, string Epoch);
 public sealed record SyncCapabilities(int Protocol, int MinClientProtocol, string Epoch, string MigrationState, IReadOnlyList<string> Features, bool LegacyWritesAccepted, string ServerVersion);
 public sealed record SyncSnapshot(string SnapshotId, long Sequence, string Epoch, string Cursor, string Floor, IReadOnlyList<SyncAuthoritative> Items, IReadOnlyList<SyncAttachmentRef> Attachments);
-public sealed record SyncPage(IReadOnlyList<SyncAuthoritative> Items, long NextCursor, bool HasMore, long Floor, string Epoch);
+public sealed record SyncPage(IReadOnlyList<SyncAuthoritative> Items, long NextCursor, bool HasMore, long Floor, string Epoch, string? SnapshotId = null);
 public sealed record SyncStatus(bool IsRunning, int PendingOperations, int ConflictCount, long Cursor, string? Epoch, DateTimeOffset? LastAttemptAtUtc, DateTimeOffset? LastSuccessAtUtc, string? LastError);
 public sealed record SyncRunSummary(int Pushed, int Pulled, int Conflicts, bool ResetRequired, string? Detail = null);
 public interface ISyncTransport

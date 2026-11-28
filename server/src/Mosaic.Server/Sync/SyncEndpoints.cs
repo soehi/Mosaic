@@ -51,7 +51,7 @@ public static class SyncEndpoints
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
             var page = await sync.PullV2Async(user.Id, V2Validation.DeviceId(deviceId), cursor, limit ?? 100, epoch, token).ConfigureAwait(false);
-            return Results.Ok(new { protocol = 2, epoch = page.Epoch, changes = page.Changes.Select(c => (object)c).ToArray(), nextCursor = page.Cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), hasMore = page.HasMore, floor = page.Floor.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+            return Results.Ok(new { protocol = 2, epoch = page.Epoch, snapshotId = page.SnapshotId, changes = page.Changes.Select(c => (object)c).ToArray(), nextCursor = page.Cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), hasMore = page.HasMore, floor = page.Floor.ToString(System.Globalization.CultureInfo.InvariantCulture) });
         });
 
         app.MapGet("/v1/sync/items/{kind}/{key}", async (string kind, string key, HttpContext http, SessionService sessions, SyncService sync, CancellationToken token) =>

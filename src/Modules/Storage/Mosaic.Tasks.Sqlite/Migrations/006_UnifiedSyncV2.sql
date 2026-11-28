@@ -11,6 +11,7 @@ CREATE TABLE task_sync_state (
   tombstone_revision INTEGER NOT NULL DEFAULT 0 CHECK(tombstone_revision >= 0),
   source_operation TEXT,
   base_proof_json TEXT,
+  snapshot_id TEXT,
   payload_json TEXT,
   updated_at TEXT NOT NULL
 );
@@ -20,6 +21,7 @@ CREATE TABLE sync_outbox (
   item_key TEXT NOT NULL,
   command_json TEXT NOT NULL,
   base_proof_json TEXT,
+  snapshot_id TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   UNIQUE(kind,item_key)
