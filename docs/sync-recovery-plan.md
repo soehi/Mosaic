@@ -552,7 +552,9 @@ Resolve(conflictId, choice, expectedConflictVersion):
 
 ### 7.1 同一示例完整闭环
 
-示例 fixture：`docs/fixtures/sync-v2/complete-reconcile-v2.json`。任务 T 初始 title=`原始`，revision=1；设备 A/B 为桌面，M 为手机。
+示例 fixture：`docs/fixtures/sync-v2/complete-reconcile-v2.json` 是本文的**派生产物**；本文是唯一 wire 规范，fixture 与本文冲突时本文优先，fixture 必须先修正，任何实现不得按冲突夹具编码。任务 T 初始 title=`原始`，revision=1；设备 A/B 为桌面，M 为手机。
+
+fixture 中 `derived.commands[*].request` 是完整 flat wire body（含 `clientOperationId`、`idempotencyKey`、device-bound `baseProof`、附件变更集和完整 payload.attachments）；`derived.commands[*].canonicalRequest` 才是第 3.5 节摘要输入，二者不能混为同一对象。
 
 **golden 执行顺序与证据链**：先读 `ids/payloads/baseProofEvidence`，按 `commands` 数组顺序展开 `derived.commands[*].request`，重算 `requestSha256`；只有当前命令的 expected 已应用后才能执行下一条。`retryOf` 必须复用被引用命令的原始 request/digest，不产生新变更。每条非空 baseProof 都必须在 `baseProofEvidence` 找到**同 deviceId、同 kind/key、同 itemServerRevision、同基准 payload/deleted** 的已接收快照行，或同 deviceId、同 resultingServerRevision 的原始命令回执。这里比较的是**命令基准**，不是请求结果：例如删除命令的 `deleted=true`，其基准快照行仍应是 `deleted=false` 的 r2/r4 活体。`sourceOperation` 的 operationId 不得由其他 deviceId 产生；仅有摘要相等但证据缺失/跨设备，场景必须判失败。`negativeCases` 在上述主场景后逐项验证，不能改变主场景最终权威状态。
 
