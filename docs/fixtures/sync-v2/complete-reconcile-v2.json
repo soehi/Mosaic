@@ -203,7 +203,9 @@
         "status": 200,
         "outcome": "applied",
         "serverRevision": 2,
-        "cursor": "3"
+        "cursor": "3",
+        "ackCursor": "3",
+        "epochRef": "epoch"
       },
       "attachmentChanges": [
         {
@@ -239,7 +241,9 @@
         "outcome": "applied",
         "serverRevision": 3,
         "cursor": "5",
-        "clientObserved": "unknown"
+        "clientObserved": "unknown",
+        "ackCursor": "5",
+        "epochRef": "epoch"
       },
       "attachmentChanges": [],
       "baseProof": {
@@ -299,7 +303,10 @@
         "outcome": "applied",
         "replayed": true,
         "serverRevision": 3,
-        "cursor": "3",
+        "cursor": "5",
+        "ackCursor": "5",
+        "epochRef": "epoch",
+        "completeChangesReplayed": true,
         "newChangeCreated": false
       }
     },
@@ -317,7 +324,9 @@
         "status": 200,
         "outcome": "applied",
         "serverRevision": 4,
-        "cursor": "7"
+        "cursor": "7",
+        "ackCursor": "7",
+        "epochRef": "epoch"
       },
       "attachmentChanges": [],
       "baseProof": {
@@ -338,7 +347,9 @@
         "status": 200,
         "outcome": "applied",
         "serverRevision": 5,
-        "cursor": "8"
+        "cursor": "8",
+        "ackCursor": "8",
+        "epochRef": "epoch"
       },
       "attachmentChanges": [],
       "baseProof": null
@@ -358,7 +369,9 @@
         "outcome": "applied",
         "serverRevision": 6,
         "cursor": "10",
-        "deleted": true
+        "deleted": true,
+        "ackCursor": "10",
+        "epochRef": "epoch"
       },
       "attachmentChanges": [
         {
@@ -466,7 +479,73 @@
       "expected": {
         "status": 409,
         "code": "backup.legacy_write_unsupported",
+        "archived": true,
+        "archiveId": "10000000000000000000000000000002",
+        "isolatedFromAuthoritativeItems": true,
+        "controlledMigrationRequired": true,
         "authoritativeRevisionUnchanged": 6
+      }
+    },
+    {
+      "name": "late-command-receipt-after-newer-pull",
+      "receipt": {
+        "operationRef": "opM",
+        "ackCursor": "5",
+        "serverRevision": 3,
+        "payloadRef": "r3"
+      },
+      "local": {
+        "cursor": "10",
+        "serverRevision": 6,
+        "deleted": true
+      },
+      "expected": {
+        "action": "confirm-operation-without-applying-stale-item",
+        "cursor": "10",
+        "serverRevision": 6,
+        "tombstoneRetained": true
+      }
+    },
+    {
+      "name": "same-items-different-cursor-no-stale-dedup",
+      "snapshots": [
+        {
+          "snapshotId": "10000000000000000000000000000003",
+          "cursor": "10",
+          "itemsDigestRef": "snapshot"
+        },
+        {
+          "snapshotId": "10000000000000000000000000000004",
+          "cursor": "11",
+          "itemsDigestRef": "snapshot"
+        }
+      ],
+      "expected": {
+        "deduplicated": false,
+        "returnedCursor": "11",
+        "previousSnapshotMustNotBeReused": true
+      }
+    },
+    {
+      "name": "history-pruned-receipt-never-becomes-reexecutable",
+      "storedReceipt": {
+        "operationRef": "opM",
+        "outcome": "applied",
+        "ackCursor": "5"
+      },
+      "retention": {
+        "historyFloor": "8",
+        "receiptRetained": true,
+        "changesAvailable": false
+      },
+      "expected": {
+        "status": 200,
+        "outcome": "applied",
+        "replayed": true,
+        "receiptStatus": "confirmed_history_pruned",
+        "requiresSnapshot": true,
+        "newChangeCreated": false,
+        "newOperationIdMustNotBeGenerated": true
       }
     },
     {
@@ -924,5 +1003,14 @@
         }
       ]
     }
+  },
+  "acceptanceAdditions": {
+    "legacyArchiveIsNotAuthority": true,
+    "dedupIncludesEpochCursorAndItems": true,
+    "desktopLocalMutationOutboxTombstoneSameTransaction": true,
+    "noLwwFromLocalRevisionOrUpdatedAt": true,
+    "offlineReplayIsMandatory": true,
+    "pushReceiptHasEpochAckCursorAndFullChanges": true,
+    "receiptRetentionOutlivesHistoryFloor": true
   }
 }

@@ -8,7 +8,7 @@
 - 服务端 `sync_items` 当前状态、`sync_changes` 有序日志和逐项 `serverRevision` 是唯一任务事实源；v2 快照是同一事务的一致物化，不是第二份可写数据库。快照每项必须带真实 `serverRevision`，并包含 tombstone 与附件元数据。
 - 桌面与手机共用逐项命令、游标、冲突与确认回执。桌面必须持久化本地版本、tombstone、outbox；手机必须持久化离线完成/归档队列、同任务连续操作与 Unknown 对账。用户已明确支持离线补交，禁止退回“只保存 pending 确认、联网才能操作”的旧方案。
 - 所有命令持久保存 `clientOperationId`（与既有 `idempotencyKey` 同值）、规范化请求摘要及回执。同键同摘要返回原结果，同键不同摘要返回 `409 sync.idempotency_mismatch`，历史裁剪后保持 Unknown，不得猜测成功。
-- 旧桌面未上传改动、旧快照与增量混合数据必须进入显式迁移；无法证明先后的内容进入待处理冲突。新服务端拒绝 legacy `PUT /v1/backups`，防止旧桌面整库回滚手机已提交状态。
+- 旧桌面未上传改动、旧快照与增量混合数据必须进入显式迁移；无法证明先后的内容进入待处理冲突。新服务端仅将 legacy `PUT /v1/backups` 写入隔离归档供受控迁移，绝不直接覆盖权威当前项，防止旧桌面整库回滚手机已提交状态。
 - 附件按 `{id,taskId,fileName,sizeBytes,sha256,addedAtUtc}` 元数据版本与所属任务绑定，禁止无基线的整库镜像删除；恢复先完整暂存、校验并预览，再一次事务切换。
 - 跨端 golden 草案位于 [fixtures/sync-v2/complete-reconcile-v2.json](fixtures/sync-v2/complete-reconcile-v2.json)；它是设计输入，不是已通过的服务端/客户端集成证明。
 - 手机正式 APK 沿用历史正式证书与同包名覆盖升级，历史包 `4255516` 的证书指纹为 `87a5986a8199c97ae94ff6a380707ef6690273d26c54c6904909a2e81f797add`。本阶段不操作私钥、不更改签名配置；正式发布前无法验明旧私钥即停止发布。
