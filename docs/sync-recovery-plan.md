@@ -552,14 +552,18 @@ Resolve(conflictId, choice, expectedConflictVersion):
 
 ### 7.1 同一示例完整闭环
 
-示例 fixture：`docs/fixtures/sync-v2/complete-reconcile-v2.json`。任务 T 初始 title=`原始`，revision=1；设备 A/B 为桌面，M 为手机。
+示例 fixture：`docs/fixtures/sync-v2/complete-reconcile-v2.json` 是本文的**派生产物**；本文是唯一 wire 规范，fixture 与本文冲突时本文优先，fixture 必须先修正，任何实现不得按冲突夹具编码。任务 T 初始 title=`原始`，revision=1；设备 A/B 为桌面，M 为手机。
+
+fixture 中 `derived.commands[*].request` 是完整 flat wire body（含 `clientOperationId`、`idempotencyKey`、device-bound `baseProof`、附件变更集和完整 payload.attachments）；`derived.commands[*].canonicalRequest` 才是第 3.5 节摘要输入，二者不能混为同一对象。
+
+**golden 执行顺序与证据链**：先读 `ids/payloads/baseProofEvidence`，按 `commands` 数组顺序展开 `derived.commands[*].request`，重算 `requestSha256`；只有当前命令的 expected 已应用后才能执行下一条。`retryOf` 必须复用被引用命令的原始 request/digest，不产生新变更。每条非空 baseProof 都必须在 `baseProofEvidence` 找到**同 deviceId、同 kind/key、同 itemServerRevision、同基准 payload/deleted** 的已接收快照行，或同 deviceId、同 resultingServerRevision 的原始命令回执。这里比较的是**命令基准**，不是请求结果：例如删除命令的 `deleted=true`，其基准快照行仍应是 `deleted=false` 的 r2/r4 活体。`sourceOperation` 的 operationId 不得由其他 deviceId 产生；仅有摘要相等但证据缺失/跨设备，场景必须判失败。`negativeCases` 在上述主场景后逐项验证，不能改变主场景最终权威状态。
 
 | 步骤 | 操作与版本 | 结果 |
 |---|---|---|
 | 1 | A 基于 r1 编辑为 `A 编辑`，opA；提交 | 权威 r2=`A 编辑`；A clean。 |
-| 2 | M 拉 r2 后完成，opM；提交后**响应丢失** | 服务端已 r3 completed；M 持久 opM=Unknown，不能显示未提交。 |
+| 2 | M 取得自己的 `r2Snapshot`（T=r2）后完成，opM；提交后**响应丢失** | baseProof 是该设备 r2 快照行，不是 A 的 opA；服务端已 r3 completed，M 持久 opM=Unknown。 |
 | 3 | M 离线再点归档 | 同任务最新意图 generation+1；opM 不改键，归档等待 opM 对账。 |
-| 4 | B 仅有 r2 时编辑为 `B 编辑`，opB；提交 | base r2≠当前 r3，409 conflict；B 保留 `B 编辑` 和 r3，不覆盖。 |
+| 4 | B 取得自己的 `r2Snapshot`（T=r2）后编辑为 `B 编辑`，opB；提交 | baseProof 是该设备 r2 快照行，base r2≠当前 r3，409 conflict；B 保留 `B 编辑` 和 r3，不覆盖。 |
 | 5 | B 已拉取 r3 但仍选择删除其基于 r2 编辑的本地副本，opD；base 仍为 r2 | 409 conflict，原因为 `concurrent_edit`（若 r3 本身已删除则为 `edit_delete`）；拉取新版本不能改变内容基准，不能以 r2 删除覆盖 r3。 |
 | 6 | M 以 opM 原摘要重试 | 返回 r3 applied/replayed；M 确认完成，不清除更新的归档意图。 |
 | 7 | M 基于 r3 物化归档 opA2；提交 | 权威 r4：title=`A 编辑`、completed=true、archived=true。 |
@@ -584,7 +588,7 @@ Resolve(conflictId, choice, expectedConflictVersion):
 | 游标 | 多页、坏 cursor、floor 过期、快照 cursor>floor、epoch 改变 | 页与 cursor 原子；快照从 startCursor=cursor 续拉，绝不从 0 补裁剪前历史；410 后走 v2 快照，outbox 保留。 |
 | 回执 | 日志裁剪、回执保留期内/后查询、重放旧响应 | 裁剪不丢回执；超期仍 Unknown，不换键自动重做；重放返回原始 ackCursor/完整 changes，本地版本与 cursor 不倒退。 |
 | schema | 缺 id/时间、key/id 不一致、错附件 taskId、未知扩展 | 坏命令拒绝且不堵其他任务；扩展字段保留并参与摘要。 |
-| golden | server/desktop/mobile 消费同一 fixture | canonical bytes、requestSha256、snapshotSha256、最终 r6 状态一致。 |
+| golden | server/desktop/mobile 消费同一 fixture | canonical bytes、requestSha256、snapshotSha256、最终 r6 状态一致；逐命令验证 deviceId、快照行/回执归属及版本，跨设备 opA 必须判非法。 |
 | 恢复 | 每个取消点、缺附件、hash 错、磁盘满、权限失败 | 原任务/设置/附件/outbox 不变，无半套状态。 |
 | 附件 | 手机 complete/archive 空变更集、元数据未完整预读、旧设备镜像、同 ID 不同 hash | 空变更集保留完整 payload 清单和现有附件；未预读返回 attachment_metadata_required；不删新文件；无缺失引用。 |
 | 能力 | 旧服务端无 capabilities、旧客户端 PUT、legacy latest 与 v2 tombstone、代理裸 404 | legacy latest 永不返回 v2 tombstone；老手机写被拒后停 Worker，不能清空任务；新入口 404 不当空快照；本地队列保留。 |
@@ -655,3 +659,5 @@ Resolve(conflictId, choice, expectedConflictVersion):
 7. **发布与签名**：本阶段不验证私钥、不构建 APK/MSI、不部署。正式发布仍以旧证书验明、覆盖升级和跨端真实 Kestrel/SQLite 验收为闸门。
 
 阶段 0 的校验只证明文档、fixture 可解析和契约静态一致，不证明任何功能源码已实现；本工作树没有修改 `docs/mobile-refactor-plan.md` 或任何客户端/服务端源码。
+
+**集成交付约束**：本契约按 A/B/C 分包并行，但不拆分同一需求变更的验收单元。功能集成时必须由主集成提交统一携带 A/B/C 源码、受影响测试、用户可见行为、迁移逻辑与验收项、`docs/implementation-status.md` 根因/改动位置和发布说明；不能把分包提交当作各已完成的独立发布。集成前按第 9 节冻结接口并行，集成后统一运行跨端闭环，按 `AGENTS.md` 一次交付。

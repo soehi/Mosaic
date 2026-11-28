@@ -19,8 +19,11 @@
       "baseProof": "object|null",
       "clientRevision": "integer",
       "payload": "object|null",
-      "attachments": "array"
-    }
+      "attachments": "array",
+      "clientOperationId": "lowercase-guid-n",
+      "idempotencyKey": "same-as-clientOperationId"
+    },
+    "note": "Flat wire request includes both operation identifiers; canonical hash intentionally excludes them per document section 3.5."
   },
   "ids": {
     "epoch": "0123456789abcdef0123456789abcdef",
@@ -38,7 +41,8 @@
     "opCopy": "00000000-0000-4000-8000-00000000000f",
     "opDelete": "00000000-0000-4000-8000-000000000010",
     "bootstrapSnapshot": "10000000000000000000000000000001",
-    "r4Snapshot": "10000000000000000000000000000005"
+    "r4Snapshot": "10000000000000000000000000000005",
+    "r2Snapshot": "10000000000000000000000000000006"
   },
   "payloads": {
     "r1": {
@@ -206,7 +210,19 @@
         "serverRevision": 2,
         "cursor": "3",
         "ackCursor": "3",
-        "epochRef": "epoch"
+        "epochRef": "epoch",
+        "wireFieldContract": {
+          "clientOperationIdEqualsOperationId": true,
+          "idempotencyKeyEqualsOperationId": true,
+          "deviceBoundBaseProof": true,
+          "attachmentChangeFields": [
+            "id",
+            "baseServerRevision",
+            "deleted",
+            "payload"
+          ],
+          "payloadAttachmentsAreCompleteRetainedList": true
+        }
       },
       "attachmentChanges": [
         {
@@ -250,11 +266,24 @@
         ],
         "topLevelAttachmentChanges": [],
         "existingAttachmentsRetained": true,
-        "clientFullMetadataPreloadRequired": true
+        "clientFullMetadataPreloadRequired": true,
+        "wireFieldContract": {
+          "clientOperationIdEqualsOperationId": true,
+          "idempotencyKeyEqualsOperationId": true,
+          "deviceBoundBaseProof": true,
+          "attachmentChangeFields": [
+            "id",
+            "baseServerRevision",
+            "deleted",
+            "payload"
+          ],
+          "payloadAttachmentsAreCompleteRetainedList": true
+        }
       },
       "attachmentChanges": [],
       "baseProof": {
-        "sourceOperation": "0000000000004000800000000000000a"
+        "snapshotId": "10000000000000000000000000000006",
+        "itemServerRevision": 2
       }
     },
     {
@@ -272,11 +301,24 @@
         "code": "sync.conflict",
         "currentPayloadRef": "r3",
         "localIntentRetained": true,
-        "cursor": null
+        "cursor": null,
+        "wireFieldContract": {
+          "clientOperationIdEqualsOperationId": true,
+          "idempotencyKeyEqualsOperationId": true,
+          "deviceBoundBaseProof": true,
+          "attachmentChangeFields": [
+            "id",
+            "baseServerRevision",
+            "deleted",
+            "payload"
+          ],
+          "payloadAttachmentsAreCompleteRetainedList": true
+        }
       },
       "attachmentChanges": [],
       "baseProof": {
-        "sourceOperation": "0000000000004000800000000000000a"
+        "snapshotId": "10000000000000000000000000000006",
+        "itemServerRevision": 2
       }
     },
     {
@@ -295,11 +337,24 @@
         "currentPayloadRef": "r3",
         "reason": "concurrent_edit",
         "note": "拉取 r3 不会把仍基于 r2 的删除的 base 改成 r3。",
-        "cursor": null
+        "cursor": null,
+        "wireFieldContract": {
+          "clientOperationIdEqualsOperationId": true,
+          "idempotencyKeyEqualsOperationId": true,
+          "deviceBoundBaseProof": true,
+          "attachmentChangeFields": [
+            "id",
+            "baseServerRevision",
+            "deleted",
+            "payload"
+          ],
+          "payloadAttachmentsAreCompleteRetainedList": true
+        }
       },
       "attachmentChanges": [],
       "baseProof": {
-        "sourceOperation": "0000000000004000800000000000000a"
+        "snapshotId": "10000000000000000000000000000006",
+        "itemServerRevision": 2
       }
     },
     {
@@ -339,7 +394,19 @@
         ],
         "topLevelAttachmentChanges": [],
         "existingAttachmentsRetained": true,
-        "clientFullMetadataPreloadRequired": true
+        "clientFullMetadataPreloadRequired": true,
+        "wireFieldContract": {
+          "clientOperationIdEqualsOperationId": true,
+          "idempotencyKeyEqualsOperationId": true,
+          "deviceBoundBaseProof": true,
+          "attachmentChangeFields": [
+            "id",
+            "baseServerRevision",
+            "deleted",
+            "payload"
+          ],
+          "payloadAttachmentsAreCompleteRetainedList": true
+        }
       },
       "attachmentChanges": [],
       "baseProof": {
@@ -362,7 +429,19 @@
         "serverRevision": 5,
         "cursor": "8",
         "ackCursor": "8",
-        "epochRef": "epoch"
+        "epochRef": "epoch",
+        "wireFieldContract": {
+          "clientOperationIdEqualsOperationId": true,
+          "idempotencyKeyEqualsOperationId": true,
+          "deviceBoundBaseProof": true,
+          "attachmentChangeFields": [
+            "id",
+            "baseServerRevision",
+            "deleted",
+            "payload"
+          ],
+          "payloadAttachmentsAreCompleteRetainedList": true
+        }
       },
       "attachmentChanges": [],
       "baseProof": null
@@ -384,7 +463,19 @@
         "cursor": "10",
         "deleted": true,
         "ackCursor": "10",
-        "epochRef": "epoch"
+        "epochRef": "epoch",
+        "wireFieldContract": {
+          "clientOperationIdEqualsOperationId": true,
+          "idempotencyKeyEqualsOperationId": true,
+          "deviceBoundBaseProof": true,
+          "attachmentChangeFields": [
+            "id",
+            "baseServerRevision",
+            "deleted",
+            "payload"
+          ],
+          "payloadAttachmentsAreCompleteRetainedList": true
+        }
       },
       "attachmentChanges": [
         {
@@ -732,7 +823,9 @@
       },
       "attachments": [],
       "operationId": "0000000000004000800000000000000b",
-      "requestSha256": "82d33a47d8ba0072ae3e0a72984bb508b68fbf6cb4d62685e9b34a2755576865"
+      "requestSha256": "7c282aba2f804b5740987b720afa1c1e730875499d8e0a39894e6fbb47ec5fdc",
+      "clientOperationId": "00000000-0000-4000-8000-00000000000b",
+      "idempotencyKey": "00000000-0000-4000-8000-00000000000b"
     }
   },
   "expected": {
@@ -794,6 +887,62 @@
         "request": {
           "protocol": 2,
           "deviceId": "desktop-a",
+          "baseProof": {
+            "itemServerRevision": 1,
+            "snapshotId": "10000000000000000000000000000001"
+          },
+          "kind": "task",
+          "key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "payload": {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "title": "A 编辑",
+            "notes": "保留这段备注",
+            "isCompleted": false,
+            "createdAtUtc": "2026-01-01T00:00:00Z",
+            "updatedAtUtc": "2026-01-01T01:00:00Z",
+            "revision": 2,
+            "completedAtUtc": null,
+            "archivedAtUtc": null,
+            "restoredAtUtc": null,
+            "attachmentCount": 1,
+            "attachments": [
+              {
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "taskId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "fileName": "证据.txt",
+                "sizeBytes": 4,
+                "sha256": "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7",
+                "addedAtUtc": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "x-desktop-extension": {
+              "mustSurviveMobileWrites": true
+            }
+          },
+          "deleted": false,
+          "baseServerRevision": 1,
+          "clientRevision": 2,
+          "clientOperationId": "0000000000004000800000000000000a",
+          "idempotencyKey": "0000000000004000800000000000000a",
+          "attachments": [
+            {
+              "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "baseServerRevision": 0,
+              "deleted": false,
+              "payload": {
+                "taskId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "fileName": "证据.txt",
+                "sizeBytes": 4,
+                "sha256": "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7",
+                "addedAtUtc": "2026-01-01T00:00:00Z"
+              }
+            }
+          ]
+        },
+        "requestSha256": "b14713b7904a0c1bd79866978d9e8d7d80bbe2b5521be2b0780db46abc98c174",
+        "canonicalRequest": {
+          "protocol": 2,
+          "deviceId": "desktop-a",
           "kind": "task",
           "key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
           "deleted": false,
@@ -843,12 +992,54 @@
               }
             }
           ]
-        },
-        "requestSha256": "b14713b7904a0c1bd79866978d9e8d7d80bbe2b5521be2b0780db46abc98c174"
+        }
       },
       "mobile-complete-response-lost": {
         "operationId": "0000000000004000800000000000000b",
         "request": {
+          "protocol": 2,
+          "deviceId": "mobile-m",
+          "baseProof": {
+            "snapshotId": "10000000000000000000000000000006",
+            "itemServerRevision": 2
+          },
+          "kind": "task",
+          "key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "payload": {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "title": "A 编辑",
+            "notes": "保留这段备注",
+            "isCompleted": true,
+            "createdAtUtc": "2026-01-01T00:00:00Z",
+            "updatedAtUtc": "2026-01-01T02:00:00Z",
+            "revision": 3,
+            "completedAtUtc": "2026-01-01T02:00:00Z",
+            "archivedAtUtc": null,
+            "restoredAtUtc": null,
+            "attachmentCount": 1,
+            "attachments": [
+              {
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "taskId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "fileName": "证据.txt",
+                "sizeBytes": 4,
+                "sha256": "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7",
+                "addedAtUtc": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "x-desktop-extension": {
+              "mustSurviveMobileWrites": true
+            }
+          },
+          "deleted": false,
+          "baseServerRevision": 2,
+          "clientRevision": 3,
+          "clientOperationId": "0000000000004000800000000000000b",
+          "idempotencyKey": "0000000000004000800000000000000b",
+          "attachments": []
+        },
+        "requestSha256": "7c282aba2f804b5740987b720afa1c1e730875499d8e0a39894e6fbb47ec5fdc",
+        "canonicalRequest": {
           "protocol": 2,
           "deviceId": "mobile-m",
           "kind": "task",
@@ -856,7 +1047,8 @@
           "deleted": false,
           "baseServerRevision": 2,
           "baseProof": {
-            "sourceOperation": "0000000000004000800000000000000a"
+            "snapshotId": "10000000000000000000000000000006",
+            "itemServerRevision": 2
           },
           "clientRevision": 3,
           "payload": {
@@ -886,12 +1078,54 @@
             }
           },
           "attachments": []
-        },
-        "requestSha256": "82d33a47d8ba0072ae3e0a72984bb508b68fbf6cb4d62685e9b34a2755576865"
+        }
       },
       "desktop-b-stale-edit": {
         "operationId": "0000000000004000800000000000000c",
         "request": {
+          "protocol": 2,
+          "deviceId": "desktop-b",
+          "baseProof": {
+            "snapshotId": "10000000000000000000000000000006",
+            "itemServerRevision": 2
+          },
+          "kind": "task",
+          "key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "payload": {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "title": "B 编辑",
+            "notes": "保留这段备注",
+            "isCompleted": false,
+            "createdAtUtc": "2026-01-01T00:00:00Z",
+            "updatedAtUtc": "2026-01-01T02:30:00Z",
+            "revision": 3,
+            "completedAtUtc": null,
+            "archivedAtUtc": null,
+            "restoredAtUtc": null,
+            "attachmentCount": 1,
+            "attachments": [
+              {
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "taskId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "fileName": "证据.txt",
+                "sizeBytes": 4,
+                "sha256": "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7",
+                "addedAtUtc": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "x-desktop-extension": {
+              "mustSurviveMobileWrites": true
+            }
+          },
+          "deleted": false,
+          "baseServerRevision": 2,
+          "clientRevision": 3,
+          "clientOperationId": "0000000000004000800000000000000c",
+          "idempotencyKey": "0000000000004000800000000000000c",
+          "attachments": []
+        },
+        "requestSha256": "1385abd99e480a86f02c0657b502db8ddc4eb7cbd7210e4813ac7b57a5fa3d17",
+        "canonicalRequest": {
           "protocol": 2,
           "deviceId": "desktop-b",
           "kind": "task",
@@ -899,7 +1133,8 @@
           "deleted": false,
           "baseServerRevision": 2,
           "baseProof": {
-            "sourceOperation": "0000000000004000800000000000000a"
+            "snapshotId": "10000000000000000000000000000006",
+            "itemServerRevision": 2
           },
           "clientRevision": 3,
           "payload": {
@@ -929,12 +1164,29 @@
             }
           },
           "attachments": []
-        },
-        "requestSha256": "a48ce58df6dae8270017051525d177c160f34635769a8e321fe1e9d31862092a"
+        }
       },
       "desktop-b-stale-delete-after-pull": {
         "operationId": "0000000000004000800000000000000d",
         "request": {
+          "protocol": 2,
+          "deviceId": "desktop-b",
+          "baseProof": {
+            "snapshotId": "10000000000000000000000000000006",
+            "itemServerRevision": 2
+          },
+          "kind": "task",
+          "key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "payload": null,
+          "deleted": true,
+          "baseServerRevision": 2,
+          "clientRevision": 4,
+          "clientOperationId": "0000000000004000800000000000000d",
+          "idempotencyKey": "0000000000004000800000000000000d",
+          "attachments": []
+        },
+        "requestSha256": "18b86785b776daedc39869593407f7dbe242c681efe46f3aefd24be5dde221e1",
+        "canonicalRequest": {
           "protocol": 2,
           "deviceId": "desktop-b",
           "kind": "task",
@@ -942,13 +1194,13 @@
           "deleted": true,
           "baseServerRevision": 2,
           "baseProof": {
-            "sourceOperation": "0000000000004000800000000000000a"
+            "snapshotId": "10000000000000000000000000000006",
+            "itemServerRevision": 2
           },
           "clientRevision": 4,
           "payload": null,
           "attachments": []
-        },
-        "requestSha256": "e22c9c2e26b7fb76b34af67cd51c3ebb5344ed51306e78a4452ff2a0a315e7a2"
+        }
       },
       "mobile-complete-same-key-retry": {
         "operationId": "0000000000004000800000000000000b",
@@ -957,6 +1209,48 @@
       "mobile-offline-archive-after-reconcile": {
         "operationId": "0000000000004000800000000000000e",
         "request": {
+          "protocol": 2,
+          "deviceId": "mobile-m",
+          "baseProof": {
+            "sourceOperation": "0000000000004000800000000000000b"
+          },
+          "kind": "task",
+          "key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "payload": {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "title": "A 编辑",
+            "notes": "保留这段备注",
+            "isCompleted": true,
+            "createdAtUtc": "2026-01-01T00:00:00Z",
+            "updatedAtUtc": "2026-01-01T03:00:00Z",
+            "revision": 4,
+            "completedAtUtc": "2026-01-01T02:00:00Z",
+            "archivedAtUtc": "2026-01-01T03:00:00Z",
+            "restoredAtUtc": null,
+            "attachmentCount": 1,
+            "attachments": [
+              {
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "taskId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "fileName": "证据.txt",
+                "sizeBytes": 4,
+                "sha256": "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7",
+                "addedAtUtc": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "x-desktop-extension": {
+              "mustSurviveMobileWrites": true
+            }
+          },
+          "deleted": false,
+          "baseServerRevision": 3,
+          "clientRevision": 4,
+          "clientOperationId": "0000000000004000800000000000000e",
+          "idempotencyKey": "0000000000004000800000000000000e",
+          "attachments": []
+        },
+        "requestSha256": "af9e181a871dacb1216ea8e9b82f3514c8a6f2056044ad6e7d809bcaf68682c9",
+        "canonicalRequest": {
           "protocol": 2,
           "deviceId": "mobile-m",
           "kind": "task",
@@ -994,12 +1288,42 @@
             }
           },
           "attachments": []
-        },
-        "requestSha256": "af9e181a871dacb1216ea8e9b82f3514c8a6f2056044ad6e7d809bcaf68682c9"
+        }
       },
       "desktop-b-copy-local-intent": {
         "operationId": "0000000000004000800000000000000f",
         "request": {
+          "protocol": 2,
+          "deviceId": "desktop-b",
+          "baseProof": null,
+          "kind": "task",
+          "key": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "payload": {
+            "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "title": "B 编辑（副本）",
+            "notes": "保留这段备注",
+            "isCompleted": false,
+            "createdAtUtc": "2026-01-01T04:00:00Z",
+            "updatedAtUtc": "2026-01-01T04:00:00Z",
+            "revision": 1,
+            "completedAtUtc": null,
+            "archivedAtUtc": null,
+            "restoredAtUtc": null,
+            "attachmentCount": 0,
+            "attachments": [],
+            "x-desktop-extension": {
+              "mustSurviveMobileWrites": true
+            }
+          },
+          "deleted": false,
+          "baseServerRevision": 0,
+          "clientRevision": 1,
+          "clientOperationId": "0000000000004000800000000000000f",
+          "idempotencyKey": "0000000000004000800000000000000f",
+          "attachments": []
+        },
+        "requestSha256": "4a5cc1792da5d565f7fbe5b9c296322fc51b44516d5aae957a2d64f142e97208",
+        "canonicalRequest": {
           "protocol": 2,
           "deviceId": "desktop-b",
           "kind": "task",
@@ -1026,12 +1350,36 @@
             }
           },
           "attachments": []
-        },
-        "requestSha256": "4a5cc1792da5d565f7fbe5b9c296322fc51b44516d5aae957a2d64f142e97208"
+        }
       },
       "desktop-a-delete-current": {
         "operationId": "00000000000040008000000000000010",
         "request": {
+          "protocol": 2,
+          "deviceId": "desktop-a",
+          "baseProof": {
+            "snapshotId": "10000000000000000000000000000005",
+            "itemServerRevision": 4
+          },
+          "kind": "task",
+          "key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "payload": null,
+          "deleted": true,
+          "baseServerRevision": 4,
+          "clientRevision": 5,
+          "clientOperationId": "00000000000040008000000000000010",
+          "idempotencyKey": "00000000000040008000000000000010",
+          "attachments": [
+            {
+              "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "baseServerRevision": 2,
+              "deleted": true,
+              "payload": null
+            }
+          ]
+        },
+        "requestSha256": "fa5fa97ac15519e9a58ece9c013c924d9d26cbf8e4a79e43a99af7f9b42200b6",
+        "canonicalRequest": {
           "protocol": 2,
           "deviceId": "desktop-a",
           "kind": "task",
@@ -1052,8 +1400,7 @@
               "payload": null
             }
           ]
-        },
-        "requestSha256": "fa5fa97ac15519e9a58ece9c013c924d9d26cbf8e4a79e43a99af7f9b42200b6"
+        }
       }
     },
     "snapshotMaterial": {
@@ -1121,12 +1468,64 @@
   },
   "baseProofEvidence": [
     {
+      "type": "snapshot",
+      "snapshotId": "10000000000000000000000000000001",
+      "deviceId": "desktop-a",
+      "epochRef": "epoch",
+      "floor": "0",
+      "cursor": "1",
+      "startCursor": "1",
+      "selfContained": true,
+      "item": {
+        "kind": "task",
+        "keyRef": "task",
+        "serverRevision": 1,
+        "deleted": false,
+        "payloadRef": "r1"
+      }
+    },
+    {
+      "type": "snapshot",
+      "snapshotId": "10000000000000000000000000000006",
+      "deviceId": "mobile-m",
+      "epochRef": "epoch",
+      "floor": "0",
+      "cursor": "2",
+      "startCursor": "2",
+      "selfContained": true,
+      "item": {
+        "kind": "task",
+        "keyRef": "task",
+        "serverRevision": 2,
+        "deleted": false,
+        "payloadRef": "r2"
+      }
+    },
+    {
+      "type": "snapshot",
+      "snapshotId": "10000000000000000000000000000006",
+      "deviceId": "desktop-b",
+      "epochRef": "epoch",
+      "floor": "0",
+      "cursor": "2",
+      "startCursor": "2",
+      "selfContained": true,
+      "item": {
+        "kind": "task",
+        "keyRef": "task",
+        "serverRevision": 2,
+        "deleted": false,
+        "payloadRef": "r2"
+      }
+    },
+    {
+      "type": "snapshot",
       "snapshotId": "10000000000000000000000000000005",
       "deviceId": "desktop-a",
       "epochRef": "epoch",
       "floor": "0",
-      "cursor": "7",
-      "startCursor": "7",
+      "cursor": "4",
+      "startCursor": "4",
       "selfContained": true,
       "item": {
         "kind": "task",
@@ -1135,6 +1534,20 @@
         "deleted": false,
         "payloadRef": "r4"
       }
+    },
+    {
+      "type": "commandReceipt",
+      "deviceId": "mobile-m",
+      "operationRef": "opM",
+      "resultingServerRevision": 3,
+      "ackCursor": "5",
+      "requestDigestRef": "mobile-complete-response-lost"
     }
-  ]
+  ],
+  "authority": {
+    "wireSpecification": "docs/sync-recovery-plan.md",
+    "fixtureRole": "derived-example-only",
+    "conflictRule": "If this fixture conflicts with the document, the document wins; fixture must be corrected before implementation uses it.",
+    "hashScope": "derived.commands[*].canonicalRequest is the canonical input; request is the full flat wire body and is not itself hashed."
+  }
 }
