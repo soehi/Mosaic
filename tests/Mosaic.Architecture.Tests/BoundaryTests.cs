@@ -99,6 +99,23 @@ public sealed class BoundaryTests
         }
     }
     [Fact]
+    public void Network_clients_and_host_version_lookup_are_owned_by_transport_and_host()
+    {
+        foreach (var project in new[] { "Mosaic.Auth.Wpf", "Mosaic.Auth.Core" })
+        {
+            var directory = new DirectoryInfo(Path.Combine(Root, "src", "Modules", "Auth", project));
+            foreach (var file in directory.EnumerateFiles("*.cs", SearchOption.AllDirectories))
+            {
+                if (file.FullName.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) ||
+                    file.FullName.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
+                var source = File.ReadAllText(file.FullName);
+                if (project == "Mosaic.Auth.Wpf") Assert.DoesNotContain("HttpClient", source, StringComparison.Ordinal);
+                Assert.DoesNotContain("Assembly.GetEntryAssembly", source, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
     public void Setting_definitions_are_owned_by_the_module_that_declares_them()
     {
         var ownership = new Dictionary<string, string>(StringComparer.Ordinal)

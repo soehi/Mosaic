@@ -143,6 +143,10 @@ public sealed class ServerOptions
             };
         }
 
+        if (configuration["MOSAIC_MASTER_KEY"] is { Length: > 0 } encodedKey)
+        {
+            options.MasterKey = DecodeMasterKey(encodedKey);
+        }
         options.Normalize();
         options.Validate();
         return options;
@@ -208,6 +212,23 @@ public sealed class ServerOptions
         }
 
         PublicUrl = publicUri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+    }
+
+    private static byte[] DecodeMasterKey(string encoded)
+    {
+        try
+        {
+            var value = encoded.Trim();
+            var bytes = value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+                ? System.Buffers.Text.Base64Url.DecodeFromChars(value)
+                : Convert.FromBase64String(value);
+            if (bytes.Length != 32) throw new InvalidOperationException("MOSAIC_MASTER_KEY 必须严格解码为 32 字节。");
+            return bytes;
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("MOSAIC_MASTER_KEY 必须是有效的 base64 或 base64url 32 字节密钥。");
+        }
     }
 
     private static string? Text(IConfiguration configuration, string key)

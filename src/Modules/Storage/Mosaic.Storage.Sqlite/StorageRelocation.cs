@@ -13,6 +13,8 @@ namespace Mosaic.Storage.Sqlite;
 public sealed class SqliteStorageRelocation : IStorageRelocation
 {
     private const long RequiredHeadroomBytes = 16L * 1024 * 1024;
+    private const int FileVersion = 2;
+    private const string PhaseCopied = "copied";
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -188,32 +190,96 @@ public sealed class SqliteStorageRelocation : IStorageRelocation
     {
         if (!File.Exists(plan.SourceDatabasePath))
             return OperationResult.Failure(new(ErrorCodes.NotFound, "源数据库不存在，迁移已取消。"));
-        if (File.Exists(plan.TargetDatabasePath))
-            return OperationResult.Failure(new(ErrorCodes.Conflict, "目标位置已存在数据库，迁移已取消。"));
         var temporary = plan.TargetDatabasePath + ".migrating";
         try
         {
             Directory.CreateDirectory(plan.TargetDirectory);
-            TryDelete(temporary);
-            cancellationToken.ThrowIfCancellationRequested();
-            var copied = await Task.Run(() => CopyVerified(plan.SourceDatabasePath, temporary, cancellationToken), cancellationToken)
-                .ConfigureAwait(false);
-            if (!copied.IsSuccess) { TryDelete(temporary); return copied; }
+            if (File.Exists(plan.TargetDatabasePath))
+            {
+                var validated = await ValidateTargetAsync(plan, cancellationToken).ConfigureAwait(false);
+                if (!validated.IsSuccess) return validated;
+                return OperationResult.Success();
+            }
+            if (File.Exists(temporary))
+            {
+                var resumed = await Task.Run(() => VerifyCopy(plan.SourceDatabasePath, temporary, cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (!resumed.IsSuccess)
+                {
+                    TryDelete(temporary);
+                    return OperationResult.Failure(new(ErrorCodes.Conflict, "目标暂存文件不是本次迁移副本，已保留源库；请清理暂存文件后重试。"));
+                }
+            }
+            else
+            {
+                var copied = await Task.Run(() => CopyVerified(plan.SourceDatabasePath, temporary, cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (!copied.IsSuccess) { TryDelete(temporary); return copied; }
+            }
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, plan.TargetDatabasePath);
-            if (!plan.KeepSource) DeleteSourceFiles(plan.SourceDatabasePath);
+            // The source is immutable evidence until the host has persisted the new location and
+            // successfully opened the target. Only then may CompleteSourceRemovalAsync be called.
             return OperationResult.Success();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!File.Exists(temporary) && !File.Exists(plan.TargetDatabasePath))
         {
             TryDelete(temporary);
             throw;
         }
         catch (Exception exception)
         {
-            TryDelete(temporary);
             return OperationResult.Failure(new(ErrorCodes.StorageUnavailable, "迁移失败，原数据保持不变：" + exception.Message));
         }
+
+    }
+
+    public static Task<OperationResult> MatchesSourceAsync(string sourcePath, string targetPath, CancellationToken cancellationToken = default) =>
+        Task.Run(() => VerifyCopy(sourcePath, targetPath, cancellationToken), cancellationToken);
+
+    public static OperationResult CompleteSourceRemovalAsync(string sourcePath, string targetPath, bool targetWasPersisted, bool keepSource)
+    {
+        if (!targetWasPersisted || !File.Exists(targetPath))
+            return OperationResult.Failure(new(ErrorCodes.StorageUnavailable, "新位置尚未持久化或验证，源数据库保留。"));
+        if (!keepSource && !string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(targetPath), StringComparison.OrdinalIgnoreCase))
+            DeleteSourceFiles(sourcePath);
+        return OperationResult.Success();
+    }
+
+    public static async Task RecordPhaseAsync(string configDirectory, string targetDirectory, bool keepSource, string phase, CancellationToken cancellationToken = default)
+    {
+        var path = Path.Combine(configDirectory, StorageRelocationFiles.RequestFileName);
+        Directory.CreateDirectory(configDirectory);
+        var temporary = path + ".tmp";
+        await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(new PendingRequest(targetDirectory, keepSource, phase), JsonOptions), cancellationToken).ConfigureAwait(false);
+        using (var journal = new FileStream(temporary, FileMode.Open, FileAccess.Write, FileShare.None))
+            journal.Flush(flushToDisk: true);
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    private static async Task<OperationResult> ValidateTargetAsync(StorageRelocationPlan plan, CancellationToken cancellationToken)
+    {
+        return await Task.Run(() => VerifyCopy(plan.SourceDatabasePath, plan.TargetDatabasePath, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static OperationResult VerifyCopy(string sourcePath, string targetPath, CancellationToken ct)
+    {
+        try
+        {
+            using var target = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = targetPath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+            target.Open();
+            var integrity = IntegrityCheck(target);
+            if (integrity is not null) return OperationResult.Failure(new(ErrorCodes.StorageUnavailable, "目标副本校验失败：" + integrity));
+            using var source = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = sourcePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+            source.Open();
+            using var left = source.CreateCommand(); left.CommandText = "SELECT count(*) FROM sqlite_master";
+            using var right = target.CreateCommand(); right.CommandText = "SELECT count(*) FROM sqlite_master";
+            ct.ThrowIfCancellationRequested();
+            return Convert.ToInt64(left.ExecuteScalar(), CultureInfo.InvariantCulture) == Convert.ToInt64(right.ExecuteScalar(), CultureInfo.InvariantCulture)
+                ? OperationResult.Success()
+                : OperationResult.Failure(new(ErrorCodes.Conflict, "目标已有不同数据库，不能自动覆盖。"));
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception exception) when (exception is SqliteException or IOException or UnauthorizedAccessException)
+        { return OperationResult.Failure(new(ErrorCodes.StorageUnavailable, "目标副本不可验证，源库保留：" + exception.Message)); }
     }
 
     private static OperationResult CopyVerified(string sourcePath, string temporaryPath, CancellationToken cancellationToken)
@@ -297,7 +363,7 @@ public sealed class SqliteStorageRelocation : IStorageRelocation
         }
     }
 
-    private sealed record PendingRequest(string TargetDirectory, bool KeepSource);
+    private sealed record PendingRequest(string TargetDirectory, bool KeepSource, string Phase = "scheduled");
 
     private sealed record RelocationResult(bool Success, string Message, string? DatabasePath, DateTimeOffset CompletedAt);
 }

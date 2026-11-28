@@ -2,6 +2,7 @@ using Mosaic.Contracts;
 using Mosaic.Settings.Contracts;
 using Mosaic.Settings.Core;
 using Mosaic.Settings.Sqlite;
+using Mosaic.Storage.Contracts;
 using Mosaic.Storage.Sqlite;
 
 namespace Mosaic.Settings.Sqlite.Tests;
@@ -154,5 +155,46 @@ public sealed class SettingsRepositoryTests
         {
             File.Delete(path);
         }
+    }
+    [Fact]
+    public async Task Restore_commits_and_rolls_back_with_the_callers_task_transaction()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-restore-" + Guid.NewGuid().ToString("N") + ".sqlite");
+        try
+        {
+            await using var storage = new SqliteModule(new(path), new Diagnostics());
+            await storage.ActivateAsync();
+            await using var settings = new SettingsSqliteModule(new(storage.Session));
+            await settings.ActivateAsync();
+            Assert.True((await storage.Session.ExecuteAsync(new("CREATE TABLE recovery_task(id TEXT PRIMARY KEY)"))).IsSuccess);
+            var restore = settings.CreateRestoreTransaction();
+            var operation = new SettingsRestoreOperation("restore-1", new Dictionary<string, object?> { ["appearance.theme"] = "Dark" });
+            Assert.True((await restore.PrepareAsync(operation)).IsSuccess);
+            var committed = await storage.Session.TransactionAsync(transaction =>
+            {
+                transaction.Execute(new("INSERT INTO recovery_task(id) VALUES('task-1')"));
+                Assert.True(restore.Commit(transaction, operation).IsSuccess);
+                return 1;
+            });
+            Assert.True(committed.IsSuccess, committed.Error?.Message);
+            var replay = await storage.Session.TransactionAsync(transaction => restore.Commit(transaction, operation).IsSuccess ? 1 : 0);
+            Assert.True(replay.IsSuccess);
+            var rows = await storage.Session.QueryAsync(new("SELECT id FROM recovery_task"));
+            Assert.Single(rows.Value);
+            Assert.Equal("Dark", (await settings.Repository.LoadAsync()).Value!["appearance.theme"]);
+
+            var rolledBack = await storage.Session.TransactionAsync<int>(transaction =>
+            {
+                transaction.Execute(new("INSERT INTO recovery_task(id) VALUES('task-2')"));
+                var next = new SettingsRestoreOperation("restore-2", new Dictionary<string, object?> { ["appearance.theme"] = "Light" });
+                Assert.True(restore.PrepareAsync(next).GetAwaiter().GetResult().IsSuccess);
+                Assert.True(restore.Commit(transaction, next).IsSuccess);
+                throw new InvalidOperationException("simulated task restore failure");
+            });
+            Assert.False(rolledBack.IsSuccess);
+            Assert.Single((await storage.Session.QueryAsync(new("SELECT id FROM recovery_task"))).Value);
+            Assert.Equal("Dark", (await settings.Repository.LoadAsync()).Value!["appearance.theme"]);
+        }
+        finally { File.Delete(path); }
     }
 }

@@ -108,6 +108,12 @@ internal static class SqliteExtensions
         return reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal);
     }
 
+    public static byte[]? BlobOrNull(this SqliteDataReader reader, string column)
+    {
+        var ordinal = reader.GetOrdinal(column);
+        return reader.IsDBNull(ordinal) ? null : (byte[])reader.GetValue(ordinal);
+    }
+
     public static byte[] Blob(this SqliteDataReader reader, string column) =>
         (byte[])reader.GetValue(reader.GetOrdinal(column));
 

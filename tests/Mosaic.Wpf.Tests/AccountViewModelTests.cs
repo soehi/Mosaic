@@ -177,7 +177,7 @@ public sealed class AccountViewModelTests
         {
             Auth.State = signedIn ? new AuthState(AuthStatus.SignedIn, Account, Server) : AuthState.SignedOut(Server);
             Sync.State = new(signedIn, false, null, null, null);
-            ViewModel = new AccountViewModel(Auth, Sync, Settings, Dialogs, new Dispatcher(), Diagnostics,
+            ViewModel = new AccountViewModel(Auth, new TestPairing(), Sync, Settings, Dialogs, new Dispatcher(), Diagnostics,
                 Opened.Add, Copied.Add);
             return Task.FromResult(this);
         }
@@ -252,7 +252,7 @@ public sealed class AccountViewModelTests
     {
         await using var fixture = await new Fixture().StartAsync();
         fixture.Auth.State = AuthState.SignedOut();
-        var viewModel = new AccountViewModel(fixture.Auth, fixture.Sync, fixture.Settings, fixture.Dialogs,
+        var viewModel = new AccountViewModel(fixture.Auth, new TestPairing(), fixture.Sync, fixture.Settings, fixture.Dialogs,
             new Dispatcher(), fixture.Diagnostics, fixture.Opened.Add, fixture.Copied.Add);
         await using var scope = viewModel;
         await viewModel.InitializeAsync();
@@ -329,7 +329,7 @@ public sealed class AccountViewModelTests
     {
         await using var fixture = await new Fixture().StartAsync();
         fixture.Auth.State = AuthState.SignedOut();
-        var viewModel = new AccountViewModel(fixture.Auth, fixture.Sync, fixture.Settings, fixture.Dialogs,
+        var viewModel = new AccountViewModel(fixture.Auth, new TestPairing(), fixture.Sync, fixture.Settings, fixture.Dialogs,
             new Dispatcher(), fixture.Diagnostics, fixture.Opened.Add, fixture.Copied.Add);
         await using var scope = viewModel;
 
@@ -550,25 +550,20 @@ public sealed class AccountViewModelTests
     });
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized, null, "重新登录")]
-    [InlineData(HttpStatusCode.NotFound, null, "还未上线")]
-    [InlineData(HttpStatusCode.MethodNotAllowed, null, "还未上线")]
-    [InlineData(HttpStatusCode.ServiceUnavailable, "mobile.unavailable", "发布清单尚未就绪")]
-    [InlineData(HttpStatusCode.ServiceUnavailable, "mobile.https_required", "反向代理")]
-    [InlineData(HttpStatusCode.ServiceUnavailable, null, "无法连接配对服务")]
-    public Task Mobile_pairing_window_explains_the_server_response(HttpStatusCode status, string? code, string expected) => Run(async () =>
+    [InlineData("AUTH_REAUTH_REQUIRED", "重新登录")]
+    [InlineData(ErrorCodes.NotFound, "还未上线")]
+    [InlineData("mobile.unavailable", "发布清单尚未就绪")]
+    [InlineData("mobile.https_required", "反向代理")]
+    [InlineData("AUTH_NETWORK_UNAVAILABLE", "无法连接配对服务")]
+    public Task Mobile_pairing_window_explains_the_service_error(string code, string expected) => Run(async () =>
     {
         var auth = new FakeAuth { State = new(AuthStatus.SignedIn, Account, Server) };
-        using var client = new HttpClient(new PairingHandler(request =>
-        {
-            Assert.Equal("/v1/mobile/pairing/start", request.RequestUri!.AbsolutePath);
-            Assert.Equal("access", request.Headers.Authorization?.Parameter);
-            return new HttpResponseMessage(status) { Content = code is null ? null : JsonContent.Create(new { code }) };
-        }));
-        var window = new MobilePairingWindow(auth, client);
+        var pairing = new TestPairing { StartResult = OperationResult<MobilePairingStart>.Failure(new(code, "pairing failed")) };
+        var window = new MobilePairingWindow(auth, pairing);
         try
         {
             window.Show();
+            await window.StartAsync();
             var controls = (StackPanel)window.Content;
             await WaitForPairingWindowAsync(() => ((TextBlock)controls.Children[0]).Text.Contains(expected, StringComparison.Ordinal));
             Assert.Equal(Visibility.Collapsed, ((Image)controls.Children[1]).Visibility);
@@ -580,20 +575,14 @@ public sealed class AccountViewModelTests
     public Task Mobile_pairing_window_stays_open_when_refresh_signs_out() => Run(async () =>
     {
         var auth = new FakeAuth { State = new(AuthStatus.SignedIn, Account, Server) };
-        auth.AccessToken = () =>
-        {
-            auth.State = AuthState.SignedOut(Server);
-            auth.RaiseStateChanged();
-            return OperationResult<string>.Failure(new(AuthErrorCodes.TokenExpired, "expired"));
-        };
-        using var client = new HttpClient(new PairingHandler(_ => throw new InvalidOperationException("Expired sessions must not start pairing.")));
-        var window = new MobilePairingWindow(auth, client);
+        var pairing = new TestPairing { StartResult = OperationResult<MobilePairingStart>.Failure(new(AuthErrorCodes.TokenExpired, "expired")) };
+        var window = new MobilePairingWindow(auth, pairing);
         try
         {
             window.Show();
-            await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            await window.StartAsync();
+            await WaitForPairingWindowAsync(() => ((TextBlock)((StackPanel)window.Content).Children[0]).Text.Contains("重新登录", StringComparison.Ordinal));
             Assert.True(window.IsVisible);
-            Assert.Contains("重新登录", ((TextBlock)((StackPanel)window.Content).Children[0]).Text);
         }
         finally { window.Close(); }
     });
@@ -602,32 +591,13 @@ public sealed class AccountViewModelTests
     public Task Mobile_pairing_window_renders_the_qr_and_approves_the_phone() => Run(async () =>
     {
         var auth = new FakeAuth { State = new(AuthStatus.SignedIn, Account, Server) };
-        var reference = new string('A', 43);
-        var approved = false;
-        using var client = new HttpClient(new PairingHandler(request =>
-        {
-            return request.RequestUri!.Segments[^1] switch
-            {
-                "start" => new(HttpStatusCode.OK) { Content = JsonContent.Create(new { reference, url = new Uri(Server, "/device/mobile/connect#" + reference).AbsoluteUri }) },
-                "status" => new(HttpStatusCode.OK) { Content = JsonContent.Create(new { state = approved ? "consumed" : "pending", deviceLabel = "Android Test" }) },
-                "approve" => Approve(),
-                "cancel" => new(HttpStatusCode.NoContent),
-                _ => throw new InvalidOperationException("Unexpected pairing request."),
-            };
-
-            HttpResponseMessage Approve()
-            {
-                using var body = request.Content!.ReadFromJsonAsync<System.Text.Json.JsonDocument>().GetAwaiter().GetResult()!;
-                Assert.Equal("123456", body.RootElement.GetProperty("shortCode").GetString());
-                Assert.Equal(reference, body.RootElement.GetProperty("reference").GetString());
-                approved = true;
-                return new(HttpStatusCode.NoContent);
-            }
-        }));
-        var window = new MobilePairingWindow(auth, client);
+        var pairing = new TestPairing();
+        pairing.OnApprove = () => pairing.StatusResult = OperationResult<MobilePairingStatusDto>.Success(new(MobilePairingState.Consumed, "Android Test", null));
+        var window = new MobilePairingWindow(auth, pairing);
         try
         {
             window.Show();
+            await window.StartAsync();
             var controls = (StackPanel)window.Content;
             var qr = (Image)controls.Children[1];
             await WaitForPairingWindowAsync(() => qr.Visibility == Visibility.Visible);
@@ -647,13 +617,13 @@ public sealed class AccountViewModelTests
     private static async Task WaitForPairingWindowAsync(Func<bool> ready)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        while (!ready()) await Task.Delay(25, timeout.Token);
-    }
-
-    private sealed class PairingHandler(Func<HttpRequestMessage, HttpResponseMessage> send) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(send(request));
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        while (!ready())
+        {
+            timeout.Token.ThrowIfCancellationRequested();
+            await dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            await Task.Delay(25, timeout.Token);
+        }
     }
 
     [Fact]
@@ -832,7 +802,7 @@ public sealed class AccountViewModelTests
         await fixture.StartAsync();
         var saved = false;
         await using var model = new AccountViewModel(
-            fixture.Auth, fixture.Sync, fixture.Settings, fixture.Dialogs, new Dispatcher(), fixture.Diagnostics,
+            fixture.Auth, new TestPairing(), fixture.Sync, fixture.Settings, fixture.Dialogs, new Dispatcher(), fixture.Diagnostics,
             fixture.Opened.Add, fixture.Copied.Add, offlineChosenChanged: value => saved = value);
 
         await model.InitializeAsync();
@@ -840,7 +810,7 @@ public sealed class AccountViewModelTests
         Assert.True(saved);
 
         await using var restored = new AccountViewModel(
-            fixture.Auth, fixture.Sync, fixture.Settings, fixture.Dialogs, new Dispatcher(), fixture.Diagnostics,
+            fixture.Auth, new TestPairing(), fixture.Sync, fixture.Settings, fixture.Dialogs, new Dispatcher(), fixture.Diagnostics,
             fixture.Opened.Add, fixture.Copied.Add, offlineChosen: saved);
         await restored.InitializeAsync();
         Assert.True(restored.ShowOfflineNote);

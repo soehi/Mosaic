@@ -108,7 +108,7 @@ public sealed class AttachmentTests
         var directory = Path.Combine(host.DataDirectory, "attachments");
         var files = Directory.GetFiles(directory, "*", SearchOption.AllDirectories);
         Assert.Single(files);
-        Assert.EndsWith(attachmentId.ToString("N") + ".bin", files[0]);
+        Assert.Contains(attachmentId.ToString("D") + "-" + Sha256Of(bytes), files[0], StringComparison.Ordinal);
 
         var manifest = await TestServerHost.JsonAsync(await host.GetAsync("/v1/attachments", token));
         Assert.Equal(bytes.Length, manifest.GetProperty("usageBytes").GetInt64());
@@ -128,7 +128,7 @@ public sealed class AttachmentTests
         Assert.Equal("attachment.hash_mismatch", TestServerHost.ErrorCode(body));
 
         var directory = Path.Combine(host.DataDirectory, "attachments");
-        Assert.Empty(Directory.GetFiles(directory, "*", SearchOption.AllDirectories));
+        Assert.False(Directory.Exists(directory) && Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Length > 0);
         var manifest = await TestServerHost.JsonAsync(await host.GetAsync("/v1/attachments", token));
         Assert.Equal(0, manifest.GetProperty("items").GetArrayLength());
     }
@@ -226,7 +226,7 @@ public sealed class AttachmentTests
     }
 
     [Fact]
-    public async Task Delete_removes_row_and_blob()
+    public async Task Mirror_delete_requires_a_versioned_sync_command()
     {
         await using var host = await TestServerHost.StartAsync();
         var (_, _, session) = await host.RegisterAsync();
@@ -238,21 +238,17 @@ public sealed class AttachmentTests
             (await PutAttachmentAsync(host, token, attachmentId, Guid.NewGuid(), "d.bin", Payload())).StatusCode);
 
         var delete = await host.SendAsync(HttpMethod.Delete, $"/v1/attachments/{attachmentId:D}", token: token);
-        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
-
-        var missing = await host.GetAsync($"/v1/attachments/{attachmentId:D}", token);
-        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-        Assert.Equal("attachment.not_found", TestServerHost.ErrorCode(await TestServerHost.JsonAsync(missing)));
+        Assert.Equal(HttpStatusCode.Conflict, delete.StatusCode);
+        var existing = await host.GetAsync($"/v1/attachments/{attachmentId:D}", token);
+        Assert.Equal(HttpStatusCode.OK, existing.StatusCode);
 
         var manifest = await TestServerHost.JsonAsync(await host.GetAsync("/v1/attachments", token));
-        Assert.Equal(0, manifest.GetProperty("items").GetArrayLength());
-        Assert.Equal(0, manifest.GetProperty("usageBytes").GetInt64());
-        Assert.Empty(Directory.GetFiles(
+        Assert.Equal(1, manifest.GetProperty("items").GetArrayLength());
+        Assert.True(manifest.GetProperty("usageBytes").GetInt64() > 0);
+        Assert.NotEmpty(Directory.GetFiles(
             Path.Combine(host.DataDirectory, "attachments"), "*", SearchOption.AllDirectories));
 
-        // Deleting twice stays idempotent at the HTTP level.
-        Assert.Equal(
-            HttpStatusCode.NoContent,
+        Assert.Equal(HttpStatusCode.Conflict,
             (await host.SendAsync(HttpMethod.Delete, $"/v1/attachments/{attachmentId:D}", token: token)).StatusCode);
     }
 
@@ -267,7 +263,7 @@ public sealed class AttachmentTests
             HttpStatusCode.Created,
             (await PutAttachmentAsync(host, token, Guid.NewGuid(), Guid.NewGuid(), "e.bin", Payload())).StatusCode);
         var userDirectory = Assert.Single(Directory.GetDirectories(Path.Combine(host.DataDirectory, "attachments")));
-        Assert.NotEmpty(Directory.GetFiles(userDirectory));
+        Assert.NotEmpty(Directory.GetFiles(userDirectory, "*", SearchOption.AllDirectories));
 
         var delete = await host.PostAsync("/v1/auth/account/delete", new { password }, token);
         Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);

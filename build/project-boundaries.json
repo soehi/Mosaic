@@ -50,7 +50,8 @@
     "Mosaic.Storage.Contracts"
   ],
   "Mosaic.Settings.Contracts": [
-    "Mosaic.Contracts"
+    "Mosaic.Contracts",
+    "Mosaic.Storage.Contracts"
   ],
   "Mosaic.Settings.Core": [
     "Mosaic.Contracts",

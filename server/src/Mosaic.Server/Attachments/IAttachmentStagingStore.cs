@@ -1,0 +1,18 @@
+namespace Mosaic.Server.Attachments;
+
+public sealed record AttachmentStaged(string StagingId, string Id, long SizeBytes, string Sha256);
+
+/// <summary>
+/// Byte-store protocol for sync-core. Revision conflicts are checked in CommitForSyncAsync;
+/// unreferenced bytes never appear in an authoritative task/attachment aggregate.
+/// </summary>
+public interface IAttachmentStagingStore
+{
+    Task<AttachmentStaged> PrepareAsync(string userId, string id, string taskId, string fileName, long sizeBytes, string? sha256, Stream content, CancellationToken cancellationToken = default);
+    Task<AttachmentItem> CommitAsync(string stagingId, CancellationToken cancellationToken = default);
+    Task<AttachmentItem> CommitForSyncAsync(string stagingId, long expectedAttachmentRevision, long serverRevision, string taskId, CancellationToken cancellationToken = default);
+    Task<AttachmentItem> CommitForSyncAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction transaction, string stagingId, long expectedAttachmentRevision, long serverRevision, string taskId, CancellationToken cancellationToken = default);
+    Task<AttachmentStaged> VerifyAsync(string stagingId, CancellationToken cancellationToken = default);
+    Task AbortAsync(string stagingId, CancellationToken cancellationToken = default);
+    Task<int> CleanupAsync(CancellationToken cancellationToken = default);
+}

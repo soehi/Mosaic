@@ -1995,3 +1995,47 @@ pwsh -File build/test-install.ps1
 ## 服务端（独立交付，0.1.0）
 
 账号、邮箱验证码注册/登录、Device Flow、备份与增量同步的服务端实施记录见 [server-implementation-status.md](server-implementation-status.md)。服务端位于 `server/`，使用独立解决方案与版本号，不进入桌面 MSI；根因与改动位置、验证/未验证项均在该文档。
+
+## 阶段 1 C 包：客户端架构与工程安全（2026-11-28）
+
+### 根因
+
+- 桌面配对窗口 `MobilePairingWindow` 自建静态 `HttpClient`、`HttpClientHandler` 与 JSON DTO，绕过 `Mosaic.Auth.Http` 的 HTTPS/Bearer/超时/错误映射；`AuthService.AppVersion` 读取 `Assembly.GetEntryAssembly()`，使 UI/Core 与宿主版本耦合。
+- `SqliteStorageRelocation.ExecuteAsync` 在目标副本落盘后立即删除源库，此时 `storage.location` 尚未持久化；任一步失败只能停留在旧配置，源数据却已删除。
+- `HostSettingSource.PersistAsync` 在提交成功后立刻删除设置提交日志，崩溃或后续模块激活失败时没有可重放证据；现有日志没有可组合的 settings 恢复入口。
+- 服务端附件上传将字节临时文件与元数据分两次独立提交，下载不重新核验 bytes；`DELETE /v1/attachments/{id}` 仍执行无版本镜像删除，可能删除新版本 blob。
+- 重置密码先消费验证码，再独立改密、撤会话、拒绝设备；“改密成功、撤会话失败”会留下旧会话。认证历史与限流桶无回收。
+- 手机配对首次 approved poll 即 consumed，响应丢失后无法重新取回会话；claim 重放会覆盖 device code。
+- `MOSAIC_MASTER_KEY`/`master.key` 分别自行解码，非严格 base64/base64url 或非 32 字节输入没有统一拒绝。
+- Linux 升级失败只回滚程序目录，数据库、master.key、attachments 已迁移但没有用同一备份点恢复；运行中 `cp` SQLite 文件也不保证一致。
+- 两个 Compose 文件对 `server/Dockerfile` 使用不同 build context；`publish-linux.ps1` 参数错误，发布只产出散目录，没有 tar.gz/SHA256SUMS。
+
+### 改动位置
+
+- 认证边界：`src/Modules/Auth/Mosaic.Auth.Contracts/MobilePairingContracts.cs`；`Mosaic.Auth.Core/AuthModule.cs`、`Internal/AuthService.cs`、`Internal/MobilePairingService.cs`、`Internal/GuardedMobilePairingApi.cs`；`Mosaic.Auth.Http/HttpMobilePairingTransport.cs`、`HttpAuthModule.cs`；`Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs`、`Internal/AccountViewModel.cs`、`Internal/AuthViewFactory.cs`；`Mosaic.Desktop/BuiltInModuleCatalog.cs`。窗口和 Core 不再创建网络客户端，版本由宿主注入。
+- 设置/位置恢复：`Mosaic.Settings.Contracts/SettingsContracts.cs`、`Mosaic.Settings.Contracts.csproj`；`Mosaic.Settings.Sqlite/SettingsRestoreTransaction.cs`、`SettingsSqliteModule.cs`；`Storage.Sqlite/StorageRelocation.cs`；`Mosaic.Desktop/StartupStorageRelocation.cs`、`HostSettingSource.cs`。源库仅在新位置校验、配置持久化和调用方事务完成后清理；`storage-relocation.json` 记录阶段并 fsync。
+- 服务端附件：`server/src/Mosaic.Server/Attachments/IAttachmentStagingStore.cs`、`AttachmentService.cs`、`AttachmentEndpoints.cs`；数据迁移 `Data/Schema.cs`/`DatabaseMigrator.cs`。内容寻址最终 blob 不覆盖历史版本，legacy 文件名只读兼容。
+- 服务端认证：`Auth/EmailCodeService.cs`（验证码消费、改密、撤会话、拒设备同事务，认证历史清理）、`Auth/AuthEndpoints.cs`、`Auth/MobilePairingService.cs`、`Auth/MobilePairingEndpoints.cs`、`Auth/AuthenticationMaintenanceService.cs`、`RateLimiting/WindowLimiter.cs`、`ServerOptions.cs`、`Data/DatabaseMigrator.cs`。
+- 升级/发布：`server/deploy/upgrade-linux.sh`、`server/publish-linux.sh`、`server/publish-linux.ps1`、`server/Dockerfile`、`docker-compose.yml`。
+- 测试与接口清单：`tests/Mosaic.Architecture.Tests/BoundaryTests.cs`、`tests/Mosaic.Settings.Sqlite.Tests/SettingsRepositoryTests.cs`、`tests/Mosaic.Auth.Core.Tests/AuthServiceTests.cs`、`tests/Mosaic.Auth.Http.Tests/HttpAuthTransportTests.cs`、`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`、`tests/Mosaic.Wpf.Tests/TestPairing.cs`、`server/tests/Mosaic.Server.Tests/{AttachmentTests,AttachmentStagingTests,MobilePairingTests,SecurityTests}.cs`、`build/public-api.txt`、`build/project-boundaries.json`。
+
+### 接口清单（供 A/B 组合）
+
+- `IAttachmentStagingStore.PrepareAsync/VerifyAsync/AbortAsync/CleanupAsync`；`CommitForSyncAsync(SqliteConnection, SqliteTransaction, stagingId, expectedAttachmentRevision, serverRevision, taskId, ct)` 必须在 sync-core 的 `Database.WriteAsync` 回调内调用。版本不符返回 `attachment.revision_conflict`，元数据不符返回 `attachment.metadata_conflict`，旧镜像删除返回 `409 attachment.version_required`。
+- `ISettingsRestoreTransaction.PrepareAsync`、`Commit(ITransactionSession, operation)`；`SettingsSqliteModule.CreateRestoreTransaction()`。`Commit` 只写调用方现有事务，异常向上传播以回滚任务、设置和恢复日志。
+- `IAuthSessionValidator.ValidateAsync(accessToken)` 复用 `SessionService.AuthenticateAsync`。
+- `/v1/mobile/pairing/start` 接受可选 `{requestKey}`；同设备族同 key 返回同一 reference。`claim` 对同 reference 返回相同 deviceCode/shortCode；`poll` 在 approved 后 300 秒内重放同一加密保存的 session，状态仍为 approved，之后 consumed。
+- 设置恢复日志表 `settings_restore(restore_id PK, values_json, committed_at)`；服务端迁移 5 增加附件版本/tombstone 与配对恢复列。
+
+### 迁移与升级影响
+
+- 桌面设置迁移 3 新建 `settings_restore`；既有设置行不变。恢复日志按 `restoreId` 幂等，不改变普通保存路径。
+- 服务端迁移 5 对已有 `attachments` 添加 `server_revision`、`deleted` 默认值 0，旧附件元数据仍可列出；读取先找内容寻址 blob，找不到再退回旧文件名路径。旧二进制不理解新列，回退必须使用升级脚本生成的备份恢复数据库。
+- 数据库位置迁移保留源库；配置成功后才清理。崩溃后若目标存在，会先校验再继续，目标不同则拒绝覆盖。`storage-relocation.json` 旧格式无 phase 字段仍可读取。
+- 服务端升级脚本要求 `sqlite3`，先用 `.backup` 做一致备份；启动失败回滚同备份点的数据库、master.key、attachments，并再次执行健康检查。没有 `sqlite3` 时脚本停止，不会先停服务再冒风险。
+- 旧配对在 5 分钟窗口结束后自然过期；升级前已 approved 且响应丢失的旧行没有 recovery payload，无法补发，需要重新配对。
+
+### 测试与未验证项
+
+- 已运行并通过：服务端认证/配对/附件/暂存事务/安全 49 项；设置存储 7 项（含同事务提交/回滚/幂等重放）；Auth.Core 29 项；Auth.Http 39 项；桌面存储位置迁移 4 项；WPF 配对窗口与账户页测试按定向结果核验。
+- 未验证：本机无 `docker`（`docker: command not found`），真实 `docker compose config`、`docker build` 未执行；Linux 升级/回滚未在真实 systemd 主机执行；MSI/桌面发布未构建。本阶段按要求不推送、不发布。

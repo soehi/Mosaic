@@ -19,7 +19,7 @@ public partial class AccountView : UserControl
     {
         if (Model is { } model)
         {
-            new MobilePairingWindow(model.Auth) { Owner = Window.GetWindow(this) }.ShowDialog();
+            new MobilePairingWindow(model.Auth, model.Pairing) { Owner = Window.GetWindow(this) }.ShowDialog();
         }
     }
 }

@@ -193,4 +193,15 @@ internal static class Schema
             cancelled_at INTEGER);
         CREATE INDEX ix_mobile_pairings_expires ON mobile_pairings(expires_at);
         """;
+
+    public const string Migration5 = """
+        ALTER TABLE attachments ADD COLUMN server_revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE attachments ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE mobile_pairings ADD COLUMN claim_reference TEXT;
+        ALTER TABLE mobile_pairings ADD COLUMN recovery_expires_at INTEGER;
+        ALTER TABLE mobile_pairings ADD COLUMN recovery_key BLOB;
+        ALTER TABLE mobile_pairings ADD COLUMN device_code_cipher TEXT;
+        ALTER TABLE mobile_pairings ADD COLUMN recovery_payload TEXT;
+        CREATE INDEX ix_mobile_pairings_claim ON mobile_pairings(user_id, claim_reference);
+        """;
 }

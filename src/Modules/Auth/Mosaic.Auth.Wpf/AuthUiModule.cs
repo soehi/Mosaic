@@ -10,6 +10,7 @@ namespace Mosaic.Auth.Wpf;
 
 public sealed record AuthUiDependencies(
     IAuthApi Auth,
+    IMobilePairingApi? Pairing,
     ISyncApi Sync,
     ISettingsApi Settings,
     IUiDispatcher Dispatcher,

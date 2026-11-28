@@ -1,4 +1,4 @@
-# Build from the server directory:  docker build -t mosaic-server .
+# Build from the repository root: docker build -f server/Dockerfile .
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 

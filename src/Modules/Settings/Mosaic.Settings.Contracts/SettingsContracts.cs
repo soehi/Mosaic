@@ -1,3 +1,4 @@
+using Mosaic.Storage.Contracts;
 using Mosaic.Contracts;
 using System.Globalization;
 
@@ -10,6 +11,17 @@ public enum SettingsGroup { Tasks, Appearance, StorageSystem, Text, DesktopPrese
 public enum SettingApplyMode { Immediate, Restart }
 public enum SettingPersistence { UserSettings, HostConfig }
 public enum SettingPreviewMode { None, Reversible }
+
+/// <summary>Serializable change set used by local task/attachment restoration.</summary>
+public sealed record SettingsRestoreOperation(string RestoreId, IReadOnlyDictionary<string, object?> Values);
+
+/// <summary>Commit must execute inside the caller's existing IDatabaseSession transaction.</summary>
+public interface ISettingsRestoreTransaction
+{
+    Task<OperationResult<SettingsRestoreOperation>> PrepareAsync(SettingsRestoreOperation operation, CancellationToken cancellationToken = default);
+    OperationResult Commit(ITransactionSession transaction, SettingsRestoreOperation operation, CancellationToken cancellationToken = default);
+    Task<OperationResult> RollbackAsync(CancellationToken cancellationToken = default);
+}
 
 public sealed record SettingDefinition(
     string Id,

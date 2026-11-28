@@ -23,27 +23,31 @@ internal static class MobilePairingEndpoints
             return await next(context);
         });
 
-        group.MapPost("/start", async (HttpContext http, SessionService sessions, MobilePairingService flow, CancellationToken ct) =>
+        group.MapPost("/start", async (HttpContext http, [Microsoft.AspNetCore.Mvc.FromServices] SessionService sessions, [Microsoft.AspNetCore.Mvc.FromServices] MobilePairingService flow, CancellationToken ct) =>
         {
+            MobilePairingStartRequest? body = null;
+            if (http.Request.ContentLength is > 0 ||
+                http.Request.ContentLength is null && http.Request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true)
+                body = await http.Request.ReadFromJsonAsync<MobilePairingStartRequest>(ct);
             var principal = await AuthSupport.RequirePrincipalAsync(http, sessions);
-            var reference = await flow.StartAsync(principal, ct);
+            var reference = await flow.StartAsync(principal, body?.RequestKey, ct);
             return Results.Json(new { reference, url = new Uri(release!.Origin, "/device/mobile/connect#" + reference).AbsoluteUri });
         });
-        group.MapPost("/status", async (ReferenceRequest body, HttpContext http, SessionService sessions, MobilePairingService flow, CancellationToken ct) =>
+        group.MapPost("/status", async (ReferenceRequest body, HttpContext http, [Microsoft.AspNetCore.Mvc.FromServices] SessionService sessions, [Microsoft.AspNetCore.Mvc.FromServices] MobilePairingService flow, CancellationToken ct) =>
             Results.Json(await flow.StatusAsync(await AuthSupport.RequirePrincipalAsync(http, sessions), body.Reference, ct)));
-        group.MapPost("/approve", async (ApproveRequest body, HttpContext http, SessionService sessions, MobilePairingService flow, CancellationToken ct) =>
+        group.MapPost("/approve", async (ApproveRequest body, HttpContext http, [Microsoft.AspNetCore.Mvc.FromServices] SessionService sessions, [Microsoft.AspNetCore.Mvc.FromServices] MobilePairingService flow, CancellationToken ct) =>
         {
             await flow.ApproveAsync(await AuthSupport.RequirePrincipalAsync(http, sessions), body.Reference, body.ShortCode, ct);
             return Results.NoContent();
         });
-        group.MapPost("/cancel", async (ReferenceRequest body, HttpContext http, SessionService sessions, MobilePairingService flow, CancellationToken ct) =>
+        group.MapPost("/cancel", async (ReferenceRequest body, HttpContext http, [Microsoft.AspNetCore.Mvc.FromServices] SessionService sessions, [Microsoft.AspNetCore.Mvc.FromServices] MobilePairingService flow, CancellationToken ct) =>
         {
             await flow.CancelAsync(await AuthSupport.RequirePrincipalAsync(http, sessions), body.Reference, ct);
             return Results.NoContent();
         });
-        group.MapPost("/claim", async (ClaimRequest body, HttpContext http, SecretHasher hasher, MobilePairingService flow, CancellationToken ct) =>
+        group.MapPost("/claim", async (ClaimRequest body, HttpContext http, [Microsoft.AspNetCore.Mvc.FromServices] SecretHasher hasher, [Microsoft.AspNetCore.Mvc.FromServices] MobilePairingService flow, CancellationToken ct) =>
             Results.Json(await flow.ClaimAsync(body.Reference, body.DeviceLabel, body.AppVersion, AuthSupport.IpHash(http, hasher), ct)));
-        group.MapPost("/poll", async (DevicePollRequest body, HttpContext http, SecretHasher hasher, MobilePairingService flow, CancellationToken ct) =>
+        group.MapPost("/poll", async (DevicePollRequest body, HttpContext http, [Microsoft.AspNetCore.Mvc.FromServices] SecretHasher hasher, [Microsoft.AspNetCore.Mvc.FromServices] MobilePairingService flow, CancellationToken ct) =>
         {
             var result = await flow.PollAsync(body.DeviceCode, AuthSupport.IpHash(http, hasher), ct);
             return Results.Json(new
@@ -82,6 +86,7 @@ internal static class MobilePairingEndpoints
             }) : Results.NotFound());
     }
 
+    private sealed record MobilePairingStartRequest(string? RequestKey);
     private sealed record ReferenceRequest(string? Reference);
     private sealed record ApproveRequest(string? Reference, string? ShortCode);
     private sealed record ClaimRequest(string? Reference, string? DeviceLabel, string? AppVersion);
