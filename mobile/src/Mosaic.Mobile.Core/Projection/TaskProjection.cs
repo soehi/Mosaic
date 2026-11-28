@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Mosaic.Mobile.Core.Cards;
@@ -274,8 +274,9 @@ public sealed class TaskProjection : IAsyncDisposable
                     return new CommandResult(CommandOutcome.NotReady, "任务缺少可验证的来源快照，请先获取新快照");
                 }
 
-                var sourceProof = task.BaseProofJson ?? (Baseline?.SnapshotId is { } snapshotId
-                    ? WireJson.Serialize(new { snapshotId, itemServerRevision = task.ServerRevision }) : null);
+                // Only a proof persisted from a verified v2 snapshot row is valid.
+                // A snapshot id plus a newer cursor/revision is not proof of source.
+                var sourceProof = task.BaseProofJson;
                 if (sourceProof is null)
                 {
                     return new CommandResult(CommandOutcome.NotReady, "任务缺少可验证的来源快照，请先获取新快照");
@@ -288,7 +289,7 @@ public sealed class TaskProjection : IAsyncDisposable
                     """, transaction, cancellationToken,
                     ("$key", Key(task.Id)), ("$generation", generation),
                     ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
-                    ("$operation", null),
+                    ("$operation", Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)),
                     ("$base", task.ServerRevision), ("$clientRevision", clientRevision),
                     ("$proof", sourceProof), ("$now", WireTime(now))).ConfigureAwait(false);
             }
@@ -428,13 +429,10 @@ public sealed class TaskProjection : IAsyncDisposable
             }
             else
             {
-                var operationId = queue.OperationId;
-                if (operationId is null)
-                {
-                    var intentHash = CanonicalJsonV2.Sha256Hex(CanonicalJsonV2.Serialize(Parse(queue.IntentJson)));
-                    operationId = CanonicalJsonV2.Sha256Hex(_ownerKey + "\n" + deviceId + "\n" + queue.ItemKey + "\n"
-                        + queue.IntentGeneration.ToString(CultureInfo.InvariantCulture) + "\n" + intentHash);
-                }
+                // The placeholder was generated at intent time as a random 128-bit
+                // lowercase N Guid. Materialization keeps it immutable.
+                var operationId = queue.OperationId
+                    ?? throw new InvalidOperationException("sync.operation_id_missing");
 
                 request = new ChangePushRequestDto
                 {
@@ -733,7 +731,7 @@ public sealed class TaskProjection : IAsyncDisposable
                     // A late receipt is still confirmation. A newer authoritative row
                     // requires a fresh snapshot/source proof before a successor write.
                     await ExecuteAsync("""
-                        UPDATE command_queue SET intent_json=$intent,next_intent_json=NULL,operation_id=NULL,
+                        UPDATE command_queue SET intent_json=$intent,next_intent_json=NULL,
                             request_json=NULL,request_sha256=NULL,base_server_revision=0,client_revision=$clientRevision,
                             base_proof_json=NULL,next_base_proof_json=NULL,next_base_server_revision=NULL,next_client_revision=NULL,
                             state='blocked',last_error_code='sync.fresh_snapshot_required',updated_at_utc=$now

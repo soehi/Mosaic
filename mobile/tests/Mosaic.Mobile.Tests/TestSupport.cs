@@ -22,7 +22,8 @@ internal sealed class FakeMosaicApi : IMosaicApi
         (method, path, _) => path switch
         {
             "v1/sync/capabilities" => Capabilities(),
-            _ when path.StartsWith("v1/sync/changes", StringComparison.Ordinal) && method == "GET" =>
+        _ when path.StartsWith("v1/sync/snapshots/", StringComparison.Ordinal) => EmptySnapshot(),
+        _ when path.StartsWith("v1/sync/changes", StringComparison.Ordinal) && method == "GET" =>
                 Ok(new SyncChangePageDto { Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef", Changes = [], NextCursor = "0", HasMore = false }),
             _ => throw new InvalidOperationException($"No response configured for {method} {path}."),
         };
@@ -99,6 +100,18 @@ internal sealed class FakeMosaicApi : IMosaicApi
         }),
         _ => throw new InvalidOperationException(path),
     };
+
+    public static ApiResponse<SnapshotV2Dto> EmptySnapshot()
+    {
+        var snapshot = new SnapshotV2Dto
+        {
+            Protocol = 2, Format = "mosaic-sync-snapshot-v2",
+            SnapshotId = "00000000000000000000000000000001", Sequence = 1,
+            Epoch = "0123456789abcdef0123456789abcdef", Floor = "0", Cursor = "1", StartCursor = "1",
+            SelfContained = true, Items = [],
+        };
+        return Ok(snapshot with { ContentSha256 = CanonicalJsonV2.SnapshotDigest(snapshot) });
+    }
 
     public static ApiResponse<SyncCapabilitiesDto> Capabilities() => Ok(new SyncCapabilitiesDto
     {

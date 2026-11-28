@@ -105,6 +105,20 @@ public sealed class PersistenceV2Tests : IDisposable
     }
 
     [Fact]
+    public async Task Materialized_operation_id_is_random_128_bit_lowercase_hex()
+    {
+        await using var projection = await OpenAsync("one");
+        await SeedAsync(projection, 3);
+        Assert.Equal(CommandOutcome.Queued,
+            (await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Complete, "device", DateTimeOffset.UtcNow, CancellationToken.None)).Outcome);
+        var materialized = await projection.MaterializeNextAsync("device", CancellationToken.None);
+        Assert.Equal(32, materialized.OperationId.Length);
+        Assert.All(materialized.OperationId, character => Assert.True(character is >= '0' and <= '9' or >= 'a' and <= 'f'));
+        Assert.Equal(materialized.OperationId, materialized.Request.ClientOperationId);
+        Assert.Equal(materialized.Request.ClientOperationId, materialized.Request.IdempotencyKey);
+    }
+
+    [Fact]
     public async Task Stale_resurrection_and_cursor_or_epoch_regression_are_refused()
     {
         await using var projection = await OpenAsync("one");

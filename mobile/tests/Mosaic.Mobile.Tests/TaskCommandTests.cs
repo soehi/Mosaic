@@ -40,7 +40,8 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Equal(42, body.BaseServerRevision);
         Assert.Equal(3, body.ClientRevision);
         Assert.False(string.IsNullOrWhiteSpace(body.IdempotencyKey));
-        Assert.Equal(64, body.IdempotencyKey.Length);
+        Assert.Equal(32, body.IdempotencyKey.Length);
+        Assert.Equal(body.ClientOperationId, body.IdempotencyKey);
 
         var payload = body.Payload!.Value;
         Assert.True(payload.GetProperty("isCompleted").GetBoolean());
@@ -214,6 +215,10 @@ public sealed class TaskCommandTests : IDisposable
     public async Task Idempotency_keys_differ_between_commands()
     {
         await using var projection = Seeded();
+        var secondId = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        var payload = Sample.Payload(Sample.TaskId).Replace(Sample.TaskId.ToString(), secondId.ToString(), StringComparison.Ordinal);
+        await projection.ReplaceAsync([Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)), Sample.Task(secondId, payload)],
+            new ProjectionBaseline("snapshot-2", 2, DateTimeOffset.UtcNow, null, DateTimeOffset.UtcNow), CancellationToken.None);
         var keys = new List<string>();
         var api = new FakeMosaicApi
         {
@@ -228,12 +233,11 @@ public sealed class TaskCommandTests : IDisposable
             },
         };
         var service = new TaskCommandService(new RecordingTokenSource());
-
         await service.ExecuteAsync(api, projection, Sample.TaskId, TaskAction.Complete, "device-1", CancellationToken.None);
-        await service.ExecuteAsync(api, projection, Sample.TaskId, TaskAction.Archive, "device-1", CancellationToken.None);
-
+        await service.ExecuteAsync(api, projection, secondId, TaskAction.Complete, "device-1", CancellationToken.None);
         Assert.Equal(2, keys.Count);
         Assert.NotEqual(keys[0], keys[1]);
+        Assert.All(keys, key => Assert.Equal(32, key.Length));
     }
 
     private TaskProjection Seeded(bool isCompleted = false, long revision = 2, SyncedTask? task = null) =>
