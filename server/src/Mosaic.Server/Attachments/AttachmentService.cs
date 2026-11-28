@@ -107,6 +107,19 @@ public sealed class AttachmentService(
     }
 
     public async Task<(string StagingId, long CommittedRevision)?> FindCommittedAsync(
+        string attachmentId, string sha256, long sizeBytes, CancellationToken ct = default)
+    {
+        var owner = await database.ReadAsync<(string? UserId, string? Hash, long Size)>(async (connection, token) =>
+        {
+            var row = await connection.SingleAsync(null, "SELECT user_id,sha256,size_bytes FROM attachments WHERE id=$id AND deleted=0",
+                reader => (reader.Str("user_id"), reader.Str("sha256"), reader.Long("size_bytes")), token, ("$id", NormalizeAttachmentId(attachmentId))).ConfigureAwait(false);
+            return row;
+        }, ct).ConfigureAwait(false);
+        if (owner.UserId is null || owner.Hash != sha256.ToLowerInvariant() || owner.Size != sizeBytes) return null;
+        return await FindCommittedAsync(owner.UserId, attachmentId, sha256, sizeBytes, ct).ConfigureAwait(false);
+    }
+
+    public async Task<(string StagingId, long CommittedRevision)?> FindCommittedAsync(
         string userId, string attachmentId, string sha256, long sizeBytes, CancellationToken ct = default)
     {
         var staged = await FindStagedAsync(userId, attachmentId, sha256, ct).ConfigureAwait(false);

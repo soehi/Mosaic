@@ -13,6 +13,8 @@ public interface IAttachmentStagingStore
     Task<AttachmentStaged?> FindStagedAsync(string userId, string id, string sha256, CancellationToken cancellationToken = default);
     /// <summary>Read-only lookup of a completed staging entry whose bytes match the committed attachment metadata.</summary>
     Task<(string StagingId, long CommittedRevision)?> FindCommittedAsync(string userId, string attachmentId, string sha256, long sizeBytes, CancellationToken cancellationToken = default);
+    /// <summary>Authority-owned overload: resolves the attachment owner from committed metadata, not from wire input.</summary>
+    Task<(string StagingId, long CommittedRevision)?> FindCommittedAsync(string attachmentId, string sha256, long sizeBytes, CancellationToken cancellationToken = default);
     Task<AttachmentItem> CommitAsync(string stagingId, CancellationToken cancellationToken = default);
     Task<AttachmentItem> CommitForSyncAsync(string stagingId, long expectedAttachmentRevision, long serverRevision, string taskId, CancellationToken cancellationToken = default);
     Task<AttachmentItem> CommitForSyncAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction transaction, string stagingId, long expectedAttachmentRevision, long serverRevision, string taskId, CancellationToken cancellationToken = default);
