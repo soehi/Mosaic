@@ -2037,5 +2037,14 @@ pwsh -File build/test-install.ps1
 
 ### 测试与未验证项
 
-- 已运行并通过：服务端认证/配对/附件/暂存事务/安全 49 项；设置存储 7 项（含同事务提交/回滚/幂等重放）；Auth.Core 29 项；Auth.Http 39 项；桌面存储位置迁移 4 项；WPF 配对窗口与账户页测试按定向结果核验。
+### 实际测试命令与结果（2026-11-28）
+
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --filter 'FullyQualifiedName~AuthFlowTests|FullyQualifiedName~MobilePairingTests|FullyQualifiedName~AttachmentTests|FullyQualifiedName~AttachmentStagingTests|FullyQualifiedName~SecurityTests' --verbosity minimal`：总计 49，失败 0，成功 49。
+- `dotnet test tests/Mosaic.Settings.Sqlite.Tests/Mosaic.Settings.Sqlite.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 7，失败 0，成功 7（含同事务提交/回滚/幂等重放）。
+- `dotnet test tests/Mosaic.Auth.Core.Tests/Mosaic.Auth.Core.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 29，失败 0，成功 29。
+- `dotnet test tests/Mosaic.Auth.Http.Tests/Mosaic.Auth.Http.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 39，失败 0，成功 39。
+- `dotnet run --project tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -- -class Mosaic.Desktop.SmokeTests.StartupStorageRelocationTests`：总计 4，错误 0，失败 0。
+- `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：通过，退出码 0。
+- `sh -n server/deploy/upgrade-linux.sh server/publish-linux.sh`：通过，退出码 0。
+- `git diff --check`：通过（无关 lockfile 已恢复 HEAD 原格式，仅 Settings.Contracts 保留必要依赖更新）。
 - 未验证：本机无 `docker`（`docker: command not found`），真实 `docker compose config`、`docker build` 未执行；Linux 升级/回滚未在真实 systemd 主机执行；MSI/桌面发布未构建。本阶段按要求不推送、不发布。
