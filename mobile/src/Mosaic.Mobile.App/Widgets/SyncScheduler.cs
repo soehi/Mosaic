@@ -73,6 +73,9 @@ public sealed class MobileSyncWorker : Worker
         try
         {
             var model = MobileServices.Kernel.SynchronizeAsync(CancellationToken.None).GetAwaiter().GetResult();
+            // The widget used to stay blank until pairing because only the pairing
+            // screen rendered: every sync must push its model to the widget.
+            WidgetRuntime.RenderAll(Application.Context, model);
             // Protocol/capability errors are terminal until the server is upgraded.
             // Retrying them would replay the whole queue and break the frozen wire.
             if (model.State == Mosaic.Mobile.Core.Cards.CardState.Unavailable

@@ -25,4 +25,5 @@
   <string name="scan_failed">无法启动相机扫描，请用系统相机扫描桌面二维码，或粘贴链接。</string>
   <string name="scan_scanning">正在打开相机…</string>
   <string name="scan_found">已识别，正在进入配对…</string>
+  <string name="widget_refresh">刷新</string>
 </resources>

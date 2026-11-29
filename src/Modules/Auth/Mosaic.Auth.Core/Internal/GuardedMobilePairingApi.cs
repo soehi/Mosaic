@@ -8,8 +8,10 @@ internal sealed class GuardedMobilePairingApi(
     IModuleExecutionGate gate,
     IDiagnosticSink diagnostics) : IMobilePairingApi
 {
+    public Task<OperationResult<MobilePairingStart>> StartAsync(string? requestKey, CancellationToken cancellationToken = default) =>
+        Invoke(token => service.StartAsync(requestKey, token), cancellationToken);
     public Task<OperationResult<MobilePairingStart>> StartAsync(CancellationToken cancellationToken = default) =>
-        Invoke(token => service.StartAsync(null, token), cancellationToken);
+        StartAsync(null, cancellationToken);
     public Task<OperationResult<MobilePairingStatusDto>> GetStatusAsync(string reference, CancellationToken cancellationToken = default) =>
         Invoke(token => service.GetStatusAsync(reference, token), cancellationToken);
     public Task<OperationResult> ApproveAsync(string reference, string shortCode, CancellationToken cancellationToken = default) =>

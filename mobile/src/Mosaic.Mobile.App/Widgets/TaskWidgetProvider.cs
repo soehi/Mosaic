@@ -17,6 +17,8 @@ public sealed class TaskWidgetProvider : AppWidgetProvider
             return;
         }
 
+        // Show a status frame immediately; the worker replaces it after syncing.
+        WidgetRuntime.RenderAll(context, WidgetRuntime.LastModel ?? MobileServices.Syncing());
         SyncScheduler.EnqueueNow(context);
     }
 

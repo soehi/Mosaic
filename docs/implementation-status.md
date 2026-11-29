@@ -2369,3 +2369,11 @@ pwsh -File build/test-install.ps1
 **验证**：手机单元测试 90/90、Android Release 构建成功、签名 APK 验签通过（versionCode 11 / 0.3.6 / CAMERA）；服务端 104/104、WPF 188/188、Auth.Http 36/36；桌面与服务端构建 0 警告 0 错误。未做 Android 真机相机扫码与 App Link 自动验证，列为现场验收项。
 
 **0.19.10 部署验收（2026-11-29）**：线上 `/health` 返回 `0.1.7`；`GET /device/mobile.apk` 下载 17,632,758 字节，SHA-256 `c61314f7…` 与 `deploy/mosaic-mobile-0.3.6-release.apk` 一致；`/device/mobile/connect` 与 `/.well-known/assetlinks.json` 均 200，下载页包含「下载」「打开组件」与 `location.hash` 保留逻辑。Android 真机相机扫码、App Link 自动拉起和组件「未登录/扫码绑定」仍需现场验收。
+
+## 组件空白与配对不可用的即时修复（2026-11-29，不升版本）
+
+- 根因 1：`mobile/src/Mosaic.Mobile.App/Widgets/SyncScheduler.cs` 的 `MobileSyncWorker` 同步完成后从不调用 `WidgetRuntime.RenderAll`，组件只在配对成功页渲染，因此首次添加组件后一直停在空背景；`widget_tasks*.xml` 也没有刷新按钮，`WidgetActionReceiver.ActionRefresh` 无入口。
+- 改动 1：`MobileSyncWorker` 每次同步后渲染；`TaskWidgetProvider.OnUpdate` 立即渲染「正在同步任务…」；`WidgetRenderer` 对 Ready 之外或空列表统一显示状态面板（未登录/会话失效/暂无任务/离线/不可用），并新增 `widget_refresh_button` 与刷新 PendingIntent；`WidgetActionReceiver` 刷新时先渲染再排队。
+- 根因 2：`IMobilePairingApi.StartAsync(string? requestKey, CancellationToken)` 在 `MobilePairingService` 与 `GuardedMobilePairingApi` 中缺少实现，C# 默认接口方法让编译通过、运行时返回「手机配对不可用。」。
+- 改动 2：补齐两个实现的两参重载；`tests/Mosaic.Auth.Core.Tests/PairingContractTests.cs` 用反射保证实现类真实覆盖该重载，防止默认实现再次静默生效。
+- 版本保持不变：桌面 0.19.10、服务端 0.1.7、手机 0.3.6（versionCode 11）。验证：手机单元测试 90/90、认证核心 30/30、WPF 与 Auth.Http 回归通过、Android 构建 0 警告；新 APK SHA-256 `dfcab7d3…` 已更新到 `deploy/release.json`。

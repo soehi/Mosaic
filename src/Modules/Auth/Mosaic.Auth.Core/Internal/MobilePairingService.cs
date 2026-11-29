@@ -8,8 +8,11 @@ internal sealed class MobilePairingService(
     IMobilePairingTransport transport) : IMobilePairingApi
 {
     private string? _requestKey;
+    public Task<OperationResult<MobilePairingStart>> StartAsync(string? requestKey, CancellationToken cancellationToken = default) =>
+        CallAsync((server, token, ct) => transport.StartAsync(server, token, requestKey ?? (_requestKey ??= PairingRequestKeys.Create()), ct), cancellationToken);
+
     public Task<OperationResult<MobilePairingStart>> StartAsync(CancellationToken cancellationToken = default) =>
-        CallAsync((server, token, ct) => transport.StartAsync(server, token, _requestKey ??= PairingRequestKeys.Create(), ct), cancellationToken);
+        StartAsync(null, cancellationToken);
 
     public Task<OperationResult<MobilePairingStatusDto>> GetStatusAsync(string reference, CancellationToken cancellationToken = default) =>
         ValidateReference(reference)

@@ -30,6 +30,7 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
         var appContext = context.ApplicationContext ?? context;
         if (intent.Action == ActionRefresh)
         {
+            WidgetRuntime.RenderAll(appContext, MobileServices.Syncing());
             SyncScheduler.EnqueueNow(appContext);
             return;
         }

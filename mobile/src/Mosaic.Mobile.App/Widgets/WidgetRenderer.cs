@@ -48,9 +48,10 @@ internal static class WidgetRenderer
     {
         var views = new RemoteViews(context.PackageName, viewport.Rows == 2 ? Resource.Layout.widget_tasks_tall : Resource.Layout.widget_tasks);
         var signedOut = model.State is CardState.NeedsConfiguration or CardState.NeedsSignIn or CardState.SessionExpired;
-        views.SetViewVisibility(Resource.Id.widget_mark, viewport.ShowMark && !signedOut ? ViewStates.Visible : ViewStates.Gone);
-        views.SetViewVisibility(Resource.Id.widget_list, signedOut ? ViewStates.Gone : ViewStates.Visible);
-        views.SetViewVisibility(Resource.Id.widget_auth, signedOut ? ViewStates.Visible : ViewStates.Gone);
+        var showList = model.State == CardState.Ready && model.Rows.Count > 0;
+        views.SetViewVisibility(Resource.Id.widget_mark, viewport.ShowMark && showList ? ViewStates.Visible : ViewStates.Gone);
+        views.SetViewVisibility(Resource.Id.widget_list, showList ? ViewStates.Visible : ViewStates.Gone);
+        views.SetViewVisibility(Resource.Id.widget_auth, showList ? ViewStates.Gone : ViewStates.Visible);
         if (signedOut)
         {
             var expired = model.State == CardState.SessionExpired;
@@ -59,6 +60,12 @@ internal static class WidgetRenderer
             views.SetTextViewText(Resource.Id.widget_auth_detail,
                 context.GetString(expired ? Resource.String.widget_session_expired_hint : Resource.String.widget_scan_hint));
         }
+        else
+        {
+            views.SetTextViewText(Resource.Id.widget_auth_text, model.Headline);
+            views.SetTextViewText(Resource.Id.widget_auth_detail, model.Detail);
+        }
+        views.SetViewVisibility(Resource.Id.widget_scan_button, signedOut ? ViewStates.Visible : ViewStates.Gone);
 
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
             views.SetViewLayoutHeight(Resource.Id.widget_list, viewport.Rows * viewport.RowHeightPx, (int)ComplexUnitType.Px);
@@ -72,6 +79,7 @@ internal static class WidgetRenderer
         views.SetPendingIntentTemplate(Resource.Id.widget_list, TaskTemplate(context, appWidgetId));
 #pragma warning restore CA1422
         views.SetOnClickPendingIntent(Resource.Id.widget_scan_button, ScanPendingIntent(context, appWidgetId));
+        views.SetOnClickPendingIntent(Resource.Id.widget_refresh_button, RefreshPendingIntent(context, appWidgetId));
         return views;
     }
 
@@ -157,4 +165,19 @@ internal static class WidgetRenderer
     private static int TaskTemplateRequestCode(int appWidgetId) => 0x4D4F3000 + (appWidgetId & 0x0FFF);
 
     private static int ScanRequestCode(int appWidgetId) => 0x4D4F3100 + (appWidgetId & 0x0FFF);
+
+    private static PendingIntent RefreshPendingIntent(Context context, int appWidgetId)
+    {
+        var intent = new Intent(context, typeof(WidgetActionReceiver));
+        intent.SetAction(WidgetActionReceiver.ActionRefresh);
+        intent.SetData(Android.Net.Uri.Parse("mosaic-widget://refresh/" + appWidgetId));
+        intent.PutExtra(WidgetActionReceiver.ExtraWidgetId, appWidgetId);
+        var flags = PendingIntentFlags.UpdateCurrent;
+        if (OperatingSystem.IsAndroidVersionAtLeast(31))
+        {
+            flags |= PendingIntentFlags.Immutable;
+        }
+        return PendingIntent.GetBroadcast(context, 0x4D4F3200 + (appWidgetId & 0x0FFF), intent, flags)
+            ?? throw new InvalidOperationException("Refresh PendingIntent creation failed.");
+    }
 }
