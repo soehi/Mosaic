@@ -19,7 +19,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
 
     public async Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken cancellationToken = default)
     {
-        var result = await database.QueryAsync(new("SELECT id,server_revision,deleted,payload_json,source_operation,base_proof_json,snapshot_id FROM task_sync_state ORDER BY id"), cancellationToken).ConfigureAwait(false);
+        var result = await database.QueryAsync(new("SELECT task_id,server_revision,deleted,payload_json,source_operation,base_proof_json,snapshot_id FROM task_sync_state ORDER BY task_id"), cancellationToken).ConfigureAwait(false);
         if (!result.IsSuccess) return OperationResult<IReadOnlyList<TaskSyncRecord>>.Failure(result.Error!);
         var items = new List<TaskSyncRecord>();
         foreach (var row in result.Value)
