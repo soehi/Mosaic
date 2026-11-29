@@ -30,7 +30,7 @@ public sealed class DatabaseMigrator(Database database, TimeProvider timeProvide
                     """,
                     token).ConfigureAwait(false);
                 if (await connection.ScalarInt64Async(transaction, "SELECT COUNT(*) FROM pragma_table_info('schema_migrations') WHERE name='sha256'", token).ConfigureAwait(false) == 0)
-                    await connection.ExecuteAsync(null, "ALTER TABLE schema_migrations ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''", token).ConfigureAwait(false);
+                    await connection.ExecuteAsync(transaction, "ALTER TABLE schema_migrations ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''", token).ConfigureAwait(false);
                 return 0;
             },
             cancellationToken).ConfigureAwait(false);

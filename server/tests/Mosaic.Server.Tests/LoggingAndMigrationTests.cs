@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Xunit;
 using Mosaic.Server.Data;
 
 namespace Mosaic.Server.Tests;
@@ -82,6 +83,46 @@ public sealed class LoggingAndMigrationTests
             catch (IOException)
             {
             }
+        }
+    }
+
+    [Fact]
+    public async Task Migrator_adds_missing_sha256_column_inside_the_write_transaction()
+    {
+        // Regression: an older server database has schema_migrations without sha256.
+        // The ALTER TABLE used to run with transaction:null while the connection was
+        // already in a pending write transaction, so startup died with
+        // "Execute requires the command to have a transaction object ...".
+        var directory = Path.Combine(Path.GetTempPath(), "mosaic-server-legacy-migrations", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var database = new Database(Path.Combine(directory, "test.sqlite3"));
+            await using (var connection = await database.OpenAsync(CancellationToken.None))
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = Schema.Migration1 + Schema.Migration2 + Schema.Migration3 + Schema.Migration4;
+                await command.ExecuteNonQueryAsync();
+                command.CommandText = """
+                    CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at INTEGER NOT NULL);
+                    INSERT INTO schema_migrations(version,name,applied_at) VALUES(1,'initial',0),(2,'session_management_and_sync_floor',0),(3,'attachments',0),(4,'mobile_pairing',0);
+                    """;
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var migrator = new DatabaseMigrator(database, TimeProvider.System);
+            await migrator.ApplyAsync();
+
+            await using var verify = new SqliteConnection("Data Source=" + database.FilePath);
+            await verify.OpenAsync();
+            await using var column = verify.CreateCommand();
+            column.CommandText = "SELECT COUNT(*) FROM pragma_table_info('schema_migrations') WHERE name='sha256'";
+            Assert.Equal(1L, Convert.ToInt64(await column.ExecuteScalarAsync()));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(directory, recursive: true); } catch (IOException) { }
         }
     }
 
