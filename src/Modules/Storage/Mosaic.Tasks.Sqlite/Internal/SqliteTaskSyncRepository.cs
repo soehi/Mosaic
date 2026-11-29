@@ -37,6 +37,13 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         var result = await database.QueryAsync(new("SELECT operation_id,kind,item_key,command_json,base_proof_json,attempts,created_at FROM sync_outbox ORDER BY created_at,operation_id"), cancellationToken).ConfigureAwait(false);
         return result.IsSuccess ? OperationResult<IReadOnlyList<TaskSyncPending>>.Success(result.Value.Select(r => new TaskSyncPending(r.String("operation_id"), r.String("kind"), r.String("item_key"), r.String("command_json"), r.NullableString("base_proof_json"), (int)r.Int64("attempts"), DateTimeOffset.Parse(r.String("created_at"), CultureInfo.InvariantCulture))).ToArray()) : OperationResult<IReadOnlyList<TaskSyncPending>>.Failure(result.Error!);
     }
+    public async Task<OperationResult> RenamePendingAsync(string oldOperationId, string newOperationId, CancellationToken cancellationToken = default)
+    {
+        var result = await database.ExecuteAsync(new(
+            "UPDATE sync_outbox SET operation_id=$new WHERE operation_id=$old",
+            new Dictionary<string, object?> { ["$old"] = oldOperationId, ["$new"] = newOperationId }), cancellationToken).ConfigureAwait(false);
+        return result.IsSuccess ? OperationResult.Success() : OperationResult.Failure(result.Error!);
+    }
     public async Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken token = default)
     {
         var items = await ListItemsAsync(token).ConfigureAwait(false);

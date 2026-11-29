@@ -23,6 +23,12 @@ public sealed class HttpSyncTransport : ISyncTransport
         SendAsync<SyncPage>(endpoint, accessToken, HttpMethod.Get, $"/v1/sync/pull?deviceId={Uri.EscapeDataString(deviceId)}&cursor={after}&epoch={Uri.EscapeDataString(epoch)}&limit={limit}", null, token);
     public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, CancellationToken token = default) =>
         SendAsync<SyncSnapshot>(endpoint, accessToken, HttpMethod.Post, "/v1/sync/snapshots", new { deviceId }, token);
+
+    public Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint endpoint, string accessToken, string archiveId, CancellationToken token = default) =>
+        SendAsync<SyncMigrationResult>(endpoint, accessToken, HttpMethod.Post, $"/v1/sync/migrations/legacy-backups/{Uri.EscapeDataString(archiveId)}/import", new { mode = "adopt" }, token);
+
+    public Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, CancellationToken token = default) =>
+        SendAsync<string>(endpoint, accessToken, HttpMethod.Put, "/v1/backups", new { deviceId, baseSnapshotId = (string?)null, contentSha256 = "", items = Array.Empty<object>() }, token);
     public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken token = default) =>
         SendAsync<SyncSnapshot>(endpoint, accessToken, HttpMethod.Get, "/v1/backups/" + Uri.EscapeDataString(snapshotId), null, token);
 

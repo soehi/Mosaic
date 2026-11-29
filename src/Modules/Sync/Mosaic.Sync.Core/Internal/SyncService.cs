@@ -104,6 +104,18 @@ internal sealed class SyncService(
                 var command = await BuildCommandAsync(item, token).ConfigureAwait(false);
                 if (!command.IsSuccess) return Failed<SyncRunSummary>(command.Error!);
                 var result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
+                // First contact with a legacy server state: the server demands a controlled
+                // migration before accepting any v2 command. Archive the local task list as
+                // a legacy snapshot, import the archived snapshot into the authoritative
+                // state, then retry this command once — all before anything else is sent.
+                if (!result.IsSuccess && result.Error!.Code == "sync.migration_required")
+                {
+                    var archived = await transport.UploadLegacySnapshotAsync(endpoint, access.Value, DeviceId, token).ConfigureAwait(false);
+                    if (!archived.IsSuccess) return Failed<SyncRunSummary>(archived.Error!);
+                    var imported = await transport.ImportLegacyAsync(endpoint, access.Value, archived.Value, token).ConfigureAwait(false);
+                    if (!imported.IsSuccess) return Failed<SyncRunSummary>(imported.Error!);
+                    result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
+                }
                 if (!result.IsSuccess) return Failed<SyncRunSummary>(result.Error!);
                 if (result.Value.Outcome == "applied")
                 {
@@ -111,7 +123,7 @@ internal sealed class SyncService(
                     // A late response for an older operation must not clear a newer outbox entry.
                     if (current.IsSuccess && current.Value?.Task.Revision == command.Value.ClientRevision)
                     {
-                        var marked = await store.MarkPushedAsync(item.OperationId, result.Value.Receipt.ServerRevision, token).ConfigureAwait(false);
+                        var marked = await store.MarkPushedAsync(command.Value.ClientOperationId, result.Value.Receipt.ServerRevision, token).ConfigureAwait(false);
                         if (!marked.IsSuccess) return Failed<SyncRunSummary>(marked.Error!);
                     }
                     pushed++;
@@ -181,7 +193,20 @@ internal sealed class SyncService(
         else if (record.SourceOperation is not null)
             proof = JsonSerializer.SerializeToElement(new { sourceOperation = record.SourceOperation }, SyncCanonicalJson.Options);
         var changes = record.Deleted ? [] : record.Attachments.Where(a => a.Sha256 is not null).Select(a => new SyncAttachmentChange(a.Id, a.ServerRevision, false, JsonSerializer.SerializeToElement(new { taskId = id, a.FileName, a.SizeBytes, a.Sha256, a.AddedAtUtc }, SyncCanonicalJson.Options))).ToArray();
-        return OperationResult<SyncCommand>.Success(new(2, DeviceId, "task", pending.Key, record.Deleted ? null : payload.RootElement.Clone(), record.Deleted, record.ServerRevision, record.Task.Revision, pending.OperationId, pending.OperationId, proof, changes));
+        // Outbox rows persisted before the id format fix carry "<guid>-<revision>" ids that
+        // the server rejects. Derive the canonical 128-bit hex id deterministically (first
+        // 12 GUID bytes + big-endian revision) and persist it so the retried entry replaces
+        // the legacy one 1:1 — same key, same payload, no duplicate writes.
+        var operationId = pending.OperationId;
+        if (!Guid.TryParseExact(operationId, "N", out _))
+        {
+            var bytes = record.Task.Id.ToByteArray();
+            operationId = Convert.ToHexString(bytes, 0, 12).ToLowerInvariant()
+                + record.Task.Revision.ToString("X8", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
+            var renamed = await store.RenamePendingAsync(pending.OperationId, operationId, token).ConfigureAwait(false);
+            if (!renamed.IsSuccess) return OperationResult<SyncCommand>.Failure(renamed.Error!);
+        }
+        return OperationResult<SyncCommand>.Success(new(2, DeviceId, "task", pending.Key, record.Deleted ? null : payload.RootElement.Clone(), record.Deleted, record.ServerRevision, record.Task.Revision, operationId, operationId, proof, changes));
     }
     private static OperationResult<IReadOnlyList<TaskSyncRecord>> Records(IReadOnlyList<SyncAuthoritative> items)
     {

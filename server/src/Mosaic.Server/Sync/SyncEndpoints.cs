@@ -88,6 +88,21 @@ public static class SyncEndpoints
             return Results.Ok(new { items = await sync.MigrationConflictsAsync(user.Id, token).ConfigureAwait(false) });
         });
 
+        // Controlled legacy migration: import an archived legacy desktop snapshot into the
+        // authoritative v2 state (per contract docs/sync-recovery-plan.md §3.6). The archive
+        // was stored verbatim by the legacy PUT rejection; this endpoint parses it as a
+        // BackupSnapshot and runs the per-item review/adopt path (ImportAsync), which keeps
+        // CAS checks and records conflicts instead of replacing anything.
+        app.MapPost("/v1/sync/migrations/legacy-backups/{archiveId}/import", async (string archiveId, HttpContext http, SessionService sessions, SyncService sync, Backups.BackupService backups, CancellationToken token) =>
+        {
+            var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
+            var snapshot = await backups.LoadLegacyArchiveAsync(user.Id, archiveId, token).ConfigureAwait(false);
+            var deviceId = snapshot.Manifest.BaseSnapshotId is null ? "legacy-import" : snapshot.Manifest.BaseSnapshotId;
+            var knownRevisions = snapshot.Items.Select(i => i.Revision).Distinct().ToList();
+            var result = await sync.ImportAsync(user.Id, deviceId, "legacy_snapshot", snapshot, knownRevisions, token).ConfigureAwait(false);
+            return Results.Ok(new { result.Epoch, result.Imported, result.Conflicts, result.Unchanged, migrationRequired = result.Conflicts > 0 });
+        });
+
         app.MapGet("/v1/sync/changes", async (string? after, long? cursor, int? limit, string? epoch, HttpContext http, SessionService sessions, SyncService sync, CancellationToken token) =>
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);

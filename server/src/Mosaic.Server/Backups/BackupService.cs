@@ -51,6 +51,36 @@ public sealed class BackupService(Database database, ServerOptions options, Time
         return archiveId;
     }
 
+    /// <summary>Reads an archived legacy desktop upload and parses it back into a snapshot
+    /// for the controlled v2 migration import. Archives are stored verbatim (the exact
+    /// request body), so the items map 1:1 onto BackupItem records.</summary>
+    public async Task<BackupSnapshot> LoadLegacyArchiveAsync(string userId, string archiveId, CancellationToken cancellationToken)
+    {
+        var row = await database.ReadAsync<LegacyArchiveRow?>(async (connection, ct) => await connection.SingleAsync(null,
+            "SELECT device_id,body_json FROM legacy_backup_archives WHERE id=$id AND user_id=$user",
+            r => new LegacyArchiveRow(r.Str("device_id"), r.Str("body_json")), ct, ("$id", archiveId), ("$user", userId)).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        if (row is null) throw new ApiException(404, "backup.archive_not_found", "legacy 备份归档不存在。");
+        using var document = JsonDocument.Parse(row.Body);
+        var root = document.RootElement;
+        var items = new List<BackupItem>();
+        if (root.TryGetProperty("items", out var list) && list.ValueKind == JsonValueKind.Array)
+            foreach (var item in list.EnumerateArray())
+            {
+                if (item.TryGetProperty("kind", out var kind) && item.TryGetProperty("key", out var key) && item.TryGetProperty("revision", out var revision) && item.TryGetProperty("payload", out var payload))
+                    items.Add(new BackupItem(kind.GetString()!, key.GetString()!, revision.GetInt64(), payload.Clone()));
+            }
+        var manifest = new BackupManifest(
+            SnapshotId: archiveId,
+            CreatedAt: DateTimeOffset.FromUnixTimeSeconds(timeProvider.GetUtcNow().ToUnixTimeSeconds()).ToString("O"),
+            BaseSnapshotId: row.DeviceId,
+            ContentSha256: Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.Body))).ToLowerInvariant(),
+            SizeBytes: row.Body.Length,
+            ItemCount: items.Count,
+            ServerRevision: 0,
+            Cursor: 0);
+        return new BackupSnapshot(manifest, items);
+    }
+
     public async Task<BackupManifest?> GetLatestAsync(string userId, CancellationToken cancellationToken)
     {
         var latest = await database.ReadAsync(async (connection, ct) => await connection.SingleAsync(null,

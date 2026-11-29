@@ -22,3 +22,4 @@ public sealed record BackupManifest(
 
 public sealed record BackupItem(string Kind, string Key, long Revision, JsonElement Payload);
 public sealed record BackupSnapshot(BackupManifest Manifest, IReadOnlyList<BackupItem> Items);
+internal sealed record LegacyArchiveRow(string DeviceId, string Body);
