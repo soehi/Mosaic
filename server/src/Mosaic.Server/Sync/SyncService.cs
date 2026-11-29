@@ -195,6 +195,15 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
             VALUES($user,$revision,$kind,$key,0,$payload,$device,$now,$epoch,$origin,2)
             """, token, ("$user", userId), ("$kind", item.Kind), ("$key", item.Key), ("$revision", revision), ("$payload", item.Payload.GetRawText()),
             ("$device", deviceId), ("$now", now), ("$epoch", epoch), ("$origin", origin)).ConfigureAwait(false);
+        // The uploader device consumed this item inside the same trusted migration transaction
+        // (docs/sync-recovery-plan.md §6.2/6.3). Record that read proof so its pending base=0
+        // commands can be bound to the imported revision; other devices get no proof here.
+        await connection.ExecuteAsync(tx, """
+            INSERT INTO sync_read_proofs(user_id,device_id,kind,item_key,server_revision,deleted,payload_json)
+            VALUES($user,$device,$kind,$key,$revision,0,$payload)
+            ON CONFLICT(user_id,device_id,kind,item_key) DO NOTHING
+            """, token, ("$user", userId), ("$device", deviceId), ("$kind", item.Kind), ("$key", item.Key), ("$revision", revision),
+            ("$payload", item.Payload.GetRawText())).ConfigureAwait(false);
     }
 }
 

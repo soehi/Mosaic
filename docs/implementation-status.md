@@ -2231,7 +2231,25 @@ pwsh -File build/test-install.ps1
 - `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Debug`：187/187 通过。
 - `dotnet test tests/Mosaic.Architecture.Tests/Mosaic.Architecture.Tests.csproj -c Debug`：5/5 通过（`Exported_types_match_reviewable_api_inventory` 由 4/5 恢复 5/5）。
 - `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release`：0 警告 0 错误。
-- 接手时修复 `server/src/Mosaic.Server/Backups/BackupService.cs` 中的字面 NUL 字节（字符串连接 `item.Kind + " " + item.Key` 曾以真实 NUL 字节写入源文件导致 git 视为 binary），现为 C# 转义文本。
+- 接手时修复 `server/src/Mosaic.Server/Backups/BackupService.cs` 中的字面 NUL 字节（字符串连接 `item.Kind + "\0" + item.Key` 曾以真实 NUL 字节写入源文件导致 git 视为 binary），现为 C# 转义文本。
+
+## 后续 bug：迁移设备 base=0 待发命令 `sync.unverified_base`（2026-11-29）
+
+### 根因位置
+
+- `server/src/Mosaic.Server/Sync/SyncService.cs` `MigrateItemAsync`（基线行 185-198）：受控导入只写 `sync_items` 与 `sync_changes`，没有在同一可信迁移事务里为归档上传设备写 `sync_read_proofs`。触发条件：上传设备本地仍有 baseServerRevision=0、baseProof=null 的待发命令（`E:pps\Mosaic\Data\mosaic.sqlite` 的 3 条待发），对应 task 已由导入建立权威行，`V2CommandExecutor` 中 `baseRevision == 0 && previous is null` 的放行分支因 `previous != null` 不再成立，命令被判 409 `sync.unverified_base`。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync`（基线行 44-49）：证明校验仅接受显式 `BaseProof` 或「base=0 且键从未存在」，没有承认同一迁移事务中上传设备对该行的读取证明（docs/sync-recovery-plan.md §6.2/6.3 的可信来源关系）。
+
+### 改动位置
+
+- `server/src/Mosaic.Server/Sync/SyncService.cs` `MigrateItemAsync:198-208`：同一迁移事务内为每个导入项写 `sync_read_proofs`（`device_id` 取 `legacy_backup_archives.device_id` 即归档上传设备，`server_revision` 取导入行 revision，`deleted=0`，payload 为规范化后的归档 payload，`ON CONFLICT DO NOTHING`），其他设备不获得证明。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync:44-67`：无 BaseProof 的 base=0 命令在 `previous != null` 时，若该设备对当前权威 revision 有迁移读证明，则视为可信基准（`migrationProof`），并用 `effectiveBase=previous.ServerRevision` 走后续 CAS；`sync.conflict` 与真正的并发覆盖判定保持不变。新增 `HasMigrationReadProofAsync:134-140`（按 user/device/kind/key/revision、deleted=0 查询）。
+- `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 新增 `Migrated_item_read_proof_authorizes_uploader_device_only:156-203`：归档上传 → 导入 → 断言上传设备读证明落库 → 上传设备 base=0 无证明 update 成功（serverRevision=2）→ 另一设备相同形状命令 409 `sync.unverified_base` → 权威 payload 仍为上传设备提交版本。
+
+### 验证
+
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Debug`：100/100 通过（新增证明测试 1 项）。
+- `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release`：0 警告 0 错误。
 
 ## 遗留限制（如实记录）
 
@@ -2244,3 +2262,9 @@ pwsh -File build/test-install.ps1
 - 根因位置：`server/Directory.Build.props:12`——迁移闭环修复（`4b6b16c`）改了 5 个服务端文件但未升服务端版本号，线上 0.1.2 与修复后构建同版本号，无法通过 `/health` 区分部署是否生效。
 - 改动位置：`server/Directory.Build.props` `<Version>` 0.1.2 → 0.1.3；无其他文件改动，`dotnet build server/src/Mosaic.Server/Mosaic.Server.csproj -c Release` 0 警告 0 错误。
 - 部署判定标准：`curl https://mosaic.bansonic.top/health` 返回 `"version":"0.1.3"` 即 Coolify 已部署本次修复；仍是 `0.1.2` 则尚未重建。
+
+## 服务端版本 0.1.4（2026-11-29 补记）
+
+- 根因位置：`server/src/Mosaic.Server/Sync/SyncService.cs` `MigrateItemAsync`（基线行 185-198）与 `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync`（基线行 44-67）——迁移导入未写上传设备的读取证明，该设备本地残留的无证明 base=0 待发命令被误判 409 `sync.unverified_base`。
+- 改动位置：`server/Directory.Build.props` `<Version>` 0.1.3 → 0.1.4；服务端证明写入与校验改动见本节上方「后续 bug」段落。
+- 部署判定标准：`curl https://mosaic.bansonic.top/health` 返回 `"version":"0.1.4"` 即本轮修复已部署。

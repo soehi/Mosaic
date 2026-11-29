@@ -9,7 +9,7 @@
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
     <Deterministic>true</Deterministic>
     <UseSharedCompilation>false</UseSharedCompilation>
-    <Version>0.1.3</Version>
+    <Version>0.1.4</Version>
     <Authors>Mosaic</Authors>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>

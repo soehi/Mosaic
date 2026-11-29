@@ -43,13 +43,23 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                 throw new ApiException(409, "sync.epoch_floor_mismatch", "本地基准版本已失效，请拉取后重建。");
             var proof = command.BaseProof;
             var proofValid = false;
+            var migrationProof = false;
             if (proof is not null)
                 proofValid = await ValidateProofAsync(connection, tx, userId, deviceId, proof, command.Kind!, command.Key!, baseRevision, ct).ConfigureAwait(false);
             else if (baseRevision == 0 && previous is null) proofValid = true;
+            else if (baseRevision == 0 && previous is not null &&
+                await HasMigrationReadProofAsync(connection, tx, userId, deviceId, command.Kind!, command.Key!, previous.ServerRevision, ct).ConfigureAwait(false))
+            {
+                proofValid = true;
+                migrationProof = true;
+            }
             if (!proofValid) throw new ApiException(409, "sync.unverified_base", "无法证明基准版本来自该设备。");
 
             V2Receipt result;
-            if (previous is not null && baseRevision != previous.ServerRevision)
+            // A migration read proof is bound to the exact imported row, so base=0 here means
+            // "the row I uploaded", not an arbitrary stale revision. Other devices get no proof.
+            var effectiveBase = migrationProof ? previous!.ServerRevision : baseRevision;
+            if (previous is not null && effectiveBase != previous.ServerRevision)
             {
                 var current = await V2State.CurrentAsync(connection, tx, userId, command.Kind!, command.Key!, ct).ConfigureAwait(false);
                 throw new ApiException(409, "sync.conflict", "同步冲突。", new
@@ -115,6 +125,18 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
     private static async Task<bool> IsTombstoneAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string kind, string key, CancellationToken token) =>
         await connection.ScalarInt64Async(tx, "SELECT deleted FROM sync_items WHERE user_id=$user AND kind=$kind AND item_key=$key", token,
             ("$user", userId), ("$kind", kind), ("$key", key)).ConfigureAwait(false) == 1;
+
+    /// <summary>
+    /// A legacy import binds its read proof to the archive uploader only. A base=0 command from
+    /// that same device may therefore overwrite the imported row; another device has no proof
+    /// and must pull first (docs/sync-recovery-plan.md §6.2/6.3).
+    /// </summary>
+    private static async Task<bool> HasMigrationReadProofAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string deviceId, string kind, string key, long currentRevision, CancellationToken token) =>
+        await connection.ScalarInt64Async(tx, """
+            SELECT COUNT(*) FROM sync_read_proofs
+            WHERE user_id=$user AND device_id=$device AND kind=$kind AND item_key=$key
+              AND server_revision=$revision AND deleted=0
+            """, token, ("$user", userId), ("$device", deviceId), ("$kind", kind), ("$key", key), ("$revision", currentRevision)).ConfigureAwait(false) > 0;
 
     private static async Task<bool> ValidateProofAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string deviceId, V2BaseProof proof, string kind, string key, long baseRevision, CancellationToken token)
     {

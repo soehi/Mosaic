@@ -153,6 +153,57 @@ public sealed class SyncV2Tests
     }
 
     [Fact]
+    public async Task Migrated_item_read_proof_authorizes_uploader_device_only()
+    {
+        // 后续 bug：归档上传设备 base=0、baseProof=null 的待发 update 必须通过证明校验；
+        // 同一命令换另一设备须被 409 sync.unverified_base 拒绝（不得凭空获得证明）。
+        var server = await TestServerHost.StartAsync();
+        var id = Guid.NewGuid();
+        var email = "v2-proof@example.com";
+        var token = (await server.RegisterAsync(email, "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        const string uploader = "desktop-uploader";
+        var put = await server.PutAsync("/v1/backups", new
+        {
+            deviceId = uploader,
+            items = new[] { new { kind = "task", key = "task." + id.ToString("D"), revision = 3L, payload = TaskPayload(id, "迁移项", 3) } },
+        }, token);
+        Assert.Equal(HttpStatusCode.Conflict, put.StatusCode);
+        using var putBody = JsonDocument.Parse(await put.Content.ReadAsStringAsync());
+        var archiveId = putBody.RootElement.GetProperty("details").GetProperty("archiveId").GetString()!;
+        var imported = await ImportAsync(server, token, archiveId);
+        Assert.Equal(1, imported.GetProperty("imported").GetInt32());
+        // 同一可信迁移事务已为上传设备写入读证明，且 revision 指向导入行。
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server,
+            $"SELECT COUNT(*) FROM sync_read_proofs WHERE device_id='{uploader}' AND item_key='{id.ToString("D")}' AND server_revision=1")));
+
+        // 上传设备：base=0 且无 baseProof 的待发 update 成功（baseProof 参数默认 null）。
+        var uploaderCommand = Command("task." + id, "00000000000040008000000000000041", 0,
+            TaskPayload(id, "上传设备编辑", 4), clientRevision: 4, deviceId: uploader);
+        var accepted = await server.PostAsync("/v1/sync/changes", uploaderCommand, token);
+        Assert.True(accepted.StatusCode == HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
+        using var receipt = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+        Assert.Equal("applied", receipt.RootElement.GetProperty("outcome").GetString());
+        Assert.Equal(2, receipt.RootElement.GetProperty("change").GetProperty("serverRevision").GetInt64());
+
+        // 另一设备：相同命令（base=0、无证明）仍须先拉取，不能凭上传设备的迁移证明写入。
+        var otherCommand = Command("task." + id, "00000000000040008000000000000042", 0,
+            TaskPayload(id, "其他设备编辑", 5), clientRevision: 5, deviceId: "desktop-other");
+        var rejected = await server.PostAsync("/v1/sync/changes", otherCommand, token);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        using var rejectedBody = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
+        Assert.Equal("sync.unverified_base", rejectedBody.RootElement.GetProperty("code").GetString());
+        // 权威项仍为上传设备提交的版本，未被其他设备覆盖。
+        await using var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath);
+        await connection.OpenAsync();
+        var titleCommand = connection.CreateCommand();
+        titleCommand.CommandText = $"SELECT payload_json FROM sync_items WHERE user_id=(SELECT id FROM users WHERE email='{email}') AND item_key='{id.ToString("D")}'";
+        var payloadJson = (string)(await titleCommand.ExecuteScalarAsync())!;
+        using var authoritative = JsonDocument.Parse(payloadJson);
+        Assert.Equal("上传设备编辑", authoritative.RootElement.GetProperty("title").GetString());
+        await server.DisposeAsync();
+    }
+
+    [Fact]
     public async Task Empty_legacy_archive_imports_baseline_without_touching_authoritative_state()
     {
         // b) 空 items=[] 归档：不再 400，正常隔离；导入建空基线，不插入项也不删除既有项。
