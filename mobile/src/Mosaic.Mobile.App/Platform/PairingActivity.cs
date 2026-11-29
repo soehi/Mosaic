@@ -166,17 +166,13 @@ public sealed class PairingActivity : Activity
     {
         var application = PackageManager?.GetApplicationInfo(PackageName!, PackageInfoFlags.MetaData);
         var host = application?.MetaData?.GetString("mosaicAppLinkHost");
-        if (Intent?.Action != Intent.ActionView || !Uri.TryCreate(Intent.DataString, UriKind.Absolute, out var uri)
-            || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0 || !uri.IsDefaultPort
-            || !string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase)
-            || uri.AbsolutePath != "/device/mobile/connect" || uri.Query.Length != 0
-            || uri.Fragment is not { Length: 44 } fragment
-            || !fragment[1..].All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_'))
+        if (Intent?.Action != Intent.ActionView
+            || !PairingLink.TryNormalize(Intent.DataString, host ?? string.Empty, out var canonicalUrl, out var reference))
         {
             throw new InvalidDataException();
         }
 
-        return (new Uri(uri.GetLeftPart(UriPartial.Authority)), fragment[1..]);
+        return (new Uri(new Uri(canonicalUrl, UriKind.Absolute).GetLeftPart(UriPartial.Authority)), reference);
     }
 
     private async Task VerifyAssociationAsync(Uri origin, CancellationToken cancellationToken)

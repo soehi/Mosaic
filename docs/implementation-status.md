@@ -2343,3 +2343,27 @@ pwsh -File build/test-install.ps1
 4. 任何客户端/服务端错误都必须给出可定位的提示，禁止只显示通用「操作未完成」。
 
 **验证**：服务端 103/103、桌面同步 12/12（含版本门）、Auth.Http 35/35、手机端 87/87；桌面 Release 构建 0 警告 0 错误；本机实测老账号从服务端拉取 4 项任务成功。
+
+## 0.19.10 手机端只读同步与扫码绑定（2026-11-29）
+
+**根因位置**
+
+- `mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs:18`：手机端沿用了双向 `PushThenPullAsync`，把本机完成的命令上传，可能覆盖桌面权威数据；不符合「手机只下拉任务参数」的要求。
+- `mobile/src/Mosaic.Mobile.Core/MobileKernel.cs:54`、`Widgets/WidgetActionReceiver.cs:23`：手机任务操作直接写本地命令队列，无只读限制。
+- `mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs:47`：组件未按 `CardState.NeedsSignIn` 切换未登录界面，也没有扫码绑定入口。
+- `mobile/src/Mosaic.Mobile.App/Platform/PairingActivity.cs:165`：配对链接只接受 `/device/mobile/connect#ref`，下载页链接 `/device/mobile#ref` 被拒绝，导致「下载二维码也能绑定」无法成立。
+- `server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs` 下载页原实现未保留绑定参数、没有安装后打开入口。
+
+**改动位置**
+
+- `SyncCoordinator.cs` 改为 `PullReadOnlyAsync`：保留 capability、epoch/快照恢复、分页拉取；检测到旧版遗留本地命令时先拉全量快照，成功后在 `TaskProjection.DiscardCommandsAsync`（`TaskProjection.cs:359`）清空，杜绝旧命令上传。
+- `MobileKernel.cs`：新增 `ReadOnlyMessage`；`EnqueueTaskIntentAsync` 不入队、`ExecuteAsync` 对 Complete/Archive 返回 `Rejected`；删除 `Commands/TaskCommandService.cs`，`CommandResult.cs` 保留结果类型。
+- `WidgetRenderer.cs:50-74`：`NeedsConfiguration/NeedsSignIn/SessionExpired` 时隐藏任务列表，显示「未登录」/「会话已失效」和「扫码绑定」按钮；`widget_tasks*.xml`、`strings.xml`、`widget_scan_button.xml` 增加对应布局与文案。
+- `TaskWidgetService.cs:106`、`WidgetActionReceiver.cs:23`：任务行点击统一提示只读，不再入队。
+- 新增 `Platform/ScanActivity.cs`：ZXing 扫码 + 相机权限 + 「系统相机/粘贴链接」兜底；`MosaicApplication.cs` 初始化 Xamarin.Essentials；`AndroidManifest.xml` 增加 CAMERA 权限与 `/device/mobile` App Link；`Directory.Packages.props` 增加 `ZXing.Net.Mobile`。
+- 新增 `Mosaic.Mobile.Core/Auth/PairingLink.cs`：只接受 HTTPS、目标 host、43 位 `[A-Za-z0-9_-]` fragment，`/device/mobile` 与 `/device/mobile/connect` 统一规范化为配对链接；`PairingActivity.cs` 改用该实现。
+- 服务端 `MobilePairingEndpoints.cs`：下载页保留 `#ref`、提供 APK 下载和原生「打开组件」链接，1.5 秒自动跳转仅 best-effort 且不会循环；`MobilePairingTests.cs` 断言原生锚点、无 `preventDefault`、hash 保留。
+- 客户端 `HttpMobilePairingTransport.cs` 配对链接校验同步要求 fragment；`MobilePairingWindow.cs` 说明未安装先下载、安装后再扫码或点按钮绑定。
+- 版本：桌面 `0.19.10`、服务端 `0.1.7`、手机 `0.3.6`（versionCode 11）。部署清单 `deploy/release.json` 与 `server/Dockerfile` 指向 `mosaic-mobile-0.3.6-release.apk`，签名证书 `33:48:6E…` 与线上 assetlinks 一致。
+
+**验证**：手机单元测试 90/90、Android Release 构建成功、签名 APK 验签通过（versionCode 11 / 0.3.6 / CAMERA）；服务端 104/104、WPF 188/188、Auth.Http 36/36；桌面与服务端构建 0 警告 0 错误。未做 Android 真机相机扫码与 App Link 自动验证，列为现场验收项。

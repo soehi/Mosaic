@@ -103,20 +103,18 @@ internal sealed class TaskRowFactory : Java.Lang.Object, RemoteViewsService.IRem
             Resource.Id.widget_row_circle,
             row.IsCompleted ? Resource.Drawable.widget_circle_checked : Resource.Drawable.widget_circle_outline);
 
-        // Every row carries a fill-in intent with all three keys set, including
-        // the read-only ones. A row that simply omitted the click intent let a
-        // recycled row's intent through, and a tap on a completed row then
-        // completed a different, still-pending task. Read-only rows therefore
-        // send their own id plus an explicit flag the receiver drops, so neither
-        // a stale id nor a stale flag can reach a write.
-        var writable = !row.IsCompleted && !row.IsArchived && WidgetTaskGroups.AllowsComplete(_group);
+        // Every row, complete or not, is read-only on the phone. The whole row
+        // and the circle both carry the same fill-in intent so a tap anywhere
+        // reaches the receiver, which shows the desktop-only prompt. The id is
+        // still per-row: a recycled row may never reuse another row's click.
         var fillIn = new Intent();
         fillIn.SetAction(WidgetActionReceiver.ActionTask);
         fillIn.PutExtra(WidgetActionReceiver.ExtraTaskId, row.Id);
         fillIn.PutExtra(WidgetActionReceiver.ExtraAction, CardActionCodec.CompleteWire);
-        fillIn.PutExtra(WidgetActionReceiver.ExtraReadOnly, !writable);
+        fillIn.PutExtra(WidgetActionReceiver.ExtraReadOnly, true);
 
         views.SetOnClickFillInIntent(Resource.Id.widget_row_circle, fillIn);
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_root, fillIn);
         return views;
     }
 

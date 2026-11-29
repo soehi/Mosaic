@@ -8,4 +8,21 @@
   <string name="widget_config_title">选择此小组件显示的任务组</string>
   <string name="widget_default_headline">正在同步</string>
   <string name="widget_preview_title_1">整理本周项目周报</string>
+  <string name="widget_signed_out">未登录</string>
+  <string name="widget_scan_bind">扫码绑定</string>
+  <string name="widget_scan_hint">扫码绑定桌面账户</string>
+  <string name="widget_session_expired">会话已失效</string>
+  <string name="widget_session_expired_hint">请重新扫码绑定</string>
+  <string name="scan_title">扫码绑定</string>
+  <string name="scan_headline">扫描桌面端二维码</string>
+  <string name="scan_hint">对准桌面 Mosaic 的配对二维码；下载页二维码也可以直接绑定。</string>
+  <string name="scan_start">打开相机扫描</string>
+  <string name="scan_manual_hint">粘贴配对链接</string>
+  <string name="scan_bind">绑定</string>
+  <string name="scan_manual_help">相机不可用时，用系统相机扫描二维码，长按复制链接后粘贴到上方。</string>
+  <string name="scan_permission">需要相机权限才能扫码；也可以把配对链接粘贴到下方。</string>
+  <string name="scan_invalid">不是有效的配对链接，请让桌面端重新生成二维码。</string>
+  <string name="scan_failed">无法启动相机扫描，请用系统相机扫描桌面二维码，或粘贴链接。</string>
+  <string name="scan_scanning">正在打开相机…</string>
+  <string name="scan_found">已识别，正在进入配对…</string>
 </resources>

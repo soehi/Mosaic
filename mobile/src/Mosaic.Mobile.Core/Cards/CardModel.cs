@@ -73,8 +73,8 @@ public static class CardModelBuilder
         var (headline, fallback) = state switch
         {
             CardState.NeedsConfiguration => ("未配置服务器", "请为手机端配置 Mosaic 服务器地址"),
-            CardState.NeedsSignIn => ("等待登录", "请在桌面端完成设备授权"),
-            CardState.SessionExpired => ("会话已失效", "请重新授权此设备"),
+            CardState.NeedsSignIn => ("未登录", "扫码绑定桌面账户"),
+            CardState.SessionExpired => ("会话已失效", "请重新扫码绑定此设备"),
             CardState.NeedsRestore => ("等待首次同步", "请先在桌面端上传一次备份"),
             CardState.Offline => ("离线", "显示上次同步的数据"),
             CardState.Unavailable => ("本地数据不可用", "无法校验的本地投影已隔离"),

@@ -594,6 +594,28 @@ public sealed class AccountViewModelTests
     });
 
     [Fact]
+    public Task Mobile_pairing_window_explains_download_then_rescan() => Run(async () =>
+    {
+        var auth = new FakeAuth { State = new(AuthStatus.SignedIn, Account, Server) };
+        var pairing = new TestPairing();
+        var window = new MobilePairingWindow(auth, pairing);
+        try
+        {
+            window.Show();
+            await window.StartAsync();
+            var controls = (StackPanel)window.Content;
+            var hint = (TextBlock)controls.Children[3];
+            Assert.Contains("未安装", hint.Text, StringComparison.Ordinal);
+            Assert.Contains("再次扫码", hint.Text, StringComparison.Ordinal);
+            Assert.Contains("打开组件", hint.Text, StringComparison.Ordinal);
+            var qr = (Image)controls.Children[1];
+            await WaitForPairingWindowAsync(() => qr.Visibility == Visibility.Visible);
+            Assert.NotNull(qr.Source);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task Mobile_pairing_window_renders_the_qr_and_approves_the_phone() => Run(async () =>
     {
         var auth = new FakeAuth { State = new(AuthStatus.SignedIn, Account, Server) };

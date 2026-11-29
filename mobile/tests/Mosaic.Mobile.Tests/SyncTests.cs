@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using Mosaic.Mobile.Core.Cards;
 using Mosaic.Mobile.Core.Projection;
 using Mosaic.Mobile.Core.Sync;
 using Mosaic.Mobile.Wire;
@@ -160,6 +161,78 @@ public sealed class SyncTests : IDisposable
             var result = await new IncrementalSyncService().RunAsync(api, projection, "token", CancellationToken.None);
 
             Assert.Equal(PullOutcome.Protocol, result.Outcome);
+        }
+    }
+
+    [Fact]
+    public async Task Read_only_sync_never_uploads_a_queued_intent()
+    {
+        var projection = Sample.SeededProjection(
+            _directory.Path,
+            ProjectionIdentity.Create("https://mosaic.test/", "user-1"),
+            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))]);
+        await using (projection)
+        {
+            var queued = await projection.EnqueueIntentAsync(
+                Sample.TaskId, TaskAction.Complete, "device-1", DateTimeOffset.UtcNow, CancellationToken.None);
+            Assert.True(queued.IsSuccess);
+            Assert.Equal("pending", (await projection.GetQueueAsync(Sample.TaskId, CancellationToken.None))!.State);
+
+            var api = new FakeMosaicApi();
+            var coordinator = new SyncCoordinator(new MosaicSyncTransport(api, new RecordingTokenSource()));
+
+            var result = await coordinator.PullReadOnlyAsync(projection, "device-1", CancellationToken.None);
+
+            Assert.Equal(SyncActionOutcome.Completed, result.Outcome);
+            Assert.DoesNotContain(api.Requests, request => request.Path == "v1/sync/changes");
+            // The legacy intent is discarded, not uploaded, and the snapshot is
+            // now the only task source (the fixture server snapshot is empty).
+            Assert.Null(await projection.GetQueueAsync(Sample.TaskId, CancellationToken.None));
+            Assert.Empty(await projection.ListForWidgetAsync(WidgetTaskGroup.All, 10, CancellationToken.None));
+        }
+    }
+
+    [Fact]
+    public async Task Read_only_sync_applies_the_server_row_from_a_pull()
+    {
+        var projection = Sample.SeededProjection(
+            _directory.Path,
+            ProjectionIdentity.Create("https://mosaic.test/", "user-1"),
+            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))]);
+        await using (projection)
+        {
+            var api = new FakeMosaicApi();
+            api.Responder = (method, path, _) => path switch
+            {
+                "v1/sync/capabilities" => FakeMosaicApi.Capabilities(),
+                _ when method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal) =>
+                    FakeMosaicApi.Ok(new SyncChangePageDto
+                    {
+                        Protocol = 2,
+                        Epoch = "0123456789abcdef0123456789abcdef",
+                        Changes =
+                        [
+                            new SyncChangeDto
+                            {
+                                Kind = SyncKinds.Task,
+                                Key = Sample.TaskId.ToString("D"),
+                                ServerRevision = 43,
+                                Cursor = "43",
+                                Payload = Sample.Details(Sample.Payload(Sample.TaskId, revision: 3, title: "服务端任务")),
+                            },
+                        ],
+                        NextCursor = "43",
+                        HasMore = false,
+                    }),
+                _ => throw new InvalidOperationException($"{method} {path}"),
+            };
+            var coordinator = new SyncCoordinator(new MosaicSyncTransport(api, new RecordingTokenSource()));
+
+            var result = await coordinator.PullReadOnlyAsync(projection, "device-1", CancellationToken.None);
+
+            Assert.Equal(SyncActionOutcome.Completed, result.Outcome);
+            var task = Assert.Single(await projection.ListForWidgetAsync(WidgetTaskGroup.All, 10, CancellationToken.None));
+            Assert.Equal("服务端任务", task.Title);
         }
     }
 

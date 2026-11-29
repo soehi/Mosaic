@@ -3,6 +3,7 @@ using Android.Appwidget;
 using Android.Content;
 using Android.Util;
 using Android.Views;
+using Mosaic.Mobile.App.Platform;
 using Mosaic.Mobile.Core.Cards;
 
 namespace Mosaic.Mobile.App.Widgets;
@@ -11,7 +12,8 @@ namespace Mosaic.Mobile.App.Widgets;
 /// Binds a <see cref="CardModel"/> to the widget. The visible surface is a
 /// single <see cref="Android.Widget.ListView"/> fed by
 /// <see cref="TaskWidgetService"/>: rows come from the list factory, so the
-/// widget scrolls natively and the only action is the per-row complete circle.
+/// widget scrolls natively. Rows are read-only; a signed-out instance swaps the
+/// list for the "未登录" panel and its 扫码绑定 button.
 ///
 /// Rendering is defensive: a launcher that rejects the layout degrades to
 /// <c>widget_tasks_safe</c>, which is TextView-only and has no actions.
@@ -28,7 +30,7 @@ internal static class WidgetRenderer
         {
             Log.Info(WidgetDiagnostics.Tag, "Render start for id=" + appWidgetId);
             var views = WidgetViewport.ForHost(context, manager, appWidgetId,
-                viewport => BuildViews(context, appWidgetId, viewport));
+                viewport => BuildViews(context, appWidgetId, viewport, model));
 #pragma warning disable CA1422
             manager.UpdateAppWidget(appWidgetId, views);
             manager.NotifyAppWidgetViewDataChanged(appWidgetId, Resource.Id.widget_list);
@@ -42,10 +44,22 @@ internal static class WidgetRenderer
         }
     }
 
-    private static RemoteViews BuildViews(Context context, int appWidgetId, WidgetViewport viewport)
+    private static RemoteViews BuildViews(Context context, int appWidgetId, WidgetViewport viewport, CardModel model)
     {
         var views = new RemoteViews(context.PackageName, viewport.Rows == 2 ? Resource.Layout.widget_tasks_tall : Resource.Layout.widget_tasks);
-        views.SetViewVisibility(Resource.Id.widget_mark, viewport.ShowMark ? ViewStates.Visible : ViewStates.Gone);
+        var signedOut = model.State is CardState.NeedsConfiguration or CardState.NeedsSignIn or CardState.SessionExpired;
+        views.SetViewVisibility(Resource.Id.widget_mark, viewport.ShowMark && !signedOut ? ViewStates.Visible : ViewStates.Gone);
+        views.SetViewVisibility(Resource.Id.widget_list, signedOut ? ViewStates.Gone : ViewStates.Visible);
+        views.SetViewVisibility(Resource.Id.widget_auth, signedOut ? ViewStates.Visible : ViewStates.Gone);
+        if (signedOut)
+        {
+            var expired = model.State == CardState.SessionExpired;
+            views.SetTextViewText(Resource.Id.widget_auth_text,
+                context.GetString(expired ? Resource.String.widget_session_expired : Resource.String.widget_signed_out));
+            views.SetTextViewText(Resource.Id.widget_auth_detail,
+                context.GetString(expired ? Resource.String.widget_session_expired_hint : Resource.String.widget_scan_hint));
+        }
+
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
             views.SetViewLayoutHeight(Resource.Id.widget_list, viewport.Rows * viewport.RowHeightPx, (int)ComplexUnitType.Px);
         var adapter = new Intent(context, typeof(TaskWidgetService));
@@ -57,6 +71,7 @@ internal static class WidgetRenderer
         views.SetRemoteAdapter(Resource.Id.widget_list, adapter);
         views.SetPendingIntentTemplate(Resource.Id.widget_list, TaskTemplate(context, appWidgetId));
 #pragma warning restore CA1422
+        views.SetOnClickPendingIntent(Resource.Id.widget_scan_button, ScanPendingIntent(context, appWidgetId));
         return views;
     }
 
@@ -95,15 +110,15 @@ internal static class WidgetRenderer
     }
 
     /// <summary>
-    /// One template for every row. The row's fill-in intent supplies the task id;
-    /// the merged intent carries this template's action and component, so a click
-    /// cannot reach anything but the complete command.
+    /// One template for every row. The row's fill-in intent supplies only the
+    /// task id; the merged intent can reach nothing but the read-only receiver,
+    /// which shows the desktop-only prompt instead of enqueueing a command.
     /// </summary>
     private static PendingIntent TaskTemplate(Context context, int appWidgetId)
     {
         var intent = new Intent(context, typeof(WidgetActionReceiver));
         intent.SetAction(WidgetActionReceiver.ActionTask);
-        intent.SetData(Android.Net.Uri.Parse("mosaic-widget://complete/" + appWidgetId));
+        intent.SetData(Android.Net.Uri.Parse("mosaic-widget://readonly/" + appWidgetId));
         intent.PutExtra(WidgetActionReceiver.ExtraAction, CardActionCodec.CompleteWire);
         intent.PutExtra(WidgetActionReceiver.ExtraWidgetId, appWidgetId);
 
@@ -122,5 +137,24 @@ internal static class WidgetRenderer
             ?? throw new InvalidOperationException("PendingIntent creation failed.");
     }
 
+    private static PendingIntent ScanPendingIntent(Context context, int appWidgetId)
+    {
+        var intent = new Intent(context, typeof(ScanActivity));
+        intent.AddFlags(ActivityFlags.NewTask);
+
+        // The scan activity is internal and explicit, so an immutable PendingIntent
+        // cannot be hijacked by a launcher-filled extra.
+        var flags = PendingIntentFlags.UpdateCurrent;
+        if (OperatingSystem.IsAndroidVersionAtLeast(31))
+        {
+            flags |= PendingIntentFlags.Immutable;
+        }
+
+        return PendingIntent.GetActivity(context, ScanRequestCode(appWidgetId), intent, flags)
+            ?? throw new InvalidOperationException("PendingIntent creation failed.");
+    }
+
     private static int TaskTemplateRequestCode(int appWidgetId) => 0x4D4F3000 + (appWidgetId & 0x0FFF);
+
+    private static int ScanRequestCode(int appWidgetId) => 0x4D4F3100 + (appWidgetId & 0x0FFF);
 }

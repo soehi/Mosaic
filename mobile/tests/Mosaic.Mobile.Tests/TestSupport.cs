@@ -22,6 +22,7 @@ internal sealed class FakeMosaicApi : IMosaicApi
         (method, path, _) => path switch
         {
             "v1/sync/capabilities" => Capabilities(),
+            "v1/sync/snapshots" when method == "POST" => EmptySnapshot(),
         _ when path.StartsWith("v1/sync/snapshots/", StringComparison.Ordinal) => EmptySnapshot(),
         _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) && method == "GET" =>
                 Ok(new SyncChangePageDto { Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef", Changes = [], NextCursor = "0", HasMore = false }),

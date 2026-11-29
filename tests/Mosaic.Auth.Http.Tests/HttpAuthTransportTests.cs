@@ -9,16 +9,31 @@ namespace Mosaic.Auth.Http.Tests;
 public sealed class HttpMobilePairingTransportTests
 {
     [Fact]
-    public async Task Start_sends_bearer_to_the_fixed_pairing_route()
+    public async Task Start_sends_bearer_to_the_fixed_pairing_route_and_keeps_the_app_link_reference()
     {
         await using var server = new LoopbackServer();
-        server.Handler = (_, _) => (200, JsonSerializer.Serialize(new { reference = new string('A', 43), url = "https://server.example/device/mobile/connect" }));
+        var reference = new string('A', 43);
+        server.Handler = (_, _) => (200, JsonSerializer.Serialize(new { reference, url = "https://server.example/device/mobile/connect#" + reference }));
         using var client = new HttpClient();
         var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
         var result = await transport.StartAsync(server.BaseUri, "access", "request-key-abcdefghijklmnopqrstuvwxyz-0123456789");
         Assert.True(result.IsSuccess);
         Assert.Equal("/v1/mobile/pairing/start", server.Requests.Single().Path);
         Assert.Equal("Bearer access", server.Requests.Single().Authorization);
+        Assert.Equal("https://server.example/device/mobile/connect#" + reference, result.Value.ConnectUri.AbsoluteUri);
+        Assert.Equal("#" + reference, result.Value.ConnectUri.Fragment);
+    }
+
+    [Fact]
+    public async Task Start_rejects_a_pairing_link_that_lost_its_reference()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (200, JsonSerializer.Serialize(new { reference = new string('A', 43), url = "https://server.example/device/mobile/connect" }));
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var result = await transport.StartAsync(server.BaseUri, "access", "request-key-abcdefghijklmnopqrstuvwxyz-0123456789");
+        Assert.False(result.IsSuccess);
+        Assert.Equal(ErrorCodes.InternalError, result.Error!.Code);
     }
 
     [Fact]

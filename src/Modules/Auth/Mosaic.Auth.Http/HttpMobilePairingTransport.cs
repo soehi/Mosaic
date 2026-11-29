@@ -66,6 +66,7 @@ public sealed class HttpMobilePairingTransport(
     {
         var value = await response.Content.ReadFromJsonAsync<StartWire>(ct).ConfigureAwait(false);
         return value?.Reference is { Length: 43 } && Uri.TryCreate(value.Url, UriKind.Absolute, out var url)
+            && string.Equals(url.Fragment, "#" + value.Reference, StringComparison.Ordinal)
             ? new(value.Reference, url) : null;
     }
     private static async Task<MobilePairingStatusDto?> ReadStatusAsync(HttpResponseMessage response, CancellationToken ct)

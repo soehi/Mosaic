@@ -221,6 +221,26 @@ public sealed class MobilePairingTests
         }
     }
 
+    [Fact]
+    public async Task Landing_page_keeps_the_reference_and_offers_download_and_app_link()
+    {
+        await using var host = await TestServerHost.StartAsync(ConfigureRelease, https: true);
+        using var landing = await host.GetAsync("/device/mobile/connect");
+        Assert.Equal(HttpStatusCode.OK, landing.StatusCode);
+        var html = await landing.Content.ReadAsStringAsync();
+        Assert.Contains("location.hash.slice(1)", html, StringComparison.Ordinal);
+        Assert.Contains("/^[A-Za-z0-9_-]{43}$/.test(reference)", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/device/mobile.apk\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"connect\"", html, StringComparison.Ordinal);
+        Assert.Contains("link.href = target", html, StringComparison.Ordinal);
+        Assert.Contains("location.replace('/device/mobile/connect#' + reference)", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("preventDefault", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("history.replaceState", html, StringComparison.Ordinal);
+        using var shortLanding = await host.GetAsync("/device/mobile");
+        Assert.Equal(HttpStatusCode.OK, shortLanding.StatusCode);
+        Assert.Equal(html, await shortLanding.Content.ReadAsStringAsync());
+    }
+
     private static async Task<string> StartAsync(TestServerHost host, string access)
     {
         using var start = await host.PostAsync(Pair("start"), token: access);

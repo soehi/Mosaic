@@ -4,6 +4,9 @@
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <!-- Only the in-app scanner uses the camera; the widget stays read-only. -->
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
 
   <application android:allowBackup="false"
                android:fullBackupContent="false"
@@ -30,6 +33,13 @@
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="https" android:host="${mosaicAppLinkHost}" android:path="/device/mobile/connect" />
+      </intent-filter>
+      <!-- The download landing page carries the same #reference fragment. -->
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="${mosaicAppLinkHost}" android:path="/device/mobile" />
       </intent-filter>
     </activity>
   </application>

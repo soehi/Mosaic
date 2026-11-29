@@ -9,14 +9,14 @@ using Mosaic.Mobile.Core.Sync;
 namespace Mosaic.Server.Tests;
 
 /// <summary>
-/// Uses the real phone core against the real Kestrel host. The first run bootstraps
-/// the phone projection from the desktop snapshot; the second run survives a close
-/// and submits an offline completion with the same durable command queue.
+/// Uses the real phone core against the real Kestrel host. The phone is read-only:
+/// the first run bootstraps from the desktop snapshot, a local completion attempt is
+/// discarded after the next pull, and the server projection stays authoritative.
 /// </summary>
 public sealed class MobileCrossEndTests
 {
     [Fact]
-    public async Task Phone_offline_completion_survives_reopen_and_reaches_server()
+    public async Task Phone_pull_only_discards_local_completion_and_keeps_server_authoritative()
     {
         await using var server = await TestServerHost.StartAsync();
         var registration = await server.RegisterAsync("mobile-cross-end@example.com", "ValidPass123!");
@@ -70,7 +70,7 @@ public sealed class MobileCrossEndTests
             var firstOpen = await TaskProjection.OpenAsync(identity, directory, CancellationToken.None);
             Assert.True(firstOpen.IsOpened, firstOpen.Detail);
             var first = firstOpen.Projection!;
-            var bootstrap = await coordinator.PushThenPullAsync(first, "mobile-m", CancellationToken.None);
+            var bootstrap = await coordinator.PullReadOnlyAsync(first, "mobile-m", CancellationToken.None);
             Assert.True(bootstrap.Outcome == SyncActionOutcome.Completed,
                 $"bootstrap={bootstrap.Outcome} error={bootstrap.ErrorCode}");
             var before = await first.FindAsync(id, CancellationToken.None);
@@ -87,18 +87,18 @@ public sealed class MobileCrossEndTests
             var second = reopened.Projection!;
             try
             {
-                var sent = await coordinator.PushThenPullAsync(second, "mobile-m", CancellationToken.None);
+                var queuedCommands = await second.ListCommandsAsync(CancellationToken.None);
+                var sent = await coordinator.PullReadOnlyAsync(second, "mobile-m", CancellationToken.None);
                 Assert.Equal(SyncActionOutcome.Completed, sent.Outcome);
-                Assert.True(sent.Confirmed >= 1);
                 var after = await second.FindAsync(id, CancellationToken.None);
                 Assert.NotNull(after);
-                Assert.True(after!.IsCompleted);
-                Assert.True(after.ServerRevision >= 2);
+                Assert.False(after!.IsCompleted, $"queued={queuedCommands.Count} applied={sent.Applied} code={sent.ErrorCode}");
+                Assert.Empty(await second.ListCommandsAsync(CancellationToken.None));
 
                 var item = await server.GetAsync($"/v1/sync/items/task/{Uri.EscapeDataString(key)}", token);
                 Assert.True(item.IsSuccessStatusCode);
                 using var itemBody = JsonDocument.Parse(await item.Content.ReadAsStringAsync());
-                Assert.True(itemBody.RootElement.GetProperty("item").GetProperty("payload").GetProperty("isCompleted").GetBoolean());
+                Assert.False(itemBody.RootElement.GetProperty("item").GetProperty("payload").GetProperty("isCompleted").GetBoolean());
             }
             finally
             {

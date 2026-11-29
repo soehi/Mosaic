@@ -5,7 +5,10 @@ namespace Mosaic.Wpf.Tests;
 
 internal sealed class TestPairing : IMobilePairingApi
 {
-    public OperationResult<MobilePairingStart> StartResult { get; set; } = OperationResult<MobilePairingStart>.Success(new(new string('A', 43), new Uri("https://mosaic.test/device/mobile/connect")));
+    private static readonly string Reference = new('A', 43);
+
+    public OperationResult<MobilePairingStart> StartResult { get; set; } =
+        OperationResult<MobilePairingStart>.Success(new(Reference, new Uri("https://mosaic.test/device/mobile/connect#" + Reference)));
     public OperationResult<MobilePairingStatusDto> StatusResult { get; set; } = OperationResult<MobilePairingStatusDto>.Success(new(MobilePairingState.Waiting, null, null));
     public OperationResult ApproveResult { get; set; } = OperationResult.Success();
     public Action? OnApprove { get; set; }

@@ -21,6 +21,9 @@ public sealed class MosaicApplication : Application
     public override void OnCreate()
     {
         base.OnCreate();
+        // ZXing's scan activity resolves the foreground activity through
+        // Xamarin.Essentials; initialize it before any widget click can start a scan.
+        Xamarin.Essentials.Platform.Init(this);
         LegacyInstallCleanup.Run(this);
         WidgetSnapshotStore.RemoveRetiredFixture(this);
         MobileServices.Initialize(this);

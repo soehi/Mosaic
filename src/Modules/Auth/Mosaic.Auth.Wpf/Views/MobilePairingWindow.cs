@@ -16,6 +16,17 @@ internal sealed class MobilePairingWindow : Window
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, MaxWidth = 400, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Image _qr = new() { Width = 260, Height = 260, Margin = new Thickness(0, 18, 0, 18), Visibility = Visibility.Collapsed };
     private readonly StackPanel _confirmation = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _downloadHint = new()
+    {
+        Text = "扫码后若手机未安装 Mosaic，会先打开下载页；安装后再次扫码或点页面上的「打开组件」即可继续绑定。",
+        TextWrapping = TextWrapping.Wrap,
+        TextAlignment = TextAlignment.Center,
+        MaxWidth = 400,
+        Margin = new Thickness(0, 14, 0, 0),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        FontSize = 12,
+        Opacity = 0.72,
+    };
     private readonly TextBox _code = new() { Width = 118, Height = 34, FontSize = 22, MaxLength = 6, HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly Button _approve = new() { Content = "连接手机", Margin = new Thickness(12, 0, 0, 0), IsEnabled = false };
     private string? _reference;
@@ -41,6 +52,7 @@ internal sealed class MobilePairingWindow : Window
         _confirmation.Children.Add(_code);
         _confirmation.Children.Add(_approve);
         panel.Children.Add(_confirmation);
+        panel.Children.Add(_downloadHint);
         Content = panel;
         Loaded += async (_, _) => await StartAsync();
         Closed += (_, _) =>

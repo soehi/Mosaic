@@ -1,11 +1,14 @@
 using Android.App;
 using Android.Content;
-using Mosaic.Mobile.Core.Cards;
-using Mosaic.Mobile.Core.Commands;
+using Mosaic.Mobile.Core;
 
 namespace Mosaic.Mobile.App.Widgets;
 
-/// <summary>Commit intent before Finish; network runs only in the unique constrained worker.</summary>
+/// <summary>
+/// The widget's only click sink. Task rows never enqueue or execute anything on
+/// the phone: every task click shows <see cref="MobileKernel.ReadOnlyMessage"/>
+/// and a refresh click only schedules the read-only pull.
+/// </summary>
 [BroadcastReceiver(Exported = false, Enabled = true)]
 [IntentFilter(new[] { ActionTask })]
 public sealed class WidgetActionReceiver : BroadcastReceiver
@@ -25,37 +28,15 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
         }
 
         var appContext = context.ApplicationContext ?? context;
-        var pending = GoAsync()!;
-        _ = Task.Run(async () =>
+        if (intent.Action == ActionRefresh)
         {
-            try
-            {
-                if (intent.Action != ActionTask || intent.GetBooleanExtra(ExtraReadOnly, false)
-                    || !CardActionCodec.TryParse(intent.GetStringExtra(ExtraAction), out var action))
-                {
-                    return;
-                }
+            SyncScheduler.EnqueueNow(appContext);
+            return;
+        }
 
-                if (action == CardAction.Refresh)
-                {
-                    SyncScheduler.EnqueueNow(appContext);
-                    return;
-                }
-
-                if (!Guid.TryParse(intent.GetStringExtra(ExtraTaskId), out var taskId)
-                    || !CardActionCodec.TryParseTaskAction(action, out var taskAction))
-                {
-                    return;
-                }
-
-                var model = await MobileServices.Kernel.EnqueueTaskIntentAsync(taskId, taskAction, CancellationToken.None).ConfigureAwait(false);
-                WidgetRuntime.ShowToast(appContext, model.Detail);
-                SyncScheduler.EnqueueNow(appContext);
-            }
-            finally
-            {
-                pending.Finish();
-            }
-        });
+        if (intent.Action == ActionTask)
+        {
+            WidgetRuntime.ShowToast(appContext, MobileKernel.ReadOnlyMessage);
+        }
     }
 }

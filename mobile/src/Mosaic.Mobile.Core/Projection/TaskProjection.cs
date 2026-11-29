@@ -351,6 +351,30 @@ public sealed class TaskProjection : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Drops every queued local intent after an authoritative snapshot has
+    /// replaced the task rows. The mobile app is read-only; keeping old intents
+    /// would otherwise leave optimistic wording in the queue forever.
+    /// </summary>
+    public async Task DiscardCommandsAsync(CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var transaction = await BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            await ExecuteAsync("DELETE FROM command_queue WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is SqliteException or IOException)
+        {
+            throw StorageFailure("discard_commands", exception);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<CommandQueueView>> ListCommandsAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -809,6 +833,9 @@ public sealed class TaskProjection : IAsyncDisposable
             await ExecuteAsync("DELETE FROM tasks WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
             await ExecuteAsync("DELETE FROM task_tombstones WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
             await ExecuteAsync("DELETE FROM attachments WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
+            // A self-contained snapshot is authoritative; stale local intents must not
+            // shadow the restored payload (the phone is read-only and never pushes them).
+            await ExecuteAsync("DELETE FROM command_queue WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
             foreach (var item in ordered)
             {
                 var proof = WireJson.Serialize(new { snapshotId = snapshot.SnapshotId, itemServerRevision = item.ServerRevision });

@@ -2,6 +2,7 @@
 using Mosaic.Mobile.Core;
 using Mosaic.Mobile.Core.Auth;
 using Mosaic.Mobile.Core.Cards;
+using Mosaic.Mobile.Core.Commands;
 using Mosaic.Mobile.Core.Configuration;
 using Mosaic.Mobile.Core.Projection;
 using Mosaic.Mobile.Wire;
@@ -31,6 +32,7 @@ public sealed class KernelTests : IDisposable
         var model = await harness.Kernel.RefreshAsync(CancellationToken.None);
 
         Assert.Equal(CardState.NeedsSignIn, model.State);
+        Assert.Equal("未登录", model.Headline);
     }
 
     [Fact]
@@ -92,34 +94,53 @@ public sealed class KernelTests : IDisposable
     }
 
     [Fact]
-    public async Task Archive_action_result_reflects_the_updated_card()
+    public async Task Archive_action_is_rejected_with_the_read_only_prompt()
     {
         var harness = CreateHarness(configured: true, withSession: true);
+        harness.Api.Responder = (_, path, _) => path switch
+        {
+            "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
+            _ => throw new InvalidOperationException(path),
+        };
         SeedProjection(
             harness.Configuration,
             Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)),
             Sample.Task(
                 Guid.Parse("22222222-2222-2222-2222-222222222222"),
                 Sample.Payload(Guid.Parse("22222222-2222-2222-2222-222222222222"), title: "第二项")));
-        harness.Api.Responder = (method, path, body) => path switch
-        {
-            "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
-            _ when method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal) =>
-                FakeMosaicApi.Ok(new SyncChangePageDto { Changes = [], NextCursor = "7", HasMore = false }),
-            "v1/sync/changes" when method == "POST" => FakeMosaicApi.Applied((ChangePushRequestDto)body!),
-            "v1/sync/capabilities" => FakeMosaicApi.Ok(new SyncCapabilitiesDto
-            {
-                Protocol = 2, MinClientProtocol = 2, Epoch = "0123456789abcdef0123456789abcdef",
-                MigrationState = "ready", Features = ["commands", "reconcile"],
-            }),
-            _ => throw new InvalidOperationException($"{method} {path}"),
-        };
 
         var result = await harness.Kernel.ExecuteAsync(Sample.TaskId, CardAction.Archive, CancellationToken.None);
 
-        Assert.True(result.IsSuccess);
-        Assert.Single(result.Model.Rows);
-        Assert.Equal("第二项", result.Model.Rows[0].Title);
+        Assert.False(result.IsSuccess);
+        Assert.Equal(CommandOutcome.Rejected, result.Outcome);
+        Assert.Equal(MobileKernel.ReadOnlyMessage, result.Message);
+        Assert.Equal(2, result.Model.Rows.Count);
+        Assert.Contains(result.Model.Rows, row => row.Title == "第二项");
+        Assert.DoesNotContain(harness.Api.Requests, request => request.Path == "v1/sync/changes");
+    }
+
+    [Fact]
+    public async Task Enqueue_task_intent_is_read_only_and_leaves_the_queue_empty()
+    {
+        var harness = CreateHarness(configured: true, withSession: true);
+        harness.Api.Responder = (_, path, _) => path switch
+        {
+            "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
+            _ => throw new InvalidOperationException(path),
+        };
+        var projection = Sample.SeededProjection(
+            _directory.Path,
+            ProjectionIdentity.Create(harness.Configuration.NormalizedOrigin, "user-1"),
+            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))]);
+        await using (projection)
+        {
+            var model = await harness.Kernel.EnqueueTaskIntentAsync(Sample.TaskId, TaskAction.Archive, CancellationToken.None);
+
+            Assert.Equal(MobileKernel.ReadOnlyMessage, model.Detail);
+            Assert.Null(await projection.GetQueueAsync(Sample.TaskId, CancellationToken.None));
+            Assert.DoesNotContain(harness.Api.Requests,
+                request => request.Path is "v1/sync/changes" or "v1/sync/pull");
+        }
     }
 
     private Harness CreateHarness(bool configured, bool withSession = false, bool accessTokenExpired = false)
