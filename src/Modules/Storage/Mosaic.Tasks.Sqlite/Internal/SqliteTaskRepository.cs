@@ -132,7 +132,14 @@ internal static class SyncMutation
     public static void Record(ITransactionSession session, TaskItemDto task, bool deleted)
     {
         var id = task.Id.ToString();
-        var operationId = task.Id.ToString("N") + "-" + task.Revision.ToString(CultureInfo.InvariantCulture);
+        // Server requires a lowercase 128-bit hex operation id. Derive it deterministically
+        // from task id (first 12 GUID bytes) + big-endian revision (4 bytes) so retries of
+        // the same edit reuse the same id and distinct revisions stay distinct.
+        var operationId = Guid.TryParse(id, out var taskGuid)
+            ? Convert.ToHexString(taskGuid.ToByteArray(), 0, 12)
+                .ToLowerInvariant()
+                + task.Revision.ToString("X8", CultureInfo.InvariantCulture).ToLowerInvariant()
+            : throw new InvalidOperationException("Task id must be a GUID.");
         var attachments = session.Query(new("SELECT id,file_name,stored_path,size_bytes,added_at FROM task_attachments WHERE task_id=$task ORDER BY added_at,id", new Dictionary<string, object?> { ["$task"] = task.Id.ToString() }))
             .Select(r => new TaskSyncAttachment(r.String("id"), r.String("file_name"), r.String("stored_path"), r.Int64("size_bytes"), DateTimeOffset.Parse(r.String("added_at"), CultureInfo.InvariantCulture))).ToArray();
         var payload = JsonSerializer.Serialize(SyncTaskFlatten.Flat(task, attachments), SyncJson.Options);
