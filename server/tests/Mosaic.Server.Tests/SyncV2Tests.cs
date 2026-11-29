@@ -204,6 +204,61 @@ public sealed class SyncV2Tests
     }
 
     [Fact]
+    public async Task Legacy_account_without_read_proof_backfills_on_first_base_zero_command()
+    {
+        // 存量账户回归：0.1.3 迁移已完成（epoch=v2、import_state<>'pending'），但当时未写读证明。
+        // 删除证明模拟升级到 0.1.5 的存量账户；上传设备 base=0 命令须补写证明并成功，
+        // 另一设备无该归档，继续 sync.unverified_base。
+        var server = await TestServerHost.StartAsync();
+        var id = Guid.NewGuid();
+        var email = "v2-backfill@example.com";
+        var token = (await server.RegisterAsync(email, "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        const string uploader = "desktop-backfill";
+        var put = await server.PutAsync("/v1/backups", new
+        {
+            deviceId = uploader,
+            items = new[] { new { kind = "task", key = "task." + id.ToString("D"), revision = 2L, payload = TaskPayload(id, "存量迁移项", 2) } },
+        }, token);
+        Assert.Equal(HttpStatusCode.Conflict, put.StatusCode);
+        using var putBody = JsonDocument.Parse(await put.Content.ReadAsStringAsync());
+        var archiveId = putBody.RootElement.GetProperty("details").GetProperty("archiveId").GetString()!;
+        Assert.Equal(1, (await ImportAsync(server, token, archiveId)).GetProperty("imported").GetInt32());
+        // 模拟存量账户：0.1.3 导入时未写证明。
+        await using (var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath))
+        {
+            await connection.OpenAsync();
+            var cleanup = connection.CreateCommand();
+            cleanup.CommandText = "DELETE FROM sync_read_proofs WHERE device_id='" + uploader + "'";
+            await cleanup.ExecuteNonQueryAsync();
+        }
+        Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, $"SELECT COUNT(*) FROM sync_read_proofs WHERE device_id='{uploader}'")));
+
+        var uploaderCommand = Command("task." + id, "00000000000040008000000000000051", 0,
+            TaskPayload(id, "存量补写后编辑", 3), clientRevision: 3, deviceId: uploader);
+        var accepted = await server.PostAsync("/v1/sync/changes", uploaderCommand, token);
+        Assert.True(accepted.StatusCode == HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
+        using var receipt = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+        Assert.Equal("applied", receipt.RootElement.GetProperty("outcome").GetString());
+        Assert.Equal(2, receipt.RootElement.GetProperty("change").GetProperty("serverRevision").GetInt64());
+        // 证明已在同一命令事务内补写。
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, $"SELECT COUNT(*) FROM sync_read_proofs WHERE device_id='{uploader}' AND item_key='{id.ToString("D")}'")));
+
+        var otherCommand = Command("task." + id, "00000000000040008000000000000052", 0,
+            TaskPayload(id, "其他设备写入尝试", 3), clientRevision: 3, deviceId: "desktop-no-archive");
+        var rejected = await server.PostAsync("/v1/sync/changes", otherCommand, token);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        using var rejectedBody = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
+        Assert.Equal("sync.unverified_base", rejectedBody.RootElement.GetProperty("code").GetString());
+        await using var verify = new SqliteConnection("Data Source=" + server.Options.DatabasePath);
+        await verify.OpenAsync();
+        var titleCommand = verify.CreateCommand();
+        titleCommand.CommandText = $"SELECT payload_json FROM sync_items WHERE user_id=(SELECT id FROM users WHERE email='{email}') AND item_key='{id.ToString("D")}'";
+        using var authoritative = JsonDocument.Parse((string)(await titleCommand.ExecuteScalarAsync())!);
+        Assert.Equal("存量补写后编辑", authoritative.RootElement.GetProperty("title").GetString());
+        await server.DisposeAsync();
+    }
+
+    [Fact]
     public async Task Empty_legacy_archive_imports_baseline_without_touching_authoritative_state()
     {
         // b) 空 items=[] 归档：不再 400，正常隔离；导入建空基线，不插入项也不删除既有项。

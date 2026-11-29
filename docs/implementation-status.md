@@ -2251,6 +2251,27 @@ pwsh -File build/test-install.ps1
 - `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Debug`：100/100 通过（新增证明测试 1 项）。
 - `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release`：0 警告 0 错误。
 
+## 后续 bug：存量账户缺少迁移读证明的 lazy backfill（2026-11-29，服务端 0.1.5）
+
+### 根因位置
+
+- `server/src/Mosaic.Server/Sync/SyncService.cs` `MigrateItemAsync`（0.1.4 基线行 198-208）：读证明只在首次受控导入时写入。触发条件：账户在 0.1.3 完成迁移（`legacy_backup_archives.import_state<>'pending'`、`sync_epochs.migration_state='v2'`），当时没有写 `sync_read_proofs`；升级到 0.1.4 后客户端 epoch 已是 v2，不会再触发归档+导入，重复调用 `ImportAsync` 只会重放回执，证明永久缺失。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync`（0.1.4 基线行 44-56）：证明校验只认迁移时已落库的 `sync_read_proofs` 或显式 `BaseProof`，对存量账户的 base=0、baseProof=null 待发命令仍返回 409 `sync.unverified_base`。
+
+### 改动位置
+
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync:50-66`：在 `sync.unverified_base` 判定前，条件 `BaseServerRevision==0 && BaseProof==null && previous!=null` 时调用 `BackfillMigrationProofAsync`；成功则按迁移证明路径继续正常 CAS（`effectiveBase=previous.ServerRevision`），失败仍 409。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `BackfillMigrationProofAsync:158-205`：在同一命令写事务内按 `device_id` 查该设备 `import_state<>'pending'` 的归档；要求权威项 `origin_operation_id == "legacy:"+archiveId`、归档 items 经 `SyncService.NormalizeArchiveItem` 规范化后含同 kind/key、且 payload 与权威 `sync_items.payload_json` 逐字段一致；满足则补写 `sync_read_proofs(user,device,kind,key,current.ServerRevision,payload)`（`ON CONFLICT DO UPDATE`），否则返回 false。其他设备没有该设备的归档，无法补写。新增 `ArchiveProofRow` record（文件末行）。
+- `server/src/Mosaic.Server/Sync/SyncService.cs:130-135`：`LegacyKey`、`NormalizeArchiveItem` 由 private 改为 internal，供同一迁移事务语义的 lazy backfill 复用同一规范化逻辑，避免两套键/字段规则。
+- `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` `Legacy_account_without_read_proof_backfills_on_first_base_zero_command:213`：真实 HTTP 回归——注册→归档上传→导入→手动 `DELETE sync_read_proofs` 模拟存量账户→上传设备 base=0 无证明命令成功且证明补写→另一设备同命令 409 `sync.unverified_base`→权威 payload 仍为上传设备版本。
+- `server/Directory.Build.props:12`：`Version` 0.1.4 → 0.1.5。
+
+### 验证
+
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Debug`：101/101 通过（新增存量 backfill 回归 1 项）。
+- `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release`：0 警告 0 错误。
+- 部署判定：`curl https://mosaic.bansonic.top/health` 返回 `"version":"0.1.5"` 即本轮 lazy backfill 已部署。
+
 ## 遗留限制（如实记录）
 
 - 「迁移提交后响应丢失」（客户端在收到 import 结果前退出）：服务端按 `import_state` 幂等重放回执，客户端下次同步若已过基线则继续正常同步；但客户端若在 import 请求发出前记录了 pending 且从未收到任何回执，下次同步会重新上传归档（新 archiveId）并再次导入——`legacy_backup_archives` 以 `(user_id, device_id, content_sha256)` 唯一约束去重，同一内容第二次 PUT 返回 `backup.conflict` 409，客户端当前不会把该 409 映射为「归档已存在、改用既有 archiveId 重放 import」，因此该路径本轮未自动收敛，需要下一轮在客户端把 `backup.conflict` 处理为查询既有归档并重放 import。

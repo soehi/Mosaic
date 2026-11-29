@@ -53,6 +53,16 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                 proofValid = true;
                 migrationProof = true;
             }
+            // Lazy backfill for accounts migrated by a build that did not yet write read proofs
+            // at import time (0.1.3). The source relationship is identical to the import-time
+            // write: the archive must exist on this device, contain the normalized key, and its
+            // payload must still match the authoritative row produced by that archive.
+            if (!proofValid && baseRevision == 0 && proof is null && previous is not null &&
+                await BackfillMigrationProofAsync(connection, tx, userId, deviceId, command.Kind!, command.Key!, previous, ct).ConfigureAwait(false))
+            {
+                proofValid = true;
+                migrationProof = true;
+            }
             if (!proofValid) throw new ApiException(409, "sync.unverified_base", "无法证明基准版本来自该设备。");
 
             V2Receipt result;
@@ -137,6 +147,56 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
             WHERE user_id=$user AND device_id=$device AND kind=$kind AND item_key=$key
               AND server_revision=$revision AND deleted=0
             """, token, ("$user", userId), ("$device", deviceId), ("$kind", kind), ("$key", key), ("$revision", currentRevision)).ConfigureAwait(false) > 0;
+
+    /// <summary>
+    /// Repairs a missing import-time read proof inside the command transaction. The proof is
+    /// granted only when an already-imported archive belonging to this device still carries the
+    /// exact authoritative row: matching normalized key, origin "legacy:&lt;archiveId&gt;" and
+    /// payload. Accounts migrated by 0.1.3 never wrote the proof at import time and can no longer
+    /// re-trigger import (epoch is already v2), so this is the only safe convergence path.
+    /// </summary>
+    private static async Task<bool> BackfillMigrationProofAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string deviceId, string kind, string key, CurrentState current, CancellationToken token)
+    {
+        var authoritative = await connection.SingleAsync(tx,
+            "SELECT server_revision,deleted,payload_json FROM sync_items WHERE user_id=$user AND kind=$kind AND item_key=$key",
+            r => new StoredItem(r.Long("server_revision"), r.Flag("deleted"), r.NullableStr("payload_json")), token,
+            ("$user", userId), ("$kind", kind), ("$key", key)).ConfigureAwait(false);
+        if (authoritative is null || authoritative.Deleted || authoritative.PayloadJson is null) return false;
+        var archives = await connection.QueryAsync(tx, """
+            SELECT id,body_json FROM legacy_backup_archives
+            WHERE user_id=$user AND device_id=$device AND import_state<>'pending'
+            ORDER BY received_at DESC
+            """, r => new ArchiveProofRow(r.Str("id"), r.Str("body_json")), token,
+            ("$user", userId), ("$device", deviceId)).ConfigureAwait(false);
+        Mosaic.Server.Backups.BackupItem? match = null;
+        foreach (var archive in archives)
+        {
+            if (!string.Equals(current.OriginOperationId, "legacy:" + archive.Id, StringComparison.Ordinal)) continue;
+            Mosaic.Server.Backups.BackupUploadRequest request;
+            try
+            {
+                request = JsonSerializer.Deserialize<Mosaic.Server.Backups.BackupUploadRequest>(archive.Body, V2Json.Options)
+                    ?? throw new JsonException();
+            }
+            catch (JsonException) { continue; }
+            if (request.Items is null) continue;
+            match = request.Items
+                .Where(item => item is not null && string.Equals(item.Kind, kind, StringComparison.Ordinal))
+                .Select(item => SyncService.NormalizeArchiveItem(new Mosaic.Server.Backups.BackupItem(item.Kind!, item.Key!, item.Revision, item.Payload)))
+                .FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.Ordinal));
+            if (match is not null) break;
+        }
+        if (match is null) return false;
+        var payload = V2State.Parse(authoritative.PayloadJson);
+        if (!JsonElement.DeepEquals(payload, match.Payload)) return false;
+        await connection.ExecuteAsync(tx, """
+            INSERT INTO sync_read_proofs(user_id,device_id,kind,item_key,server_revision,deleted,payload_json)
+            VALUES($user,$device,$kind,$key,$revision,0,$payload)
+            ON CONFLICT(user_id,device_id,kind,item_key) DO UPDATE SET server_revision=excluded.server_revision,deleted=excluded.deleted,payload_json=excluded.payload_json
+            """, token, ("$user", userId), ("$device", deviceId), ("$kind", kind), ("$key", key), ("$revision", current.ServerRevision),
+            ("$payload", authoritative.PayloadJson)).ConfigureAwait(false);
+        return true;
+    }
 
     private static async Task<bool> ValidateProofAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string deviceId, V2BaseProof proof, string kind, string key, long baseRevision, CancellationToken token)
     {
@@ -228,3 +288,4 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
 }
 
 public sealed record StagedAttachment(string Id, string? TaskId, string Sha256, long Size, string Name, bool Deleted, long CreatedAt);
+internal sealed record ArchiveProofRow(string Id, string Body);

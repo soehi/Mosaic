@@ -127,10 +127,14 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
         }, token).ConfigureAwait(false);
     }
 
-    private static string LegacyKey(string kind, string key) => kind == V2Validation.TaskKind
+    internal static string LegacyKey(string kind, string key) => kind == V2Validation.TaskKind
         ? V2Validation.TaskId(default, key, true).ToLowerInvariant() : key;
 
-    private static BackupItem NormalizeArchiveItem(BackupItem item)
+    /// <summary>
+    /// Normalizes a legacy archive item exactly the way the controlled import does, without
+    /// touching storage. Used by the lazy proof backfill in the command executor.
+    /// </summary>
+    internal static BackupItem NormalizeArchiveItem(BackupItem item)
     {
         if (item.Kind != V2Validation.TaskKind || item.Payload.ValueKind != JsonValueKind.Object) return item;
         var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
