@@ -2378,8 +2378,8 @@ pwsh -File build/test-install.ps1
 - 改动 2：补齐两个实现的两参重载；`tests/Mosaic.Auth.Core.Tests/PairingContractTests.cs` 用反射保证实现类真实覆盖该重载，防止默认实现再次静默生效。
 - 版本保持不变：桌面 0.19.10、服务端 0.1.7、手机 0.3.6（versionCode 11）。验证：手机单元测试 90/90、认证核心 30/30、WPF 与 Auth.Http 回归通过、Android 构建 0 警告；新 APK SHA-256 `dfcab7d3…` 已更新到 `deploy/release.json`。
 
-### 扫码改为系统相机（2026-11-29，同版本 0.3.6）
+### 扫码改为原生扫码面板（2026-11-29，同版本 0.3.6）
 
-- 根因：自制 ZXing 扫码页需要打开应用界面；Google Code Scanner 绑定包与现有 AndroidX.Work 依赖冲突（Lifecycle/Tracing/Concurrent.Futures 版本上界），无法直接引入。
-- 改动：`Platform/ScanActivity.cs` 改为透明 Activity，直接拉起系统相机（`MediaStore.ActionImageCapture` + FileProvider），拍完在本地用 ZXing.Net 解码；扫码成功明确以 `PairingActivity` 为目标启动（不再交给浏览器解析）；失败提供粘贴链接兜底。移除 `ZXing.Net.Mobile` 与 FastAndroidCamera 裁剪根，新增 `Resources/xml/file_paths.xml` 与 FileProvider。
-- 版本保持 0.3.6 / versionCode 11；APK SHA-256 `db8ddc4a…`。`deploy/release.json` 已更新，服务器需用同版本镜像重新部署后 `/device/mobile.apk` 才会提供新包。
+- 根因：自制 ZXing 扫码页需要打开应用界面；最初引入 Google Code Scanner 时与 WorkManager 的 AndroidX 版本上界冲突。
+- 改动：`Platform/ScanActivity.cs` 改为透明 Activity，直接调用 Google Play Services 原生扫码面板（`Xamarin.GooglePlayServices.Code.Scanner`，无应用界面）；扫码成功明确以 `PairingActivity` 为目标启动；失败提供粘贴链接兜底。为消除依赖冲突，`mobile/Directory.Packages.props` 固定 Work 2.10.0.4、Lifecycle 2.11.0.1、LiveData 2.11.0.1、Tracing 2.0.5、Concurrent.Futures 1.3.0.4。移除 `ZXing.Net.Mobile`、FastAndroidCamera 裁剪根与 FileProvider。
+- 版本保持 0.3.6 / versionCode 11；APK SHA-256 `1017ad6b…`。`deploy/release.json` 已更新，服务器需用同版本镜像重新部署后 `/device/mobile.apk` 才会提供新包。
