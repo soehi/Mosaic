@@ -33,13 +33,18 @@
     <TrimmerRootAssembly Include="Mosaic.Mobile.App" RootMode="All" />
     <TrimmerRootAssembly Include="Mosaic.Mobile.Core" RootMode="All" />
     <TrimmerRootAssembly Include="Mosaic.Mobile.Wire" RootMode="All" />
+    <TrimmerRootAssembly Include="zxing" RootMode="All" />
   </ItemGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault" Value="true" Trim="false" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Xamarin.AndroidX.Work.Runtime" />
-    <PackageReference Include="Xamarin.GooglePlayServices.Code.Scanner" />
+    <PackageReference Include="Xamarin.AndroidX.Camera.Core" />
+    <PackageReference Include="Xamarin.AndroidX.Camera.Camera2" />
+    <PackageReference Include="Xamarin.AndroidX.Camera.Lifecycle" />
+    <PackageReference Include="Xamarin.AndroidX.Camera.View" />
+    <PackageReference Include="ZXing.Net" />
     <PackageReference Include="Xamarin.AndroidX.Lifecycle.Service" />
     <PackageReference Include="Xamarin.AndroidX.Lifecycle.Runtime" />
     <PackageReference Include="Xamarin.AndroidX.Lifecycle.LiveData.Core" />
