@@ -2238,3 +2238,9 @@ pwsh -File build/test-install.ps1
 - 「迁移提交后响应丢失」（客户端在收到 import 结果前退出）：服务端按 `import_state` 幂等重放回执，客户端下次同步若已过基线则继续正常同步；但客户端若在 import 请求发出前记录了 pending 且从未收到任何回执，下次同步会重新上传归档（新 archiveId）并再次导入——`legacy_backup_archives` 以 `(user_id, device_id, content_sha256)` 唯一约束去重，同一内容第二次 PUT 返回 `backup.conflict` 409，客户端当前不会把该 409 映射为「归档已存在、改用既有 archiveId 重放 import」，因此该路径本轮未自动收敛，需要下一轮在客户端把 `backup.conflict` 处理为查询既有归档并重放 import。
 - 迁移冲突（`sync_migration_conflicts`）尚无 resolve 端点（计划 §460 的 `POST /v1/sync/migrations/conflicts/{id}/resolve`），候选会保持 pending 并持续拦截对应键的 base=0 命令；这是按计划分阶段的现状，不是本修复引入。
 - `MigrationResult` 的 `conflicts` 聚合后置 `migration_state='conflict_pending'`，后续普通写被 `EnsureEpochAsync` 放行（conflict_pending 不在拦截列表），仅候选键的 base=0 写受拦截——按 §525「只隔离不采用」执行，整体锁死会在候选无法 resolve 时永久阻断账户，权衡后选择键级拦截。
+
+## 服务端版本 0.1.3（2026-11-29 补记）
+
+- 根因位置：`server/Directory.Build.props:12`——迁移闭环修复（`4b6b16c`）改了 5 个服务端文件但未升服务端版本号，线上 0.1.2 与修复后构建同版本号，无法通过 `/health` 区分部署是否生效。
+- 改动位置：`server/Directory.Build.props` `<Version>` 0.1.2 → 0.1.3；无其他文件改动，`dotnet build server/src/Mosaic.Server/Mosaic.Server.csproj -c Release` 0 警告 0 错误。
+- 部署判定标准：`curl https://mosaic.bansonic.top/health` 返回 `"version":"0.1.3"` 即 Coolify 已部署本次修复；仍是 `0.1.2` 则尚未重建。
