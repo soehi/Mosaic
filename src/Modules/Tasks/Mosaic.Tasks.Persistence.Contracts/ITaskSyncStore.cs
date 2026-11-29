@@ -12,6 +12,8 @@ public interface ILocalSyncStore
     Task<OperationResult<IReadOnlyList<TaskSyncPending>>> ListPendingAsync(CancellationToken cancellationToken = default);
     /// <summary>Replaces a pending outbox entry's operation id in place (used to migrate legacy-format ids to the canonical 128-bit hex form).</summary>
     Task<OperationResult> RenamePendingAsync(string oldOperationId, string newOperationId, CancellationToken cancellationToken = default);
+    /// <summary>Replaces a pending outbox entry's serialized payload in place (used to normalize legacy payloads to the v2 schema).</summary>
+    Task<OperationResult> UpdatePendingPayloadAsync(string operationId, string payloadJson, CancellationToken cancellationToken = default);
     Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken cancellationToken = default);
     Task<OperationResult<long>> GetCursorAsync(CancellationToken cancellationToken = default);
     Task<OperationResult<string?>> GetEpochAsync(CancellationToken cancellationToken = default);

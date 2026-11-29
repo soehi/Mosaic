@@ -44,6 +44,13 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             new Dictionary<string, object?> { ["$old"] = oldOperationId, ["$new"] = newOperationId }), cancellationToken).ConfigureAwait(false);
         return result.IsSuccess ? OperationResult.Success() : OperationResult.Failure(result.Error!);
     }
+    public async Task<OperationResult> UpdatePendingPayloadAsync(string operationId, string payloadJson, CancellationToken cancellationToken = default)
+    {
+        var result = await database.ExecuteAsync(new(
+            "UPDATE sync_outbox SET command_json=$payload WHERE operation_id=$old",
+            new Dictionary<string, object?> { ["$old"] = operationId, ["$payload"] = payloadJson }), cancellationToken).ConfigureAwait(false);
+        return result.IsSuccess ? OperationResult.Success() : OperationResult.Failure(result.Error!);
+    }
     public async Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken token = default)
     {
         var items = await ListItemsAsync(token).ConfigureAwait(false);

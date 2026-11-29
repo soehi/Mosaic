@@ -185,6 +185,20 @@ internal sealed class SyncService(
         var record = items.Value.FirstOrDefault(i => string.Equals(i.Task.Id.ToString(), id, StringComparison.OrdinalIgnoreCase));
         if (record is null) return OperationResult<SyncCommand>.Failure(new(ErrorCodes.StorageUnavailable, "找不到本地同步任务，队列未清除。"));
         using var payload = JsonDocument.Parse(pending.PayloadJson);
+        // Outbox rows persisted before the v2 schema gate carry task payloads without the
+        // required "attachments" array. Normalize in place (persisted, so the retried entry
+        // is canonical) instead of failing the whole run on stale rows.
+        var payloadElement = payload.RootElement;
+        if (!record.Deleted && payloadElement.ValueKind == JsonValueKind.Object && !payloadElement.TryGetProperty("attachments", out _))
+        {
+            var repaired = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (var property in payloadElement.EnumerateObject()) repaired[property.Name] = property.Value.Clone();
+            repaired["attachments"] = JsonSerializer.SerializeToElement(Array.Empty<object>(), SyncCanonicalJson.Options);
+            var normalized = JsonSerializer.SerializeToElement(repaired, SyncCanonicalJson.Options);
+            var stored = await store.UpdatePendingPayloadAsync(pending.OperationId, normalized.GetRawText(), token).ConfigureAwait(false);
+            if (!stored.IsSuccess) return OperationResult<SyncCommand>.Failure(stored.Error!);
+            payloadElement = normalized;
+        }
         JsonElement? proof = null;
         if (pending.BaseProofJson is not null)
             proof = JsonDocument.Parse(pending.BaseProofJson).RootElement.Clone();
@@ -206,7 +220,7 @@ internal sealed class SyncService(
             var renamed = await store.RenamePendingAsync(pending.OperationId, operationId, token).ConfigureAwait(false);
             if (!renamed.IsSuccess) return OperationResult<SyncCommand>.Failure(renamed.Error!);
         }
-        return OperationResult<SyncCommand>.Success(new(2, DeviceId, "task", pending.Key, record.Deleted ? null : payload.RootElement.Clone(), record.Deleted, record.ServerRevision, record.Task.Revision, operationId, operationId, proof, changes));
+        return OperationResult<SyncCommand>.Success(new(2, DeviceId, "task", pending.Key, record.Deleted ? null : payloadElement.Clone(), record.Deleted, record.ServerRevision, record.Task.Revision, operationId, operationId, proof, changes));
     }
     private static OperationResult<IReadOnlyList<TaskSyncRecord>> Records(IReadOnlyList<SyncAuthoritative> items)
     {
