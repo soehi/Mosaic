@@ -28,7 +28,7 @@ public sealed class V2SnapshotService(Database database, ServerOptions options, 
             var attachments = await connection.QueryAsync(tx, """
                 SELECT id,task_id,sha256,size_bytes,file_name,deleted,server_revision,added_at_utc
                 FROM attachments WHERE user_id=$user ORDER BY id
-                """, r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "", r.Long("server_revision"), r.Flag("deleted")), ct, ("$user", userId)).ConfigureAwait(false);
+                """, r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "1970-01-01T00:00:00.0000000Z", r.Long("server_revision"), r.Flag("deleted")), ct, ("$user", userId)).ConfigureAwait(false);
             var snapshotId = V2State.NewId();
             var now = clock.GetUtcNow().ToUnixTimeSeconds();
             var sequence = await connection.ScalarInt64Async(tx, "SELECT COALESCE(MAX(sequence),0)+1 FROM sync_snapshots WHERE user_id=$user", ct, ("$user", userId)).ConfigureAwait(false);

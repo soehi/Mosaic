@@ -95,7 +95,10 @@ internal sealed class SyncService(
             var endpoint = new ServerEndpoint(auth.State.Server);
             var capabilities = await transport.CapabilitiesAsync(endpoint, access.Value, token).ConfigureAwait(false);
             if (!capabilities.IsSuccess) return Failed<SyncRunSummary>(capabilities.Error!);
-            if (capabilities.Value.Protocol != 2 || capabilities.Value.LegacyWritesAccepted)
+            // 服务器升级后协议参数以 capability 为准；旧客户端必须明确提示更新，而不是带旧参数反复失败。
+            if (capabilities.Value.Protocol != 2 || capabilities.Value.MinClientProtocol > 2)
+                return Failed<SyncRunSummary>(new(SyncErrorCodes.ClientUpdateRequired, "服务器已更新，请安装新版客户端后再同步。"));
+            if (capabilities.Value.LegacyWritesAccepted)
                 return Failed<SyncRunSummary>(new(SyncErrorCodes.Disabled, "服务端不支持 v2 同步，本地数据未删除。"));
             var pending = await store.ListPendingAsync(token).ConfigureAwait(false);
             if (!pending.IsSuccess) return Failed<SyncRunSummary>(pending.Error!);
@@ -152,17 +155,28 @@ internal sealed class SyncService(
                     if (!epoch.IsSuccess) return Failed<SyncRunSummary>(epoch.Error!);
                     if (string.IsNullOrEmpty(epoch.Value))
                     {
-                        var snapshot = await transport.CreateSnapshotAsync(endpoint, access.Value, DeviceId, token).ConfigureAwait(false);
-                        if (!snapshot.IsSuccess) return Failed<SyncRunSummary>(snapshot.Error!);
-                        var records = Records(snapshot.Value.Items);
-                        if (!records.IsSuccess) return Failed<SyncRunSummary>(records.Error!);
-                        var replaced = await store.ReplaceSnapshotAsync(records.Value, snapshot.Value.Epoch, token).ConfigureAwait(false);
-                        if (!replaced.IsSuccess) return Failed<SyncRunSummary>(replaced.Error!);
-                        pulled += records.Value.Count;
+                        var rebuilt = await RebuildFromSnapshotAsync(endpoint, access.Value, snapshot => store.ReplaceSnapshotAsync(snapshot.Records, snapshot.Epoch, token), token).ConfigureAwait(false);
+                        if (!rebuilt.IsSuccess) return Failed<SyncRunSummary>(rebuilt.Error!);
+                        pulled += rebuilt.Value;
                         break;
                     }
                     var page = await transport.PullAsync(endpoint, access.Value, DeviceId, cursor.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), epoch.Value, 200, token).ConfigureAwait(false);
-                    if (!page.IsSuccess) return Failed<SyncRunSummary>(page.Error!);
+                    if (!page.IsSuccess)
+                    {
+                        // The cursor was pruned or belongs to another epoch. Rebuild the local
+                        // projection from a self-contained server snapshot; never clear the
+                        // durable outbox on the way (ReplaceSnapshotAsync is store-owned).
+                        if (page.Error!.Code is not (SyncErrorCodes.CursorInvalid or "sync.cursor_reset"))
+                            return Failed<SyncRunSummary>(page.Error!);
+                        var queued = await store.ListPendingAsync(token).ConfigureAwait(false);
+                        if (!queued.IsSuccess) return Failed<SyncRunSummary>(queued.Error!);
+                        if (queued.Value.Count != 0)
+                            return Failed<SyncRunSummary>(new(SyncErrorCodes.CursorInvalid, "同步游标已失效且存在未同步操作，未自动重建本地数据。"));
+                        var rebuilt = await RebuildFromSnapshotAsync(endpoint, access.Value, snapshot => store.ReplaceSnapshotAsync(snapshot.Records, snapshot.Epoch, token), token).ConfigureAwait(false);
+                        if (!rebuilt.IsSuccess) return Failed<SyncRunSummary>(rebuilt.Error!);
+                        pulled += rebuilt.Value;
+                        break;
+                    }
                     if (page.Value.NextCursor < cursor.Value || page.Value.Epoch != epoch.Value)
                         return Failed<SyncRunSummary>(new(SyncErrorCodes.CursorReset, "同步响应游标或 epoch 倒退，未应用。"));
                     var pageRecords = Records(page.Value.Items);
@@ -186,6 +200,21 @@ internal sealed class SyncService(
             return OperationResult<SyncRunSummary>.Failure(new(ErrorCodes.Canceled, "同步已取消。"));
         }
         finally { _mutex.Release(); }
+    }
+
+    private async Task<OperationResult<int>> RebuildFromSnapshotAsync(
+        ServerEndpoint endpoint,
+        string accessToken,
+        Func<(IReadOnlyList<TaskSyncRecord> Records, string Epoch), Task<OperationResult>> replace,
+        CancellationToken token)
+    {
+        var snapshot = await transport.CreateSnapshotAsync(endpoint, accessToken, DeviceId, token).ConfigureAwait(false);
+        if (!snapshot.IsSuccess) return OperationResult<int>.Failure(snapshot.Error!);
+        var records = Records(snapshot.Value.Items);
+        if (!records.IsSuccess) return OperationResult<int>.Failure(records.Error!);
+        var replaced = await replace((records.Value, snapshot.Value.Epoch)).ConfigureAwait(false);
+        if (!replaced.IsSuccess) return OperationResult<int>.Failure(replaced.Error!);
+        return OperationResult<int>.Success(records.Value.Count);
     }
 
     private async Task<OperationResult<SyncCommand>> BuildCommandAsync(TaskSyncPending pending, CancellationToken token)
@@ -240,19 +269,30 @@ internal sealed class SyncService(
         {
             try
             {
-                var id = Guid.Parse(item.Key[5..]);
+                var rawKey = item.Key.StartsWith("task.", StringComparison.OrdinalIgnoreCase) ? item.Key[5..] : item.Key;
+                var id = Guid.Parse(rawKey);
                 var task = item.Deleted || item.Payload is null ? new TaskItemDto(id, "", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1) : ParseTask(item.Payload.Value);
-                records.Add(new(task, item.Deleted, item.ServerRevision, null, item.AttachmentList.Select(a => new TaskSyncAttachment(a.Id, a.FileName, "", a.SizeBytes, DateTimeOffset.Parse(a.AddedAtUtc), a.Sha256, a.Deleted, a.ServerRevision)).ToArray()));
+                records.Add(new(task, item.Deleted, item.ServerRevision, null, item.AttachmentList.Select(a => new TaskSyncAttachment(a.Id, a.FileName, "", a.SizeBytes, ParseDateOrEpoch(a.AddedAtUtc), a.Sha256, a.Deleted, a.ServerRevision)).ToArray()));
             }
             catch (Exception e) when (e is FormatException or JsonException or InvalidOperationException)
-            { return OperationResult<IReadOnlyList<TaskSyncRecord>>.Failure(new("SYNC_SNAPSHOT_INVALID", "快照包含无效任务，旧数据未修改。")); }
+            { return OperationResult<IReadOnlyList<TaskSyncRecord>>.Failure(new("SYNC_SNAPSHOT_INVALID", "快照包含无效任务（" + item.Key + "：" + e.GetType().Name + "），旧数据未修改。")); }
         }
         return OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(records);
     }
+    internal static DateTimeOffset ParseDateOrEpoch(string? value) =>
+        string.IsNullOrWhiteSpace(value) || !DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed)
+            ? DateTimeOffset.UnixEpoch
+            : parsed;
     private static TaskItemDto ParseTask(JsonElement p)
     {
-        DateTimeOffset? Date(string name) => p.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? DateTimeOffset.Parse(value.GetString()!) : null;
-        return new(Guid.Parse(p.GetProperty("id").GetString()!), p.GetProperty("title").GetString()!, p.GetProperty("notes").GetString()!, p.GetProperty("isCompleted").GetBoolean(), DateTimeOffset.Parse(p.GetProperty("createdAtUtc").GetString()!), DateTimeOffset.Parse(p.GetProperty("updatedAtUtc").GetString()!), p.GetProperty("revision").GetInt64()) { CompletedAtUtc = Date("completedAtUtc"), ArchivedAtUtc = Date("archivedAtUtc"), RestoredAtUtc = Date("restoredAtUtc") };
+        // Legacy rows may carry missing or null fields; only the identity must be valid.
+        string Text(string name) => p.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
+        DateTimeOffset Date(string name) => p.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? ParseDateOrEpoch(value.GetString()) : DateTimeOffset.UnixEpoch;
+        DateTimeOffset? OptionalDate(string name) => p.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? ParseDateOrEpoch(value.GetString()) : null;
+        var id = Guid.Parse(p.GetProperty("id").GetString()!);
+        var completed = p.TryGetProperty("isCompleted", out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False && flag.GetBoolean();
+        var revision = p.TryGetProperty("revision", out var rev) && rev.ValueKind == JsonValueKind.Number ? rev.GetInt64() : 1;
+        return new(id, Text("title"), Text("notes"), completed, Date("createdAtUtc"), Date("updatedAtUtc"), revision) { CompletedAtUtc = OptionalDate("completedAtUtc"), ArchivedAtUtc = OptionalDate("archivedAtUtc"), RestoredAtUtc = OptionalDate("restoredAtUtc") };
     }
     private string DeviceId => auth.DeviceId.ToString("N");
     private OperationResult<T> Failed<T>(OperationError error) { Publish(_status with { IsRunning = false, LastError = error.Code }); return OperationResult<T>.Failure(error); }

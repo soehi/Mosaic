@@ -14,6 +14,8 @@ public static class SyncErrorCodes
     public const string SnapshotInvalid = "SYNC_SNAPSHOT_INVALID";
     public const string SettingsInvalid = "SYNC_SETTINGS_INVALID";
     public const string CursorReset = "SYNC_CURSOR_RESET";
+    public const string CursorInvalid = "sync.cursor_invalid";
+    public const string ClientUpdateRequired = "SYNC_CLIENT_UPDATE_REQUIRED";
 }
 public sealed record SyncAttachmentRef(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, string AddedAtUtc, bool Deleted, long ServerRevision = 0);
 public sealed record SyncAttachmentChange(string Id, long BaseServerRevision, bool? Deleted, JsonElement? Payload);

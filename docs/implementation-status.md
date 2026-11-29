@@ -2301,3 +2301,45 @@ pwsh -File build/test-install.ps1
 - 根因位置：`src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `SendAsync[T]` 的 `SyncSnapshot` 分支——服务端 `V2SnapshotService` 返回扁平快照（根对象直接含 `items`/`snapshotId`/`cursor`，无 `attachments`），客户端把 `attachments` 当必填字段读取，抛 `KeyNotFoundException` 并让 `GuardedSyncApi` 包装成「同步操作未完成，请重试。」。
 - 改动位置：`HttpSyncTransport.cs` 把 `attachments` 改为可选读取并把成功响应解析统一转成 `OperationResult` 失败；`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs` 增加扁平快照回归；`Directory.Build.props` 0.19.8 → 0.19.9；`docs/releases/v0.19.9.md` 与 `docs/releases/changelog.md` 更新。
 - 验证：Auth.Http 测试 35/35，通过；发布内容校验通过（70 个版本条目）。
+
+## 同步游标失效自动恢复（2026-11-29，待主代理验收）
+
+- 根因位置：`server/src/Mosaic.Server/Sync/SyncService.cs` `PullV2Async:23` 对 `cursor<floor`、`cursor>cursor` 或 epoch 变化抛 `ApiException(409, "sync.cursor_reset", ...)`；手机端契约 `mobile/src/Mosaic.Mobile.Wire/WireError.cs` `WireErrorCodes.SyncCursorInvalid` 定义为 `sync.cursor_invalid`，`mobile/src/Mosaic.Mobile.Core/Sync/MosaicSyncTransport.cs:211` 与 `SyncCoordinator.cs:309-311` 已按该码自动恢复；桌面 `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` `RunAsync` 只透传 Pull 失败，不重建本地投影。
+- 改动位置：服务端 `SyncService.cs:23` 改为 `sync.cursor_invalid` 并附 `details.requiresSnapshot/epoch/floor`；`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 新增真实 Kestrel HTTP 回归 `Pull_below_floor_returns_contract_cursor_invalid_code`。桌面 `src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs` `SyncErrorCodes.CursorInvalid` 增补契约码；`SyncService.cs:85` `RunAsync` 对 `sync.cursor_invalid`（兼容旧 `sync.cursor_reset`）先查 `ListPendingAsync`，无待发队列时调用新增 `RebuildFromSnapshotAsync:202` 创建并替换自包含快照后继续同步；有待发队列且推送失败时保持失败，避免静默丢弃。`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs` 新增 3 个客户端回归；保留主代理已有裸 GUID 快照键兼容改动。
+- 验证：Server 测试 102/102，Desktop Sync Core 10/10，Mobile 87/87，Auth.Http 35/35，均未提交/未发布。
+- 迁移与旧数据：无 schema、配置、安装升级或模块装配变化。旧 `sync.cursor_reset` 在桌面侧保留别名识别；服务端统一改为手机契约码。
+
+## 快照附件时间缺失导致下载失败（2026-11-29，待主代理验收）
+
+- 根因位置：`server/src/Mosaic.Server/Data/Schema.cs:212` 的 `attachments.added_at_utc` 可空列；迁移前的老附件该列为 NULL，`server/src/Mosaic.Server/Sync/V2SnapshotService.cs:31` 与 `server/src/Mosaic.Server/Sync/V2State.cs:139-141` 序列化为空串；桌面 `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` `Records()` 的 `DateTimeOffset.Parse("")` 抛 `FormatException`，被包装为 `SYNC_SNAPSHOT_INVALID`（UI 显示「服务器返回的备份内容无效。」），整份快照被拒。
+- 改动位置：服务端 `V2SnapshotService.cs:31` 与 `V2State.cs` 两处附件读取对 NULL `added_at_utc` 输出 `"1970-01-01T00:00:00.0000000Z"`；桌面 `SyncService.cs` 新增 `ParseDateOrEpoch`，附件时间空/无效时回退 `DateTimeOffset.UnixEpoch`，不再拒绝整份快照；`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 新增 `Snapshot_attachment_with_null_added_at_utc_serializes_valid_default`，`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs` 新增 `Download_tolerates_attachment_with_empty_added_at_utc`。
+- 验证：Server 103/103，Desktop Sync Core 11/11，Auth.Http 35/35，Mobile 87/87，均未提交/未发布。
+- 手机配对问题复核结论：配对链路代码（服务端 `MobilePairingEndpoints`/`MobilePairingService`/`MobileRelease`、桌面 `HttpMobilePairingTransport`/`MobilePairingService`/`MobilePairingWindow`、手机 `PairingActivity`）与用户实测现象（`/v1/mobile/pairing/start` 401 需登录、`assetlinks.json` 200、`mobile.apk` 200、配对模块已装配）无代码级缺陷；「服务器返回的配对信息无效。」仅出现在响应体缺 `reference`/`url` 字段时，而服务端 `/start` 总是同时返回两者。未改动手机端代码；需要主代理拿真实手机日志确认具体失败环节后再定位。
+
+## 0.19.9 发布（2026-11-29）：老账号同步恢复与版本门
+
+**根因位置**
+
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `SendAsync[T]` 的 `SyncSnapshot`/`SyncPage`/回执分支：在 `using JsonDocument` 内取出的 `payload` `JsonElement` 随文档释放，后续 `Records()` 读取时抛 `ObjectDisposedException`，被捕获后错误地表现为「服务器返回的备份内容无效。」。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs` `WriteRecord`（原 :164）：`task_sync_state` 的 INSERT 引用了 `$baseProof`、`$snapshot` 两个参数，但值字典未提供，任何落库都抛「Must add values for the following parameters」，界面显示「本机存储暂不可用，请重试。」。
+- `server/src/Mosaic.Server/Sync/SyncService.cs` `PullV2Async`：老账号游标失效时返回旧错误码 `sync.cursor_reset`，手机端只识别 `sync.cursor_invalid`，桌面端也不会自动重建。
+- 客户端 `SyncService.RunAsync` 只用旧 capability 判断，缺少 `MinClientProtocol` 版本门，服务器协议升级时旧客户端只会反复失败。
+
+**改动位置**
+
+- `HttpSyncTransport.cs`：快照/拉取/回执中的 `JsonElement` 在文档释放前 `Clone()`；版本门所需 capability 解析保持不变。
+- `SqliteTaskSyncRepository.cs` `WriteRecord`：补齐 `$baseProof`、`$snapshot` 参数值。
+- `SyncService.cs`（桌面）：版本门改用 `Protocol != 2 || MinClientProtocol > 2` → `SYNC_CLIENT_UPDATE_REQUIRED`；拉取遇 `sync.cursor_invalid`/旧 `sync.cursor_reset` 且本地无待发时自动 `CreateSnapshot → Records → ReplaceSnapshotAsync` 重建；附件时间用 `ParseDateOrEpoch` 容错；任务负载 `ParseTask` 对缺失字段回退默认值。
+- `server/src/Mosaic.Server/Sync/SyncService.cs`：游标失效统一为 `sync.cursor_invalid` 并附 `requiresSnapshot`。
+- `server/src/Mosaic.Server/Sync/V2SnapshotService.cs`：`added_at_utc` 为空时输出合法默认时间，不再输出空串。
+- `AuthLocalization.cs` + `zh.xaml`/`en.xaml`：`SYNC_CLIENT_UPDATE_REQUIRED`、`sync.protocol_required` → 「服务器已更新，请安装新版 Mosaic 后再同步。」
+- 版本：桌面 `0.19.9`，服务端 `0.1.6`。
+
+**每次更新的参数同步约定**
+
+1. 服务器更新必须同时提升 `server/Directory.Build.props` 版本，并在 `/v1/sync/capabilities` 给出真实 `protocol`/`minClientProtocol`；客户端每次同步先读 capability，不满足即明确提示更新并停止同步。
+2. 同步参数（`epoch`、`cursor`、`serverRevision`、`baseProof`）以服务端为准；客户端不得沿用本地旧参数强行提交。
+3. 服务器结构升级由启动迁移自动完成；业务数据升级只走受控迁移/快照重建，不覆盖已有权威项与本地待发修改。
+4. 任何客户端/服务端错误都必须给出可定位的提示，禁止只显示通用「操作未完成」。
+
+**验证**：服务端 103/103、桌面同步 12/12（含版本门）、Auth.Http 35/35、手机端 87/87；桌面 Release 构建 0 警告 0 错误；本机实测老账号从服务端拉取 4 项任务成功。

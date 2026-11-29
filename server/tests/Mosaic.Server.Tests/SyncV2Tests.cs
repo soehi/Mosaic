@@ -85,6 +85,63 @@ public sealed class SyncV2Tests
     }
 
     [Fact]
+    public async Task Pull_below_floor_returns_contract_cursor_invalid_code()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var registered = await server.RegisterAsync();
+        var token = registered.Session.GetProperty("accessToken").GetString()!;
+        var taskId = Guid.NewGuid();
+        var sent = await server.PostAsync("/v1/sync/changes",
+            Command("task." + taskId, "00000000000040008000000000000004", 0, TaskPayload(taskId)), token);
+        Assert.True(sent.StatusCode == HttpStatusCode.OK, await sent.Content.ReadAsStringAsync());
+        await using (var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath))
+        {
+            await connection.OpenAsync();
+            var update = connection.CreateCommand();
+            update.CommandText = "UPDATE sync_epochs SET floor=2 WHERE user_id=(SELECT id FROM users WHERE email=$email)";
+            update.Parameters.AddWithValue("$email", registered.Email);
+            Assert.Equal(1, await update.ExecuteNonQueryAsync());
+        }
+
+        var pull = await server.GetAsync("/v1/sync/pull?deviceId=desktop-a&cursor=1", token);
+        Assert.Equal(HttpStatusCode.Conflict, pull.StatusCode);
+        using var body = JsonDocument.Parse(await pull.Content.ReadAsStringAsync());
+        Assert.Equal("sync.cursor_invalid", body.RootElement.GetProperty("code").GetString());
+        Assert.True(body.RootElement.GetProperty("details").GetProperty("requiresSnapshot").GetBoolean());
+        Assert.Equal(2, body.RootElement.GetProperty("details").GetProperty("floor").GetInt64());
+    }
+
+    [Fact]
+    public async Task Snapshot_attachment_with_null_added_at_utc_serializes_valid_default()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var registered = await server.RegisterAsync();
+        var token = registered.Session.GetProperty("accessToken").GetString()!;
+        var taskId = Guid.NewGuid();
+        var sent = await server.PostAsync("/v1/sync/changes",
+            Command("task." + taskId, "00000000000040008000000000000005", 0, TaskPayload(taskId)), token);
+        Assert.True(sent.StatusCode == HttpStatusCode.OK, await sent.Content.ReadAsStringAsync());
+        var attachmentId = Guid.NewGuid().ToString("N");
+        await using (var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath))
+        {
+            await connection.OpenAsync();
+            var insert = connection.CreateCommand();
+            insert.CommandText = "INSERT INTO attachments(id,user_id,task_id,file_name,size_bytes,sha256,created_at,updated_at,server_revision,deleted) VALUES($id,(SELECT id FROM users WHERE email=$email),$task,'photo.bin',10,'abc',0,0,1,0)";
+            insert.Parameters.AddWithValue("$id", attachmentId);
+            insert.Parameters.AddWithValue("$email", registered.Email);
+            insert.Parameters.AddWithValue("$task", taskId.ToString("D"));
+            Assert.Equal(1, await insert.ExecuteNonQueryAsync());
+        }
+
+        var snapshot = await server.PostAsync("/v1/sync/snapshots", new { deviceId = "desktop-a" }, token);
+        Assert.True(snapshot.StatusCode == HttpStatusCode.OK, await snapshot.Content.ReadAsStringAsync());
+        using var body = JsonDocument.Parse(await snapshot.Content.ReadAsStringAsync());
+        Assert.Equal(taskId.ToString("D"), body.RootElement.GetProperty("items").EnumerateArray().Single().GetProperty("key").GetString());
+        var attachment = Assert.Single(body.RootElement.GetProperty("items").EnumerateArray().Single()
+            .GetProperty("attachments").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Legacy_put_only_archives_evidence_without_authoritative_data()
     {
         await using var server = await TestServerHost.StartAsync();

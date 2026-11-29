@@ -97,12 +97,16 @@ public sealed class HttpSyncTransport : ISyncTransport
             if (typeof(T) == typeof(SyncReceipt) && path.Contains("/commands/", StringComparison.Ordinal))
             {
                 using var document = JsonDocument.Parse(text);
-                return OperationResult<T>.Success((T)(object)document.RootElement.GetProperty("receipt").Deserialize<SyncReceipt>(SyncCanonicalJson.Options)!);
+                var receipt = document.RootElement.GetProperty("receipt").Deserialize<SyncReceipt>(SyncCanonicalJson.Options)!;
+                // JsonElement values parsed from this document must be detached before it is disposed.
+                return OperationResult<T>.Success((T)(object)(receipt with { Change = receipt.Change?.Clone(), Changes = receipt.Changes.Select(x => x.Clone()).ToArray() }));
             }
             if (typeof(T) == typeof(SyncPage))
             {
                 using var document = JsonDocument.Parse(text);
-                var page = new SyncPage(document.RootElement.GetProperty("changes").Deserialize<IReadOnlyList<SyncAuthoritative>>(SyncCanonicalJson.Options)!,
+                var changes = document.RootElement.GetProperty("changes").Deserialize<IReadOnlyList<SyncAuthoritative>>(SyncCanonicalJson.Options)!
+                    .Select(c => c with { Payload = c.Payload?.Clone() }).ToArray();
+                var page = new SyncPage(changes,
                     long.Parse(document.RootElement.GetProperty("nextCursor").GetString()!, System.Globalization.CultureInfo.InvariantCulture),
                     document.RootElement.GetProperty("hasMore").GetBoolean(),
                     long.Parse(document.RootElement.GetProperty("floor").GetString()!, System.Globalization.CultureInfo.InvariantCulture),
@@ -117,7 +121,7 @@ public sealed class HttpSyncTransport : ISyncTransport
                 var content = root.TryGetProperty("content", out var c) ? c : root;
                 var items = content.GetProperty("items").EnumerateArray().Select(item => new SyncAuthoritative(
                     item.GetProperty("kind").GetString()!, item.GetProperty("key").GetString()!, item.GetProperty("serverRevision").GetInt64(),
-                    item.GetProperty("deleted").GetBoolean(), item.TryGetProperty("payload", out var p) ? p : null,
+                    item.GetProperty("deleted").GetBoolean(), item.TryGetProperty("payload", out var p) ? p.Clone() : null,
                     item.TryGetProperty("attachments", out var a) ? a.Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options)! : [],
                     item.TryGetProperty("revision", out var r) ? r.GetInt64() : item.GetProperty("serverRevision").GetInt64())).ToArray();
                 var attachments = content.TryGetProperty("attachments", out var atts) ? atts.Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options) ?? [] : [];

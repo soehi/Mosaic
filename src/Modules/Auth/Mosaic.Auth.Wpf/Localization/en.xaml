@@ -142,6 +142,7 @@
     <sys:String x:Key="Auth.Error.SyncDisabled">Account backup is turned off in settings.</sys:String>
     <sys:String x:Key="Auth.Error.NotSignedIn">Not signed in to a server.</sys:String>
     <sys:String x:Key="Auth.Error.SnapshotInvalid">The server returned an invalid backup.</sys:String>
+    <sys:String x:Key="Auth.Error.ClientUpdateRequired">The server has been updated. Install the latest Mosaic before syncing.</sys:String>
     <sys:String x:Key="Auth.Error.Unavailable">The module is unavailable right now.</sys:String>
     <sys:String x:Key="Auth.Error.Canceled">The operation was canceled.</sys:String>
     <sys:String x:Key="Auth.Error.Validation">Some inputs are invalid. Check them and retry.</sys:String>

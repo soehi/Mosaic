@@ -14,6 +14,18 @@ public sealed class SyncV2ServiceTests
     private static readonly Guid Id = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     private static TaskItemDto MakeTask(long revision = 1) => new(Id, "离线任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, revision);
     [Fact]
+    public async Task Outdated_client_is_blocked_with_an_explicit_update_requirement()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { MinClientProtocol = 3 };
+        var service = Create(store, transport);
+        var result = await service.SynchronizeAsync();
+        Assert.False(result.IsSuccess);
+        Assert.Equal(SyncErrorCodes.ClientUpdateRequired, result.Error!.Code);
+        Assert.Empty(transport.Calls);
+    }
+
+    [Fact]
     public async Task Migration_required_archives_imports_and_retries_before_pull()
     {
         var store = new Store(); await store.AddAsync();
@@ -73,6 +85,73 @@ public sealed class SyncV2ServiceTests
         Assert.Equal(1, store.ConflictCount);
     }
     [Fact]
+    public async Task Download_accepts_canonical_bare_guid_snapshot_keys()
+    {
+        using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store();
+        var transport = new Transport { Snapshot = new SyncSnapshot("s", 1, "epoch", "0", "0", [new("task", Id.ToString("D"), 1, false, payload.RootElement, [], 1)], []) };
+        var service = Create(store, transport);
+        var result = await service.DownloadAndReplaceAsync();
+        Assert.True(result.IsSuccess, result.Error?.Message);
+    }
+
+    [Fact]
+    public async Task Download_tolerates_attachment_with_empty_added_at_utc()
+    {
+        using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store();
+        var transport = new Transport { Snapshot = new SyncSnapshot("s", 1, "epoch", "0", "0", [new("task", Id.ToString("D"), 1, false, payload.RootElement, [new SyncAttachmentRef("att-1", Id.ToString("D"), "photo.bin", 12, "abc", "", false, 1)], 1)], []) };
+        var service = Create(store, transport);
+        var result = await service.DownloadAndReplaceAsync();
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var replaced = Assert.Single(store.Replaced);
+        var attachment = Assert.Single(replaced.Attachments);
+        Assert.Equal(DateTimeOffset.UnixEpoch, attachment.AddedAtUtc);
+    }
+
+    [Fact]
+    public async Task Cursor_invalid_restores_snapshot_without_dropping_local_data()
+    {
+        using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"远端任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store();
+        var transport = new Transport
+        {
+            PullError = new("sync.cursor_invalid", "游标失效"),
+            Snapshot = new SyncSnapshot("s", 1, "epoch", "5", "2", [new("task", Id.ToString("D"), 1, false, payload.RootElement, [], 1)], []),
+        };
+        var service = Create(store, transport);
+        var result = await service.SynchronizeAsync();
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(1, result.Value.Pulled);
+        Assert.Equal("pull:snapshot", string.Join(':', transport.Calls));
+    }
+
+    [Fact]
+    public async Task Cursor_reset_alias_rebuilds_snapshot_for_old_servers()
+    {
+        var store = new Store();
+        var transport = new Transport { PullError = new("sync.cursor_reset", "旧码") };
+        var service = Create(store, transport);
+        var result = await service.SynchronizeAsync();
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("pull:snapshot", string.Join(':', transport.Calls));
+    }
+
+    [Fact]
+    public async Task Cursor_invalid_with_pending_operations_fails_without_replacing_snapshot()
+    {
+        var store = new Store();
+        await store.AddAsync();
+        var transport = new Transport { OutboxFail = true, PullError = new("sync.cursor_invalid", "游标失效") };
+        var service = Create(store, transport);
+        var result = await service.SynchronizeAsync();
+        Assert.False(result.IsSuccess);
+        Assert.Equal("store.outbox", result.Error!.Code);
+        Assert.Single((await store.Pending()).Value);
+        Assert.Equal(0, transport.Snapshots);
+    }
+
+    [Fact]
     public void Golden_request_digest_matches_contract()
     {
         using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
@@ -108,25 +187,28 @@ public sealed class SyncV2ServiceTests
     private sealed class SyncService(object inner)
     {
         public Task<OperationResult<SyncRunSummary>> SynchronizeAsync() => (Task<OperationResult<SyncRunSummary>>)inner.GetType().GetMethod("SynchronizeAsync")!.Invoke(inner, [CancellationToken.None])!;
+        public Task<OperationResult<RestoreSummary>> DownloadAndReplaceAsync() => (Task<OperationResult<RestoreSummary>>)inner.GetType().GetMethod("DownloadAndReplaceAsync")!.Invoke(inner, [CancellationToken.None])!;
         public Task<OperationResult<SyncRunSummary>> UploadTasksAsync() => (Task<OperationResult<SyncRunSummary>>)inner.GetType().GetMethod("UploadTasksAsync")!.Invoke(inner, [CancellationToken.None])!;
         public Task<OperationResult<SyncStatus>> GetStatusAsync() => (Task<OperationResult<SyncStatus>>)inner.GetType().GetMethod("GetStatusAsync")!.Invoke(inner, [CancellationToken.None])!;
     }
     private sealed class Transport : ISyncTransport
     {
-        public bool Offline; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId;
-        public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, 2, "epoch", "ready", [], false, "test"));
+        public bool Offline; public bool OutboxFail; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public int Snapshots; public OperationError? PullError; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId; public int MinClientProtocol = 2;
+        public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, MinClientProtocol, "epoch", "ready", [], false, "test"));
         public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
         {
             Calls.Add("push"); Commands.Add(command);
             if (Offline) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("SYNC_NETWORK", "offline")));
+            if (OutboxFail) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("store.outbox", "outbox offline")));
             if (MigrationRequiredOnce) { MigrationRequiredOnce = false; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("sync.migration_required", "migrate"))); }
             var item = new SyncAuthoritative(command.Kind, command.Key, command.BaseServerRevision + 1, command.Deleted, command.Payload, []);
             return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, "1", "1", null, []), "1", "1", [item], null, "epoch"));
         }
         public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
-        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); return Result(new SyncPage([], long.Parse(after), false, 0, epoch)); }
-        public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) => Result(new SyncSnapshot("s", 1, "epoch", "0", "0", [], []));
-        public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
+        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); return PullError is null ? Result(new SyncPage([], long.Parse(after), false, 0, epoch)) : Task.FromResult(OperationResult<SyncPage>.Failure(PullError)); }
+        public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) { Calls.Add("snapshot"); Snapshots++; return Result(Snapshot); }
+        public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => Result(Snapshot);
+        public SyncSnapshot Snapshot { get; set; } = new("s", 1, "epoch", "0", "0", [], []);
         public Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint e, string t, string archiveId, CancellationToken c = default) { Calls.Add("import"); return Result(new SyncMigrationResult("epoch", 0, 0, 0, false)); }
         public Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint e, string t, string d, object[] items, CancellationToken c = default) { Calls.Add("archive"); ArchiveId = "archive-1"; Assert.NotEmpty(items); return Result("archive-1"); }
         private static Task<OperationResult<T>> Result<T>(T value) => Task.FromResult(OperationResult<T>.Success(value));
@@ -157,9 +239,10 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult> RenamePendingAsync(string oldId, string newId, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == oldId); if (i >= 0) _pending[i] = _pending[i] with { OperationId = newId }; return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> UpdatePendingPayloadAsync(string operationId, string payloadJson, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == operationId); if (i >= 0) _pending[i] = _pending[i] with { PayloadJson = payloadJson }; return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> r, long c, string e, string? snapshotId, CancellationToken t = default) { if (ProtectPending && _pending.Count > 0) ConflictCount++; return Task.FromResult(OperationResult.Success()); }
-        public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
+        public List<TaskSyncRecord> Replaced = [];
+        public Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) { Replaced.AddRange(r); return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) { _records.Clear(); _records.AddRange(r); return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult<int>> ConflictsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<int>.Success(ConflictCount));
-        public Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
         public Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, Mosaic.Settings.Contracts.SettingsRestoreOperation? settings, Mosaic.Settings.Contracts.ISettingsRestoreTransaction? settingsRestore, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
     }
     private sealed class Auth : IAuthApi

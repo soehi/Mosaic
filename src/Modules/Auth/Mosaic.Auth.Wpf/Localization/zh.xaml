@@ -101,6 +101,7 @@
     <sys:String x:Key="Auth.Error.SyncDisabled">账号备份已在设置中关闭。</sys:String>
     <sys:String x:Key="Auth.Error.NotSignedIn">尚未登录服务器。</sys:String>
     <sys:String x:Key="Auth.Error.SnapshotInvalid">服务器返回的备份内容无效。</sys:String>
+    <sys:String x:Key="Auth.Error.ClientUpdateRequired">服务器已更新，请安装新版 Mosaic 后再同步。</sys:String>
     <sys:String x:Key="Auth.Error.Unavailable">模块当前不可用，请稍后再试。</sys:String>
     <sys:String x:Key="Auth.Error.Canceled">操作已取消。</sys:String>
     <sys:String x:Key="Auth.Error.Validation">输入内容无效，请检查后重试。</sys:String>

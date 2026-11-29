@@ -2,9 +2,9 @@
 
 本地优先的 Windows 桌面任务工作台：任务、速览、浮窗、账户与备份、设置、维护集中在同一个模块化应用里。数据默认保存在本机 SQLite，账户与同步可选。
 
-当前版本 **0.19.6**：任务同步改为统一版本化协议，修复多设备间旧快照覆盖新状态、已删除任务复活和手机操作误报未提交的问题；离线完成可在恢复网络后补交，冲突不再静默覆盖。
+当前版本 **0.19.9**：修复老账号迁移后同步游标失效、附件时间缺失和快照负载解析导致的「备份内容无效」与「本机存储暂不可用」，新增客户端版本门——服务器要求更高协议时明确提示更新客户端；历史数据以服务端为准自动重建。
 
-Windows 安装包：[下载 Mosaic 0.19.6](https://github.com/soehi/Mosaic/releases/download/v0.19.6/Mosaic-0.19.6-win-x64.msi)。安装包自带 .NET 10 运行时，无需安装 SDK。
+Windows 安装包：[下载 Mosaic 0.19.9](https://github.com/soehi/Mosaic/releases/download/v0.19.9/Mosaic-0.19.9-win-x64.msi)。安装包自带 .NET 10 运行时，无需安装 SDK。
 
 ---
 
@@ -62,7 +62,7 @@ Windows 安装包：[下载 Mosaic 0.19.6](https://github.com/soehi/Mosaic/relea
 
 系统要求：64 位 Windows 10 版本 2004（build 19041）或更高版本，或 Windows 11（安装包启动条件为 `VersionNT64 AND WINDOWSBUILD >= 19041`，`build/installer/Package.wxs:21`）。
 
-1. 下载并运行 `Mosaic-0.19.4-win-x64.msi`，按向导完成安装。
+1. 下载并运行 `Mosaic-0.19.9-win-x64.msi`，按向导完成安装。
 2. 首次启动创建数据目录 `%LOCALAPPDATA%\Mosaic`，数据库文件为 `mosaic.sqlite`。
 3. 新版本直接覆盖安装；升级保留设置、账户会话与任务数据，并在升级前自动备份数据库。
 
@@ -202,6 +202,9 @@ build/package.ps1
 
 **版本**
 
+- [0.19.9 发布说明](docs/releases/v0.19.9.md)
+- [0.19.8 发布说明](docs/releases/v0.19.8.md)
+- [0.19.7 发布说明](docs/releases/v0.19.7.md)
 - [0.19.6 发布说明](docs/releases/v0.19.6.md)
 - [0.19.5 发布说明](docs/releases/v0.19.5.md)
 - [0.19.4 发布说明](docs/releases/v0.19.4.md)

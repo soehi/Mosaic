@@ -9,7 +9,13 @@ internal sealed class GuardedSyncApi(SyncService service, IModuleExecutionGate g
     {
         using var lease = gate.TryEnter();
         if (lease is null) return OperationResult<T>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步功能尚未启用或正在关闭。"));
-        try { return await operation(token).ConfigureAwait(false); }
+        try
+        {
+            var result = await operation(token).ConfigureAwait(false);
+            if (!result.IsSuccess && result.Error is { } error)
+                diagnostics.Report(Guid.NewGuid().ToString("N"), new InvalidOperationException("sync failure " + error.Code + ": " + error.Message));
+            return result;
+        }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return OperationResult<T>.Failure(new(ErrorCodes.Canceled, "操作已取消。")); }
         catch (Exception exception)
         {

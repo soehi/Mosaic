@@ -22,7 +22,7 @@ public static class V2State
             r => (Kind: r.Str("kind"), Key: r.Str("item_key"), State: new CurrentState(r.Long("server_revision"), r.NullableStr("origin_operation_id"))), token, ("$user", userId)).ConfigureAwait(false);
         var attachments = await connection.QueryAsync(tx,
             "SELECT id,task_id,sha256,size_bytes,file_name,deleted,server_revision,added_at_utc FROM attachments WHERE user_id=$user ORDER BY id",
-            r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "", r.Long("server_revision"), r.Flag("deleted")), token, ("$user", userId)).ConfigureAwait(false);
+            r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "1970-01-01T00:00:00.0000000Z", r.Long("server_revision"), r.Flag("deleted")), token, ("$user", userId)).ConfigureAwait(false);
         return new(epoch.Epoch, epoch.MigrationState, floor, cursor,
             items.ToDictionary(i => i.Kind + "\0" + i.Key, i => i.State, StringComparer.Ordinal), attachments);
     }
@@ -136,7 +136,7 @@ public static class V2State
         var taskId = kind == V2Validation.TaskKind ? V2Validation.TaskId(Parse(current.PayloadJson), key, current.Deleted) : key;
         var attachments = current.Deleted ? new List<AttachmentRef>() : await connection.QueryAsync(tx,
             "SELECT id,task_id,sha256,size_bytes,file_name,deleted,server_revision,added_at_utc FROM attachments WHERE user_id=$user AND task_id=$task ORDER BY id",
-            r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "", r.Long("server_revision"), r.Flag("deleted")), token,
+            r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "1970-01-01T00:00:00.0000000Z", r.Long("server_revision"), r.Flag("deleted")), token,
             ("$user", userId), ("$task", taskId)).ConfigureAwait(false);
         return new(kind, key, current.ServerRevision, current.Deleted, Parse(current.PayloadJson), attachments);
     }

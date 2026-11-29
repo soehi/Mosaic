@@ -42,6 +42,7 @@ internal static class AuthLocalization
             SyncErrorCodes.NotSignedIn => "Auth.Error.NotSignedIn",
             SyncErrorCodes.NetworkUnavailable => "Auth.Error.Network",
             SyncErrorCodes.SnapshotInvalid => "Auth.Error.SnapshotInvalid",
+            SyncErrorCodes.ClientUpdateRequired or "sync.protocol_required" => "Auth.Error.ClientUpdateRequired",
             SyncErrorCodes.ServerUntrusted => "Auth.Error.ServerUntrusted",
             ErrorCodes.CapabilityUnavailable => "Auth.Error.Unavailable",
             ErrorCodes.Canceled => "Auth.Error.Canceled",

@@ -20,7 +20,8 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
             await V2State.EnsureEpochAsync(connection, tx, userId, deviceId, ct).ConfigureAwait(false);
             var state = await V2State.LoadAsync(connection, tx, userId, ct).ConfigureAwait(false);
             if ((epoch is not null && epoch != state.Epoch) || cursor < state.Floor || cursor > state.Cursor)
-                throw new ApiException(409, "sync.cursor_reset", "同步游标已失效，请获取自包含 v2 快照。");
+                throw new ApiException(409, "sync.cursor_invalid", "同步游标已失效，请获取自包含 v2 快照。",
+                    new { requiresSnapshot = true, epoch = state.Epoch, floor = state.Floor });
             var rows = await connection.QueryAsync(tx, """
                 SELECT server_revision AS seq,server_revision,kind,item_key,deleted,payload_json,device_id,origin_operation_id,epoch,created_at
                 FROM sync_changes WHERE user_id=$user AND server_revision>$cursor ORDER BY server_revision LIMIT $limit
