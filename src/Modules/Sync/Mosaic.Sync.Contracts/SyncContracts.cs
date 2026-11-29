@@ -42,7 +42,7 @@ public interface ISyncTransport
     /// <summary>Triggers the controlled import of an archived legacy desktop snapshot into the authoritative v2 state.</summary>
     Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint endpoint, string accessToken, string archiveId, CancellationToken cancellationToken = default);
     /// <summary>Uploads the local task list as a legacy full snapshot (the server isolates and archives it verbatim for migration).</summary>
-    Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, CancellationToken cancellationToken = default);
+    Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, object[] items, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken cancellationToken = default);
 }
 public sealed record ServerEndpoint(Uri BaseAddress);

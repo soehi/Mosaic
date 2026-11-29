@@ -19,7 +19,8 @@ internal sealed class SyncService(
     TimeProvider clock,
     ISettingsApi? settings = null,
     ISettingsRestoreTransaction? settingsRestore = null,
-    ISettingsRestoreValidator? settingsValidator = null) : ISyncApi
+    ISettingsRestoreValidator? settingsValidator = null,
+    ITaskTransferApi? tasks = null) : ISyncApi
 {
     private readonly SemaphoreSlim _mutex = new(1, 1);
     private SyncStatus _status = new(false, 0, 0, 0, null, null, null, null);
@@ -110,7 +111,17 @@ internal sealed class SyncService(
                 // state, then retry this command once — all before anything else is sent.
                 if (!result.IsSuccess && result.Error!.Code == "sync.migration_required")
                 {
-                    var archived = await transport.UploadLegacySnapshotAsync(endpoint, access.Value, DeviceId, token).ConfigureAwait(false);
+                    if (tasks is null) return Failed<SyncRunSummary>(result.Error!);
+                    var exported = await tasks.ExportAllAsync(token).ConfigureAwait(false);
+                    if (!exported.IsSuccess) return Failed<SyncRunSummary>(exported.Error!);
+                    var items = exported.Value.Select(task => (object)new
+                    {
+                        kind = "task",
+                        key = "task." + task.Id,
+                        revision = task.Revision,
+                        payload = task,
+                    }).ToArray();
+                    var archived = await transport.UploadLegacySnapshotAsync(endpoint, access.Value, DeviceId, items, token).ConfigureAwait(false);
                     if (!archived.IsSuccess) return Failed<SyncRunSummary>(archived.Error!);
                     var imported = await transport.ImportLegacyAsync(endpoint, access.Value, archived.Value, token).ConfigureAwait(false);
                     if (!imported.IsSuccess) return Failed<SyncRunSummary>(imported.Error!);
