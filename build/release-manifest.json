@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.8",
+  "currentReleaseId": "mosaic-0.19.9",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1128,6 +1128,18 @@
         "修复桌面客户端解析同步错误响应时因缺少可选字段而抛出异常的问题；现在服务端返回错误码与提示会原样显示，待发任务与本地数据不受影响。"
       ],
       "contentSha256": "CAB516BBC9038A8B92288D27052F08E066D42C42A0B6AC59A85A4380D89EFB90"
+    },
+    {
+      "releaseId": "mosaic-0.19.9",
+      "version": "0.19.9",
+      "releasedOn": "2026-11-29",
+      "previousReleaseId": "mosaic-0.19.8",
+      "added": [],
+      "improved": [],
+      "fixed": [
+        "修复桌面客户端解析新版服务端扁平任务快照时报「同步操作未完成，请重试。」的问题；快照现在可按服务端实际字段读取，账户页刷新与同步恢复正常。"
+      ],
+      "contentSha256": "4096EDFA4A520085E2E36167DBA07190D0F759D9BEE253F2387426E0166C7319"
     }
   ]
 }

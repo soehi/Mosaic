@@ -87,6 +87,8 @@ public sealed class HttpSyncTransport : ISyncTransport
                 catch (JsonException) { return OperationResult<T>.Failure(new(response.StatusCode.ToString(), "同步服务返回了无效错误响应。")); }
                 catch (KeyNotFoundException) { return OperationResult<T>.Failure(new(response.StatusCode.ToString(), "同步服务错误响应缺少必要字段。")); }
             }
+            try
+            {
             if (typeof(T) == typeof(SyncCommandResult))
             {
                 using var document = JsonDocument.Parse(text);
@@ -118,10 +120,15 @@ public sealed class HttpSyncTransport : ISyncTransport
                     item.GetProperty("deleted").GetBoolean(), item.TryGetProperty("payload", out var p) ? p : null,
                     item.TryGetProperty("attachments", out var a) ? a.Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options)! : [],
                     item.TryGetProperty("revision", out var r) ? r.GetInt64() : item.GetProperty("serverRevision").GetInt64())).ToArray();
-                var snapshot = new SyncSnapshot(content.GetProperty("snapshotId").GetString()!, content.GetProperty("sequence").GetInt64(), content.GetProperty("epoch").GetString()!, content.GetProperty("cursor").GetString()!, content.GetProperty("floor").GetString()!, items, content.GetProperty("attachments").Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options)!);
+                var attachments = content.TryGetProperty("attachments", out var atts) ? atts.Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options) ?? [] : [];
+                var snapshot = new SyncSnapshot(content.GetProperty("snapshotId").GetString()!, content.GetProperty("sequence").GetInt64(), content.GetProperty("epoch").GetString()!, content.GetProperty("cursor").GetString()!, content.GetProperty("floor").GetString()!, items, attachments);
                 return OperationResult<T>.Success((T)(object)snapshot);
             }
             return OperationResult<T>.Success(JsonSerializer.Deserialize<T>(text, SyncCanonicalJson.Options)!);
+            }
+            catch (KeyNotFoundException e) { return OperationResult<T>.Failure(new("SYNC_INVALID_RESPONSE", "同步服务响应缺少必要字段：" + e.Message)); }
+            catch (JsonException) { return OperationResult<T>.Failure(new("SYNC_INVALID_RESPONSE", "同步服务响应无效。")); }
+            catch (FormatException) { return OperationResult<T>.Failure(new("SYNC_INVALID_RESPONSE", "同步服务响应字段格式无效。")); }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return OperationResult<T>.Failure(new(ErrorCodes.Canceled, "同步已取消。")); }
         catch (HttpRequestException e) { return OperationResult<T>.Failure(new("SYNC_NETWORK", e.Message)); }

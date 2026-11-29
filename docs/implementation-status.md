@@ -2295,3 +2295,9 @@ pwsh -File build/test-install.ps1
 - 根因位置：`src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `SendAsync[T]`——错误响应解析直接对可选字段调用 `JsonElement.GetProperty`，服务端返回不含该字段的 4xx 时抛 `KeyNotFoundException`，被 `GuardedSyncApi.Invoke` 包装成「同步操作未完成，请重试。」。
 - 改动位置：`HttpSyncTransport.cs` `SendAsync[T]` 捕获 `KeyNotFoundException` 并返回带状态码的 `OperationResult` 失败；`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs` 新增缺少可选字段的 409 响应回归；`Directory.Build.props` 0.19.7 → 0.19.8；`docs/releases/v0.19.8.md` 与 `docs/releases/changelog.md` 更新。
 - 验证：Auth.Http 测试 34/34，通过；发布内容校验通过（69 个版本条目）。
+
+## 客户端 0.19.9：扁平快照解析（2026-11-29）
+
+- 根因位置：`src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `SendAsync[T]` 的 `SyncSnapshot` 分支——服务端 `V2SnapshotService` 返回扁平快照（根对象直接含 `items`/`snapshotId`/`cursor`，无 `attachments`），客户端把 `attachments` 当必填字段读取，抛 `KeyNotFoundException` 并让 `GuardedSyncApi` 包装成「同步操作未完成，请重试。」。
+- 改动位置：`HttpSyncTransport.cs` 把 `attachments` 改为可选读取并把成功响应解析统一转成 `OperationResult` 失败；`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs` 增加扁平快照回归；`Directory.Build.props` 0.19.8 → 0.19.9；`docs/releases/v0.19.9.md` 与 `docs/releases/changelog.md` 更新。
+- 验证：Auth.Http 测试 35/35，通过；发布内容校验通过（70 个版本条目）。

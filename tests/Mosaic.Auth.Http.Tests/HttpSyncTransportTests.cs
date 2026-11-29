@@ -35,7 +35,7 @@ public sealed class HttpSyncTransportTests
                 "/v1/sync/changes" => """{"protocol":2,"outcome":"applied","replayed":false,"receipt":{"operationId":"0000000000004000800000000000000a","requestSha256":"abc","outcome":"applied","serverRevision":2,"cursor":"3","ackCursor":"3","change":{"seq":3,"serverRevision":2,"kind":"task","key":"k"},"changes":[]},"cursor":"3","ackCursor":"3","changes":[],"change":null,"epoch":"0123456789abcdef0123456789abcdef"}""",
                 "/v1/sync/commands/operation-1" => """{"found":true,"receipt":{"operationId":"operation-1","requestSha256":"abc","outcome":"applied","serverRevision":2,"cursor":"3","ackCursor":"3","change":null,"changes":[]}}""",
                 "/v1/sync/pull" => """{"protocol":2,"epoch":"0123456789abcdef0123456789abcdef","changes":[],"nextCursor":"3","hasMore":false,"floor":"0","snapshotId":null}""",
-                "/v1/sync/snapshots" or "/v1/backups/snap-1" => """{"protocol":2,"format":"mosaic-sync-snapshot-v2","snapshotId":"snap-1","sequence":1,"epoch":"0123456789abcdef0123456789abcdef","floor":"0","cursor":"3","contentSha256":"abc","content":{"snapshotId":"snap-1","sequence":1,"epoch":"0123456789abcdef0123456789abcdef","floor":"0","cursor":"3","items":[],"attachments":[]}}""",
+                "/v1/sync/snapshots" or "/v1/backups/snap-1" => """{"protocol":2,"format":"mosaic-sync-snapshot-v2","snapshotId":"snap-1","sequence":1,"epoch":"0123456789abcdef0123456789abcdef","floor":"0","cursor":"3","contentSha256":"abc","items":[],"pendingConflictCount":0}""",
                 _ => "{}",
             };
             if (StatusCode != 200)
@@ -97,6 +97,17 @@ public sealed class HttpSyncTransportTests
         Assert.False(result.IsSuccess);
         Assert.Equal("sync.migration_conflict", result.Error!.Code);
         Assert.Equal("候选未处理", result.Error.Message);
+    }
+
+    [Fact]
+    public async Task Flat_snapshot_without_attachments_parses()
+    {
+        var (transport, _) = Transport();
+        var result = await transport.CreateSnapshotAsync(new(Server), "access", "desktop-a", CancellationToken.None);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("snap-1", result.Value.SnapshotId);
+        Assert.Empty(result.Value.Items);
+        Assert.Empty(result.Value.Attachments);
     }
 
     [Fact]
