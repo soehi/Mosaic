@@ -2289,3 +2289,9 @@ pwsh -File build/test-install.ps1
 - 根因位置：`server/src/Mosaic.Server/Sync/SyncService.cs` `MigrateItemAsync`（基线行 185-198）与 `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync`（基线行 44-67）——迁移导入未写上传设备的读取证明，该设备本地残留的无证明 base=0 待发命令被误判 409 `sync.unverified_base`。
 - 改动位置：`server/Directory.Build.props` `<Version>` 0.1.3 → 0.1.4；服务端证明写入与校验改动见本节上方「后续 bug」段落。
 - 部署判定标准：`curl https://mosaic.bansonic.top/health` 返回 `"version":"0.1.4"` 即本轮修复已部署。
+
+## 客户端 0.19.8：错误响应解析（2026-11-29）
+
+- 根因位置：`src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `SendAsync[T]`——错误响应解析直接对可选字段调用 `JsonElement.GetProperty`，服务端返回不含该字段的 4xx 时抛 `KeyNotFoundException`，被 `GuardedSyncApi.Invoke` 包装成「同步操作未完成，请重试。」。
+- 改动位置：`HttpSyncTransport.cs` `SendAsync[T]` 捕获 `KeyNotFoundException` 并返回带状态码的 `OperationResult` 失败；`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs` 新增缺少可选字段的 409 响应回归；`Directory.Build.props` 0.19.7 → 0.19.8；`docs/releases/v0.19.8.md` 与 `docs/releases/changelog.md` 更新。
+- 验证：Auth.Http 测试 34/34，通过；发布内容校验通过（69 个版本条目）。

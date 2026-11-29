@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.7",
+  "currentReleaseId": "mosaic-0.19.8",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1116,6 +1116,18 @@
         "修复迁移后任务键不统一导致跨设备增量失配的问题，v1 时代带前缀的任务键在基线建立时统一规范化。"
       ],
       "contentSha256": "168ECD3CBE82104A5FF7D4E5D81A3CB4DE753D94EFEC661D0F379B38D7EA6CA4"
+    },
+    {
+      "releaseId": "mosaic-0.19.8",
+      "version": "0.19.8",
+      "releasedOn": "2026-11-29",
+      "previousReleaseId": "mosaic-0.19.7",
+      "added": [],
+      "improved": [],
+      "fixed": [
+        "修复桌面客户端解析同步错误响应时因缺少可选字段而抛出异常的问题；现在服务端返回错误码与提示会原样显示，待发任务与本地数据不受影响。"
+      ],
+      "contentSha256": "CAB516BBC9038A8B92288D27052F08E066D42C42A0B6AC59A85A4380D89EFB90"
     }
   ]
 }

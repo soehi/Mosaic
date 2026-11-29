@@ -15,6 +15,8 @@ public sealed class HttpSyncTransportTests
 
     private sealed class StubHandler(bool reachable) : HttpMessageHandler
     {
+        public int StatusCode { get; set; } = 200;
+        public string? ErrorBody { get; set; }
         public string? Method { get; private set; }
         public string? Path { get; private set; }
         public string? Body { get; private set; }
@@ -36,6 +38,8 @@ public sealed class HttpSyncTransportTests
                 "/v1/sync/snapshots" or "/v1/backups/snap-1" => """{"protocol":2,"format":"mosaic-sync-snapshot-v2","snapshotId":"snap-1","sequence":1,"epoch":"0123456789abcdef0123456789abcdef","floor":"0","cursor":"3","contentSha256":"abc","content":{"snapshotId":"snap-1","sequence":1,"epoch":"0123456789abcdef0123456789abcdef","floor":"0","cursor":"3","items":[],"attachments":[]}}""",
                 _ => "{}",
             };
+            if (StatusCode != 200)
+                return new HttpResponseMessage((System.Net.HttpStatusCode)StatusCode) { Content = new StringContent(ErrorBody ?? "{}") };
             return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) };
         }
     }
@@ -81,6 +85,18 @@ public sealed class HttpSyncTransportTests
         Assert.Equal(3L, (await transport.PullAsync(endpoint, "access", "desktop-a", "0", "0123456789abcdef0123456789abcdef", 200, CancellationToken.None)).Value.NextCursor);
         Assert.Equal("snap-1", (await transport.CreateSnapshotAsync(endpoint, "access", "desktop-a", CancellationToken.None)).Value.SnapshotId);
         Assert.Equal("snap-1", (await transport.DownloadSnapshotAsync(endpoint, "access", "snap-1", CancellationToken.None)).Value.SnapshotId);
+    }
+
+    [Fact]
+    public async Task Error_response_without_details_does_not_throw()
+    {
+        var (transport, handler) = Transport();
+        handler.StatusCode = 409;
+        handler.ErrorBody = """{"code":"sync.migration_conflict","message":"候选未处理","traceId":"trace-1"}""";
+        var result = await transport.CapabilitiesAsync(new(Server), "access", CancellationToken.None);
+        Assert.False(result.IsSuccess);
+        Assert.Equal("sync.migration_conflict", result.Error!.Code);
+        Assert.Equal("候选未处理", result.Error.Message);
     }
 
     [Fact]

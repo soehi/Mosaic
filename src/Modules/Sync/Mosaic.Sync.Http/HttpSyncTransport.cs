@@ -85,6 +85,7 @@ public sealed class HttpSyncTransport : ISyncTransport
                     return OperationResult<T>.Failure(new(code, message));
                 }
                 catch (JsonException) { return OperationResult<T>.Failure(new(response.StatusCode.ToString(), "同步服务返回了无效错误响应。")); }
+                catch (KeyNotFoundException) { return OperationResult<T>.Failure(new(response.StatusCode.ToString(), "同步服务错误响应缺少必要字段。")); }
             }
             if (typeof(T) == typeof(SyncCommandResult))
             {
