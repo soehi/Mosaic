@@ -2377,3 +2377,9 @@ pwsh -File build/test-install.ps1
 - 根因 2：`IMobilePairingApi.StartAsync(string? requestKey, CancellationToken)` 在 `MobilePairingService` 与 `GuardedMobilePairingApi` 中缺少实现，C# 默认接口方法让编译通过、运行时返回「手机配对不可用。」。
 - 改动 2：补齐两个实现的两参重载；`tests/Mosaic.Auth.Core.Tests/PairingContractTests.cs` 用反射保证实现类真实覆盖该重载，防止默认实现再次静默生效。
 - 版本保持不变：桌面 0.19.10、服务端 0.1.7、手机 0.3.6（versionCode 11）。验证：手机单元测试 90/90、认证核心 30/30、WPF 与 Auth.Http 回归通过、Android 构建 0 警告；新 APK SHA-256 `dfcab7d3…` 已更新到 `deploy/release.json`。
+
+### 扫码改为系统相机（2026-11-29，同版本 0.3.6）
+
+- 根因：自制 ZXing 扫码页需要打开应用界面；Google Code Scanner 绑定包与现有 AndroidX.Work 依赖冲突（Lifecycle/Tracing/Concurrent.Futures 版本上界），无法直接引入。
+- 改动：`Platform/ScanActivity.cs` 改为透明 Activity，直接拉起系统相机（`MediaStore.ActionImageCapture` + FileProvider），拍完在本地用 ZXing.Net 解码；扫码成功明确以 `PairingActivity` 为目标启动（不再交给浏览器解析）；失败提供粘贴链接兜底。移除 `ZXing.Net.Mobile` 与 FastAndroidCamera 裁剪根，新增 `Resources/xml/file_paths.xml` 与 FileProvider。
+- 版本保持 0.3.6 / versionCode 11；APK SHA-256 `db8ddc4a…`。`deploy/release.json` 已更新，服务器需用同版本镜像重新部署后 `/device/mobile.apk` 才会提供新包。

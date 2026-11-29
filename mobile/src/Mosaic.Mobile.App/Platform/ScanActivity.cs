@@ -3,179 +3,126 @@ using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
 using Android.OS;
+using Android.Provider;
 using Android.Text;
-using Android.Views;
 using Android.Widget;
+using AndroidX.Core.Content;
 using Mosaic.Mobile.Core.Auth;
 using ZXing;
-using ZXing.Mobile;
+using ZXing.Common;
 
 namespace Mosaic.Mobile.App.Platform;
 
 /// <summary>
-/// The phone's binding surface. The widget's 扫码绑定 button and the App Link
-/// both land in the same pairing flow. A QR result is accepted only after
-/// <see cref="PairingLink"/> normalizes it against the manifest App Link host,
-/// so scanning the desktop connect QR or the download-page QR produces the same
-/// canonical <c>/device/mobile/connect#reference</c> intent.
-///
-/// The camera is optional: if permission is denied or ZXing cannot start, the
-/// activity keeps the paste-a-link path and tells the user to scan with the
-/// system camera instead.
+/// Opens the device camera app, captures one photo and decodes the QR locally.
+/// No custom scanner UI is drawn: the only visible surface is the system camera.
+/// A pasted link remains the fallback when the camera or decoder fails.
 /// </summary>
-[Activity(Name = "app.mosaic.tasks.ScanActivity", Exported = false, Label = "@string/scan_title",
-    Theme = "@android:style/Theme.Material.Light.NoActionBar", ExcludeFromRecents = true)]
+[Activity(Name = "app.mosaic.tasks.ScanActivity", Exported = false, ExcludeFromRecents = true,
+    Theme = "@android:style/Theme.Translucent.NoTitleBar")]
 public sealed class ScanActivity : Activity
 {
-    private const int CameraRequestCode = 0x5343;
-    private TextView? _status;
-    private EditText? _manual;
-    private Button? _scanButton;
-    private bool _scanning;
+    private const int CaptureRequest = 0x5343;
+    private const string CaptureFileName = "mosaic-pairing.jpg";
+    private bool _opened;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        BuildUi();
-        if (savedInstanceState is null)
+        if (savedInstanceState is not null)
         {
-            TryStartScanner();
-        }
-    }
-
-    private void BuildUi()
-    {
-        var scroll = new ScrollView(this);
-        var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        var padding = Dp(24);
-        root.SetPadding(padding, padding, padding, padding);
-
-        var headline = new TextView(this)
-        {
-            Text = GetString(Resource.String.scan_headline),
-            TextSize = 22,
-        };
-        headline.SetTextColor(Color.ParseColor("#2B201C"));
-        headline.SetTypeface(null, TypefaceStyle.Bold);
-        root.AddView(headline);
-
-        var hint = new TextView(this)
-        {
-            Text = GetString(Resource.String.scan_hint),
-            TextSize = 14,
-        };
-        hint.SetTextColor(Color.ParseColor("#644334"));
-        hint.SetPadding(0, Dp(8), 0, Dp(16));
-        root.AddView(hint);
-
-        _scanButton = new Button(this) { Text = GetString(Resource.String.scan_start) };
-        _scanButton.SetAllCaps(false);
-        _scanButton.Click += (_, _) => TryStartScanner();
-        root.AddView(_scanButton, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
-
-        _status = new TextView(this) { TextSize = 13, Visibility = ViewStates.Gone };
-        _status.SetTextColor(Color.ParseColor("#B3261E"));
-        _status.SetPadding(0, Dp(12), 0, Dp(4));
-        root.AddView(_status);
-
-        var manualLabel = new TextView(this)
-        {
-            Text = GetString(Resource.String.scan_manual_help),
-            TextSize = 13,
-        };
-        manualLabel.SetTextColor(Color.ParseColor("#644334"));
-        manualLabel.SetPadding(0, Dp(16), 0, Dp(8));
-        root.AddView(manualLabel);
-
-        _manual = new EditText(this)
-        {
-            Hint = GetString(Resource.String.scan_manual_hint),
-            InputType = InputTypes.ClassText | InputTypes.TextVariationUri,
-        };
-        _manual.SetSingleLine(true);
-        root.AddView(_manual, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
-
-        var bind = new Button(this) { Text = GetString(Resource.String.scan_bind) };
-        bind.SetAllCaps(false);
-        bind.Click += (_, _) => HandleScanned(_manual?.Text);
-        root.AddView(bind, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
-
-        scroll.AddView(root);
-        SetContentView(scroll);
-    }
-
-    private void TryStartScanner()
-    {
-        if (_scanning)
-        {
+            Finish();
             return;
         }
-
-        if (CheckSelfPermission(Android.Manifest.Permission.Camera) != Permission.Granted)
-        {
-            RequestPermissions([Android.Manifest.Permission.Camera], CameraRequestCode);
-            return;
-        }
-
-        _ = ScanAsync();
+        StartCapture();
     }
 
-    private async Task ScanAsync()
+    private void StartCapture()
     {
-        _scanning = true;
-        if (_scanButton is not null)
-        {
-            _scanButton.Enabled = false;
-        }
-
-        SetStatus(GetString(Resource.String.scan_scanning), error: false);
         try
         {
-            var options = new MobileBarcodeScanningOptions
+            var file = new Java.IO.File(CacheDir, CaptureFileName);
+            if (file.Exists())
             {
-                TryHarder = true,
-                PossibleFormats = [BarcodeFormat.QR_CODE],
-            };
-            var scanner = new MobileBarcodeScanner();
-            var result = await scanner.Scan(this, options);
-            if (result?.Text is { Length: > 0 } text)
-            {
-                HandleScanned(text);
+                file.Delete();
             }
+            var authority = PackageName + ".fileprovider";
+            var uri = FileProvider.GetUriForFile(this, authority, file);
+            var intent = new Intent(MediaStore.ActionImageCapture);
+            intent.PutExtra(MediaStore.ExtraOutput, uri);
+            intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission);
+            StartActivityForResult(intent, CaptureRequest);
         }
-        catch (Exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            SetStatus(GetString(Resource.String.scan_failed), error: true);
-        }
-        finally
-        {
-            _scanning = false;
-            if (_scanButton is not null)
-            {
-                _scanButton.Enabled = true;
-            }
+            ShowPasteFallback();
         }
     }
 
-    private void HandleScanned(string? raw)
+    protected override void OnActivityResult(int requestCode, Android.App.Result resultCode, Intent? data)
     {
-        if (_manual is not null && !string.IsNullOrWhiteSpace(raw))
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode != CaptureRequest)
         {
-            _manual.SetText(raw, TextView.BufferType.Editable);
-        }
-
-        var application = PackageManager?.GetApplicationInfo(PackageName!, PackageInfoFlags.MetaData);
-        var host = application?.MetaData?.GetString("mosaicAppLinkHost");
-        if (!PairingLink.TryNormalize(raw, host ?? string.Empty, out var canonicalUrl, out _))
-        {
-            SetStatus(GetString(Resource.String.scan_invalid), error: true);
             return;
         }
+        if (resultCode != Android.App.Result.Ok)
+        {
+            Finish();
+            return;
+        }
+        try
+        {
+            var file = new Java.IO.File(CacheDir, CaptureFileName);
+            using var bitmap = BitmapFactory.DecodeFile(file.AbsolutePath);
+            var value = bitmap is null ? null : Decode(bitmap);
+            file.Delete();
+            if (value is null)
+            {
+                ShowPasteFallback("未识别到二维码，请重新拍摄或粘贴链接。");
+                return;
+            }
+            HandleLink(value);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ShowPasteFallback();
+        }
+    }
 
-        SetStatus(GetString(Resource.String.scan_found), error: false);
+    private static string? Decode(Bitmap bitmap)
+    {
+        var width = bitmap.Width;
+        var height = bitmap.Height;
+        var pixels = new int[width * height];
+        bitmap.GetPixels(pixels, 0, width, 0, 0, width, height);
+        var raw = new byte[pixels.Length * 4];
+        for (var i = 0; i < pixels.Length; i++)
+        {
+            var color = pixels[i];
+            raw[i * 4] = (byte)(color & 0xFF);
+            raw[i * 4 + 1] = (byte)((color >> 8) & 0xFF);
+            raw[i * 4 + 2] = (byte)((color >> 16) & 0xFF);
+            raw[i * 4 + 3] = (byte)((color >> 24) & 0xFF);
+        }
+        var source = new RGBLuminanceSource(raw, width, height, RGBLuminanceSource.BitmapFormat.BGRA32);
+        var reader = new BarcodeReaderGeneric
+        {
+            Options = new DecodingOptions { PossibleFormats = [BarcodeFormat.QR_CODE], TryHarder = true },
+        };
+        return reader.Decode(source)?.Text;
+    }
+
+    private void HandleLink(string? value)
+    {
+        var metadata = PackageManager?.GetApplicationInfo(PackageName!, PackageInfoFlags.MetaData)?.MetaData;
+        var host = metadata?.GetString("mosaicAppLinkHost");
+        if (string.IsNullOrWhiteSpace(host) || !PairingLink.TryNormalize(value, host, out var canonicalUrl, out _))
+        {
+            ShowPasteFallback("链接不是有效的 Mosaic 配对地址。");
+            return;
+        }
+        _opened = true;
         var intent = new Intent(this, typeof(PairingActivity));
         intent.SetAction(Intent.ActionView);
         intent.SetData(Android.Net.Uri.Parse(canonicalUrl));
@@ -183,35 +130,37 @@ public sealed class ScanActivity : Activity
         Finish();
     }
 
-    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+    private void ShowPasteFallback(string? message = null)
     {
-        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != CameraRequestCode)
+        if (_opened || IsFinishing)
         {
             return;
         }
-
-        if (grantResults.Length > 0 && grantResults[0] == Permission.Granted)
+        var input = new EditText(this)
         {
-            _ = ScanAsync();
-        }
-        else
-        {
-            SetStatus(GetString(Resource.String.scan_permission), error: true);
-        }
+            Hint = "粘贴桌面配对窗口或下载页链接",
+            InputType = InputTypes.TextVariationUri,
+            TextSize = 15,
+        };
+        var builder = new AlertDialog.Builder(this)!;
+        builder.SetTitle("扫码绑定");
+        builder.SetMessage(message ?? "无法打开相机，请粘贴链接继续。");
+        builder.SetView(input);
+        builder.SetPositiveButton("继续", (_, _) => HandleLink(input.Text));
+        builder.SetNegativeButton("取消", (_, _) => Finish());
+        var dialog = builder.Create()!;
+        dialog.SetOnDismissListener(new DismissListener(this));
+        dialog.Show();
     }
 
-    private void SetStatus(string text, bool error)
+    private sealed class DismissListener(ScanActivity owner) : Java.Lang.Object, IDialogInterfaceOnDismissListener
     {
-        if (_status is null)
+        public void OnDismiss(IDialogInterface? dialog)
         {
-            return;
+            if (!owner._opened)
+            {
+                owner.Finish();
+            }
         }
-
-        _status.Text = text;
-        _status.SetTextColor(Color.ParseColor(error ? "#B3261E" : "#2B201C"));
-        _status.Visibility = ViewStates.Visible;
     }
-
-    private int Dp(int value) => (int)(value * Resources!.DisplayMetrics!.Density);
 }

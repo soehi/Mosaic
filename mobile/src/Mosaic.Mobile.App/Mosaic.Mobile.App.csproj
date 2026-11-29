@@ -33,16 +33,13 @@
     <TrimmerRootAssembly Include="Mosaic.Mobile.App" RootMode="All" />
     <TrimmerRootAssembly Include="Mosaic.Mobile.Core" RootMode="All" />
     <TrimmerRootAssembly Include="Mosaic.Mobile.Wire" RootMode="All" />
-    <!-- ZXing starts its capture activity from this assembly. -->
-    <TrimmerRootAssembly Include="ZXingNetMobile" RootMode="All" />
-    <TrimmerRootAssembly Include="FastAndroidCamera" RootMode="All" />
   </ItemGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault" Value="true" Trim="false" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Xamarin.AndroidX.Work.Runtime" />
-    <PackageReference Include="ZXing.Net.Mobile" />
+    <PackageReference Include="ZXing.Net" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Mosaic.Mobile.Core\Mosaic.Mobile.Core.csproj" />
