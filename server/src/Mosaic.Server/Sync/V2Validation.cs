@@ -131,9 +131,13 @@ public static class V2Validation
         foreach (var item in fields["attachments"].EnumerateArray())
         {
             var a = Fields(item);
-            var id = OperationId(a["id"].GetString(), "attachments.id");
-            if (!Guid.TryParseExact(id, "D", out _) || !seen.Add(id)) throw Invalid("attachments", "附件 id 无效或重复。");
-            if (a["taskId"].GetString() != TaskId(payload, "task." + id, false)) throw Invalid("attachments", "附件 taskId 不匹配。");
+            if (!Guid.TryParse(a["id"].GetString(), out var attachmentGuid)) throw Invalid("attachments", "附件 id 无效或重复。");
+            var id = attachmentGuid.ToString("N");
+            if (!seen.Add(id)) throw Invalid("attachments", "附件 id 无效或重复。");
+            if (!Guid.TryParse(a["taskId"].GetString(), out var attachmentTask) ||
+                !Guid.TryParse(TaskId(payload, "task." + id, false), out var payloadTask) ||
+                attachmentTask != payloadTask)
+                throw Invalid("attachments", "附件 taskId 不匹配。");
             String(a, "fileName", 260);
             if (a["fileName"].GetString()!.IndexOfAny(['/', '\\']) >= 0) throw Invalid("attachments", "文件名不能包含路径分隔符。");
             if (a["sizeBytes"].ValueKind != JsonValueKind.Number || Long(a, "sizeBytes") < 0) throw Invalid("attachments", "附件大小无效。");
@@ -149,8 +153,9 @@ public static class V2Validation
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var change in command.Attachments ?? [])
         {
-            var id = OperationId(change.Id, "attachments.id");
-            if (!Guid.TryParseExact(id, "D", out _) || !seen.Add(id) || change.BaseServerRevision is null or < 0)
+            if (!Guid.TryParse(change.Id, out var changeGuid)) throw Invalid("attachments", "附件变更无效。");
+            var id = changeGuid.ToString("N");
+            if (!seen.Add(id) || change.BaseServerRevision is null or < 0)
                 throw Invalid("attachments", "附件变更无效。");
             if (change.Payload.ValueKind == JsonValueKind.Null)
             {

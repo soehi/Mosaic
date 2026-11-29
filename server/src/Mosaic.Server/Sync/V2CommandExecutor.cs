@@ -143,10 +143,10 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
         var expected = current.ToDictionary(x => x.Item1, x => x.Item2, StringComparer.OrdinalIgnoreCase);
         var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!command.Deleted && command.Payload.ValueKind == JsonValueKind.Object && command.Payload.TryGetProperty("attachments", out var list))
-            foreach (var item in list.EnumerateArray()) referenced.Add(V2Validation.OperationId(item.GetProperty("id").GetString(), "attachments.id"));
+            foreach (var item in list.EnumerateArray()) referenced.Add(AttachmentId(item.GetProperty("id").GetString()));
         foreach (var change in command.Attachments ?? [])
         {
-            var id = V2Validation.OperationId(change.Id, "attachments.id");
+            var id = AttachmentId(change.Id);
             var existing = await connection.SingleAsync(tx, "SELECT id,task_id,file_name,size_bytes,sha256,deleted,server_revision FROM attachments WHERE user_id=$user AND id=$id", r => new StageRow(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.Flag("deleted"), r.Long("server_revision")), token, ("$user", userId), ("$id", id)).ConfigureAwait(false);
             if (existing is null) throw new ApiException(409, "sync.attachment_not_staged", "附件字节尚未上传。");
             if (existing.Revision != change.BaseServerRevision)
@@ -181,10 +181,17 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                 changes.Add(AttachmentChange(new AttachmentItem(existing.Id, taskId, fileName, size, sha, 0, clock.GetUtcNow().ToUnixTimeSeconds()), command, mainRevision, false));
             }
         }
-        if (!command.Deleted && expected.Keys.Any(k => !referenced.Contains(k) && !(command.Attachments ?? []).Any(a => a.Deleted == true && V2Validation.OperationId(a.Id, "attachments.id") == k)))
+        if (!command.Deleted && expected.Keys.Any(k => !referenced.Contains(k) && !(command.Attachments ?? []).Any(a => a.Deleted == true && AttachmentId(a.Id) == k)))
             throw new ApiException(409, "sync.attachment_conflict", "任务清单缺少既有附件。");
         return changes;
     }
+
+    // Database rows store attachment ids in dashed Guid form; normalize every wire id to it
+    // so payload references, change entries and stored keys compare identically.
+    private static string AttachmentId(string? value) =>
+        Guid.TryParse(value, out var id)
+            ? id.ToString("D")
+            : throw new ApiException(400, "sync.invalid", "附件 id 无效。", new { itemKey = "attachments.id", field = "attachments.id" });
 
     private sealed record StageRow(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, bool Deleted, long Revision);
 

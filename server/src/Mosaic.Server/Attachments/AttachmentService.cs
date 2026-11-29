@@ -94,6 +94,9 @@ public sealed class AttachmentService(
             if (!Guid.TryParseExact(Path.GetFileName(directory), "N", out _)) continue;
             try
             {
+                // A committed staging directory may keep marker/metadata while its bytes have
+                // already been moved to blobs. Such a phantom must not be returned as a token.
+                if (!File.Exists(Path.Combine(directory, "payload.bin"))) continue;
                 var metadata = System.Text.Json.JsonSerializer.Deserialize<StagingMetadata>(
                     await File.ReadAllTextAsync(Path.Combine(directory, "metadata.json"), ct).ConfigureAwait(false));
                 if (metadata is null || metadata.UserId != userId || metadata.Id != normalizedId || metadata.Sha256 != sha256.ToLowerInvariant()) continue;
