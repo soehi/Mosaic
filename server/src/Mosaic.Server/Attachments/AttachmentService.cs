@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
 using Mosaic.Server.Data;
 using Mosaic.Server.Http;
 
@@ -8,6 +9,7 @@ public sealed record AttachmentItem(string Id, string TaskId, string FileName, l
 public sealed record AttachmentManifest(IReadOnlyList<AttachmentItem> Items, long UsageBytes);
 public sealed record AttachmentWriteResult(AttachmentItem Item, bool Duplicate);
 public sealed record AttachmentFile(AttachmentItem Item, string Path);
+internal sealed record CommittedRow(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, bool Deleted, long Revision);
 
 /// <summary>Two-phase blob store. Final paths are immutable by (id, sha256), preserving old versions.</summary>
 public sealed class AttachmentService(
@@ -118,6 +120,26 @@ public sealed class AttachmentService(
         if (owner?.UserId is null || owner.Sha256 != sha256.ToLowerInvariant() || owner.SizeBytes != sizeBytes) return null;
         var committed = await FindCommittedAsync(owner.UserId, attachmentId, sha256, sizeBytes, ct).ConfigureAwait(false);
         return committed ?? (null as (string StagingId, long CommittedRevision)?);
+    }
+
+    /// <summary>
+    /// Transaction-bound lookup for the sync aggregate: never opens its own database
+    /// session, so it is safe to call while the caller holds a write transaction.
+    /// </summary>
+    public async Task<(string StagingId, long CommittedRevision)?> FindCommittedInTransactionAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string userId, string attachmentId, string sha256, long sizeBytes, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(transaction);
+        var staged = await FindStagedAsync(userId, attachmentId, sha256, ct).ConfigureAwait(false);
+        if (staged is null || staged.SizeBytes != sizeBytes) return null;
+        var row = await connection.SingleAsync(transaction, "SELECT id,task_id,file_name,size_bytes,sha256,deleted,server_revision FROM attachments WHERE user_id=$user AND id=$id",
+            reader => new CommittedRow(reader.Str("id"), reader.NullableStr("task_id"), reader.Str("file_name"), reader.Long("size_bytes"), reader.Str("sha256"), reader.Flag("deleted"), reader.Long("server_revision")), ct,
+            ("$user", userId), ("$id", staged.Id)).ConfigureAwait(false);
+        if (row is null || row.Deleted || row.Sha256 != staged.Sha256 || row.SizeBytes != sizeBytes) return null;
+        try { await VerifyAsync(staged.StagingId, ct).ConfigureAwait(false); }
+        catch (ApiException) { return null; }
+        return (staged.StagingId, row.Revision);
     }
 
     public async Task<(string StagingId, long CommittedRevision)?> FindCommittedAsync(

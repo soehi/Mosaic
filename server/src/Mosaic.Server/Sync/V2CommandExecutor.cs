@@ -171,7 +171,7 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                     throw new ApiException(409, "sync.attachment_conflict", "附件元数据与已上传字节不一致。");
                 if (staging is not null)
                 {
-                    var tokenEntry = await staging.FindCommittedAsync(userId, id, sha, size, token).ConfigureAwait(false);
+                    var tokenEntry = await staging.FindCommittedInTransactionAsync(connection, tx, userId, id, sha, size, token).ConfigureAwait(false);
                     if (tokenEntry is null)
                         throw new ApiException(409, "sync.attachment_not_staged", "找不到已上传附件的 staging token。");
                     await staging.CommitForSyncAsync(connection, tx, tokenEntry.Value.StagingId, existing.Revision, mainRevision, taskId, token).ConfigureAwait(false);
