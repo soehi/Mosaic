@@ -33,25 +33,81 @@ public static class V2State
     {
         var state = await connection.ScalarAsync(tx, "SELECT migration_state FROM sync_epochs WHERE user_id=$user", token, ("$user", userId)).ConfigureAwait(false) as string;
         if (state == "v2" || state == "read_only" || state == "conflict_pending") return;
+        if (state == "legacy") throw new ApiException(409, "sync.migration_required", "请先上传 legacy 完整快照执行受控迁移。");
         if (state is not null) throw new ApiException(409, "sync.migration_conflict", "迁移存在待处理冲突。");
 
-        // An existing legacy desktop has to go through the explicit protected migration.
         var legacy = await connection.ScalarInt64Async(tx,
-            "SELECT COUNT(*) FROM backups WHERE user_id=$user AND device_id=$device", token, ("$user", userId), ("$device", deviceId)).ConfigureAwait(false);
-        var authoritative = await connection.ScalarInt64Async(tx,
-            "SELECT COUNT(*) FROM sync_items WHERE user_id=$user", token, ("$user", userId)).ConfigureAwait(false);
-        if (legacy > 0 && authoritative == 0)
+            "SELECT EXISTS(SELECT 1 FROM backups WHERE user_id=$user)", token, ("$user", userId)).ConfigureAwait(false);
+        if (legacy != 0)
             throw new ApiException(409, "sync.migration_required", "请先上传 legacy 完整快照执行受控迁移。");
-        if (authoritative > 0 && legacy > 0)
-            throw new ApiException(409, "sync.migration_required", "该设备仍是 legacy，请先通过完整快照证明本地状态。");
 
-        await connection.ExecuteAsync(tx,
-            "INSERT INTO sync_epochs(user_id,epoch,migration_state,created_at) VALUES($user,$epoch,'v2',0) ON CONFLICT(user_id) DO NOTHING", token,
-            ("$user", userId), ("$epoch", NewId())).ConfigureAwait(false);
-        await connection.ExecuteAsync(tx,
-            "INSERT INTO sync_cursors(user_id,device_id,cursor,updated_at) VALUES($user,$device,0,0) ON CONFLICT(user_id,device_id) DO UPDATE SET cursor=0,updated_at=0", token,
-            ("$user", userId), ("$device", deviceId)).ConfigureAwait(false);
+        await EstablishBaselineAsync(connection, tx, userId, deviceId, 0, token).ConfigureAwait(false);
     }
+
+    public static async Task EstablishBaselineAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string deviceId, long now, CancellationToken token)
+    {
+        var existing = await connection.ScalarAsync(tx, "SELECT migration_state FROM sync_epochs WHERE user_id=$user", token, ("$user", userId)).ConfigureAwait(false) as string;
+        if (existing is "v2" or "conflict_pending") return;
+        if (existing is not null and not "legacy")
+            throw new ApiException(409, "sync.migration_conflict", "当前账户状态不允许建立迁移基线。");
+
+        // V1 stored the original key. Preserve the accepted row and its revision while
+        // making prefixed task keys addressable through v2's canonical key space.
+        var duplicate = await connection.ScalarInt64Async(tx, """
+            SELECT EXISTS(SELECT 1 FROM sync_items WHERE user_id=$user AND kind='task'
+                GROUP BY lower(CASE WHEN substr(item_key,1,5)='task.' THEN substr(item_key,6) ELSE item_key END) HAVING count(*)>1)
+            """, token, ("$user", userId)).ConfigureAwait(false);
+        if (duplicate != 0)
+            throw new ApiException(409, "sync.migration_conflict", "历史任务键重复，需要先核对服务端历史记录。");
+        await connection.ExecuteAsync(tx, """
+            UPDATE sync_items SET item_key=lower(CASE WHEN substr(item_key,1,5)='task.' THEN substr(item_key,6) ELSE item_key END)
+            WHERE user_id=$user AND kind='task'
+            """, token, ("$user", userId)).ConfigureAwait(false);
+        // The change log carries the same legacy keys as the items it produced; leaving them
+        // prefixed would stream old keys out of /v1/sync/pull after the migration epoch.
+        // Keep seq/server_revision untouched so client cursors stay valid.
+        await connection.ExecuteAsync(tx, """
+            UPDATE sync_changes SET item_key=lower(CASE WHEN substr(item_key,1,5)='task.' THEN substr(item_key,6) ELSE item_key END)
+            WHERE user_id=$user AND kind='task'
+            """, token, ("$user", userId)).ConfigureAwait(false);
+        var cursor = await connection.ScalarInt64Async(tx, """
+            SELECT max(COALESCE((SELECT max(server_revision) FROM sync_items WHERE user_id=$user),0),
+                       COALESCE((SELECT max(server_revision) FROM sync_changes WHERE user_id=$user),0),
+                       COALESCE((SELECT revision FROM sync_counters WHERE user_id=$user),0),
+                       COALESCE((SELECT cursor FROM sync_epochs WHERE user_id=$user),0))
+            """, token, ("$user", userId)).ConfigureAwait(false);
+        await connection.ExecuteAsync(tx, """
+            INSERT INTO sync_epochs(user_id,epoch,migration_state,cursor,floor,created_at) VALUES($user,$epoch,'v2',$cursor,$cursor,$now)
+            ON CONFLICT(user_id) DO UPDATE SET epoch=excluded.epoch,migration_state='v2',cursor=excluded.cursor,floor=excluded.floor,created_at=excluded.created_at
+            """, token, ("$user", userId), ("$epoch", NewId()), ("$cursor", cursor), ("$now", now)).ConfigureAwait(false);
+        await RecordProgressAsync(connection, tx, userId, deviceId, cursor, now, token).ConfigureAwait(false);
+    }
+
+    internal static async Task RecordProgressAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string deviceId, long cursor, long now, CancellationToken token)
+    {
+        await connection.ExecuteAsync(tx, "UPDATE sync_epochs SET cursor=$cursor WHERE user_id=$user", token, ("$user", userId), ("$cursor", cursor)).ConfigureAwait(false);
+        await connection.ExecuteAsync(tx, """
+            INSERT INTO sync_counters(user_id,revision) VALUES($user,$cursor)
+            ON CONFLICT(user_id) DO UPDATE SET revision=max(sync_counters.revision,excluded.revision)
+            """, token, ("$user", userId), ("$cursor", cursor)).ConfigureAwait(false);
+        await connection.ExecuteAsync(tx, """
+            INSERT INTO sync_cursors(user_id,device_id,cursor,updated_at) VALUES($user,$device,$cursor,$now)
+            ON CONFLICT(user_id,device_id) DO UPDATE SET cursor=max(sync_cursors.cursor,excluded.cursor),updated_at=excluded.updated_at
+            """, token, ("$user", userId), ("$device", deviceId), ("$cursor", cursor), ("$now", now)).ConfigureAwait(false);
+    }
+
+    public static async Task<bool> HasPendingMigrationAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string kind, string key, CancellationToken token)
+    {
+        var existing = await connection.ScalarInt64Async(tx,
+            "SELECT EXISTS(SELECT 1 FROM sync_migration_conflicts WHERE user_id=$user AND kind=$kind AND item_key=$key AND status='pending')",
+            token, ("$user", userId), ("$kind", kind), ("$key", key)).ConfigureAwait(false);
+        return existing != 0;
+    }
+
+    public static async Task<long> PendingMigrationsAsync(SqliteConnection connection, SqliteTransaction tx, string userId, CancellationToken token) =>
+        await connection.ScalarInt64Async(tx,
+            "SELECT COUNT(*) FROM sync_migration_conflicts WHERE user_id=$user AND status='pending'",
+            token, ("$user", userId)).ConfigureAwait(false);
 
     public static async Task<ReceiptRecord?> FindReceiptAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string operationId, string deviceId, CancellationToken token)
     {

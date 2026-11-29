@@ -102,6 +102,207 @@ public sealed class SyncV2Tests
         Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM backups")));
     }
 
+    private static async Task<(string ArchiveId, string Token, TestServerHost Server)> QuarantineLegacyAsync(
+        TestServerHost server, string email, object[] items, string deviceId = "desktop-old")
+    {
+        var token = (await server.RegisterAsync(email, "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        var put = await server.PutAsync("/v1/backups", new { deviceId, items }, token);
+        Assert.Equal(HttpStatusCode.Conflict, put.StatusCode);
+        using var body = JsonDocument.Parse(await put.Content.ReadAsStringAsync());
+        Assert.Equal("backup.legacy_write_unsupported", body.RootElement.GetProperty("code").GetString());
+        var archiveId = body.RootElement.GetProperty("details").GetProperty("archiveId").GetString()!;
+        return (archiveId, token, server);
+    }
+
+    private static async Task<JsonElement> ImportAsync(TestServerHost server, string token, string archiveId)
+    {
+        var response = await server.PostAsync($"/v1/sync/migrations/legacy-backups/{archiveId}/import", null, token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
+    }
+
+    [Fact]
+    public async Task Legacy_archive_import_establishes_baseline_and_later_sync_works()
+    {
+        // a) 有现存任务归档：归档 → 导入建基线 → /v1/sync/changes 不再 migration_required。
+        var id = Guid.NewGuid();
+        var server = await TestServerHost.StartAsync();
+        var (archiveId, token, _) = await QuarantineLegacyAsync(server, "v2-migrate-a@example.com",
+        [
+            new { kind = "task", key = "task." + id.ToString("D"), revision = 4L, payload = TaskPayload(id, "旧桌面任务", 4) },
+        ]);
+        var imported = await ImportAsync(server, token, archiveId);
+        Assert.Equal(1, imported.GetProperty("imported").GetInt32());
+        Assert.Equal(0, imported.GetProperty("conflicts").GetInt32());
+        Assert.False(imported.GetProperty("migrationRequired").GetBoolean());
+        // 规范化后键为裸 guid；pull 流出的是规范键（不再带 task. 前缀）。
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, $"SELECT COUNT(*) FROM sync_items WHERE kind='task' AND item_key='{id.ToString("D")}'")));
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, $"SELECT COUNT(*) FROM sync_changes WHERE kind='task' AND item_key='{id.ToString("D")}'")));
+        // 迁移门已放行：base=0 新键命令正常受理（未迁移前会 409 sync.migration_required）。
+        var fresh = Guid.NewGuid();
+        var command = Command("task." + fresh, "00000000000040008000000000000001", 0, TaskPayload(fresh, "迁移后新增"));
+        var pushed = await server.PostAsync("/v1/sync/changes", command, token);
+        Assert.True(pushed.StatusCode == HttpStatusCode.OK, await pushed.Content.ReadAsStringAsync());
+        // 导入项可被 pull 流出，payload 保持归档内容。
+        var pull = await server.GetAsync("/v1/sync/pull?deviceId=desktop-a&cursor=0", token);
+        Assert.Equal(HttpStatusCode.OK, pull.StatusCode);
+        using var page = JsonDocument.Parse(await pull.Content.ReadAsStringAsync());
+        Assert.Contains(page.RootElement.GetProperty("changes").EnumerateArray(),
+            c => c.GetProperty("key").GetString() == id.ToString("D") && c.GetProperty("payload").GetProperty("title").GetString() == "旧桌面任务");
+        await server.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Empty_legacy_archive_imports_baseline_without_touching_authoritative_state()
+    {
+        // b) 空 items=[] 归档：不再 400，正常隔离；导入建空基线，不插入项也不删除既有项。
+        var server = await TestServerHost.StartAsync();
+        var (archiveId, token, _) = await QuarantineLegacyAsync(server, "v2-migrate-b@example.com", []);
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM legacy_backup_archives")));
+        var imported = await ImportAsync(server, token, archiveId);
+        Assert.Equal(0, imported.GetProperty("imported").GetInt32());
+        Assert.Equal(0, imported.GetProperty("conflicts").GetInt32());
+        Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_items")));
+        Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_migration_conflicts")));
+        // 建基线后同步门放行。
+        var id = Guid.NewGuid();
+        var command = Command("task." + id, "00000000000040008000000000000002", 0, TaskPayload(id, "空基线后首推"));
+        var pushed = await server.PostAsync("/v1/sync/changes", command, token);
+        Assert.True(pushed.StatusCode == HttpStatusCode.OK, await pushed.Content.ReadAsStringAsync());
+        await server.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Repeated_import_of_same_archive_replays_same_result()
+    {
+        // c) 同一归档重复 import：结果幂等，不重复插入项、不翻倍候选。
+        var id = Guid.NewGuid();
+        var server = await TestServerHost.StartAsync();
+        var (archiveId, token, _) = await QuarantineLegacyAsync(server, "v2-migrate-c@example.com",
+        [
+            new { kind = "task", key = "task." + id.ToString("D"), revision = 1L, payload = TaskPayload(id) },
+        ]);
+        var first = await ImportAsync(server, token, archiveId);
+        var second = await ImportAsync(server, token, archiveId);
+        Assert.Equal(first.GetProperty("imported").GetInt32(), second.GetProperty("imported").GetInt32());
+        Assert.Equal(first.GetProperty("epoch").GetString(), second.GetProperty("epoch").GetString());
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_items")));
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_changes")));
+        await server.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Late_import_on_v2_account_only_replays_receipt()
+    {
+        // d) 已是 v2 的账户收到同一归档的迟到 import：只重放回执，不插入新项、不视为新的 v2 写入授权。
+        var id = Guid.NewGuid();
+        var server = await TestServerHost.StartAsync();
+        var (archiveId, token, _) = await QuarantineLegacyAsync(server, "v2-migrate-d@example.com",
+        [
+            new { kind = "task", key = "task." + id.ToString("D"), revision = 1L, payload = TaskPayload(id) },
+        ]);
+        var first = await ImportAsync(server, token, archiveId);
+        var epochBefore = await ScalarAsync(server, "SELECT epoch FROM sync_epochs");
+        // v2 之后的正常写入：新任务经命令通道进入权威状态。
+        var other = Guid.NewGuid();
+        var command = Command("task." + other, "00000000000040008000000000000003", 0, TaskPayload(other, "v2 新任务"));
+        var pushed = await server.PostAsync("/v1/sync/changes", command, token);
+        Assert.True(pushed.StatusCode == HttpStatusCode.OK, await pushed.Content.ReadAsStringAsync());
+        var second = await ImportAsync(server, token, archiveId);
+        Assert.Equal(first.GetProperty("epoch").GetString(), second.GetProperty("epoch").GetString());
+        Assert.Equal(first.GetProperty("imported").GetInt32(), second.GetProperty("imported").GetInt32());
+        Assert.Equal(first.GetProperty("conflicts").GetInt32(), second.GetProperty("conflicts").GetInt32());
+        Assert.Equal(2, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_items")));
+        Assert.Equal(epochBefore, await ScalarAsync(server, "SELECT epoch FROM sync_epochs"));
+        await server.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Base_zero_command_on_pending_candidate_key_is_rejected()
+    {
+        // e) base=0 命令落在 pending 迁移候选键上：409 sync.migration_conflict，不被普通写覆盖。
+        // 候选来源用升级安装的真实形态：v1 历史备份行（backups+backup_items）只存在于
+        // 旧备份的键在导入时成为 legacy_snapshot 候选，而键本身没有权威行。
+        var server = await TestServerHost.StartAsync();
+        var id = Guid.NewGuid();
+        var token = (await server.RegisterAsync("v2-migrate-e@example.com", "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await using (var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            var payload = System.Text.Json.JsonSerializer.Serialize(new { id = id.ToString(), title = "旧备份独有" });
+            command.CommandText = $"""
+                INSERT INTO backups(id,user_id,device_id,content_sha256,created_at,size_bytes,item_count,server_revision,sync_cursor)
+                VALUES('hist-1',(SELECT id FROM users WHERE email='v2-migrate-e@example.com'),'desktop-old','deadbeef',{now},10,1,0,0);
+                INSERT INTO backup_items(id,backup_id,kind,item_key,payload_json,revision)
+                VALUES('hist-1-item','hist-1','task','{id}','{payload.Replace("'", "''")}',1);
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+        // v2 门已生效：上传空归档建基线，导入时历史 backup_items 行的键成为 legacy_snapshot 候选。
+        var put = await server.PutAsync("/v1/backups", new { deviceId = "desktop-old", items = Array.Empty<object>() }, token);
+        Assert.Equal(HttpStatusCode.Conflict, put.StatusCode);
+        using var putBody = JsonDocument.Parse(await put.Content.ReadAsStringAsync());
+        var archiveId = putBody.RootElement.GetProperty("details").GetProperty("archiveId").GetString()!;
+        var imported = await ImportAsync(server, token, archiveId);
+        Assert.Equal(1, imported.GetProperty("conflicts").GetInt32());
+        Assert.Equal(0, imported.GetProperty("imported").GetInt32());
+        // base=0 命令对候选键被拦截。
+        var attempt = Command("task." + id, "00000000000040008000000000000006", 0, TaskPayload(id, "试图覆盖"));
+        var blocked = await server.PostAsync("/v1/sync/changes", attempt, token);
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        using var blockedBody = JsonDocument.Parse(await blocked.Content.ReadAsStringAsync());
+        Assert.Equal("sync.migration_conflict", blockedBody.RootElement.GetProperty("code").GetString());
+        await server.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Migration_normalizes_legacy_task_keys_in_changes_log()
+    {
+        // 定案 2：EstablishBaselineAsync 同一事务规范化 sync_changes.item_key，
+        // 带 task. 前缀的历史变更行迁移后仍能被 pull 正常流出。
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-v2", Guid.NewGuid() + ".db");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var bootstrap = new Mosaic.Server.Data.Database(path);
+        await new Mosaic.Server.Data.DatabaseMigrator(bootstrap, TimeProvider.System).ApplyAsync();
+        await using (var connection = new SqliteConnection("Data Source=" + path))
+        {
+            await connection.OpenAsync();
+            var user = connection.CreateCommand();
+            user.CommandText = """
+                INSERT INTO users(id,email,password_salt,password_hash,created_at,email_verified_at) VALUES('u1','u1@example.com',x'00',x'00',1,1)
+                """;
+            await user.ExecuteNonQueryAsync();
+            var epoch = connection.CreateCommand();
+            epoch.CommandText = """
+                INSERT INTO sync_epochs(user_id,epoch,migration_state,cursor,floor,created_at) VALUES('u1','e0','legacy',5,0,1)
+                """;
+            await epoch.ExecuteNonQueryAsync();
+            var change = connection.CreateCommand();
+            change.CommandText = """
+                INSERT INTO sync_changes(user_id,server_revision,kind,item_key,deleted,payload_json,device_id,created_at) VALUES('u1',5,'task','task.AAAA',0,'{"id":"aaaa"}','d1',1)
+                """;
+            await change.ExecuteNonQueryAsync();
+        }
+        var database = new Mosaic.Server.Data.Database(path);
+        await database.WriteAsync(async (connection, tx, ct) =>
+        {
+            await Mosaic.Server.Sync.V2State.EstablishBaselineAsync(connection, tx, "u1", "legacy-import", 2, ct);
+            return true;
+        }, CancellationToken.None);
+        await using (var verify = new SqliteConnection("Data Source=" + path))
+        {
+            await verify.OpenAsync();
+            var scalar = verify.CreateCommand();
+            scalar.CommandText = "SELECT item_key FROM sync_changes WHERE user_id='u1' AND kind='task'";
+            var key = (string)(await scalar.ExecuteScalarAsync())!;
+            Assert.Equal("aaaa", key);
+        }
+        SqliteConnection.ClearAllPools();
+        File.Delete(path);
+    }
+
     [Fact]
     public async Task V2_schema_upgrades_existing_v1_install_in_one_migration()
     {

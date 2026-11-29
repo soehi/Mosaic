@@ -97,9 +97,7 @@ public static class SyncEndpoints
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
             var snapshot = await backups.LoadLegacyArchiveAsync(user.Id, archiveId, token).ConfigureAwait(false);
-            var deviceId = snapshot.Manifest.BaseSnapshotId is null ? "legacy-import" : snapshot.Manifest.BaseSnapshotId;
-            var knownRevisions = snapshot.Items.Select(i => i.Revision).Distinct().ToList();
-            var result = await sync.ImportAsync(user.Id, deviceId, "legacy_snapshot", snapshot, knownRevisions, token).ConfigureAwait(false);
+            var result = await sync.ImportAsync(user.Id, snapshot, token).ConfigureAwait(false);
             return Results.Ok(new { result.Epoch, result.Imported, result.Conflicts, result.Unchanged, migrationRequired = result.Conflicts > 0 });
         });
 

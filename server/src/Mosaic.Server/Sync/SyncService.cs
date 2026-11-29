@@ -1,14 +1,13 @@
+using System.Globalization;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Mosaic.Server.Backups;
 using Mosaic.Server.Data;
 using Mosaic.Server.Http;
 
 namespace Mosaic.Server.Sync;
 
-/// <summary>
-/// Cursor/floor reads and protected legacy import. There is no server-side
-/// incremental v1 write: v2 commands own every authoritative mutation.
-/// </summary>
+/// <summary>Cursor/floor reads and protected legacy import.</summary>
 public sealed class SyncService(Database database, TimeProvider timeProvider)
 {
     public const int MaxPageSize = 200;
@@ -25,30 +24,29 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
             var rows = await connection.QueryAsync(tx, """
                 SELECT server_revision AS seq,server_revision,kind,item_key,deleted,payload_json,device_id,origin_operation_id,epoch,created_at
                 FROM sync_changes WHERE user_id=$user AND server_revision>$cursor ORDER BY server_revision LIMIT $limit
-                """, r => new PageChange(r.Long("seq").ToString(System.Globalization.CultureInfo.InvariantCulture), r.Long("server_revision"), r.Str("kind"), r.Str("item_key"), r.Flag("deleted"),
-                    V2State.Parse(r.NullableStr("payload_json")), r.NullableStr("device_id") ?? "", TimeFormat.Iso(r.Long("created_at")), r.NullableStr("origin_operation_id"), r.NullableStr("epoch") ?? "ready"), ct, ("$user", userId), ("$cursor", cursor), ("$limit", limit)).ConfigureAwait(false);
-            var next = rows.Count == 0 ? cursor : long.Parse(rows[^1].Cursor, System.Globalization.CultureInfo.InvariantCulture);
+                """, r => new PageChange(r.Long("seq").ToString(CultureInfo.InvariantCulture), r.Long("server_revision"), r.Str("kind"), r.Str("item_key"), r.Flag("deleted"),
+                    V2State.Parse(r.NullableStr("payload_json")), r.Str("device_id"), TimeFormat.Iso(r.Long("created_at")), r.NullableStr("origin_operation_id"), r.NullableStr("epoch") ?? "ready"), ct, ("$user", userId), ("$cursor", cursor), ("$limit", limit)).ConfigureAwait(false);
+            var next = rows.Count == 0 ? cursor : long.Parse(rows[^1].Cursor, CultureInfo.InvariantCulture);
             foreach (var row in rows)
                 await connection.ExecuteAsync(tx, """
                     INSERT INTO sync_read_proofs(user_id,device_id,kind,item_key,server_revision,deleted,payload_json)
                     VALUES($user,$device,$kind,$key,$revision,$deleted,$payload)
                     ON CONFLICT(user_id,device_id,kind,item_key) DO NOTHING
-                    """, ct, ("$snapshot", state.Epoch + ":" + deviceId), ("$user", userId), ("$device", deviceId),
-                    ("$kind", row.Kind), ("$key", row.Key), ("$revision", row.ServerRevision), ("$deleted", row.Deleted ? 1 : 0), ("$payload", row.Payload?.GetRawText())).ConfigureAwait(false);
-            return new SyncPullResult(rows, next, rows.Count == limit, state.Floor, state.Epoch, state.Epoch);
+                    """, ct, ("$user", userId), ("$device", deviceId), ("$kind", row.Kind), ("$key", row.Key), ("$revision", row.ServerRevision),
+                    ("$deleted", row.Deleted ? 1 : 0), ("$payload", row.Payload?.GetRawText())).ConfigureAwait(false);
+            return new SyncPullResult(rows, next, rows.Count == limit, state.Floor, state.Epoch);
         }, token).ConfigureAwait(false);
     }
 
     public async Task<SyncPullResult> PullAsync(string userId, long cursor, int limit, CancellationToken token) =>
         await database.ReadAsync(async (connection, ct) =>
         {
-            var floor = 0L;
             var rows = await connection.QueryAsync(null, """
                 SELECT seq,server_revision,kind,item_key,deleted,payload_json,device_id,origin_operation_id,created_at,epoch
                 FROM sync_changes WHERE user_id=$user AND server_revision>$cursor ORDER BY server_revision LIMIT $limit
-                """, r => new PageChange(r.Long("seq").ToString(System.Globalization.CultureInfo.InvariantCulture), r.Long("server_revision"), r.Str("kind"), r.Str("item_key"), r.Flag("deleted"),
-                    V2State.Parse(r.NullableStr("payload_json")), r.NullableStr("device_id") ?? "", TimeFormat.Iso(r.Long("created_at")), r.NullableStr("origin_operation_id"), r.NullableStr("epoch") ?? "ready"), ct, ("$user", userId), ("$cursor", cursor), ("$limit", Math.Clamp(limit, 1, MaxPageSize))).ConfigureAwait(false);
-            return new SyncPullResult(rows, rows.Count == 0 ? cursor : long.Parse(rows[^1].Cursor, System.Globalization.CultureInfo.InvariantCulture), rows.Count == limit, floor, "legacy");
+                """, r => new PageChange(r.Long("seq").ToString(CultureInfo.InvariantCulture), r.Long("server_revision"), r.Str("kind"), r.Str("item_key"), r.Flag("deleted"),
+                    V2State.Parse(r.NullableStr("payload_json")), r.Str("device_id"), TimeFormat.Iso(r.Long("created_at")), r.NullableStr("origin_operation_id"), r.NullableStr("epoch") ?? "ready"), ct, ("$user", userId), ("$cursor", cursor), ("$limit", Math.Clamp(limit, 1, MaxPageSize))).ConfigureAwait(false);
+            return new SyncPullResult(rows, rows.Count == 0 ? cursor : long.Parse(rows[^1].Cursor, CultureInfo.InvariantCulture), rows.Count == limit, 0, "legacy");
         }, token).ConfigureAwait(false);
 
     public async Task<CurrentItemDto?> CurrentItemAsync(string userId, string kind, string key, CancellationToken token) =>
@@ -60,86 +58,144 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
 
     public async Task<IReadOnlyList<SyncConflict>> MigrationConflictsAsync(string userId, CancellationToken token) =>
         await database.ReadAsync(async (connection, ct) => await connection.QueryAsync(null, """
-            SELECT kind,item_key,base_server_revision,local_payload_json,local_client_revision,source,provenance_json,
-                (SELECT payload_json FROM sync_items WHERE user_id=$user AND kind=c.kind AND item_key=c.item_key) AS current_payload,
-                (SELECT server_revision FROM sync_items WHERE user_id=$user AND kind=c.kind AND item_key=c.item_key) AS current_revision
-            FROM sync_migration_conflicts c WHERE user_id=$user AND status='pending' ORDER BY created_at,kind,item_key
+            SELECT c.id,c.kind,c.item_key,c.base_server_revision,c.local_payload_json,c.local_client_revision,c.source,c.provenance_json,
+                i.server_revision AS current_revision,i.deleted AS current_deleted,i.payload_json AS current_payload
+            FROM sync_migration_conflicts c LEFT JOIN sync_items i ON i.user_id=c.user_id AND i.kind=c.kind AND i.item_key=c.item_key
+            WHERE c.user_id=$user AND c.status='pending' ORDER BY c.created_at,c.kind,c.item_key
             """, r => new SyncConflict(r.Str("kind"), r.Str("item_key"), r.Long("base_server_revision"),
-                new CurrentItemDto(r.Str("kind"), r.Str("item_key"), r.Long("current_revision"), r.NullableStr("current_payload") is null, V2State.Parse(r.NullableStr("current_payload")), []),
-                r.Str("source"), r.NullableStr("provenance_json")), ct, ("$user", userId)).ConfigureAwait(false), token).ConfigureAwait(false);
+                r.IsDBNull(r.GetOrdinal("current_revision")) ? null : new CurrentItemDto(r.Str("kind"), r.Str("item_key"), r.Long("current_revision"), r.Flag("current_deleted"), V2State.Parse(r.NullableStr("current_payload")), []),
+                r.Str("source"), r.NullableStr("provenance_json"), r.Str("id"), V2State.Parse(r.NullableStr("local_payload_json")), r.Long("local_client_revision")), ct, ("$user", userId)).ConfigureAwait(false), token).ConfigureAwait(false);
 
-    public async Task<MigrationResult> ImportAsync(string userId, string deviceId, string source, BackupSnapshot snapshot, IReadOnlyList<long> knownRevisions, CancellationToken token)
+    public async Task<MigrationResult> ImportAsync(string userId, BackupSnapshot snapshot, CancellationToken token)
     {
-        var digest = Sync.V2Validation.Sha256(JsonSerializer.Serialize(snapshot));
+        var archiveId = snapshot.Manifest.SnapshotId;
+        // The quarantining PUT stored the real uploader device in legacy_backup_archives.device_id;
+        // LoadLegacyArchiveAsync surfaces it as Manifest.BaseSnapshotId. The archive body's own
+        // baseSnapshotId is always null for desktop uploads, so deriving from it would throw.
+        var deviceId = V2Validation.DeviceId(snapshot.Manifest.BaseSnapshotId ?? "legacy-import");
+        var items = snapshot.Items.Select(NormalizeArchiveItem).ToArray();
+        if (items.Select(item => (item.Kind, item.Key)).Distinct().Count() != items.Length)
+            throw new ApiException(400, "backup.archive_invalid", "归档包含重复项目键，未执行迁移。");
         return await database.WriteAsync(async (connection, tx, ct) =>
         {
-            await V2State.EnsureEpochAsync(connection, tx, userId, deviceId, ct).ConfigureAwait(false);
-            var existing = await connection.ScalarAsync(tx, "SELECT epoch FROM sync_epochs WHERE user_id=$user", ct, ("$user", userId)).ConfigureAwait(false) as string;
-            if (existing is null)
-            {
-                await connection.ExecuteAsync(tx, "INSERT INTO sync_epochs(user_id,epoch,migration_state,created_at) VALUES($user,$epoch,'v2',$now)", ct,
-                    ("$user", userId), ("$epoch", V2State.NewId()), ("$now", timeProvider.GetUtcNow().ToUnixTimeSeconds())).ConfigureAwait(false);
-                await connection.ExecuteAsync(tx, "INSERT INTO sync_cursors(user_id,cursor,floor,updated_at) VALUES($user,0,0,$now) ON CONFLICT(user_id) DO NOTHING", ct,
-                    ("$user", userId), ("$now", timeProvider.GetUtcNow().ToUnixTimeSeconds())).ConfigureAwait(false);
-            }
-            var imported = 0; var conflicts = 0; var unchanged = 0;
+            var saved = await connection.ScalarAsync(tx, "SELECT import_state FROM legacy_backup_archives WHERE id=$id AND user_id=$user", ct,
+                ("$id", archiveId), ("$user", userId)).ConfigureAwait(false) as string;
+            if (saved is null) throw new ApiException(404, "backup.archive_not_found", "legacy 备份归档不存在。");
+            if (saved != "pending") return JsonSerializer.Deserialize<MigrationResult>(saved, V2Json.Options)!;
+
+            var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+            await V2State.EstablishBaselineAsync(connection, tx, userId, deviceId, now, ct).ConfigureAwait(false);
             var state = await V2State.LoadAsync(connection, tx, userId, ct).ConfigureAwait(false);
-            foreach (var item in snapshot.Items)
+            var cursor = state.Cursor;
+            var historical = await connection.QueryAsync(tx, """
+                SELECT b.id,i.kind,i.item_key,i.revision,i.payload_json FROM backup_items i JOIN backups b ON b.id=i.backup_id
+                WHERE b.id=(SELECT id FROM backups WHERE user_id=$user ORDER BY created_at DESC,id DESC LIMIT 1)
+                ORDER BY i.kind,i.item_key
+                """, r => (Id: r.Str("id"), Item: new BackupItem(r.Str("kind"), LegacyKey(r.Str("kind"), r.Str("item_key")), r.Long("revision"), V2State.Parse(r.Str("payload_json")))), ct,
+                ("$user", userId)).ConfigureAwait(false);
+            // An item present only in a historical backup remains a review candidate.
+            foreach (var row in historical)
             {
-                if (item.Kind is not (V2Validation.TaskKind or V2Validation.SettingKind) || item.Key.Length == 0) continue;
-                if (item.Kind == V2Validation.SettingKind && !PortableSettings.IsAllowed(item.Key)) continue;
-                state.Items.TryGetValue(item.Kind + "\0" + item.Key, out var current);
-                var known = knownRevisions.Contains(item.Revision);
-                if (current is null)
-                {
-                    if (item.Payload.ValueKind != JsonValueKind.Null) { await MigrateItemAsync(connection, tx, userId, deviceId, item, digest, ct).ConfigureAwait(false); imported++; }
-                    else unchanged++;
-                }
-                else if (known)
-                {
-                    // The client has not diverged from the observed server revision.
-                    unchanged++;
-                }
-                else if (await SamePayloadAsync(connection, tx, userId, item, ct).ConfigureAwait(false)) unchanged++;
-                else
-                {
-                    conflicts++;
-                    await connection.ExecuteAsync(tx, """
-                        INSERT INTO sync_migration_conflicts(id,user_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,local_client_revision,source,provenance_json,status,created_at)
-                        VALUES($id,$user,$kind,$key,$base,$authoritative,$local,$revision,$source,$provenance,'pending',$now)
-                        ON CONFLICT DO NOTHING
-                        """, ct, ("$id", V2State.NewId()), ("$user", userId), ("$kind", item.Kind), ("$key", item.Key), ("$base", current.ServerRevision),
-                        ("$authoritative", await PayloadAsync(connection, tx, userId, item, ct).ConfigureAwait(false)), ("$local", item.Payload.GetRawText()), ("$revision", item.Revision),
-                        ("$source", source), ("$provenance", digest), ("$now", timeProvider.GetUtcNow().ToUnixTimeSeconds())).ConfigureAwait(false);
-                }
+                var current = await FindItemAsync(connection, tx, userId, row.Item, ct).ConfigureAwait(false);
+                if (!SamePayload(current, row.Item))
+                    await RecordCandidateAsync(connection, tx, userId, row.Item, current, current is null ? "legacy_snapshot" : "legacy_ambiguous", row.Id, now, ct).ConfigureAwait(false);
             }
+
+            var imported = 0;
+            var unchanged = 0;
+            foreach (var item in items)
+            {
+                var current = await FindItemAsync(connection, tx, userId, item, ct).ConfigureAwait(false);
+                if (SamePayload(current, item)) { unchanged++; continue; }
+                if (current is null && CanRegister(item) && !await V2State.HasPendingMigrationAsync(connection, tx, userId, item.Kind, item.Key, ct).ConfigureAwait(false))
+                {
+                    await MigrateItemAsync(connection, tx, userId, deviceId, item, archiveId, state.Epoch, ++cursor, now, ct).ConfigureAwait(false);
+                    imported++;
+                }
+                else
+                    await RecordCandidateAsync(connection, tx, userId, item, current, "legacy_desktop", archiveId, now, ct).ConfigureAwait(false);
+            }
+            if (cursor != state.Cursor)
+                await V2State.RecordProgressAsync(connection, tx, userId, deviceId, cursor, now, ct).ConfigureAwait(false);
+            var conflicts = (int)await V2State.PendingMigrationsAsync(connection, tx, userId, ct).ConfigureAwait(false);
             if (conflicts > 0)
                 await connection.ExecuteAsync(tx, "UPDATE sync_epochs SET migration_state='conflict_pending' WHERE user_id=$user", ct, ("$user", userId)).ConfigureAwait(false);
-            return new MigrationResult(state.Epoch, imported, conflicts, unchanged);
+            var result = new MigrationResult(state.Epoch, imported, conflicts, unchanged);
+            await connection.ExecuteAsync(tx, "UPDATE legacy_backup_archives SET import_state=$result WHERE id=$id AND user_id=$user", ct,
+                ("$id", archiveId), ("$user", userId), ("$result", JsonSerializer.Serialize(result, V2Json.Options))).ConfigureAwait(false);
+            return result;
         }, token).ConfigureAwait(false);
     }
 
-    private static async Task MigrateItemAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction tx, string userId, string deviceId, BackupItem item, string digest, CancellationToken token)
+    private static string LegacyKey(string kind, string key) => kind == V2Validation.TaskKind
+        ? V2Validation.TaskId(default, key, true).ToLowerInvariant() : key;
+
+    private static BackupItem NormalizeArchiveItem(BackupItem item)
     {
-        var cursor = await connection.ScalarInt64Async(tx, "SELECT COALESCE(MAX(seq),0)+1 FROM sync_changes WHERE user_id=$user", token, ("$user", userId)).ConfigureAwait(false);
-        var epoch = await connection.ScalarAsync(tx, "SELECT epoch FROM sync_epochs WHERE user_id=$user", token, ("$user", userId)).ConfigureAwait(false) as string;
-        var now = 0L;
+        if (item.Kind != V2Validation.TaskKind || item.Payload.ValueKind != JsonValueKind.Object) return item;
+        var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var field in item.Payload.EnumerateObject())
+            if (!fields.TryAdd(field.Name, field.Value))
+                throw new ApiException(400, "backup.archive_invalid", "归档任务包含重复字段。");
+        foreach (var name in new[] { "createdAtUtc", "updatedAtUtc", "completedAtUtc", "archivedAtUtc", "restoredAtUtc" })
+        {
+            if (!fields.TryGetValue(name, out var value))
+            {
+                if (name is not ("createdAtUtc" or "updatedAtUtc")) fields[name] = JsonSerializer.SerializeToElement<string?>(null);
+            }
+            else if (value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var utc))
+                fields[name] = JsonSerializer.SerializeToElement(utc.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture));
+        }
+        fields.TryAdd("attachments", JsonSerializer.SerializeToElement(Array.Empty<object>()));
+        return item with { Key = LegacyKey(item.Kind, item.Key), Payload = JsonSerializer.SerializeToElement(fields, V2Json.Options) };
+    }
+
+    private static bool CanRegister(BackupItem item)
+    {
+        // This archive carries metadata only. Unstaged attachments remain candidates.
+        if (item.Kind == V2Validation.TaskKind && item.Payload.GetProperty("attachments") is { ValueKind: JsonValueKind.Array } attachments
+            && (attachments.GetArrayLength() != 0 ||
+                (item.Payload.TryGetProperty("hasAttachments", out var has) && has.ValueKind == JsonValueKind.True) ||
+                (item.Payload.TryGetProperty("attachmentCount", out var count) && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var n) && n > 0))) return false;
+        try
+        {
+            const string validationId = "00000000000000000000000000000000";
+            V2Validation.Validate(new(2, "legacy-import", item.Kind, item.Key, item.Payload, false, 0, item.Revision, validationId, validationId, null, []));
+            return true;
+        }
+        catch (Exception error) when (error is ApiException or KeyNotFoundException or InvalidOperationException or ArgumentException) { return false; }
+    }
+
+    private static Task<StoredItem?> FindItemAsync(SqliteConnection connection, SqliteTransaction tx, string userId, BackupItem item, CancellationToken token) =>
+        connection.SingleAsync(tx, "SELECT server_revision,deleted,payload_json FROM sync_items WHERE user_id=$user AND kind=$kind AND item_key=$key",
+            r => new StoredItem(r.Long("server_revision"), r.Flag("deleted"), r.NullableStr("payload_json")), token,
+            ("$user", userId), ("$kind", item.Kind), ("$key", item.Key));
+
+    private static bool SamePayload(StoredItem? current, BackupItem item) =>
+        current is { Deleted: false, PayloadJson: not null } && JsonElement.DeepEquals(V2State.Parse(current.PayloadJson), item.Payload);
+
+    private static Task RecordCandidateAsync(SqliteConnection connection, SqliteTransaction tx, string userId, BackupItem item, StoredItem? current, string source, string sourceId, long now, CancellationToken token) =>
+        connection.ExecuteAsync(tx, """
+            INSERT INTO sync_migration_conflicts(id,user_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,local_client_revision,source,provenance_json,status,created_at)
+            VALUES($id,$user,$kind,$key,$base,$authoritative,$local,$revision,$source,$provenance,'pending',$now) ON CONFLICT DO NOTHING
+            """, token, ("$id", V2State.NewId()), ("$user", userId), ("$kind", item.Kind), ("$key", item.Key), ("$base", current?.ServerRevision ?? 0),
+            ("$authoritative", current?.PayloadJson), ("$local", item.Payload.GetRawText()), ("$revision", item.Revision), ("$source", source),
+            ("$provenance", JsonSerializer.Serialize(new { sourceId }, V2Json.Options)), ("$now", now));
+
+    private static async Task MigrateItemAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string deviceId, BackupItem item, string archiveId, string epoch, long revision, long now, CancellationToken token)
+    {
+        var origin = "legacy:" + archiveId;
         await connection.ExecuteAsync(tx, """
             INSERT INTO sync_items(user_id,kind,item_key,server_revision,payload_json,deleted,client_revision,device_id,updated_at,origin_operation_id,schema_version)
             VALUES($user,$kind,$key,$revision,$payload,0,$client,$device,$now,$origin,2)
-            """, token, ("$user", userId), ("$kind", item.Kind), ("$key", item.Key), ("$revision", cursor), ("$payload", item.Payload.GetRawText()), ("$client", item.Revision), ("$device", deviceId), ("$now", now), ("$origin", digest)).ConfigureAwait(false);
+            """, token, ("$user", userId), ("$kind", item.Kind), ("$key", item.Key), ("$revision", revision), ("$payload", item.Payload.GetRawText()),
+            ("$client", item.Revision), ("$device", deviceId), ("$now", now), ("$origin", origin)).ConfigureAwait(false);
         await connection.ExecuteAsync(tx, """
-            INSERT INTO sync_changes(user_id,seq,server_revision,kind,item_key,deleted,payload_json,device_id,created_at,epoch,origin_operation_id,schema_version)
-            VALUES($user,$revision,$revision,$kind,$key,0,$payload,$device,$now,$epoch,$origin,2)
-            """, token, ("$user", userId), ("$revision", cursor), ("$kind", item.Kind), ("$key", item.Key), ("$payload", item.Payload.GetRawText()), ("$device", deviceId), ("$now", now), ("$epoch", epoch), ("$origin", digest)).ConfigureAwait(false);
-        await connection.ExecuteAsync(tx, "INSERT INTO sync_cursors(user_id,device_id,cursor,updated_at) VALUES($user,$device,$cursor,$now) ON CONFLICT(user_id,device_id) DO UPDATE SET cursor=excluded.cursor,updated_at=excluded.updated_at", token,
-            ("$user", userId), ("$device", deviceId), ("$cursor", cursor), ("$now", now)).ConfigureAwait(false);
+            INSERT INTO sync_changes(user_id,server_revision,kind,item_key,deleted,payload_json,device_id,created_at,epoch,origin_operation_id,schema_version)
+            VALUES($user,$revision,$kind,$key,0,$payload,$device,$now,$epoch,$origin,2)
+            """, token, ("$user", userId), ("$kind", item.Kind), ("$key", item.Key), ("$revision", revision), ("$payload", item.Payload.GetRawText()),
+            ("$device", deviceId), ("$now", now), ("$epoch", epoch), ("$origin", origin)).ConfigureAwait(false);
     }
-
-    private static async Task<string?> PayloadAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction tx, string userId, BackupItem item, CancellationToken token) =>
-        await connection.ScalarAsync(tx, "SELECT payload_json FROM sync_items WHERE user_id=$user AND kind=$kind AND item_key=$key", token, ("$user", userId), ("$kind", item.Kind), ("$key", item.Key)).ConfigureAwait(false) as string;
-    private static async Task<bool> SamePayloadAsync(Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction tx, string userId, BackupItem item, CancellationToken token) =>
-        await PayloadAsync(connection, tx, userId, item, token) == item.Payload.GetRawText();
 }
 
 public sealed record SyncChangeRequest(string? DeviceId, string? Kind, string? Key, JsonElement Payload, bool? Deleted, long? BaseServerRevision, long? ClientRevision, string? IdempotencyKey);

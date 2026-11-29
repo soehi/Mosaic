@@ -14,6 +14,18 @@ public sealed class SyncV2ServiceTests
     private static readonly Guid Id = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     private static TaskItemDto MakeTask(long revision = 1) => new(Id, "离线任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, revision);
     [Fact]
+    public async Task Migration_required_archives_imports_and_retries_before_pull()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { MigrationRequiredOnce = true };
+        var service = Create(store, transport);
+        var result = await service.SynchronizeAsync();
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:archive:import:push:pull", string.Join(':', transport.Calls));
+        Assert.Equal("archive-1", transport.ArchiveId);
+        Assert.Empty((await store.Pending()).Value);
+    }
+    [Fact]
     public async Task Network_failure_retains_durable_outbox_and_does_not_pull()
     {
         var store = new Store(); await store.AddAsync();
@@ -74,9 +86,24 @@ public sealed class SyncV2ServiceTests
         var auth = new Auth();
         var type = Type.GetType("Mosaic.Sync.Core.Internal.SyncService, Mosaic.Sync.Core")!;
         var constructor = type.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
-            .Single(c => c.GetParameters().Length == 7 && c.GetParameters()[0].ParameterType == typeof(IAuthApi));
-        var service = constructor.Invoke([auth, transport, store, TimeProvider.System, null, null, null]);
+            .Single(c => c.GetParameters().Length == 8 && c.GetParameters()[0].ParameterType == typeof(IAuthApi));
+        var fakeTasks = new FakeTaskTransfer();
+        foreach (var record in store.ListItemsAsync().Result.Value) fakeTasks.Tasks.Add(record.Task);
+        var service = constructor.Invoke([auth, transport, store, TimeProvider.System, null, null, null, fakeTasks]);
         return new SyncService(service);
+    }
+    private sealed class FakeTaskTransfer : ITaskTransferApi
+    {
+        public List<TaskItemDto> Tasks { get; } = [];
+        public Task<OperationResult<IReadOnlyList<TaskItemDto>>> ExportAllAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success(Tasks.ToArray()));
+        public Task<OperationResult> ReplaceAllAsync(IReadOnlyList<TaskItemDto> tasks, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult.Success());
+        public Task<OperationResult<IReadOnlyList<TaskAttachmentDto>>> ExportAttachmentsAsync(CancellationToken cancellationToken = default) => Task.FromResult(OperationResult<IReadOnlyList<TaskAttachmentDto>>.Success([]));
+        public Task<OperationResult<TaskAttachmentExportDto>> OpenAttachmentAsync(Guid attachmentId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<OperationResult> ImportAttachmentAsync(TaskAttachmentDto attachment, string sourcePath, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult.Success());
+        public Task<OperationResult> DeleteAttachmentAsync(Guid attachmentId, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult.Success());
+        public Task<OperationResult<int>> RemoveAttachmentsNotInAsync(IReadOnlyCollection<Guid> keepIds, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult<int>.Success(0));
+        public Task<OperationResult<int>> SweepOrphanAttachmentsAsync(CancellationToken cancellationToken = default) => Task.FromResult(OperationResult<int>.Success(0));
     }
     private sealed class SyncService(object inner)
     {
@@ -86,12 +113,13 @@ public sealed class SyncV2ServiceTests
     }
     private sealed class Transport : ISyncTransport
     {
-        public bool Offline; public string Outcome = "applied"; public int Pulls; public List<string> Calls = []; public List<SyncCommand> Commands = [];
+        public bool Offline; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId;
         public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, 2, "epoch", "ready", [], false, "test"));
         public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
         {
             Calls.Add("push"); Commands.Add(command);
             if (Offline) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("SYNC_NETWORK", "offline")));
+            if (MigrationRequiredOnce) { MigrationRequiredOnce = false; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("sync.migration_required", "migrate"))); }
             var item = new SyncAuthoritative(command.Kind, command.Key, command.BaseServerRevision + 1, command.Deleted, command.Payload, []);
             return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, "1", "1", null, []), "1", "1", [item], null, "epoch"));
         }
@@ -99,8 +127,8 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); return Result(new SyncPage([], long.Parse(after), false, 0, epoch)); }
         public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) => Result(new SyncSnapshot("s", 1, "epoch", "0", "0", [], []));
         public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
-        public Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint e, string t, string archiveId, CancellationToken c = default) => Result(new SyncMigrationResult("epoch", 0, 0, 0, false));
-        public Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) => Result("archive-1");
+        public Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint e, string t, string archiveId, CancellationToken c = default) { Calls.Add("import"); return Result(new SyncMigrationResult("epoch", 0, 0, 0, false)); }
+        public Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint e, string t, string d, object[] items, CancellationToken c = default) { Calls.Add("archive"); ArchiveId = "archive-1"; Assert.NotEmpty(items); return Result("archive-1"); }
         private static Task<OperationResult<T>> Result<T>(T value) => Task.FromResult(OperationResult<T>.Success(value));
     }
     private sealed class Store : ILocalSyncStore
@@ -127,6 +155,7 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult<string?>> GetEpochAsync(CancellationToken t = default) => Task.FromResult(OperationResult<string?>.Success("epoch"));
         public Task<OperationResult> MarkPushedAsync(string id, long revision, CancellationToken t = default) { Revision = revision; if (_records.FirstOrDefault()?.Task.Revision == revision) _pending.RemoveAll(p => p.OperationId == id); return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> RenamePendingAsync(string oldId, string newId, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == oldId); if (i >= 0) _pending[i] = _pending[i] with { OperationId = newId }; return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> UpdatePendingPayloadAsync(string operationId, string payloadJson, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == operationId); if (i >= 0) _pending[i] = _pending[i] with { PayloadJson = payloadJson }; return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> r, long c, string e, string? snapshotId, CancellationToken t = default) { if (ProtectPending && _pending.Count > 0) ConflictCount++; return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
         public Task<OperationResult<int>> ConflictsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<int>.Success(ConflictCount));

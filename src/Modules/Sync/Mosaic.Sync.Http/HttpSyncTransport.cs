@@ -24,21 +24,46 @@ public sealed class HttpSyncTransport : ISyncTransport
     public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, CancellationToken token = default) =>
         SendAsync<SyncSnapshot>(endpoint, accessToken, HttpMethod.Post, "/v1/sync/snapshots", new { deviceId }, token);
 
-    public Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint endpoint, string accessToken, string archiveId, CancellationToken token = default) =>
-        SendAsync<SyncMigrationResult>(endpoint, accessToken, HttpMethod.Post, $"/v1/sync/migrations/legacy-backups/{Uri.EscapeDataString(archiveId)}/import", new { mode = "adopt" }, token);
+    public async Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint endpoint, string accessToken, string archiveId, CancellationToken token = default)
+    {
+        var result = await SendAsync<JsonElement>(endpoint, accessToken, HttpMethod.Post, $"/v1/sync/migrations/legacy-backups/{Uri.EscapeDataString(archiveId)}/import", null, token).ConfigureAwait(false);
+        if (!result.IsSuccess) return OperationResult<SyncMigrationResult>.Failure(result.Error!);
+        var root = result.Value;
+        return OperationResult<SyncMigrationResult>.Success(new(
+            root.TryGetProperty("epoch", out var epoch) ? epoch.GetString() ?? "" : "",
+            root.TryGetProperty("imported", out var imported) ? imported.GetInt32() : 0,
+            root.TryGetProperty("conflicts", out var conflicts) ? conflicts.GetInt32() : 0,
+            root.TryGetProperty("unchanged", out var unchanged) ? unchanged.GetInt32() : 0,
+            root.TryGetProperty("migrationRequired", out var migrationRequired) && migrationRequired.GetBoolean()));
+    }
 
-    public Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, object[] items, CancellationToken token = default) =>
-        SendAsync<string>(endpoint, accessToken, HttpMethod.Put, "/v1/backups", new
+    public async Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, object[] items, CancellationToken token = default)
+    {
+        // An empty items array is a legal legacy snapshot: the server quarantines it the same
+        // way and the controlled import establishes the baseline (docs/sync-recovery-plan.md §525).
+        var result = await SendAsync<JsonElement>(endpoint, accessToken, HttpMethod.Put, "/v1/backups", new
         {
             deviceId,
             baseSnapshotId = (string?)null,
             contentSha256 = "",
             items,
-        }, token);
+        }, token, acceptError: errorBody =>
+        {
+            if (errorBody.TryGetProperty("code", out var code) && code.GetString() == "backup.legacy_write_unsupported"
+                && errorBody.TryGetProperty("archiveId", out var id) && id.ValueKind == JsonValueKind.String)
+                return OperationResult<JsonElement>.Success(JsonSerializer.SerializeToElement(id.GetString(), SyncCanonicalJson.Options));
+            return null;
+        }).ConfigureAwait(false);
+        if (!result.IsSuccess) return OperationResult<string>.Failure(result.Error!);
+        if (result.Value.ValueKind == JsonValueKind.String) return OperationResult<string>.Success(result.Value.GetString()!);
+        if (result.Value.TryGetProperty("archiveId", out var archivedId) && archivedId.ValueKind == JsonValueKind.String)
+            return OperationResult<string>.Success(archivedId.GetString()!);
+        return OperationResult<string>.Failure(new("SYNC_INVALID_RESPONSE", "归档响应缺少 archiveId。"));
+    }
     public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken token = default) =>
         SendAsync<SyncSnapshot>(endpoint, accessToken, HttpMethod.Get, "/v1/backups/" + Uri.EscapeDataString(snapshotId), null, token);
 
-    private async Task<OperationResult<T>> SendAsync<T>(ServerEndpoint endpoint, string accessToken, HttpMethod method, string path, object? body, CancellationToken token)
+    private async Task<OperationResult<T>> SendAsync<T>(ServerEndpoint endpoint, string accessToken, HttpMethod method, string path, object? body, CancellationToken token, Func<JsonElement, OperationResult<T>?>? acceptError = null)
     {
         try
         {
@@ -53,6 +78,8 @@ public sealed class HttpSyncTransport : ISyncTransport
                 {
                     using var error = JsonDocument.Parse(text);
                     var root = error.RootElement;
+                    var accepted = acceptError?.Invoke(root);
+                    if (accepted is not null) return accepted;
                     var code = root.TryGetProperty("code", out var c) ? c.GetString() ?? response.StatusCode.ToString() : response.StatusCode.ToString();
                     var message = root.TryGetProperty("message", out var m) ? m.GetString() ?? "同步请求失败。" : "同步请求失败。";
                     return OperationResult<T>.Failure(new(code, message));

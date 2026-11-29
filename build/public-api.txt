@@ -203,6 +203,7 @@ Mosaic.Sync.Contracts.SyncDefaults
 Mosaic.Sync.Contracts.SyncErrorCodeCompatibility
 Mosaic.Sync.Contracts.SyncErrorCodes
 Mosaic.Sync.Contracts.SyncItemKinds
+Mosaic.Sync.Contracts.SyncMigrationResult
 Mosaic.Sync.Contracts.SyncPage
 Mosaic.Sync.Contracts.SyncReceipt
 Mosaic.Sync.Contracts.SyncRunSummary

@@ -32,6 +32,11 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
             await V2State.EnsureEpochAsync(connection, tx, userId, deviceId, ct).ConfigureAwait(false);
             var state = await V2State.LoadAsync(connection, tx, userId, ct).ConfigureAwait(false);
             state.Items.TryGetValue(command.Kind + "\0" + command.Key, out var previous);
+            if (previous is null && await connection.ScalarInt64Async(tx, """
+                SELECT EXISTS(SELECT 1 FROM sync_migration_conflicts
+                    WHERE user_id=$user AND kind=$kind AND item_key=$key AND status='pending')
+                """, ct, ("$user", userId), ("$kind", command.Kind), ("$key", command.Key)).ConfigureAwait(false) != 0)
+                throw new ApiException(409, "sync.migration_conflict", "项目只存在于旧备份中，须先确认迁移候选。");
             var baseRevision = command.BaseServerRevision!.Value;
             var tombstone = previous is not null && await IsTombstoneAsync(connection, tx, userId, command.Kind!, command.Key!, ct).ConfigureAwait(false);
             if (baseRevision > state.Cursor || (previous is null && baseRevision != 0) || (tombstone && previous!.ServerRevision != baseRevision))
@@ -73,11 +78,7 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                     VALUES($user,$mainRevision,$kind,$key,$deleted,$payload,$device,$now,$epoch,$operation,2)
                     """, ct, ("$user", userId), ("$mainRevision", mainRevision), ("$kind", command.Kind), ("$key", command.Key),
                     ("$deleted", command.Deleted ? 1 : 0), ("$payload", payload), ("$device", deviceId), ("$now", now), ("$epoch", state.Epoch), ("$operation", operationId)).ConfigureAwait(false);
-                await connection.ExecuteAsync(tx, """
-                    INSERT INTO sync_cursors(user_id,device_id,cursor,updated_at) VALUES($user,$device,$cursor,$now)
-                    ON CONFLICT(user_id,device_id) DO UPDATE SET cursor=excluded.cursor,updated_at=excluded.updated_at
-                    """, ct, ("$user", userId), ("$device", deviceId), ("$cursor", mainRevision), ("$floor", state.Floor), ("$now", now)).ConfigureAwait(false);
-                await connection.ExecuteAsync(tx, "UPDATE sync_epochs SET cursor=$cursor WHERE user_id=$user", ct, ("$user", userId), ("$cursor", mainRevision)).ConfigureAwait(false);
+                await V2State.RecordProgressAsync(connection, tx, userId, deviceId, mainRevision, now, ct).ConfigureAwait(false);
                 await ReadProofAsync(connection, tx, userId, deviceId, command, mainRevision, payload, ct).ConfigureAwait(false);
                 changes.Add(new PageChange(mainRevision.ToString(CultureInfo.InvariantCulture), mainRevision, command.Kind!, command.Key!, command.Deleted, command.Deleted ? null : command.Payload, deviceId, TimeFormat.Iso(now), operationId, state.Epoch));
                 var ack = changes[^1].Cursor;
@@ -123,7 +124,9 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
             var source = await V2State.FindReceiptAsync(connection, tx, userId, proof.SourceOperation, deviceId, token).ConfigureAwait(false);
             if (source is null || source.Outcome != "applied") return false;
             using var doc = JsonDocument.Parse(source.ReceiptJson);
-            return doc.RootElement.GetProperty("serverRevision").GetInt64() == baseRevision;
+            var change = doc.RootElement.GetProperty("change");
+            return doc.RootElement.GetProperty("serverRevision").GetInt64() == baseRevision
+                && change.GetProperty("kind").GetString() == kind && change.GetProperty("key").GetString() == key;
         }
         if (proof.SnapshotId is null || proof.ItemServerRevision != baseRevision) return false;
         return await connection.ScalarInt64Async(tx, """

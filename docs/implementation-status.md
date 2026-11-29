@@ -2177,3 +2177,64 @@ pwsh -File build/test-install.ps1
 - `sh -n server/deploy/upgrade-linux.sh server/publish-linux.sh`：通过，退出码 0。
 - `git diff --check 8b829b1..HEAD`：通过；锁文件差异仅为 `Settings.Contracts` 新增 `Storage.Contracts` 的 6 行必要更新。
 - 未验证：本机无 `docker`（`docker: command not found`），真实 `docker compose config`、`docker build` 未执行；Linux 升级/回滚未在真实 systemd 主机执行；MSI/桌面发布未构建。本阶段按要求不推送、不发布。
+
+---
+
+# Legacy→v2 迁移闭环修复（2026-11-29，工作分支 fix/peek-detach-0.18.8）
+
+## 背景
+
+桌面同步报两段连续错误：「请先上传 legacy 完整快照执行受控迁移。」（`sync.migration_required`）后接「备份必须包含项目。」（本地任务表为空时归档被服务端 400 `request.invalid` 拒绝），迁移闭环断裂：有现存任务的设备、本地空库但有待发删除/历史的设备都无法完成受控迁移。
+
+## 根因位置
+
+- `server/src/Mosaic.Server/Backups/BackupService.cs` `ArchiveLegacyAsync`（基线行 21-22）与 `ValidateLegacyArchive`（基线行 87-88）：`Items.Count == 0` 一律 400 `request.invalid`（「备份必须包含项目。」）。触发条件：本地任务表为空的设备收到 `sync.migration_required` 后上传空 `items: []` 快照，被服务端拒绝，客户端卡在迁移门内循环报错。违反 docs/sync-recovery-plan.md §525「空 items 只隔离不采用」。
+- 前一实现代理的工作区代码存在两处未完成引用（接手时编译失败）：`SyncService.ImportAsync` 调用了不存在的 `V2State.HasPendingMigrationAsync/PendingMigrationsAsync`，并以 9 参形状构造 `SyncConflict`（契约只有 6 参）；`SyncEndpoints.cs:102` 以旧 6 参签名调用 `ImportAsync`。
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `UploadLegacySnapshotAsync` 前一版对 `items.Length == 0` 本地直接失败（`request.invalid`），与服务端空归档隔离语义冲突（本次按定案删除）。
+
+## 改动位置
+
+- `server/src/Mosaic.Server/Backups/BackupService.cs`：`ArchiveLegacyAsync:24-27` 与 `ValidateLegacyArchive:90-91` 改为仅 `Items is null` 才 400；空数组正常校验并隔离保存（body+SHA-256），返回与之前相同的 409 `backup.legacy_write_unsupported`+`archiveId`。新增 `ArchiveReadOptions:16`（PascalCase 与 web 双命名读取归档证据）；`LoadLegacyArchiveAsync:59-85` 用归档行 `device_id` 填 `Manifest.BaseSnapshotId`。删除前一版引入、现已无调用方的 `MigrationOnly` 字段读取。
+- `server/src/Mosaic.Server/Backups/BackupContracts.cs`：`BackupUploadRequest` 撤销 `MigrationOnly` 字段（空归档语义已由「仅 null 拒绝」覆盖，避免冗余契约面）。
+- `server/src/Mosaic.Server/Sync/SyncService.cs`：`ImportAsync:69-124` 幂等（`legacy_backup_archives.import_state` 存回执，重复 import 只重放）；`EstablishBaselineAsync` 建基线；`backup_items` 历史行与归档差异逐 key 生成 `sync_migration_conflicts` 候选（`legacy_snapshot`/`legacy_ambiguous`/`legacy_desktop`）；`NormalizeArchiveItem:134-152` 补全任务字段、规范化键与时戳；`CanRegister:155-169` 无附件元数据的项才直接登记；`deviceId` 改用归档行 device（`ImportAsync:75`），修复客户端 `baseSnapshotId` 恒 null 时 `V2Validation.DeviceId(null)` 抛 400 的隐患。
+- `server/src/Mosaic.Server/Sync/V2State.cs`：`EnsureEpochAsync:32-45` 简化为状态机门（`legacy` 409 `sync.migration_required`，其余异常状态 409 `sync.migration_conflict`，不隐式建基线）；`EstablishBaselineAsync:47-86` 公开（供回归测试直接驱动），v1 键规范化同时覆盖 `sync_items` 与 `sync_changes.item_key`（`:62-72`，同事务、保持 seq/server_revision），cursor=max(各来源)、epoch 置 v2；新增 `HasPendingMigrationAsync:99-105` 与 `PendingMigrationsAsync:107-109`。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs`：`ExecuteAsync:35-40` base=0 命令若该键有 pending 迁移候选则 409 `sync.migration_conflict`（普通写不能绕过迁移门）；快照来源证明校验 kind+key；游标推进统一走 `RecordProgressAsync`。
+- `server/src/Mosaic.Server/Sync/V2Contracts.cs`：`SyncConflict:24` 扩展 `ConflictId/LocalIntent/LocalClientRevision` 并允许 `Current=null`（从未存在的候选键），`MigrationConflictsAsync` 服务端查询映射保持 JSON 字段名兼容。
+- `server/src/Mosaic.Server/Sync/SyncEndpoints.cs`：`:99-103` 迁移导入端点改用 `ImportAsync(user.Id, snapshot, token)` 新签名。
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs`：`UploadLegacySnapshotAsync:40-43` 删除空 items 本地拦截（空归档照常上传隔离）；409 `backup.legacy_write_unsupported`+`archiveId` 经 acceptError 钩子识别为归档成功；`ImportLegacyAsync` 无请求体、手动映射 JSON。
+- `tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`：`Create:88-93` 改用文件内 `FakeTaskTransfer:95-107`（`Fakes.cs` 虽在 git 树内但被测试 csproj 的 `EnableDefaultCompileItems=false` + 单文件 `<Compile Include>` 排除，本项目实际编译单元只有 `SyncV2ServiceTests.cs`）；迁移闭环测试 `Migration_required_archives_imports_and_retries_before_pull:17-30` 断言 `push:archive:import:push:pull`。
+- `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 新增 6 个迁移回归测试：`Legacy_archive_import_establishes_baseline_and_later_sync_works:125`（有任务归档→导入→pull 流出规范键→base=0 新键命令放行）、`Empty_legacy_archive_imports_baseline_without_touching_authoritative_state:156`（空归档不再 400、导入建空基线不删权威项）、`Repeated_import_of_same_archive_replays_same_result:176`（同归档重复 import 幂等）、`Late_import_on_v2_account_only_replays_receipt:195`（v2 后迟到 import 只重放回执、epoch 不变）、`Base_zero_command_on_pending_candidate_key_is_rejected:221`（历史 backup_items 候选键的 base=0 命令 409 `sync.migration_conflict`）、`Migration_normalizes_legacy_task_keys_in_changes_log:261`（`EstablishBaselineAsync` 规范化 `sync_changes.item_key`，直接驱动服务端真实实现验证）。
+- `build/public-api.txt`：补登 `Mosaic.Sync.Contracts.SyncMigrationResult`（`:206`）。
+
+## 迁移与已有安装影响
+
+- 空归档行为变化：0.18.x 旧客户端重试空上传不再收到「备份必须包含项目。」（400 `request.invalid`），而是收到 409 `backup.legacy_write_unsupported`+`archiveId`（隔离归档），随后走受控导入建空基线。旧客户端不能消费该 409（会按写入失败展示），需要升级到含本修复的桌面端。
+- 迁移 006（桌面）之前只有 `tasks` 表、没有 `task_sync_state`/`sync_outbox` 行的任务：首次同步走快照上传→归档→受控导入，服务端历史 `backup_items` 与归档差异保留为待确认候选，不静默覆盖、不静默采用；基线由 `EstablishBaselineAsync` 一次性建立。
+- 服务端无 schema 变更（`legacy_backup_archives`、`sync_migration_conflicts` 已在迁移 5/6 中存在）；本修复为查询与流程语义修复，回滚只需还原代码。
+- `sync_changes.item_key` 规范化仅在 `EstablishBaselineAsync` 的迁移事务内执行一次（幂等：非 legacy/conflict_pending 状态直接返回），已迁移账户不受影响。
+
+## 迁移验收项（全部自动化）
+
+1. 有现存任务归档：409+archiveId → import 返回 `imported=1` → pull 流出规范键与原 payload → 后续 base=0 命令正常受理。
+2. 空 items=[] 归档：不再 400，正常隔离；import 建 `imported=0` 空基线；权威项计数不变。
+3. 同一归档重复 import：返回相同 epoch/imported/conflicts，不重复插入。
+4. 已是 v2 的账户对同一归档迟到 import：只重放原回执，epoch 与权威计数不变，不视为新的 v2 写入授权。
+5. base=0 命令落在 pending 候选键：409 `sync.migration_conflict`，普通写不能绕过迁移门。
+6. `sync_changes` 旧 `task.` 前缀键在基线建立后规范化（同一事务，seq 不变）。
+
+## 已验证（2026-11-29，串行单项目）
+
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Debug`：99/99 通过（含 6 个新迁移回归）。
+- `dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Debug`：6/6 通过。
+- `dotnet test tests/Mosaic.Auth.Http.Tests/Mosaic.Auth.Http.Tests.csproj -c Debug`：33/33 通过。
+- `dotnet test tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Debug`：31/31 通过。
+- `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Debug`：187/187 通过。
+- `dotnet test tests/Mosaic.Architecture.Tests/Mosaic.Architecture.Tests.csproj -c Debug`：5/5 通过（`Exported_types_match_reviewable_api_inventory` 由 4/5 恢复 5/5）。
+- `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release`：0 警告 0 错误。
+- 接手时修复 `server/src/Mosaic.Server/Backups/BackupService.cs` 中的字面 NUL 字节（字符串连接 `item.Kind + " " + item.Key` 曾以真实 NUL 字节写入源文件导致 git 视为 binary），现为 C# 转义文本。
+
+## 遗留限制（如实记录）
+
+- 「迁移提交后响应丢失」（客户端在收到 import 结果前退出）：服务端按 `import_state` 幂等重放回执，客户端下次同步若已过基线则继续正常同步；但客户端若在 import 请求发出前记录了 pending 且从未收到任何回执，下次同步会重新上传归档（新 archiveId）并再次导入——`legacy_backup_archives` 以 `(user_id, device_id, content_sha256)` 唯一约束去重，同一内容第二次 PUT 返回 `backup.conflict` 409，客户端当前不会把该 409 映射为「归档已存在、改用既有 archiveId 重放 import」，因此该路径本轮未自动收敛，需要下一轮在客户端把 `backup.conflict` 处理为查询既有归档并重放 import。
+- 迁移冲突（`sync_migration_conflicts`）尚无 resolve 端点（计划 §460 的 `POST /v1/sync/migrations/conflicts/{id}/resolve`），候选会保持 pending 并持续拦截对应键的 base=0 命令；这是按计划分阶段的现状，不是本修复引入。
+- `MigrationResult` 的 `conflicts` 聚合后置 `migration_state='conflict_pending'`，后续普通写被 `EnsureEpochAsync` 放行（conflict_pending 不在拦截列表），仅候选键的 base=0 写受拦截——按 §525「只隔离不采用」执行，整体锁死会在候选无法 resolve 时永久阻断账户，权衡后选择键级拦截。

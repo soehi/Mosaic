@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.6",
+  "currentReleaseId": "mosaic-0.19.7",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1103,6 +1103,19 @@
         "修复数据库位置迁移、附件落盘、重置密码会话撤销与服务器升级回滚的失败窗口。"
       ],
       "contentSha256": "D4108249D9E0A0A47723E41B7414BC1DC5D185DAEE009FB4681DDC47BD7DF270"
+    },
+    {
+      "releaseId": "mosaic-0.19.7",
+      "version": "0.19.7",
+      "releasedOn": "2026-11-29",
+      "previousReleaseId": "mosaic-0.19.6",
+      "added": [],
+      "improved": [],
+      "fixed": [
+        "修复任务同步受控迁移闭环：本地任务为空的设备不再被「备份必须包含项目。」卡死，空快照与有内容快照一样被隔离归档并受控导入；已有云端任务与本地未上传修改不被覆盖或清除。",
+        "修复迁移后任务键不统一导致跨设备增量失配的问题，v1 时代带前缀的任务键在基线建立时统一规范化。"
+      ],
+      "contentSha256": "168ECD3CBE82104A5FF7D4E5D81A3CB4DE753D94EFEC661D0F379B38D7EA6CA4"
     }
   ]
 }
