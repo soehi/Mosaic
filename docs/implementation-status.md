@@ -2367,3 +2367,5 @@ pwsh -File build/test-install.ps1
 - 版本：桌面 `0.19.10`、服务端 `0.1.7`、手机 `0.3.6`（versionCode 11）。部署清单 `deploy/release.json` 与 `server/Dockerfile` 指向 `mosaic-mobile-0.3.6-release.apk`，签名证书 `33:48:6E…` 与线上 assetlinks 一致。
 
 **验证**：手机单元测试 90/90、Android Release 构建成功、签名 APK 验签通过（versionCode 11 / 0.3.6 / CAMERA）；服务端 104/104、WPF 188/188、Auth.Http 36/36；桌面与服务端构建 0 警告 0 错误。未做 Android 真机相机扫码与 App Link 自动验证，列为现场验收项。
+
+**0.19.10 部署验收（2026-11-29）**：线上 `/health` 返回 `0.1.7`；`GET /device/mobile.apk` 下载 17,632,758 字节，SHA-256 `c61314f7…` 与 `deploy/mosaic-mobile-0.3.6-release.apk` 一致；`/device/mobile/connect` 与 `/.well-known/assetlinks.json` 均 200，下载页包含「下载」「打开组件」与 `location.hash` 保留逻辑。Android 真机相机扫码、App Link 自动拉起和组件「未登录/扫码绑定」仍需现场验收。
