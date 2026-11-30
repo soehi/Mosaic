@@ -1,5 +1,13 @@
 # Mosaic：实施与验证记录
 
+## v2 同步按权威版本校验（2026-11-30）
+
+- 根因位置：`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` 的 `ExecuteAsync`，修复前基线第 66 行。客户端发送的 `baseServerRevision` 即使已匹配权威项，服务端仍要求提交设备具有对应的读取证据，缺失时返回 `409 sync.unverified_base`。账户页的绑定状态来自配对流程，写入由同步接口独立处理。
+- 源码改动：`V2CommandExecutor.ExecuteAsync` 按认证账号、项目类型、键和事务内的版本判断写入。`baseProof` 仍按现有格式解析并参与幂等摘要。版本不匹配时返回 `409 sync.conflict`，附带小驼峰格式的 `current`。`MatchesLegacyUploadAsync` 兼容旧备份上传者导入前已排队的 `baseServerRevision=0` 命令，以该项仍处于原导入状态且归档载荷匹配为条件。
+- 测试改动：`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 的 `Matching_revision_can_be_updated_from_another_device`、`Legacy_base_zero_applies_only_to_the_original_upload` 和 `Legacy_account_without_read_proof_still_accepts_uploader_base_zero_command` 覆盖跨设备写入与读取、同操作重放、过期版本、账号隔离及存量迁移。服务端测试 105 项通过，含 `MobileCrossEndTests` 的真实 HTTP 跨端用例。
+- 契约与发布说明：`docs/sync-recovery-plan.md` §1.2、§3.4、§3.5、§8 和 `docs/releases/changelog.md` 的服务端 0.1.8 条目同步记录规则。已有 v2 安装可沿用现有客户端与数据库，早期归档由服务端在适用的写请求中直接核对。
+- 部署识别：`server/Directory.Build.props:12` 将服务端版本标记为 `0.1.8`。部署后以 `/health` 返回 `status=ok` 和 `version=0.1.8` 为准，不调整桌面或移动版本，不重建安装包。
+
 ## 阶段 2 跨包集成验收（2026-11-28）
 
 **根因位置**

@@ -44,21 +44,56 @@ public sealed class SyncV2Tests
         Assert.Equal(HttpStatusCode.Conflict, legacy.StatusCode);
     }
 
-    [Fact]
-    public async Task Source_operation_proof_is_device_bound_and_required()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Matching_revision_can_be_updated_from_another_device(bool sendOtherDeviceProof)
     {
         await using var server = await TestServerHost.StartAsync();
         var token = (await server.RegisterAsync("v2-source@example.com", "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
         var id = Guid.NewGuid();
-        var first = Command("task." + id, "00000000000040008000000000000011", 0, TaskPayload(id));
+        var key = id.ToString("D");
+        const string createOperation = "00000000000040008000000000000011";
+        var first = Command(key, createOperation, 0, TaskPayload(id));
         Assert.Equal(HttpStatusCode.OK, (await server.PostAsync("/v1/sync/changes", first, token)).StatusCode);
-        var proof = new { sourceOperation = "00000000000040008000000000000011" };
-        var update = Command("task." + id, "00000000000040008000000000000012", 1, TaskPayload(id, "更新", 2), proof, clientRevision: 2);
-        Assert.Equal(HttpStatusCode.OK, (await server.PostAsync("/v1/sync/changes", update, token)).StatusCode);
-        var secondId = Guid.NewGuid();
-        var stolen = Command("task." + secondId, "00000000000040008000000000000013", 0, TaskPayload(secondId), new { sourceOperation = "00000000000040008000000000000011" });
-        var stolenResponse = await server.PostAsync("/v1/sync/changes", stolen, token);
-        Assert.Equal(HttpStatusCode.Conflict, stolenResponse.StatusCode);
+
+        var proof = sendOtherDeviceProof ? new { sourceOperation = createOperation } : null;
+        var updatedPayload = TaskPayload(id, "更新", 2);
+        var update = Command(key, "00000000000040008000000000000012", 1, updatedPayload, proof, clientRevision: 2, deviceId: "desktop-b");
+        var written = await server.PostAsync("/v1/sync/changes", update, token);
+        Assert.True(written.StatusCode == HttpStatusCode.OK, await written.Content.ReadAsStringAsync());
+        using var receipt = JsonDocument.Parse(await written.Content.ReadAsStringAsync());
+        Assert.Equal(2, receipt.RootElement.GetProperty("change").GetProperty("serverRevision").GetInt64());
+
+        var repeat = await server.PostAsync("/v1/sync/changes", update, token);
+        Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
+        using var replay = JsonDocument.Parse(await repeat.Content.ReadAsStringAsync());
+        Assert.True(replay.RootElement.GetProperty("replayed").GetBoolean());
+        Assert.Equal(2, replay.RootElement.GetProperty("change").GetProperty("serverRevision").GetInt64());
+
+        var stale = Command(key, "00000000000040008000000000000013", 1, TaskPayload(id, "过期修改", 2), clientRevision: 2);
+        var samePayload = Command(key, "00000000000040008000000000000014", 1, updatedPayload, clientRevision: 2);
+        foreach (var command in new[] { stale, samePayload })
+        {
+            var rejected = await server.PostAsync("/v1/sync/changes", command, token);
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+            using var conflict = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
+            Assert.Equal("sync.conflict", conflict.RootElement.GetProperty("code").GetString());
+            Assert.Equal(2, conflict.RootElement.GetProperty("details").GetProperty("current").GetProperty("serverRevision").GetInt64());
+        }
+
+        var otherAccount = (await server.RegisterAsync("v2-other-owner@example.com", "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        var otherWrite = await server.PostAsync("/v1/sync/changes", update, otherAccount);
+        Assert.Equal(HttpStatusCode.Conflict, otherWrite.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await server.GetAsync($"/v1/sync/items/task/{key}", otherAccount)).StatusCode);
+
+        var pull = await server.GetAsync("/v1/sync/pull?deviceId=desktop-a&cursor=1", token);
+        Assert.Equal(HttpStatusCode.OK, pull.StatusCode);
+        using var page = JsonDocument.Parse(await pull.Content.ReadAsStringAsync());
+        var change = Assert.Single(page.RootElement.GetProperty("changes").EnumerateArray());
+        Assert.Equal(2, change.GetProperty("serverRevision").GetInt64());
+        Assert.Equal("更新", change.GetProperty("payload").GetProperty("title").GetString());
+        Assert.Equal(2, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_commands")));
     }
 
     [Fact]
@@ -210,10 +245,8 @@ public sealed class SyncV2Tests
     }
 
     [Fact]
-    public async Task Migrated_item_read_proof_authorizes_uploader_device_only()
+    public async Task Legacy_base_zero_applies_only_to_the_original_upload()
     {
-        // 后续 bug：归档上传设备 base=0、baseProof=null 的待发 update 必须通过证明校验；
-        // 同一命令换另一设备须被 409 sync.unverified_base 拒绝（不得凭空获得证明）。
         var server = await TestServerHost.StartAsync();
         var id = Guid.NewGuid();
         var email = "v2-proof@example.com";
@@ -233,7 +266,19 @@ public sealed class SyncV2Tests
         Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server,
             $"SELECT COUNT(*) FROM sync_read_proofs WHERE device_id='{uploader}' AND item_key='{id.ToString("D")}' AND server_revision=1")));
 
-        // 上传设备：base=0 且无 baseProof 的待发 update 成功（baseProof 参数默认 null）。
+        // 其他设备读取导入项后，也必须提交该项的真实版本。
+        var pull = await server.GetAsync("/v1/sync/pull?deviceId=desktop-other&cursor=0", token);
+        Assert.Equal(HttpStatusCode.OK, pull.StatusCode);
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server,
+            "SELECT COUNT(*) FROM sync_read_proofs WHERE device_id='desktop-other' AND server_revision=1")));
+        var staleBase = Command("task." + id, "00000000000040008000000000000043", 0,
+            TaskPayload(id, "其他设备的旧队列", 4), clientRevision: 4, deviceId: "desktop-other");
+        var otherDevice = await server.PostAsync("/v1/sync/changes", staleBase, token);
+        Assert.Equal(HttpStatusCode.Conflict, otherDevice.StatusCode);
+        using var otherDeviceBody = JsonDocument.Parse(await otherDevice.Content.ReadAsStringAsync());
+        Assert.Equal("sync.conflict", otherDeviceBody.RootElement.GetProperty("code").GetString());
+
+        // 上传设备可以补交导入前留下的 base=0 命令。
         var uploaderCommand = Command("task." + id, "00000000000040008000000000000041", 0,
             TaskPayload(id, "上传设备编辑", 4), clientRevision: 4, deviceId: uploader);
         var accepted = await server.PostAsync("/v1/sync/changes", uploaderCommand, token);
@@ -242,13 +287,13 @@ public sealed class SyncV2Tests
         Assert.Equal("applied", receipt.RootElement.GetProperty("outcome").GetString());
         Assert.Equal(2, receipt.RootElement.GetProperty("change").GetProperty("serverRevision").GetInt64());
 
-        // 另一设备：相同命令（base=0、无证明）仍须先拉取，不能凭上传设备的迁移证明写入。
-        var otherCommand = Command("task." + id, "00000000000040008000000000000042", 0,
-            TaskPayload(id, "其他设备编辑", 5), clientRevision: 5, deviceId: "desktop-other");
-        var rejected = await server.PostAsync("/v1/sync/changes", otherCommand, token);
+        // 权威项已有正式 v2 写入后，导入设备的另一条 base=0 命令也会冲突。
+        var nextLegacyCommand = Command("task." + id, "00000000000040008000000000000042", 0,
+            TaskPayload(id, "再次提交旧基准", 5), clientRevision: 5, deviceId: uploader);
+        var rejected = await server.PostAsync("/v1/sync/changes", nextLegacyCommand, token);
         Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
         using var rejectedBody = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
-        Assert.Equal("sync.unverified_base", rejectedBody.RootElement.GetProperty("code").GetString());
+        Assert.Equal("sync.conflict", rejectedBody.RootElement.GetProperty("code").GetString());
         // 权威项仍为上传设备提交的版本，未被其他设备覆盖。
         await using var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath);
         await connection.OpenAsync();
@@ -261,11 +306,9 @@ public sealed class SyncV2Tests
     }
 
     [Fact]
-    public async Task Legacy_account_without_read_proof_backfills_on_first_base_zero_command()
+    public async Task Legacy_account_without_read_proof_still_accepts_uploader_base_zero_command()
     {
-        // 存量账户回归：0.1.3 迁移已完成（epoch=v2、import_state<>'pending'），但当时未写读证明。
-        // 删除证明模拟升级到 0.1.5 的存量账户；上传设备 base=0 命令须补写证明并成功，
-        // 另一设备无该归档，继续 sync.unverified_base。
+        // 模拟 0.1.3 已导入旧归档但未记录读取证明的存量账户。
         var server = await TestServerHost.StartAsync();
         var id = Guid.NewGuid();
         var email = "v2-backfill@example.com";
@@ -291,27 +334,26 @@ public sealed class SyncV2Tests
         Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, $"SELECT COUNT(*) FROM sync_read_proofs WHERE device_id='{uploader}'")));
 
         var uploaderCommand = Command("task." + id, "00000000000040008000000000000051", 0,
-            TaskPayload(id, "存量补写后编辑", 3), clientRevision: 3, deviceId: uploader);
+            TaskPayload(id, "存量账户编辑", 3), clientRevision: 3, deviceId: uploader);
         var accepted = await server.PostAsync("/v1/sync/changes", uploaderCommand, token);
         Assert.True(accepted.StatusCode == HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
         using var receipt = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
         Assert.Equal("applied", receipt.RootElement.GetProperty("outcome").GetString());
         Assert.Equal(2, receipt.RootElement.GetProperty("change").GetProperty("serverRevision").GetInt64());
-        // 证明已在同一命令事务内补写。
-        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, $"SELECT COUNT(*) FROM sync_read_proofs WHERE device_id='{uploader}' AND item_key='{id.ToString("D")}'")));
+        Assert.Equal(2, Convert.ToInt64(await ScalarAsync(server, $"SELECT server_revision FROM sync_read_proofs WHERE device_id='{uploader}' AND item_key='{id.ToString("D")}'")));
 
         var otherCommand = Command("task." + id, "00000000000040008000000000000052", 0,
             TaskPayload(id, "其他设备写入尝试", 3), clientRevision: 3, deviceId: "desktop-no-archive");
         var rejected = await server.PostAsync("/v1/sync/changes", otherCommand, token);
         Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
         using var rejectedBody = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
-        Assert.Equal("sync.unverified_base", rejectedBody.RootElement.GetProperty("code").GetString());
+        Assert.Equal("sync.conflict", rejectedBody.RootElement.GetProperty("code").GetString());
         await using var verify = new SqliteConnection("Data Source=" + server.Options.DatabasePath);
         await verify.OpenAsync();
         var titleCommand = verify.CreateCommand();
         titleCommand.CommandText = $"SELECT payload_json FROM sync_items WHERE user_id=(SELECT id FROM users WHERE email='{email}') AND item_key='{id.ToString("D")}'";
         using var authoritative = JsonDocument.Parse((string)(await titleCommand.ExecuteScalarAsync())!);
-        Assert.Equal("存量补写后编辑", authoritative.RootElement.GetProperty("title").GetString());
+        Assert.Equal("存量账户编辑", authoritative.RootElement.GetProperty("title").GetString());
         await server.DisposeAsync();
     }
 

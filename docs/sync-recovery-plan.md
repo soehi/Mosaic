@@ -27,7 +27,7 @@
 1. **服务端唯一事实源**：每个 `(ownerKey,kind,key)` 只有 `sync_items` 一行权威当前状态；客户端本地意图不自动成为权威。`ownerKey=SHA-256(normalizedOrigin + NUL + userId)` 仅用于客户端分区，wire 仍以认证后的 `user_id` 为权威身份。
 2. **快照只是一致物化**：`backup_items` 不得独立演化。v2 快照项及 cursor 从同一 SQLite 事务的同一一致性视图生成；每项真实 `serverRevision>0`，不得写 0、客户端 Revision 或快照级版本替代。变更日志需保留一条连续 `seq` 链；删除历史时只推进 floor，不能留下“游标附近缺一行但客户端不知情”的静默空洞。
 3. **版本只增不倒退**：账户级 `sync_counters.revision` 是一次原子命令的分配序号；`sync_changes.seq` 是每条 change 的日志 cursor。同一 aggregate 的 task/attachments 共享一个 serverRevision，因此服务端事务修订与 cursor 数值不再保证相等。cursor 对客户端是不透明十进制字符串，不能按时间解释。
-4. **基准是内容来源证明**：`baseServerRevision` 必须等于客户端实际读取并据此生成 payload 的权威版本。若 B 编辑的是 r2 内容，即使后来已拉取 r3，也不能把 base 改成 r3；base=r3 只适用于明确基于 r3 内容重新物化的新意图。拉取/acknowledgement 不等于接受合并。服务端还要持久化已接受命令的 `{baseServerRevision,requestSha256,resultingServerRevision}` 证据；只有同一来源快照或已被接受的基准链能证明“自动可合并”，否则即使客户端拉取过最新版本，首次差异上传仍进入冲突确认，不能静默覆盖。
+4. **基准是写入的版本条件**：客户端用 `baseServerRevision` 记录产生本地修改时依据的权威版本。若 B 编辑的是 r2，拉取 r3 后仍须保留 r2 基准，直到基于 r3 重新物化意图。服务端在写事务内比较认证账号下同一项目的当前版本。版本相符即可写入，`baseProof` 仍参与请求摘要，供兼容旧客户端。服务端为已接受的命令持久化 `{baseServerRevision,requestSha256,resultingServerRevision}`。
 5. **删除是一等状态**：服务端和桌面保留 tombstone；手机展示投影可移除行，但必须保留版本墓碑。相同 ID 的新创建只有显式携带已见 tombstone 版本才能进行，不能由旧快照缺行推导删除。
 6. **离线用户意图持久化**：本地任务变更和 outbox 同事务提交。手机断网也能完成/归档并显示“待同步”；超时、断连、进程死亡均为 Unknown 或待重试，绝不显示“确定未提交”。
 7. **重放不比摘要不得成功**：`clientOperationId` 与旧 `idempotencyKey` 同值；同键同摘要返回原回执，同键不同摘要永远 `409 sync.idempotency_mismatch`。
@@ -327,8 +327,8 @@ command_queue(
 }
 ```
 
-- 首次冲突和后续同摘要重试均返回 409 与**当前权威项**；`current` 随权威状态前进，不声称旧的冲突回执仍是最新。operationId 对应的首次冲突证据保存在 `sync_commands.receipt_json`。
-- 对任意新 operationId，若 `baseServerRevision` 等于当前版本但无法在服务端的已接受基准链中证明该 base 是该客户端内容的真实来源（legacy 首次登记、客户端清库重放、凭空调高 base），返回 `409 sync.unverified_base` 并保留本地意图；客户端不能用当前版本号代替来源证明。正常客户端通过已保存的快照/命令回执链证明 base。
+- 已有项目的 `baseServerRevision` 与服务端当前版本不符时返回 `409 sync.conflict` 和**当前权威项**。重试仍会比较当时的权威版本。拒绝的写入不会生成成功回执。
+- 同一认证账号下，已有项目的基准版本匹配即可提交。`baseProof` 可以省略。服务端保留命令格式、幂等键和附件版本校验。
 - `409 sync.idempotency_mismatch` details：`{operationId,storedRequestSha256,receivedRequestSha256}`，不返回成功 change。
 - `400 sync.invalid` details：`{itemKey,field,reason}`；坏项只拒绝当前命令，其他 outbox 项可以继续。
 - `410 sync.cursor_invalid` details：`{requiresSnapshot:true,epoch,floor}`；不得把它当作命令未提交。
@@ -356,9 +356,9 @@ command_queue(
 }
 ```
 
-不包含 accessToken、URL、createdAt、operationId 自身、重试次数或 `replayed`。服务端从解析后的字段构造上述对象，客户端持久化同一对象和摘要；收到同键不同摘要时绝不允许以“semantic same”人工绕过。`baseProof` **只有两种**确定形状：`{snapshotId,itemServerRevision}`（该设备读取过的已签发快照中，这一项本身就是 baseServerRevision 对应内容）或 `{sourceOperation}`（本设备已收到且 resultingServerRevision=baseServerRevision 的命令回执，operationId 为小写 N 格式）。服务端按 snapshotId+kind+key 核对签发时保存的完整行及版本，或按 deviceId+operationId 核对原始回执；不能用旧快照 r1 加后期 cursor 推导 r4，也不能引用其他设备的 operationId。附件变更使用同样证明。base=0 的新键没有来源基准，`baseProof=null`；正常增量客户端不能凭空声明 base=0 来覆盖已有项。
+摘要排除 accessToken、URL、createdAt、operationId 自身、重试次数与 `replayed`。服务端从解析后的字段构造上述对象，客户端持久化同一对象和摘要。`baseProof` 为可选兼容字段，非空时仍须符合 `{snapshotId,itemServerRevision}` 或 `{sourceOperation}` 的格式，并参与原请求的摘要。已有客户端可继续发送原字段和原摘要。客户端通过增量日志或快照取得权威版本后，可按该版本生成新意图并提交。附件继续使用各自的 `baseAttachmentRevision`。
 
-若设备通过增量日志获得新版本而非自己的命令回执，必须先请求一份包含该版本的 v2 快照并持久化其行，再以 `{snapshotId,itemServerRevision}` 提交新意图。快照行保存 `{kind,key,serverRevision,deleted,payload,attachments}`，因此可以直接验证内容来源。
+`baseServerRevision=0` 用于新键。为保留导入前已排队的修改，旧备份上传设备可对仍处于原导入版本且内容与对应归档匹配的项目提交无 `baseProof` 的 `baseServerRevision=0` 命令。这项兼容也适用于没有写入设备读记录的早期迁移账户。
 
 Canonical JSON v2 同时用于请求摘要、快照内容、回执和 golden：
 
@@ -604,7 +604,7 @@ fixture 中 `derived.commands[*].request` 是完整 flat wire body（含 `client
 | 未发送 | DNS/连接前失败、无网络、无会话、能力缺失 | Queued；离线意图保留，不写 Unknown。 |
 | 结果未知 | 已发送后的超时/断连/取消、5xx、2xx JSON 错 | Unknown，原键查询/重试；用户取消也不例外。 |
 | 限流 | 429/auth.rate_limited/sync.rate_limited | 保留状态，尊重 Retry-After，有界退避。 |
-| 冲突 | 409 sync.conflict、409 sync.unverified_base | Conflict，保存 current+本地意图，人工/明确策略恢复。 |
+| 冲突 | 409 sync.conflict | Conflict，保存 current 与本地意图，按明确的冲突策略恢复。 |
 | 键误用 | 409 sync.idempotency_mismatch | Blocked，记录客户端缺陷，禁止自动换内容重试。 |
 | 永久拒绝 | 400 sync.invalid、413 quota、422 schema | Rejected，保留错误和本地内容，其他项继续。 |
 | 协议不兼容 | capabilities 404/非 v2、sync.protocol_required、backup.legacy_write_unsupported | 停止写，保留队列，提示升级；不清本地数据。 |
