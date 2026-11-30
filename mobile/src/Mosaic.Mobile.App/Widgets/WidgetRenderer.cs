@@ -54,18 +54,28 @@ internal static class WidgetRenderer
         views.SetViewVisibility(Resource.Id.widget_auth, showList ? ViewStates.Gone : ViewStates.Visible);
         if (signedOut)
         {
-            var expired = model.State == CardState.SessionExpired;
-            views.SetTextViewText(Resource.Id.widget_auth_text,
-                context.GetString(expired ? Resource.String.widget_session_expired : Resource.String.widget_signed_out));
-            views.SetTextViewText(Resource.Id.widget_auth_detail,
-                context.GetString(expired ? Resource.String.widget_session_expired_hint : Resource.String.widget_scan_hint));
+            var pending = PendingPairingStore.LoadCode(context);
+            if (pending is { } code)
+            {
+                views.SetTextViewText(Resource.Id.widget_auth_text, "配对码 " + code.Code);
+                views.SetTextViewText(Resource.Id.widget_auth_detail, "在桌面输入这 6 位数字并批准");
+            }
+            else
+            {
+                var expired = model.State == CardState.SessionExpired;
+                views.SetTextViewText(Resource.Id.widget_auth_text,
+                    context.GetString(expired ? Resource.String.widget_session_expired : Resource.String.widget_signed_out));
+                views.SetTextViewText(Resource.Id.widget_auth_detail,
+                    context.GetString(expired ? Resource.String.widget_session_expired_hint : Resource.String.widget_scan_hint));
+            }
         }
         else
         {
             views.SetTextViewText(Resource.Id.widget_auth_text, model.Headline);
             views.SetTextViewText(Resource.Id.widget_auth_detail, model.Detail);
         }
-        views.SetViewVisibility(Resource.Id.widget_scan_button, signedOut ? ViewStates.Visible : ViewStates.Gone);
+        var pendingCode = signedOut && PendingPairingStore.LoadCode(context) is not null;
+        views.SetViewVisibility(Resource.Id.widget_scan_button, signedOut && !pendingCode ? ViewStates.Visible : ViewStates.Gone);
 
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
             views.SetViewLayoutHeight(Resource.Id.widget_list, viewport.Rows * viewport.RowHeightPx, (int)ComplexUnitType.Px);

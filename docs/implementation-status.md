@@ -2388,3 +2388,10 @@ pwsh -File build/test-install.ps1
 
 - 根因：`src/Modules/Auth/Mosaic.Auth.Http/HttpMobilePairingTransport.cs` `GetStatusAsync` 用 `GET /v1/mobile/pairing/status?reference=...`，服务端端点只接受 `POST` JSON，返回 404/405；配对窗口显示「此服务器还未上线手机配对功能。」，手机扫码后永远等不到确认。
 - 改动：状态查询改为 `POST status` 并发送 `{ reference }`；`tests/Mosaic.Auth.Http.Tests/HttpAuthTransportTests.cs` 增加请求方法/路径/请求体断言。版本保持不变，不发布。
+
+### 扫码后不打开应用界面、配对码显示在组件（2026-11-30，同版本 0.3.6）
+
+- 需求：扫码后不进入应用页面，6 位配对码直接显示在组件，后台完成轮询与登录。
+- 改动：新增 `Widgets/PairingWorker.cs`（`PairingRunner` + `PendingPairingStore` + `PairingWorker`）：扫码链接写入本地，Worker 调用 `/v1/mobile/pairing/claim` 领取配对码并保存到组件偏好，组件在未登录面板显示「配对码 XXXXXX / 在桌面输入这 6 位数字并批准」，同时隐藏扫码按钮；Worker 在后台按服务端间隔轮询 `/poll`，批准后保存会话、清空配对码并刷新任务，过期则恢复「未登录」。
+- `ScanActivity` 扫到有效链接后只启动后台配对并立即结束，不再启动 `PairingActivity`。
+- 版本保持 0.3.6 / versionCode 11；APK SHA-256 `e395f097…`。

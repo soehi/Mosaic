@@ -12,6 +12,7 @@ using Android.Widget;
 using AndroidX.Activity;
 using AndroidX.Camera.Lifecycle;
 using AndroidX.Core.Content;
+using Mosaic.Mobile.App.Widgets;
 using Mosaic.Mobile.Core.Auth;
 using ZXing;
 using ZXing.Common;
@@ -210,17 +211,15 @@ public sealed class ScanActivity : ComponentActivity
         }
         var metadata = PackageManager?.GetApplicationInfo(PackageName!, PackageInfoFlags.MetaData)?.MetaData;
         var host = metadata?.GetString("mosaicAppLinkHost");
-        if (string.IsNullOrWhiteSpace(host) || !PairingLink.TryNormalize(value, host, out var canonicalUrl, out _))
+        if (string.IsNullOrWhiteSpace(host) || !PairingLink.TryNormalize(value, host, out var canonicalUrl, out var reference))
         {
             Interlocked.Exchange(ref _decoding, 0);
             Toast.MakeText(this, "不是有效的 Mosaic 配对二维码", ToastLength.Short)?.Show();
             return;
         }
         _opened = true;
-        var intent = new Intent(this, typeof(PairingActivity));
-        intent.SetAction(Intent.ActionView);
-        intent.SetData(Android.Net.Uri.Parse(canonicalUrl));
-        StartActivity(intent);
+        // Pairing runs in the background worker; the widget shows the 6-digit code.
+        PairingRunner.Start(this, new Uri(canonicalUrl), reference);
         Finish();
     }
 
