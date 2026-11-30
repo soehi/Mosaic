@@ -229,104 +229,13 @@ public sealed class TaskProjection : IAsyncDisposable
         try
         {
             await using var transaction = await BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-            var task = await FindCoreAsync(taskId, transaction, cancellationToken).ConfigureAwait(false);
-            if (task is null)
+            var result = await EnqueueIntentCoreAsync(taskId, action, now, transaction, cancellationToken).ConfigureAwait(false);
+            if (result.Outcome == CommandOutcome.Queued)
             {
-                return new CommandResult(CommandOutcome.NotFound, "任务不在当前账号投影中，请刷新");
-            }
-
-            var queue = await GetQueueCoreAsync(task.Id, transaction, cancellationToken).ConfigureAwait(false);
-            if (queue?.State == "conflict")
-            {
-                return new CommandResult(CommandOutcome.Conflict, "任务存在同步冲突，请先处理");
-            }
-
-            if (queue is null && (action == TaskAction.Complete && task.IsCompleted || action == TaskAction.Archive && task.IsArchived)
-                || queue?.State == "pending" && (action == TaskAction.Complete && task.IsCompleted || action == TaskAction.Archive && task.IsArchived))
-            {
-                return new CommandResult(CommandOutcome.AlreadyApplied, action == TaskAction.Complete ? "任务已完成" : "任务已归档");
-            }
-
-            var source = queue?.NextIntentJson ?? queue?.IntentJson ?? task.PayloadJson;
-            if (!await HasCompleteAttachmentMetadataAsync(task with { PayloadJson = source }, transaction, cancellationToken).ConfigureAwait(false))
-            {
-                await SetQueueBlockedAsync(task.Id, "attachment_metadata_required", task.PayloadJson, now, transaction, cancellationToken).ConfigureAwait(false);
+                await BumpRenderAsync(transaction, cancellationToken).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-                return new CommandResult(CommandOutcome.NotReady, "附件元数据尚未完整读取，请先同步");
             }
-            var payload = action switch
-            {
-                TaskAction.Complete => TaskPayload.SetComplete(source, now),
-                TaskAction.Archive => TaskPayload.SetArchived(source, now),
-                _ => throw new ArgumentOutOfRangeException(nameof(action)),
-            };
-            if (string.Equals(payload, source, StringComparison.Ordinal))
-            {
-                return new CommandResult(CommandOutcome.AlreadyApplied, "操作已保存");
-            }
-
-            var generation = (queue?.IntentGeneration ?? 0) + 1;
-            var clientRevision = TaskPayload.ReadRevision(payload);
-            if (queue is null)
-            {
-                if (task.ServerRevision <= 0)
-                {
-                    return new CommandResult(CommandOutcome.NotReady, "任务缺少可验证的来源快照，请先获取新快照");
-                }
-
-                // Only a proof persisted from a verified v2 snapshot row is valid.
-                // A snapshot id plus a newer cursor/revision is not proof of source.
-                var sourceProof = task.BaseProofJson;
-                if (sourceProof is null)
-                {
-                    return new CommandResult(CommandOutcome.NotReady, "任务缺少可验证的来源快照，请先获取新快照");
-                }
-
-                await ExecuteAsync("""
-                    INSERT INTO command_queue(owner_key,item_key,intent_generation,intent_kind,intent_json,
-                        operation_id,base_server_revision,client_revision,base_proof_json,state,created_at_utc,updated_at_utc)
-                    VALUES($owner,$key,$generation,$kind,$intent,$operation,$base,$clientRevision,$proof,'pending',$now,$now);
-                    """, transaction, cancellationToken,
-                    ("$key", Key(task.Id)), ("$generation", generation),
-                    ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
-                    ("$operation", Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)),
-                    ("$base", task.ServerRevision), ("$clientRevision", clientRevision),
-                    ("$proof", sourceProof), ("$now", WireTime(now))).ConfigureAwait(false);
-            }
-            else if (queue.State == "pending")
-            {
-                // A request that has not been materialized can be replaced in place.
-                // The placeholder key is stable, and a later materialization computes
-                // the final immutable body and digest once.
-                await ExecuteAsync("""
-                    UPDATE command_queue SET intent_generation=$generation,intent_kind=$kind,intent_json=$intent,
-                        client_revision=$clientRevision,request_json=NULL,request_sha256=NULL,
-                        last_error_code=NULL,updated_at_utc=$now
-                    WHERE owner_key=$owner AND item_key=$key AND state='pending';
-                    """, transaction, cancellationToken,
-                    ("$key", Key(task.Id)), ("$generation", generation),
-                    ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
-                    ("$clientRevision", clientRevision), ("$now", WireTime(now))).ConfigureAwait(false);
-            }
-            else
-            {
-                // ready/in_flight/unknown requests are immutable. Only the successor
-                // intent changes; its key/base are generated after acknowledgement.
-                await ExecuteAsync("""
-                    UPDATE command_queue SET intent_generation=$generation,intent_kind=$kind,
-                        next_intent_json=$intent,next_base_proof_json=NULL,next_base_server_revision=NULL,
-                        next_client_revision=$clientRevision,updated_at_utc=$now
-                    WHERE owner_key=$owner AND item_key=$key;
-                    """, transaction, cancellationToken,
-                    ("$key", Key(task.Id)), ("$generation", generation),
-                    ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
-                    ("$clientRevision", clientRevision), ("$now", WireTime(now))).ConfigureAwait(false);
-            }
-
-            await UpdateDisplayPayloadAsync(task.Id, payload, transaction, cancellationToken).ConfigureAwait(false);
-            await BumpRenderAsync(transaction, cancellationToken).ConfigureAwait(false);
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            return new CommandResult(CommandOutcome.Queued, "已保存，待同步");
+            return result;
         }
         catch (Exception exception) when (exception is SqliteException or IOException)
         {
@@ -356,6 +265,89 @@ public sealed class TaskProjection : IAsyncDisposable
     /// replaced the task rows. The mobile app is read-only; keeping old intents
     /// would otherwise leave optimistic wording in the queue forever.
     /// </summary>
+    private async Task<CommandResult> EnqueueIntentCoreAsync(Guid taskId, TaskAction action, DateTimeOffset now,
+        System.Data.Common.DbTransaction transaction, CancellationToken cancellationToken)
+    {
+        var task = await FindCoreAsync(taskId, transaction, cancellationToken).ConfigureAwait(false);
+        if (task is null)
+        {
+            return new CommandResult(CommandOutcome.NotFound, "任务不在当前账号投影中，请刷新");
+        }
+
+        var queue = await GetQueueCoreAsync(task.Id, transaction, cancellationToken).ConfigureAwait(false);
+        if (queue?.State == "conflict")
+        {
+            return new CommandResult(CommandOutcome.Conflict, "任务存在同步冲突，请先处理");
+        }
+
+        if (action == TaskAction.Complete && task.IsCompleted
+                && (queue is null || queue.State == "pending" || queue.IntentKind == "complete")
+            || action == TaskAction.Archive && task.IsArchived && (queue is null || queue.State == "pending"))
+        {
+            return new CommandResult(CommandOutcome.AlreadyApplied, action == TaskAction.Complete ? "任务已完成" : "任务已归档");
+        }
+
+        var source = queue?.NextIntentJson ?? queue?.IntentJson ?? task.PayloadJson;
+        var payload = action switch
+        {
+            TaskAction.Complete => TaskPayload.SetComplete(source, now),
+            TaskAction.Archive => TaskPayload.SetArchived(source, now),
+            _ => throw new ArgumentOutOfRangeException(nameof(action)),
+        };
+        if (string.Equals(payload, source, StringComparison.Ordinal))
+        {
+            return new CommandResult(CommandOutcome.AlreadyApplied, "操作已保存");
+        }
+
+        var generation = (queue?.IntentGeneration ?? 0) + 1;
+        var clientRevision = TaskPayload.ReadRevision(payload);
+        if (queue is null)
+        {
+            await ExecuteAsync("""
+                INSERT INTO command_queue(owner_key,item_key,intent_generation,intent_kind,intent_json,
+                    operation_id,base_server_revision,client_revision,base_proof_json,state,created_at_utc,updated_at_utc)
+                VALUES($owner,$key,$generation,$kind,$intent,$operation,$base,$clientRevision,$proof,'pending',$now,$now);
+                """, transaction, cancellationToken,
+                ("$key", Key(task.Id)), ("$generation", generation),
+                ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
+                ("$operation", Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)),
+                ("$base", task.ServerRevision), ("$clientRevision", clientRevision),
+                ("$proof", task.BaseProofJson), ("$now", WireTime(now))).ConfigureAwait(false);
+        }
+        else if (queue.State == "pending")
+        {
+            // A request that has not been materialized can be replaced in place.
+            // The placeholder key is stable, and a later materialization computes
+            // the final immutable body and digest once.
+            await ExecuteAsync("""
+                UPDATE command_queue SET intent_generation=$generation,intent_kind=$kind,intent_json=$intent,
+                    client_revision=$clientRevision,request_json=NULL,request_sha256=NULL,
+                    last_error_code=NULL,updated_at_utc=$now
+                WHERE owner_key=$owner AND item_key=$key AND state='pending';
+                """, transaction, cancellationToken,
+                ("$key", Key(task.Id)), ("$generation", generation),
+                ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
+                ("$clientRevision", clientRevision), ("$now", WireTime(now))).ConfigureAwait(false);
+        }
+        else
+        {
+            // ready/in_flight/unknown requests are immutable. Only the successor
+            // intent changes; its key/base are generated after acknowledgement.
+            await ExecuteAsync("""
+                UPDATE command_queue SET intent_generation=$generation,intent_kind=$kind,
+                    next_intent_json=$intent,next_base_proof_json=NULL,next_base_server_revision=NULL,
+                    next_client_revision=$clientRevision,updated_at_utc=$now
+                WHERE owner_key=$owner AND item_key=$key;
+                """, transaction, cancellationToken,
+                ("$key", Key(task.Id)), ("$generation", generation),
+                ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
+                ("$clientRevision", clientRevision), ("$now", WireTime(now))).ConfigureAwait(false);
+        }
+
+        await UpdateDisplayPayloadAsync(task.Id, payload, transaction, cancellationToken).ConfigureAwait(false);
+        return new CommandResult(CommandOutcome.Queued, "已保存，待同步");
+    }
+
     public async Task DiscardCommandsAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -435,6 +427,13 @@ public sealed class TaskProjection : IAsyncDisposable
                 await SetQueueBlockedAsync(id, "attachment_metadata_required", queue.IntentJson, DateTimeOffset.UtcNow, transaction, cancellationToken).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
                 throw new InvalidOperationException("sync.attachment_metadata_required");
+            }
+
+            if (queue.BaseServerRevision <= 0)
+            {
+                await SetQueueBlockedAsync(id, "sync.base_revision_missing", queue.IntentJson, DateTimeOffset.UtcNow, transaction, cancellationToken).ConfigureAwait(false);
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                throw new InvalidOperationException("sync.base_revision_missing");
             }
 
             ChangePushRequestDto request;
@@ -802,7 +801,8 @@ public sealed class TaskProjection : IAsyncDisposable
         }
     }
 
-    public async Task ReplaceSnapshotAsync(SnapshotV2Dto snapshot, DateTimeOffset restoredAt, CancellationToken cancellationToken)
+    public async Task ReplaceSnapshotAsync(SnapshotV2Dto snapshot, DateTimeOffset restoredAt, CancellationToken cancellationToken,
+        bool preserveIntents = false)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         if (snapshot.Items is null || snapshot.Protocol != 2
@@ -833,14 +833,38 @@ public sealed class TaskProjection : IAsyncDisposable
             await ExecuteAsync("DELETE FROM tasks WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
             await ExecuteAsync("DELETE FROM task_tombstones WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
             await ExecuteAsync("DELETE FROM attachments WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
-            // A self-contained snapshot is authoritative; stale local intents must not
-            // shadow the restored payload (the phone is read-only and never pushes them).
-            await ExecuteAsync("DELETE FROM command_queue WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
+            var intents = new List<(Guid TaskId, TaskAction Action)>();
+            var preserveRequests = preserveIntents && string.Equals(Epoch, snapshot.Epoch, StringComparison.Ordinal);
+            if (preserveIntents && !preserveRequests)
+            {
+                await using var command = CreateCommand("""
+                    SELECT item_key,intent_kind FROM command_queue WHERE owner_key=$owner AND state IN('pending','ready','in_flight','unknown');
+                    """, transaction);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    if (Guid.TryParse(reader.GetString(0), out var taskId)
+                        && Enum.TryParse<TaskAction>(reader.GetString(1), ignoreCase: true, out var action))
+                    {
+                        intents.Add((taskId, action));
+                    }
+                }
+            }
+            if (!preserveRequests)
+            {
+                await ExecuteAsync("DELETE FROM command_queue WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
+            }
             foreach (var item in ordered)
             {
                 var proof = WireJson.Serialize(new { snapshotId = snapshot.SnapshotId, itemServerRevision = item.ServerRevision });
                 await ApplyChangeCoreAsync(AuthoritativeChange.From(item), transaction, cancellationToken,
                     item.ServerRevision <= 0 ? null : proof).ConfigureAwait(false);
+            }
+
+            // Reapply intents inside the snapshot transaction, including taps made during its download.
+            foreach (var (taskId, action) in intents)
+            {
+                await EnqueueIntentCoreAsync(taskId, action, restoredAt, transaction, cancellationToken).ConfigureAwait(false);
             }
 
             await ExecuteAsync("""

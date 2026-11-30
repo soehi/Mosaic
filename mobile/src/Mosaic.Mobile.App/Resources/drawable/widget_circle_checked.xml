@@ -2,6 +2,7 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
   <item>
     <shape android:shape="oval">
+      <size android:width="22dp" android:height="22dp" />
       <solid android:color="@color/widget_primary" />
     </shape>
   </item>

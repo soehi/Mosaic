@@ -65,6 +65,16 @@ public sealed class PairingRecoveryStore(ISecretStorage storage)
         return record;
     }
 
+    public async Task<PairingRecoveryRecord?> LoadActiveAsync(
+        string serverOrigin, string reference, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var record = await LoadActiveAsync(now, cancellationToken).ConfigureAwait(false);
+        return record is not null
+            && string.Equals(record.ServerOrigin, serverOrigin, StringComparison.Ordinal)
+            && string.Equals(record.ReferenceSha256, ReferenceDigest(reference), StringComparison.Ordinal)
+            ? record : null;
+    }
+
     public Task DeleteAsync(CancellationToken cancellationToken) => storage.DeleteAsync(Key, cancellationToken);
 
     public static string ReferenceDigest(string reference) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(reference)));

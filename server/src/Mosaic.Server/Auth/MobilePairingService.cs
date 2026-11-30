@@ -56,14 +56,11 @@ internal sealed class MobilePairingService(
         {
             var row = await FindAsync(connection, transaction, "p.reference_hash", hash, token) ?? throw Invalid();
             var now = Now();
-            if (row.ClaimReference == reference && row.DeviceCodeCipher is not null && row.ShortCode is not null)
-                return new MobileClaim(protector.Decrypt(row.DeviceCodeCipher), row.ShortCode, Math.Max(1, row.ExpiresAt - now), IntervalSeconds);
-            if (!row.Active(now) || row.State != "waiting")
-            {
-                throw Invalid();
-            }
-
+            if (!row.Active(now)) throw Invalid();
             await RequireActiveAsync(connection, transaction, row.User.Id, row.FamilyId, now, token);
+            if (row.ClaimReference == reference && row.DeviceCodeCipher is not null && row.ShortCode is not null)
+                return new MobileClaim(protector.Decrypt(row.DeviceCodeCipher), row.ShortCode, row.ExpiresAt - now, IntervalSeconds);
+            if (row.State != "waiting") throw Invalid();
             var id = Guid.NewGuid().ToString("N");
             await connection.ExecuteAsync(transaction,
                 """

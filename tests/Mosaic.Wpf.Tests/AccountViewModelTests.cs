@@ -622,6 +622,10 @@ public sealed class AccountViewModelTests
         var pairing = new TestPairing();
         pairing.OnApprove = () => pairing.StatusResult = OperationResult<MobilePairingStatusDto>.Success(new(MobilePairingState.Consumed, "Android Test", null));
         var window = new MobilePairingWindow(auth, pairing);
+        window.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/Mosaic.Presentation.Wpf;component/Themes/Theme.xaml", UriKind.Relative),
+        });
         try
         {
             window.Show();
@@ -633,11 +637,38 @@ public sealed class AccountViewModelTests
             var confirmation = (StackPanel)controls.Children[2];
             await WaitForPairingWindowAsync(() => confirmation.Visibility == Visibility.Visible);
             var approve = (Button)confirmation.Children[1];
+            var code = (TextBox)confirmation.Children[0];
+            Assert.True(code.IsEnabled);
+            Assert.True(code.Focusable);
+            window.UpdateLayout();
+            var contentHost = Assert.IsType<ScrollViewer>(code.Template.FindName("PART_ContentHost", code));
+            Assert.True(contentHost.ActualHeight >= code.FontSize);
+            code.Text = "0";
+            window.UpdateLayout();
+            var firstDigit = code.GetRectFromCharacterIndex(0);
+            for (var length = 2; length <= code.MaxLength; length++)
+            {
+                code.Text = "012345"[..length];
+                window.UpdateLayout();
+                var first = code.GetRectFromCharacterIndex(0);
+                var last = code.GetRectFromCharacterIndex(length - 1, trailingEdge: true);
+                var viewport = contentHost.TransformToAncestor(code).TransformBounds(new Rect(contentHost.RenderSize));
+                Assert.Equal(firstDigit.X, first.X, precision: 1);
+                Assert.True(first.X > viewport.Left && last.X < viewport.Right);
+            }
             Assert.False(approve.IsEnabled);
-            ((TextBox)confirmation.Children[0]).Text = "123456";
+            pairing.StatusResult = OperationResult<MobilePairingStatusDto>.Success(new(MobilePairingState.Pending, "Android Test", null));
+            await WaitForPairingWindowAsync(() => approve.IsEnabled);
+            code.Text = "１２３４５６";
+            Assert.False(approve.IsEnabled);
+            code.Text = "012345";
             Assert.True(approve.IsEnabled);
             approve.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await WaitForPairingWindowAsync(() => ((TextBlock)controls.Children[0]).Text.Contains("手机已连接", StringComparison.Ordinal));
+            Assert.Equal("012345", pairing.ApprovedCode);
+            await WaitForPairingWindowAsync(() => window.IsBound);
+            Assert.Contains("已绑定", ((TextBlock)controls.Children[0]).Text, StringComparison.Ordinal);
+            Assert.Equal(Visibility.Collapsed, qr.Visibility);
+            Assert.Equal(Visibility.Collapsed, controls.Children[3].Visibility);
         }
         finally { window.Close(); }
     });
@@ -730,12 +761,31 @@ public sealed class AccountViewModelTests
             new("s-2", "Mosaic 手机", "android", DateTimeOffset.UtcNow.AddDays(-5), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(5), false)
         ];
         await signedIn.ViewModel.InitializeAsync();
+        Assert.True(signedIn.ViewModel.HasBoundMobile);
+
+        UiTestApplication.EnsureTheme();
+        var view = new AccountView { DataContext = signedIn.ViewModel };
+        var badge = Assert.Single(LogicalDescendants(view).OfType<TextBlock>(),
+            text => AutomationProperties.GetAutomationId(text) == "MobileBindingStatus");
+        Assert.Equal(Visibility.Visible, badge.Visibility);
 
         await signedIn.ViewModel.RevokeSessionCommand.ExecuteAsync("s-2");
 
+        Assert.False(signedIn.ViewModel.HasBoundMobile);
+        await badge.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        Assert.Equal(Visibility.Collapsed, badge.Visibility);
         var remaining = Assert.Single(signedIn.ViewModel.Sessions);
         Assert.Equal("s-1", remaining.Id);
         Assert.False(signedIn.ViewModel.IsError);
+
+        static IEnumerable<DependencyObject> LogicalDescendants(DependencyObject parent)
+        {
+            foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+            {
+                yield return child;
+                foreach (var descendant in LogicalDescendants(child)) yield return descendant;
+            }
+        }
     });
 
     [Fact]

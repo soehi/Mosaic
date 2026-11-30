@@ -1,5 +1,17 @@
 # Mosaic：实施与验证记录
 
+## Android 0.3.10 小组件离线完成与连接图标（2026-11-30）
+
+- 根因位置：旧 `mobile/src/Mosaic.Mobile.App/Widgets/WidgetTaskActionWorker.cs` 的 `Enqueue` 给完成动作加了联网约束，`DoWork` 进入旧 `WidgetRuntime.ExecuteAsync`，经 `MobileKernel.ApplyTaskActionAsync` 等待会话和同步 HTTP 后才刷新列表。旧 `SyncCoordinator.SynchronizeAsync` 在下载快照前读取命令队列，快照替换会清除下载期间新增的命令。原 `Resources/drawable/widget_network_connected.xml` 和 `widget_network_disconnected.xml` 使用四方块图案。
+- 本地动作：`mobile/src/Mosaic.Mobile.App/Widgets/WidgetTaskActionWorker.cs` 的 `Enqueue`、`DoWork` 立即安排本地保存，成功后另排联网工作。同目录的 `WidgetRuntime.cs` 的 `SaveCompletionAsync`、`RenderCachedAsync`、`RenderAll` 保存后通知 Launcher 重新读取行，并用投影版本保护较新的渲染状态。`RefreshAsync` 的网络阶段释放本地操作锁，`ApplyPairingAsync` 在会话切换时清除旧模型与探测状态。`TaskWidgetProvider.cs` 的 `OnUpdate`、`RenderFromCacheAsync` 在 Launcher 更新时读取已有缓存。MuMu 覆盖安装时，Launcher 会把小组件重置为初始画面，原 `MosaicApplication.OnCreate` 只安排联网同步，导致服务不可达时新进程未重绘。`OnCreate` 现在发现已有小组件就异步读取本地投影并重绘。
+- 本地投影：`mobile/src/Mosaic.Mobile.Core/Auth/SessionManager.cs` 的 `ReadLocalAsync` 从已保存会话确定账号分区。`mobile/src/Mosaic.Mobile.Core/MobileKernel.cs` 的 `SaveTaskIntentAsync`、`OpenCachedProjectionAsync`、`RunSyncAsync`、`ChangeSessionAsync` 将 SQLite 读写与远端同步分开。`mobile/src/Mosaic.Mobile.Core/Projection/TaskProjection.cs` 的 `EnqueueIntentCoreAsync` 同事务保存任务显示状态和待发命令，`MaterializeNextAsync` 按同步协议校验版本和附件，`ReplaceSnapshotAsync` 在快照事务内保留同一 epoch 的请求或在 epoch 改变时重放仍适用的意图。`mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs` 的 `SynchronizeAsync`、`PullAsync` 在恢复快照时保留本地动作，并让未发完的命令继续重试。
+- 后台同步和图标：`mobile/src/Mosaic.Mobile.App/Widgets/SyncScheduler.cs` 的 `EnqueueAfterTaskAction`、`ObserveConnectivity`、`MobileSyncWorker.DoWork` 负责静默排队、网络切换时重绘和后台重试。`mobile/src/Mosaic.Mobile.App/MosaicApplication.cs` 的 `OnCreate` 注册网络观察。`Widgets/WidgetServerStatusStore.cs` 的 `Read`、`Reset` 在无网络时显示断开，并在切网后清除旧探测结果。`Widgets/WidgetRenderer.cs` 的 `BuildViews` 把服务器状态图标和手动刷新进度分别绑定。`Resources/drawable/widget_network_connected.xml`、`widget_network_disconnected.xml` 使用 Wi-Fi 弧线与圆点，断开版加斜线。`Resources/values/colors.xml`、`values-night/colors.xml` 提供浅色和深色主题颜色。`Resources/xml/widget_tasks_info.xml` 将小组件最小高度和最小缩放高度统一为 48 dp。
+- 测试位置：`server/tests/Mosaic.Server.Tests/MobileCrossEndTests.cs` 的 `Phone_completion_reaches_the_server_and_desktop_pull` 用真实服务端验证手机重开投影后上传、服务端确认以及 Windows 使用的 `/v1/sync/pull` 返回完成状态。`mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs` 的 `Enqueue_task_intent_persists_without_a_network_round_trip`、`Completion_saves_while_a_sync_is_waiting_for_the_server` 覆盖访问令牌过期、无 HTTP 写入、重开投影、在途同步和回执清理。`mobile/tests/Mosaic.Mobile.Tests/PersistenceV2Tests.cs` 的 `Empty_attachment_changes_do_not_delete_metadata_and_incomplete_task_is_not_sent` 验证本地先保存、附件元数据不全的命令继续留在手机，`Snapshot_recovery_keeps_local_completion` 验证同一 epoch 保留请求 ID 和摘要、epoch 变化时按新快照重放完成意图。移动端 Core 定向测试 94 项全部通过。
+- 安装与发布：`mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj:12` 将试用包更新为 0.3.10、versionCode 15。包名仍是 `app.mosaic.tasks`，沿用 `projections-v4` 和 SQLite schema 2，覆盖升级复用已有数据库和凭据，无需数据迁移。ARM64 Release 构建通过，`aapt` 与 `apksigner` 验证了包名、架构、版本与签名，证书与 0.3.9 试用包一致。产物与校验文件在 `D:\Code\Mosaic\artifacts\widget-offline-delivery-revised`。发布说明见 `docs/releases/changelog.md` 顶部。
+- MuMu 验收：隔离包在 Wi-Fi 保持开启、服务器通路移除时，点击圆圈立即移除待办，刷新按钮保持静止，桌面同步接口尚无完成记录。第二条任务离线完成后同签覆盖安装，PID 已变化，仍能从本地缓存读出剩余待办。启动时连通状态尚待探测，使用灰色斜线图标。两次恢复通路后均由后台同步，桌面接口 `/v1/sync/changes` 对两条任务各返回一条完成记录，图标恢复绿色。脚本输出 `PASS` 且退出码为 0，随后测试宿主关闭时记录 `OperationCanceledException`。本轮使用 MuMu x86_64 隔离包和本地测试服务，未实测同时关闭 Wi-Fi 与移动数据、ARM64 真机或 Windows 窗口。
+- 源码同步复验：Android Core 94/94、服务端 105/105、Windows 账户与配对 43/43。小组件、桌面配对及服务端配对改动与各自的测试和说明一同提交。本轮沿用已交付的 Android 试用包，不生成 MSI。
+- 回滚：`D:\Code\Mosaic\artifacts\widget-offline-before-qe3z1as3` 保存本轮修改前的文件，按对应相对路径恢复。已安装的新版本如需回滚，使用同签、版本号更高的前一版源码构建原位覆盖，保留应用数据。
+
 ## v2 同步按权威版本校验（2026-11-30）
 
 - 根因位置：`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` 的 `ExecuteAsync`，修复前基线第 66 行。客户端发送的 `baseServerRevision` 即使已匹配权威项，服务端仍要求提交设备具有对应的读取证据，缺失时返回 `409 sync.unverified_base`。账户页的绑定状态来自配对流程，写入由同步接口独立处理。
@@ -7,6 +19,79 @@
 - 测试改动：`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 的 `Matching_revision_can_be_updated_from_another_device`、`Legacy_base_zero_applies_only_to_the_original_upload` 和 `Legacy_account_without_read_proof_still_accepts_uploader_base_zero_command` 覆盖跨设备写入与读取、同操作重放、过期版本、账号隔离及存量迁移。服务端测试 105 项通过，含 `MobileCrossEndTests` 的真实 HTTP 跨端用例。
 - 契约与发布说明：`docs/sync-recovery-plan.md` §1.2、§3.4、§3.5、§8 和 `docs/releases/changelog.md` 的服务端 0.1.8 条目同步记录规则。已有 v2 安装可沿用现有客户端与数据库，早期归档由服务端在适用的写请求中直接核对。
 - 部署识别：`server/Directory.Build.props:12` 将服务端版本标记为 `0.1.8`。部署后以 `/health` 返回 `status=ok` 和 `version=0.1.8` 为准，不调整桌面或移动版本，不重建安装包。
+
+## 小组件右上角服务器状态（2026-11-30）
+
+- 根因位置：`mobile/src/Mosaic.Mobile.App/Resources/layout/widget_refresh_control.xml` 原把单独刷新按钮放在卡片右侧中线，无法表达服务器连接状态；刷新阶段沿用状态卡片的 headline/detail 文本，且 `widget_task_row.xml` 使用平台默认 selectable ripple，部分 Launcher 显示过大的黑色反馈圈。
+- 改动位置：`widget_refresh_control.xml` 将刷新按钮放到右上角，并在其左侧增加 20 dp 服务器状态标志；`widget_network_connected.xml` / `widget_network_disconnected.xml` 通过主题色区分最近一次服务器请求成功或离线。`CardModel.ServerReachable` 由 `MobileKernel.SynchronizeAsync` 和任务动作同步结果更新；`WidgetServerStatusStore` 将已知连通状态写入私有 SharedPreferences，重启后仍能显示最近状态。无已知探测结果时显示中性离线色，避免把“未检测”误报成已连接。
+- 缓存与文字：刷新前由 `WidgetRuntime.RenderCachedAsync` 先展示 SQLite 已有投影，随后在同一小组件实例中完成同步；列表数据继续使用账户隔离投影，网络状态另存本地。`WidgetRenderer.BuildViews` 在刷新进度期间隐藏具体 headline/detail，顶部仅显示进度图形，不弹出刷新失败 Toast。
+- 点击反馈：新增 `widget_circle_ripple.xml`，通过 26 dp 圆形 mask 和 14 dp 半径约束圆圈反馈，不改变 48 dp 可点击区域；浅色/深色主题分别定义涟漪和连接状态颜色。
+- 验收：Android Release ARM64 构建通过，移动端 Core 测试 91/91；APK 版本 0.3.9、versionCode 14，SHA-256 已写入 `artifacts/widget-network-status-delivery/SHA256SUMS` 并验证。当前模拟器连接已断开，因此本轮 Launcher 真实界面验收留给用户；本次不更改 Windows 客户端版本，也不打包 MSI。Windows 端已有正常同步能力，本需求仅改 Android 小组件展示与交互，因此不升级桌面客户端。APK 使用调试签名，无法覆盖不同证书签名的正式安装。
+- 回退：本轮回退文件为 `mobile/src/Mosaic.Mobile.App/Resources/layout/widget_refresh_control.xml`、`widget_tasks.xml`、`widget_tasks_tall.xml`、`widget_tasks_preview.xml`、`widget_task_row.xml`、`Resources/values/colors.xml`、`values-night/colors.xml`、`values/strings.xml`、`Widgets/WidgetRenderer.cs`、`WidgetRuntime.cs`、`WidgetRefreshWorker.cs`、`WidgetServerStatusStore.cs`、`Resources/drawable/widget_circle_ripple.xml`、`widget_network_connected.xml`、`widget_network_disconnected.xml`、`Mosaic.Mobile.Core/Cards/CardModel.cs` 与 `MobileKernel.cs`。移除新增状态存储/图标资源并恢复上述文件即可回退；无数据库 schema 迁移。
+
+## Android 任务圆圈完成与静默同步（2026-11-30）
+
+- 根因位置：`af34204:mobile/src/Mosaic.Mobile.Core/MobileKernel.cs:144` 的 `ExecuteAsync` 把 Complete/Archive 一律改为 `CommandOutcome.Rejected` 并返回 `ReadOnlyMessage`；`af34204:mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs:33` 在发现本地命令时先恢复快照，再调用 `TaskProjection.DiscardCommandsAsync`，因此即使用户意图已经入队也会被下一次拉取丢弃；`af34204:mobile/src/Mosaic.Mobile.App/Widgets/WidgetActionReceiver.cs:37` 对任务点击只显示 Toast；`af34204:mobile/src/Mosaic.Mobile.App/Widgets/TaskWidgetService.cs:100` 给整行和圆圈设置同一个只读 FillIn Intent；`widget_task_row.xml:2` 的外层 `FrameLayout` 没有 ID，部分 Launcher 把点击派发到集合项根视图时找不到可用的 FillIn，表现为圆圈不可点或点击无反馈。后台虽有 15 分钟 `MobileSyncWorker`，但只执行只读拉取，无法上送本地完成状态。
+- 同步实现位置：`SyncCoordinator.SynchronizeAsync`（`mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs:22`）恢复 capabilities → epoch/snapshot 恢复 → `MaterializeNextAsync` → `PushAsync` → 回执校验 → `ConfirmCommandAsync` → 分页拉取。快照重建前先读取待发送命令（同文件 `:39`），重建后按任务 ID 重新入队，避免离线点击在 epoch 变化时丢失。`MobileKernel.ApplyTaskActionAsync`（`MobileKernel.cs:171`）先持久化意图，再走该同步器；离线、限流、未知回执分别返回 Queued 或明确错误。只读 `PullReadOnlyAsync` 仅保留给兼容调用，应用主路径改用读写同步。
+- 圆圈交互位置：`WidgetTaskService.TaskWidgetFactory.GetViewAt`（`TaskWidgetService.cs:90`）把完成动作只绑定到未完成任务的圆圈，`widget_row_circle` 固定 48 dp 宽并撑满行高；行正文与新增的 `widget_row_frame` 继续使用只读 FillIn，点标题不会误完成任务。`widget_task_row.xml` 行高和外层 ID 已调整，`WidgetTaskActionWorker`（新增）在广播接收后通过 WorkManager 执行 `WidgetRuntime.ExecuteAsync`，不显示刷新旋转。`WidgetActionReceiver.OnReceive` 只负责校验任务 ID 并调度该 Worker；提示文本改为 `MobileKernel.RowHintMessage`。
+- 静默同步位置：`SyncScheduler.SchedulePeriodic` 继续按系统最小 15 分钟周期调度，启动、开机、包替换、小组件更新均调用 `EnqueueNow`；本轮 `SynchronizeAsync` 同时推送本地队列并拉取服务端增量，后台 Worker 不经过界面，也不设置 `WidgetRefreshWorker` 的旋转状态。`WidgetRuntime.ExecuteAsync` 的异常回退保留最后任务列表。
+- 源码验收：移动端核心测试 91/91，服务端 104/104，桌面同步核心 12/12，WPF 188/188；`MobileCrossEndTests.Phone_completion_reaches_the_server_and_desktop_pull` 使用真实 Kestrel 服务端验证手机 Core 在重开投影后推送完成命令，服务端 item 为 `isCompleted=true`，并沿 Windows 实际使用的 `GET /v1/sync/pull?deviceId=desktop-a&cursor=0&epoch=...` 读到该完成状态。`KernelTests.Archive_action_pushes_the_intent_and_confirms_the_receipt` 覆盖入队、推送、回执确认和卡片更新。
+- 设备验收：MuMu Android 15、720×1280、x86_64 测试包 0.3.8（versionCode 13）。无界面配对成功后，桌面种入任务出现在 Launcher；点击未完成圆圈，行从“未完成”分组消失，服务端 item 变为已完成，桌面同步拉取包含该状态；随后在 Launcher 前台且未打开应用的情况下种入新任务，发送系统 `APPWIDGET_UPDATE` 广播触发后台 Worker，新任务 1 秒内出现在小组件，截图中刷新按钮保持箭头、未出现旋转进度环。日志与截图位于 `artifacts/widget-silent-complete-local/`，主日志为 `artifacts/widget-silent-complete-smoke.log`。发布产物位于 `artifacts/widget-silent-delivery/`：Windows 0.19.14 x64 MSI、Android 0.3.8 ARM64 调试签名 APK、三张设备截图和 `SHA256SUMS`，五项摘要均已用 `sha256sum -c` 通过；MSI 470 文件柜内容、快捷方式、维护路由与升级状态验证通过，本机覆盖安装未执行。
+- 兼容范围：本轮在 MuMu 的 Launcher 与 48 dp 圆圈触摸区实测通过；未取得用户反馈的具体机型、Launcher 或截图，因此“某些手机不适配”的其他 ROM 只能按外层 FrameLayout + 子视图 FillIn + 撑满行高这三层兼容路径交付，不宣称所有 Launcher 已覆盖。物理相机与正式域名 App Link 自动验证未在本轮重复。
+- 迁移与回退：沿用现有包名、versionCode 13 覆盖 12、现有 SQLite 投影 schema 2、命令队列和账户会话，无数据库迁移；0.3.6/0.3.7 只读版本已丢弃的旧命令不会恢复，升级后新点击立即入队。回退源码使用 `artifacts/widget-silent-complete-before/` 中的同路径备份，并删除新增的 `WidgetTaskActionWorker.cs`。Android 测试包使用调试签名，正式安装仍需原签名。
+
+## Android 小组件刷新与 Windows 绑定反馈（2026-11-30）
+
+- 根因位置：`mobile/src/Mosaic.Mobile.App/Resources/layout/widget_tasks.xml` 和 `widget_tasks_tall.xml` 的旧刷新按钮位于登录提示区，`WidgetRenderer.BuildViews` 显示任务列表时会隐藏整个提示区。旧 `WidgetActionReceiver.OnReceive` 点击刷新后整块切到同步占位，任务会暂时消失。`widget_task_row.xml` 的圆圈缺少独立的完成状态描述。Windows 的 `MobilePairingWindow.ShowState` 在手机领取会话后只显示连接成功，`AccountView.OpenMobilePairing` 关闭对话框时也没有刷新设备会话来显示绑定状态。
+- Android 刷新位置：`widget_tasks.xml`、`widget_tasks_tall.xml` 和 `widget_tasks_preview.xml` 将刷新入口放在右侧。新增 `widget_refresh_control.xml` 和 `widget_refresh_icon.xml`，在同一触摸区切换刷新箭头与旋转进度环。`WidgetActionReceiver.OnReceive` 接入新增的 `WidgetRefreshWorker.Enqueue` 和 `DoWork`。`WidgetRenderer.BuildViews` 绑定旋转状态，`WidgetRuntime.RenderCurrent`、`RefreshAsync`、`RenderAll`、`RenderOne` 和 `TaskWidgetProvider.OnUpdate` 负责模型刷新和重绘。`WidgetViewport.ForHost` 移除右侧旧装饰的占位逻辑。
+- Android 圆圈位置：`widget_task_row.xml` 保留 44 dp 触摸区并添加反馈。`widget_circle_outline.xml` 绘制 22 dp 空心圆，`widget_circle_checked.xml` 绘制实心对勾。`strings.xml` 添加刷新与完成状态提示。`TaskWidgetService.TaskWidgetFactory.GetViewAt` 根据任务状态显示圆圈，点击仍提示在电脑端管理。`Mosaic.Mobile.App.csproj` 更新至 0.3.7（versionCode 12）。
+- Windows 改动位置：`MobilePairingWindow.ShowState` 和 `IsBound` 在服务端返回 `Consumed` 后显示「手机已绑定」，并收起二维码与下载提示。`AccountView.xaml` 的 `MobileBindingStatus` 显示「已绑定」。`AccountView.OpenMobilePairing` 关闭窗口后刷新会话。`AccountViewModel.HasBoundMobile` 和 `ReplaceSessions` 根据有效 Android 会话更新标记。`Localization/zh.xaml`、`Localization/en.xaml` 提供相应文案。
+- 源码验收：移动端核心测试 91/91，WPF 账户测试 43/43。`AccountViewModelTests.cs` 覆盖前导零、会话领取后的绑定提示，以及账户页标记在撤销后的收起。0.19.13 实际配对窗口在浅色与深色主题逐位显示 `012345`，回车按原样提交，领取会话后显示「手机已绑定」。
+- 模拟器验收：MuMu 将 0.3.7 同签名覆盖安装到已有测试小组件。本地 HTTPS 服务完成六位码领取与任务同步。点击刷新触发 `/v1/sync` 读取，两帧进度环区域相差 276 个像素，原任务文字与圆圈区域一致，同步后新任务出现且按钮恢复。测试包对本地证书的配置只在隔离构建目录存在。物理相机和线上 App Link 留待对应设备验收。
+- 圆圈验收：模拟器的未完成分组显示空心圆，已完成分组显示实心对勾，均有对应的无障碍描述。点击已完成圆圈后，任务仍在原分组。系统日志记录收到 Toast 请求，但模拟器设置屏蔽了提示显示。
+- MSI 验收：本地源码测试通过后，以独立 0.19.13 发布目录打包 `Mosaic-0.19.13-win-x64.msi`。WiX 结构、快捷方式、维护流程和 470 个柜内文件校验通过。`DetectInstallState` 将本机 0.19.12 判为 `Upgrade`，本机覆盖安装未执行。MSI、Android 测试 APK 与 `SHA256SUMS` 位于 `artifacts/widget-refresh-delivery/`。
+- 升级与回退：沿用同包名、现有小组件实例、分组配置、账户会话与现有投影格式，无需数据迁移。Android 本地 APK 使用调试证书，覆盖安装要求原包使用同一证书。源码可用 `artifacts/widget-refresh-before/` 中的同路径备份选择性还原，再删除本节列出的三个新增 Android 源码文件，保留本轮以前的配对修复。
+
+## Windows 配对码逐位显示（2026-11-30）
+
+- 根因位置：`src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs:31` 的旧输入框使用 132 DIP 固定宽度和居中排版。配合 `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml:104` 的通用文本框模板，输入变长时首位随整串向左移，六位码的首位字形触及文本视口并被裁切。`0.19.11` 的浅色和深色渲染截图均复现 `012345` 首位 `0` 左侧缺失。
+- 改动位置：`MobilePairingWindow.cs:31` 为配对输入框单独设置宽度、留白和字号，让数字从固定左边距逐位显示。`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs:644` 在真实主题模板下检查首位位置固定、最后一位始终落在可见区域。授权条件继续由 `MobilePairingWindow.CanApprove` 判断。
+- 用户可见变化：输入时立即显示实际数字，完整保留前导零，退格立即擦除最后一位。使用 Windows 键盘事件分别在浅色和深色主题键入 `012345`，检查每个前缀的渲染像素，并查看完整六码截图。进入 `Pending` 后按 Enter 原样提交。无需迁移用户数据。源码回退可使用 `artifacts/pairing-visible-before/` 中的改动前文件。
+- 发布程序集验收：`0.19.12` 在浅色和深色主题中通过 `SendInput` 逐位键入、退格和回车提交。第一位在一至六位输入时的横坐标均为 28.0 DIP，截图中的六码完整可见。配对定向回归通过 8/8，发布程序启动烟测通过 1/1。结果见 `artifacts/pairing-visible-final.log`、`artifacts/pairing-visible-focused.log` 和 `artifacts/pairing-visible-startup.log`。
+- 安装包验收：隔离构建生成 `0.19.12` Windows x64 预览 MSI，沿用原有安装目录和用户数据格式。Windows Installer 的 `DetectInstallState` 识别本机 `0.19.11` 并返回 `Upgrade`。470 个柜内文件逐一通过 SHA-256 校验，安装包的交付校验清单已复验。日志为 `artifacts/pairing-visible-package.log` 与 `artifacts/pairing-visible-upgrade.log`，安装包及 `SHA256SUMS` 位于 `artifacts/pairing-visible-delivery/`。升级检测未写入本机安装，正式发布尚未执行。
+
+## Windows 配对修复包升级复验（2026-11-30）
+
+- 根因位置：上一轮 Windows 候选包沿用了本机已安装的 `0.19.10`，候选与已安装程序的 `ProductCode` 不同。`build/installer/actions/MosaicInstallerActions.cpp:660` 的同版本保护会阻止候选覆盖旧安装。对旧候选执行 Windows Installer 的 `DetectInstallState`，实际返回 `BlockedSameVersion`，与已安装目录仍加载旧配对程序集的结果一致。
+- 改动位置：在 `artifacts/pairing-package-work/` 的隔离构建中，将 `Directory.Build.props`、更新说明和 MSI 的 `ProductVersion` 一并设为 `0.19.11`。配对实现沿用本轮下方记录的 `src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs:31`、`:98`、`:109` 和 `:160`。继续使用既有 `MajorUpgrade`、安装位置和用户数据目录。数据库、设置和会话无需迁移。
+- 键盘验收：使用真实 WPF 主题和 `ShowDialog` 打开配对窗口，以测试替身模拟扫码后的状态变化。本机已安装的 `0.19.10` 未将初始键盘焦点交给配对码输入框，见 `artifacts/pairing-keyboard-installed-baseline.log`。对 `0.19.11` 发布目录运行相同验收，通过 Windows `SendInput` 键入 `012345`，确认手机领取前按钮不可用，进入 `Pending` 后焦点和六位码保留，按 Enter 原样提交，进入 `Consumed` 后显示“手机已连接”。配对窗口定向回归通过 8/8，见 `artifacts/pairing-keyboard-smoke.log` 和 `artifacts/pairing-keyboard-focused.log`。
+- 升级验收：对新 MSI 调用同一 `DetectInstallState`，实测返回 `Upgrade`，准确识别本机安装的 `0.19.10`，见 `artifacts/pairing-keyboard-new-msi-state.log`。安装器静态校验通过，470 个包内文件逐一核对 SHA-256。隔离发布程序成功到达主窗口。候选和校验清单位于 `artifacts/pairing-windows-delivery/`。升级检测未执行写入步骤，实际覆盖安装和正式发布尚未执行。
+
+## Android 小组件与 Windows 六位码配对修复（2026-11-30）
+
+**根因位置**
+
+- `af34204:mobile/src/Mosaic.Mobile.App/AndroidManifest.xml:30` 把外部配对链接交给相机页。同版 `Widgets/PairingWorker.cs:96` 只按过期时间恢复领取记录，换扫二维码时会沿用旧配对码。`Widgets/WidgetRenderer.cs:57` 只在未登录分支显示配对码，回退布局也没有读取配对状态。
+- `af34204:mobile/src/Mosaic.Mobile.App/Widgets/WidgetViewport.cs:26` 以 Java `SizeF` 对象作托管字典键。MuMu 桌面报告相同宽高的多个对象，传入 Android `RemoteViews` 映射时触发重复键，组件只能显示回退布局。
+- `af34204:src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs:30` 给 22 DIP 字号的输入框固定 34 DIP 高度，主题上下各 10 DIP 的内边距挤压了文字区域。同文件第 119 行在桌面批准后提前显示连接成功。
+- `af34204:server/src/Mosaic.Server/Auth/MobilePairingService.cs:59` 在有效期和发起会话校验前返回幂等领取结果，过期引用仍可重领，重领结果也未反映实际剩余时间。
+
+**改动位置**
+
+- `mobile/src/Mosaic.Mobile.App/AndroidManifest.xml` 和新增 `Platform/PairingLinkActivity.cs` 把外部 HTTPS 配对链接交给无界面入口。`Platform/ScanActivity.cs` 的 `TryFinishScan` 在小组件相机识别有效链接后关闭扫码页。
+- `mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs` 的 `PendingPairingStore` 与 `PairingRunner` 按任务 ID 维护当前扫码，并使用二维码的 HTTPS 来源领取、轮询和保存会话。`Widgets/WidgetRenderer.cs` 的 `PairingText` 为常规及回退布局提供配对提示和六位码。`Widgets/WidgetViewport.cs` 的 `ForHost` 按宽高数值去重后构建 Android 响应式布局。
+- `mobile/src/Mosaic.Mobile.Core/Auth/PairingRecovery.cs` 的 `LoadActiveAsync` 按服务器来源、二维码引用摘要和有效期恢复。`mobile/src/Mosaic.Mobile.Wire/AuthDtos.cs` 定义领取请求、领取结果和手机轮询状态。`mobile/tests/Mosaic.Mobile.Tests/PairingRecoveryTests.cs` 覆盖换码、换服务器和带前导零的恢复。
+- `src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs` 的输入框使用 50 DIP 最小高度。`CanApprove` 在服务端进入 `pending` 且有六位 ASCII 数字时允许确认。状态轮询到 `consumed` 后显示连接完成。`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs` 和 `TestPairing.cs` 覆盖真实主题、可输入区域、按钮状态以及 `012345` 原样提交。
+- `server/src/Mosaic.Server/Auth/MobilePairingService.cs` 的 `ClaimAsync` 先校验配对期限及发起会话，再恢复已领取结果。`server/tests/Mosaic.Server.Tests/MobilePairingTests.cs` 覆盖过期重领、手机 DTO、桌面状态、会话下发和只读任务同步。
+
+配对窗口和 Android 小组件沿用 `/v1/mobile/pairing` 协议。服务端发码有效期为 300 秒，初始轮询为 2 秒，会话下发后的恢复窗口为 300 秒。六位码始终按字符串传输。已有数据库、会话存储与配置格式继续读写，升级无需数据迁移。临时配对可重新扫码建立。
+
+**验证**
+
+- Android Core 91/91、Windows WPF 188/188、服务端 104/104、架构 5/5。Android Release 构建和 Manifest 检查通过，Windows Release/MSI 构建及归档校验通过。
+- MuMu Android 15 使用独立测试包和本地 HTTPS 服务完成端到端验收。通过 `ACTION_VIEW` 激活配对链接后，Launcher 恢复到前台，小组件显示六位码。验收程序读取可见配对码并通过桌面 API 批准，服务端进入 `consumed`，同一小组件显示桌面写入的任务。验收日志为 `artifacts/pairing-local-smoke.log`。物理相机扫码和正式域名 App Link 自动验证尚未实测。
+- Windows 全量隔离运行通过 504/515。两项固定输出路径的架构用例在约定路径重跑通过，SQLite 合约失败在修复前版本复现，其余 8 项桌面烟测保留在 `artifacts/pairing-desktop-all-tests.log`。
+- 候选 MSI 和调试签名 APK 位于 `artifacts/pairing-delivery/`，显示版本沿用 0.19.10 和 0.3.6。`SHA256SUMS` 用于验证两个候选包。正式 Android 安装需使用原签名覆盖升级，部署清单仍指向当前正式包。源码回滚基线为 `af34204`，记录在 `artifacts/pairing-before-revision.txt`。
 
 ## 阶段 2 跨包集成验收（2026-11-28）
 

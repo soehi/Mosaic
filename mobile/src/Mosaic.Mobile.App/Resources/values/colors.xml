@@ -8,4 +8,7 @@
   <color name="widget_primary_container">#FFFFE6BF</color>
   <color name="widget_on_primary">#FFFFF5E8</color>
   <color name="widget_outline">#5570401E</color>
+  <color name="widget_network_connected">#FF16834A</color>
+  <color name="widget_network_disconnected">#FF45474B</color>
+  <color name="widget_circle_ripple">#3370401E</color>
 </resources>

@@ -27,8 +27,8 @@
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
-    <activity android:name="app.mosaic.tasks.ScanActivity" android:exported="true" android:excludeFromRecents="true"
-              android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+    <activity android:name="app.mosaic.tasks.PairingLinkActivity" android:exported="true" android:excludeFromRecents="true"
+              android:noHistory="true" android:theme="@android:style/Theme.NoDisplay">
       <!-- App Links run headless: the widget shows the pairing code. -->
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />

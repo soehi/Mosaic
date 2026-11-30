@@ -41,6 +41,26 @@ public sealed class SessionManager : IAccessTokenSource
 
     public Uri? BaseUri => _configuration?.BaseUri;
 
+    public async Task<SessionRestoreResult> ReadLocalAsync(ServerConfiguration configuration, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var stored = await _tokens.LoadSessionAsync(configuration.NormalizedOrigin, cancellationToken).ConfigureAwait(false);
+            if (stored is null)
+            {
+                return SessionRestoreResult.SignedOut();
+            }
+
+            return stored.RefreshTokenExpiresAt <= _time.GetUtcNow()
+                ? SessionRestoreResult.Expired("auth.refresh_expired")
+                : SessionRestoreResult.SignedIn(stored.UserId);
+        }
+        catch (SecretStorageException)
+        {
+            return SessionRestoreResult.Unavailable("store.unavailable");
+        }
+    }
+
     public async Task<SessionRestoreResult> RestoreAsync(ServerConfiguration configuration, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(configuration);

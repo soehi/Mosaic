@@ -52,6 +52,7 @@ public sealed class KernelTests : IDisposable
         Assert.Single(model.Rows);
         Assert.Equal("整理周报", model.Rows[0].Title);
         Assert.StartsWith("离线", model.Detail, StringComparison.Ordinal);
+        Assert.False(model.ServerReachable);
     }
 
     [Fact]
@@ -63,7 +64,11 @@ public sealed class KernelTests : IDisposable
         {
             "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
             _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) && method == "GET" =>
-                FakeMosaicApi.Ok(new SyncChangePageDto { Changes = [], NextCursor = "7", HasMore = false }),
+                FakeMosaicApi.Ok(new SyncChangePageDto
+                {
+                    Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef",
+                    Changes = [], NextCursor = "7", HasMore = false,
+                }),
             "v1/sync/capabilities" => FakeMosaicApi.Ok(new SyncCapabilitiesDto
             {
                 Protocol = 2, MinClientProtocol = 2, Epoch = "0123456789abcdef0123456789abcdef",
@@ -77,6 +82,7 @@ public sealed class KernelTests : IDisposable
         Assert.Equal(CardState.Ready, model.State);
         Assert.Single(model.Rows);
         Assert.Equal("1 项待办", model.Headline);
+        Assert.True(model.ServerReachable);
     }
 
     [Fact]
@@ -94,12 +100,23 @@ public sealed class KernelTests : IDisposable
     }
 
     [Fact]
-    public async Task Archive_action_is_rejected_with_the_read_only_prompt()
+    public async Task Archive_action_pushes_the_intent_and_confirms_the_receipt()
     {
         var harness = CreateHarness(configured: true, withSession: true);
-        harness.Api.Responder = (_, path, _) => path switch
+        harness.Api.Responder = (method, path, body) => path switch
         {
             "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
+            "v1/sync/capabilities" => FakeMosaicApi.Capabilities(),
+            "v1/sync/changes" when method == "POST" => FakeMosaicApi.Applied((ChangePushRequestDto)body!),
+            _ when method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal) =>
+                FakeMosaicApi.Ok(new SyncChangePageDto
+                {
+                    Protocol = 2,
+                    Epoch = "0123456789abcdef0123456789abcdef",
+                    Changes = [],
+                    NextCursor = "43",
+                    HasMore = false,
+                }),
             _ => throw new InvalidOperationException(path),
         };
         SeedProjection(
@@ -111,36 +128,76 @@ public sealed class KernelTests : IDisposable
 
         var result = await harness.Kernel.ExecuteAsync(Sample.TaskId, CardAction.Archive, CancellationToken.None);
 
-        Assert.False(result.IsSuccess);
-        Assert.Equal(CommandOutcome.Rejected, result.Outcome);
-        Assert.Equal(MobileKernel.ReadOnlyMessage, result.Message);
-        Assert.Equal(2, result.Model.Rows.Count);
-        Assert.Contains(result.Model.Rows, row => row.Title == "第二项");
-        Assert.DoesNotContain(harness.Api.Requests, request => request.Path == "v1/sync/changes");
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Equal(CommandOutcome.Applied, result.Outcome);
+        Assert.Equal("已归档并同步", result.Message);
+        Assert.Equal("第二项", Assert.Single(result.Model.Rows).Title);
+        Assert.Contains(harness.Api.Requests, request => request.Method == "POST" && request.Path == "v1/sync/changes");
     }
 
     [Fact]
-    public async Task Enqueue_task_intent_is_read_only_and_leaves_the_queue_empty()
+    public async Task Enqueue_task_intent_persists_without_a_network_round_trip()
+    {
+        var harness = CreateHarness(configured: true, withSession: true, accessTokenExpired: true);
+        harness.Api.Responder = (_, path, _) => throw new InvalidOperationException(path);
+        await using var projection = SeedProjection(harness.Configuration, Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)));
+
+        var result = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, CancellationToken.None);
+
+        Assert.Equal(CommandOutcome.Queued, result.Outcome);
+        Assert.True(Assert.Single(result.Model.Rows).IsCompleted);
+        Assert.Empty(await harness.Kernel.ReadTasksAsync(WidgetTaskGroup.Pending, 10, CancellationToken.None));
+        Assert.Equal("pending", (await projection.GetQueueAsync(Sample.TaskId, CancellationToken.None))!.State);
+        var factory = new FakeApiFactory(harness.Api);
+        var reopened = new MobileKernel(new FixedServerConfigProvider { Configuration = harness.Configuration },
+            new SessionManager(factory, harness.Tokens), factory, _directory.Path);
+        Assert.Equal(Sample.TaskId, Assert.Single(await reopened.ReadTasksAsync(WidgetTaskGroup.Completed, 10, CancellationToken.None)).Id);
+        Assert.Empty(harness.Api.Requests);
+    }
+
+    [Fact]
+    public async Task Completion_saves_while_a_sync_is_waiting_for_the_server()
     {
         var harness = CreateHarness(configured: true, withSession: true);
-        harness.Api.Responder = (_, path, _) => path switch
+        await using var projection = SeedProjection(harness.Configuration, Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)));
+        using var enterNetwork = new ManualResetEventSlim();
+        using var finishNetwork = new ManualResetEventSlim();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        harness.Api.Responder = (_, path, body) =>
         {
-            "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
-            _ => throw new InvalidOperationException(path),
+            if (path == "v1/sync/capabilities")
+            {
+                enterNetwork.Set();
+                if (!finishNetwork.Wait(TimeSpan.FromSeconds(10), cancellationToken)) throw new TimeoutException(path);
+                return FakeMosaicApi.Capabilities();
+            }
+            return path switch
+            {
+                "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
+                "v1/sync/changes" => FakeMosaicApi.Applied((ChangePushRequestDto)body!),
+                _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) => FakeMosaicApi.Capabilities(),
+                _ => throw new InvalidOperationException(path),
+            };
         };
-        var projection = Sample.SeededProjection(
-            _directory.Path,
-            ProjectionIdentity.Create(harness.Configuration.NormalizedOrigin, "user-1"),
-            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))]);
-        await using (projection)
-        {
-            var model = await harness.Kernel.EnqueueTaskIntentAsync(Sample.TaskId, TaskAction.Archive, CancellationToken.None);
 
-            Assert.Equal(MobileKernel.ReadOnlyMessage, model.Detail);
-            Assert.Null(await projection.GetQueueAsync(Sample.TaskId, CancellationToken.None));
-            Assert.DoesNotContain(harness.Api.Requests,
-                request => request.Path is "v1/sync/changes" or "v1/sync/pull");
+        var sync = Task.Run(() => harness.Kernel.SynchronizeAsync(cancellationToken), cancellationToken);
+        try
+        {
+            Assert.True(enterNetwork.Wait(TimeSpan.FromSeconds(10), cancellationToken));
+            using var localBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            localBudget.CancelAfter(TimeSpan.FromSeconds(2));
+            var saved = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, localBudget.Token);
+            Assert.Equal(CommandOutcome.Queued, saved.Outcome);
+            Assert.Equal(Sample.TaskId, Assert.Single(await harness.Kernel.ReadTasksAsync(WidgetTaskGroup.Completed, 10, localBudget.Token)).Id);
         }
+        finally
+        {
+            finishNetwork.Set();
+            await sync;
+        }
+
+        Assert.Single(harness.Api.Requests, request => request.Path == "v1/sync/changes" && request.Method == "POST");
+        Assert.Null(await projection.GetQueueAsync(Sample.TaskId, cancellationToken));
     }
 
     private Harness CreateHarness(bool configured, bool withSession = false, bool accessTokenExpired = false)
@@ -173,7 +230,7 @@ public sealed class KernelTests : IDisposable
         return new Harness(kernel, api, tokens, configuration);
     }
 
-    private void SeedProjection(ServerConfiguration configuration, params SyncedTask[] tasks) =>
+    private TaskProjection SeedProjection(ServerConfiguration configuration, params SyncedTask[] tasks) =>
         Sample.SeededProjection(_directory.Path, ProjectionIdentity.Create(configuration.NormalizedOrigin, "user-1"), tasks);
 
     private sealed record Harness(MobileKernel Kernel, FakeMosaicApi Api, TokenStore Tokens, ServerConfiguration Configuration);

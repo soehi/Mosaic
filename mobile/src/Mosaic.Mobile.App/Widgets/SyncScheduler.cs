@@ -1,6 +1,7 @@
+using Android.Appwidget;
 using Android.Content;
+using Android.Net;
 using AndroidX.Work;
-using Mosaic.Mobile.Core.Sync;
 
 namespace Mosaic.Mobile.App.Widgets;
 
@@ -9,9 +10,13 @@ public static class SyncScheduler
 {
     public const string UniqueWork = "mosaic.sync.v2";
     public const string PeriodicWork = "mosaic.sync.v2.periodic";
-    private static int _scheduledVersion;
 
-    public static void EnqueueNow(Context context)
+    public static void EnqueueNow(Context context) => Enqueue(context, ExistingWorkPolicy.Keep!);
+
+    // Append work so a task saved after an active worker drained the queue still runs.
+    internal static void EnqueueAfterTaskAction(Context context) => Enqueue(context, ExistingWorkPolicy.AppendOrReplace!);
+
+    private static void Enqueue(Context context, ExistingWorkPolicy policy)
     {
         var manager = WorkManager.GetInstance(context);
         var request = new OneTimeWorkRequest.Builder(typeof(MobileSyncWorker))
@@ -19,8 +24,7 @@ public static class SyncScheduler
             .SetBackoffCriteria(BackoffPolicy.Exponential!, TimeSpan.FromSeconds(10))
             .AddTag("mobile-sync-v2")
             .Build();
-        manager.EnqueueUniqueWork(UniqueWork, ExistingWorkPolicy.Keep!, request);
-        Interlocked.Increment(ref _scheduledVersion);
+        manager.EnqueueUniqueWork(UniqueWork, policy, request);
     }
 
     public static void SchedulePeriodic(Context context)
@@ -38,6 +42,31 @@ public static class SyncScheduler
         var manager = WorkManager.GetInstance(context);
         manager.CancelUniqueWork(UniqueWork);
         manager.CancelUniqueWork(PeriodicWork);
+    }
+
+    internal static void ObserveConnectivity(Context context)
+    {
+        if (context.GetSystemService(Context.ConnectivityService) is ConnectivityManager manager)
+        {
+            manager.RegisterDefaultNetworkCallback(new WidgetConnectivityCallback(context));
+        }
+    }
+
+    private sealed class WidgetConnectivityCallback(Context context) : ConnectivityManager.NetworkCallback
+    {
+        public override void OnAvailable(Network network) => NetworkChanged(reconnect: true);
+
+        public override void OnLost(Network network) => NetworkChanged(reconnect: false);
+
+        private void NetworkChanged(bool reconnect)
+        {
+            WidgetServerStatusStore.Reset(context);
+            var manager = AppWidgetManager.GetInstance(context);
+            if (manager is null || WidgetRuntime.InstanceIds(context, manager).Length == 0) return;
+
+            WidgetRuntime.RenderCurrent(context);
+            if (reconnect) EnqueueNow(context);
+        }
     }
 
     internal static Constraints NetworkConstraints() => new Constraints.Builder()
@@ -72,10 +101,12 @@ public sealed class MobileSyncWorker : Worker
     {
         try
         {
-            var model = MobileServices.Kernel.SynchronizeAsync(CancellationToken.None).GetAwaiter().GetResult();
+            using var budget = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var (model, retry) = MobileServices.Kernel.SynchronizeInBackgroundAsync(budget.Token).GetAwaiter().GetResult();
             // The widget used to stay blank until pairing because only the pairing
             // screen rendered: every sync must push its model to the widget.
-            WidgetRuntime.RenderAll(Application.Context, model);
+            WidgetRuntime.RenderAll(ApplicationContext, model);
+            WidgetRenderer.NotifyRowsChanged(ApplicationContext);
             // Protocol/capability errors are terminal until the server is upgraded.
             // Retrying them would replay the whole queue and break the frozen wire.
             if (model.State == Mosaic.Mobile.Core.Cards.CardState.Unavailable
@@ -83,7 +114,7 @@ public sealed class MobileSyncWorker : Worker
             {
                 return Result.InvokeFailure();
             }
-            return Result.InvokeSuccess();
+            return retry ? Result.InvokeRetry() : Result.InvokeSuccess();
         }
         catch (OperationCanceledException)
         {

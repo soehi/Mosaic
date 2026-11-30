@@ -1,4 +1,3 @@
-using System.Globalization;
 using Mosaic.Mobile.Core.Api;
 using Mosaic.Mobile.Core.Auth;
 using Mosaic.Mobile.Core.Cards;
@@ -27,17 +26,17 @@ public sealed class MobileKernel
     private readonly IServerConfigProvider _config;
     private readonly SessionManager _session;
     private readonly IMosaicApiFactory _apiFactory;
-    /// <summary>Shown by every phone-side task action; phones never write to the server.</summary>
-    public const string ReadOnlyMessage = "手机端仅查看，请在桌面端操作";
+    /// <summary>Shown when the row body is tapped; only the circle writes a completion.</summary>
+    public const string RowHintMessage = "点左侧圆圈标记完成";
 
     private readonly string _appDataDirectory;
     private readonly IFluidCloudAdapter _fluidCloud;
     private readonly TimeProvider _time;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _syncGate = new(1, 1);
     private TaskProjection? _projection;
+    private TaskProjection? _syncProjection;
     private ProjectionIdentity? _identity;
-    private SessionRestoreResult? _restore;
-    private ServerConfiguration? _configuration;
 
     public MobileKernel(IServerConfigProvider config, SessionManager session, IMosaicApiFactory apiFactory,
         string appDataDirectory, TimeProvider? time = null, IFluidCloudAdapter? fluidCloud = null)
@@ -52,20 +51,27 @@ public sealed class MobileKernel
 
     public FluidCloudStatus FluidCloud => _fluidCloud.Status;
 
-    /// <summary>
-    /// Kept for the widget broadcast surface. A phone row click is never a local
-    /// intent: it returns the read-only prompt and leaves the projection untouched.
-    /// </summary>
-    public async Task<CardModel> EnqueueTaskIntentAsync(Guid taskId, TaskAction action, CancellationToken cancellationToken)
+    public async Task<CardModel> EnqueueTaskIntentAsync(Guid taskId, TaskAction action, CancellationToken cancellationToken) =>
+        (await SaveTaskIntentAsync(taskId, action, cancellationToken).ConfigureAwait(false)).Model;
+
+    /// <summary>Commits the task intent and its display state using only local storage.</summary>
+    public async Task<CardActionResult> SaveTaskIntentAsync(Guid taskId, TaskAction action, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var projection = await EnsureProjectionAsync(cancellationToken).ConfigureAwait(false);
-            var model = projection is null
-                ? StatusWithoutProjection()
-                : await BuildAsync(projection, cancellationToken).ConfigureAwait(false);
-            return model with { Detail = ReadOnlyMessage };
+            var (configuration, session, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
+            if (projection is null)
+            {
+                var missing = StatusWithoutProjection(configuration, session);
+                return new CardActionResult(CommandOutcome.NotReady, missing.Detail ?? "未绑定账号", missing);
+            }
+
+            var deviceId = await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false);
+            var queued = await projection.EnqueueIntentAsync(taskId, action, deviceId, _time.GetUtcNow(), cancellationToken)
+                .ConfigureAwait(false);
+            var model = await BuildAsync(projection, configuration!, session!, cancellationToken).ConfigureAwait(false);
+            return new CardActionResult(queued.Outcome, queued.Message, model with { Detail = queued.Message });
         }
         finally
         {
@@ -73,38 +79,46 @@ public sealed class MobileKernel
         }
     }
 
-    public async Task<CardModel> SynchronizeAsync(CancellationToken cancellationToken)
+    public async Task<CardModel> SynchronizeAsync(CancellationToken cancellationToken) =>
+        (await RunSyncAsync(null, cancellationToken).ConfigureAwait(false)).Model;
+
+    public async Task<(CardModel Model, bool Retry)> SynchronizeInBackgroundAsync(CancellationToken cancellationToken)
+    {
+        var (model, result, _) = await RunSyncAsync(null, cancellationToken).ConfigureAwait(false);
+        return (model, result?.Outcome is SyncActionOutcome.Queued or SyncActionOutcome.Offline
+            or SyncActionOutcome.Unknown or SyncActionOutcome.RateLimited);
+    }
+
+    public async Task ChangeSessionAsync(Func<CancellationToken, Task> saveSession, CancellationToken cancellationToken)
+    {
+        await _syncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await saveSession(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        finally
+        {
+            _syncGate.Release();
+        }
+    }
+
+    public async Task<CardModel> ReadCachedModelAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var projection = await EnsureProjectionAsync(cancellationToken).ConfigureAwait(false);
-            if (projection is null)
-            {
-                return StatusWithoutProjection();
-            }
-
-            var transport = new MosaicSyncTransport(_apiFactory.Create(_configuration!.BaseUri), _session);
-            var coordinator = new SyncCoordinator(transport, _time);
-            var result = await coordinator.PullReadOnlyAsync(projection,
-                await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
-            if (result.Outcome == SyncActionOutcome.SessionExpired)
-            {
-                return CardModelBuilder.Status(CardState.SessionExpired, _fluidCloud.Status, "会话已失效，请重新扫码绑定");
-            }
-            if (result.Outcome == SyncActionOutcome.CapabilityUnsupported)
-            {
-                return CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status,
-                    "服务端不支持同步协议 v2；请升级服务端后重试");
-            }
-
-            var model = await BuildAsync(projection, cancellationToken).ConfigureAwait(false);
-            if (result.Outcome is SyncActionOutcome.Offline or SyncActionOutcome.Unknown)
-            {
-                model = model with { Detail = "离线：显示上次同步的数据" };
-            }
-            await _fluidCloud.PublishAsync(model, cancellationToken).ConfigureAwait(false);
-            return model;
+            var (configuration, session, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
+            return projection is null
+                ? StatusWithoutProjection(configuration, session)
+                : await BuildAsync(projection, configuration!, session!, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -117,14 +131,8 @@ public sealed class MobileKernel
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var projection = await EnsureProjectionAsync(cancellationToken).ConfigureAwait(false);
-            if (projection is null)
-            {
-                return [];
-            }
-
-            await projection.RecoverInFlightAsync(cancellationToken).ConfigureAwait(false);
-            return await projection.ListForWidgetAsync(group, limit, cancellationToken).ConfigureAwait(false);
+            var (_, _, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
+            return projection is null ? [] : await projection.ListForWidgetAsync(group, limit, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -148,13 +156,120 @@ public sealed class MobileKernel
             return new CardActionResult(CommandOutcome.Applied, "已刷新", await RefreshAsync(cancellationToken).ConfigureAwait(false));
         }
 
-        if (!CardActionCodec.TryParseTaskAction(action, out _))
+        if (!CardActionCodec.TryParseTaskAction(action, out var taskAction))
         {
             return new CardActionResult(CommandOutcome.Protocol, "不支持的操作", CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status));
         }
 
-        var model = await ReadModelAsync(cancellationToken).ConfigureAwait(false);
-        return new CardActionResult(CommandOutcome.Rejected, ReadOnlyMessage, model with { Detail = ReadOnlyMessage });
+        return await ApplyTaskActionAsync(taskId, taskAction, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CardActionResult> ApplyTaskActionAsync(Guid taskId, TaskAction action, CancellationToken cancellationToken)
+    {
+        var queued = await SaveTaskIntentAsync(taskId, action, cancellationToken).ConfigureAwait(false);
+        if (!queued.IsSuccess)
+        {
+            return queued;
+        }
+
+        var (model, result, items) = await RunSyncAsync(queued.Model.OwnerKey, cancellationToken).ConfigureAwait(false);
+        var (outcome, message) = result?.Outcome switch
+        {
+            SyncActionOutcome.Completed => (CommandOutcome.Applied, action == TaskAction.Archive ? "已归档并同步" : "已标记完成并同步"),
+            SyncActionOutcome.Queued or SyncActionOutcome.Offline => (CommandOutcome.Queued, "已保存，等待自动同步"),
+            SyncActionOutcome.Unknown => (CommandOutcome.Queued, "已保存，正在确认同步结果"),
+            SyncActionOutcome.RateLimited => (CommandOutcome.Queued, "已保存，稍后自动重试"),
+            SyncActionOutcome.Conflict => (CommandOutcome.Conflict, "任务已在电脑端修改，请刷新后重试"),
+            SyncActionOutcome.Cancelled => (CommandOutcome.Queued, "已保存，稍后自动同步"),
+            SyncActionOutcome.SessionExpired => (CommandOutcome.SessionExpired, "会话已失效，请重新扫码绑定"),
+            SyncActionOutcome.CapabilityUnsupported => (CommandOutcome.CapabilityUnsupported, "服务端不支持同步协议 v2，请升级服务端"),
+            _ => (CommandOutcome.ServerError, "同步失败，已保留本地操作"),
+        };
+        return new CardActionResult(outcome, message, model with { Detail = message }, items);
+    }
+
+    private async Task<(CardModel Model, SyncRunResult? Result, IReadOnlyList<WidgetTaskItem>? Items)> RunSyncAsync(
+        string? expectedOwner, CancellationToken cancellationToken)
+    {
+        await _syncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var configuration = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
+            var session = configuration is null ? null : await _session.RestoreAsync(configuration, cancellationToken).ConfigureAwait(false);
+            TaskProjection? projection;
+            string deviceId;
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                projection = await OpenProjectionAsync(configuration, session, cancellationToken).ConfigureAwait(false);
+                if (projection is null || (expectedOwner is not null && projection.OwnerKey != expectedOwner))
+                {
+                    var outcome = session?.State == SessionState.Expired ? new SyncRunResult(SyncActionOutcome.SessionExpired, session.ErrorCode) : null;
+                    var status = StatusWithoutProjection(configuration, session);
+                    return (status with { ServerReachable = session?.Offline == true ? false : null }, outcome, null);
+                }
+
+                _syncProjection = projection;
+                deviceId = await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+
+            var transport = new MosaicSyncTransport(_apiFactory.Create(configuration!.BaseUri), _session);
+            var coordinator = new SyncCoordinator(transport, _time);
+            var result = await coordinator.SynchronizeAsync(projection, deviceId, cancellationToken).ConfigureAwait(false);
+            if (result.Outcome == SyncActionOutcome.SessionExpired)
+            {
+                return (CardModelBuilder.Status(CardState.SessionExpired, _fluidCloud.Status, "会话已失效，请重新扫码绑定") with { ServerReachable = true }, result, null);
+            }
+            if (result.Outcome == SyncActionOutcome.CapabilityUnsupported)
+            {
+                return (CardModelBuilder.Status(CardState.Unavailable, _fluidCloud.Status,
+                    "服务端不支持同步协议 v2；请升级服务端后重试") with { ServerReachable = true }, result, null);
+            }
+
+            var model = await BuildAsync(projection, configuration, session!, cancellationToken).ConfigureAwait(false);
+            if (result.Outcome is SyncActionOutcome.Offline or SyncActionOutcome.Unknown)
+            {
+                model = model with { Detail = "离线：显示上次同步的数据" };
+            }
+            model = model with { ServerReachable = result.Outcome switch
+            {
+                SyncActionOutcome.Completed or SyncActionOutcome.Queued or SyncActionOutcome.Conflict
+                    or SyncActionOutcome.RateLimited or SyncActionOutcome.Rejected => true,
+                SyncActionOutcome.Offline or SyncActionOutcome.Unknown => false,
+                _ => null,
+            } };
+            await _fluidCloud.PublishAsync(model, cancellationToken).ConfigureAwait(false);
+            var items = expectedOwner is null ? null : (await projection.ListForWidgetAsync(WidgetTaskGroup.All, 10_000, cancellationToken)
+                .ConfigureAwait(false)).Select(ToWidgetItem).ToList();
+            return (model, result, items);
+        }
+        finally
+        {
+            try
+            {
+                await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                try
+                {
+                    if (_syncProjection is not null && _syncProjection != _projection)
+                    {
+                        await _syncProjection.DisposeAsync().ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    _syncProjection = null;
+                    _gate.Release();
+                }
+            }
+            finally
+            {
+                _syncGate.Release();
+            }
+        }
     }
 
     public async Task<IReadOnlyList<WidgetTaskItem>> ListWidgetItemsAsync(CancellationToken cancellationToken)
@@ -163,26 +278,10 @@ public sealed class MobileKernel
         return tasks.Select(ToWidgetItem).ToList();
     }
 
-    private async Task<CardModel> ReadModelAsync(CancellationToken cancellationToken)
+    private CardModel StatusWithoutProjection(ServerConfiguration? configuration, SessionRestoreResult? session)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            var projection = await EnsureProjectionAsync(cancellationToken).ConfigureAwait(false);
-            return projection is null
-                ? StatusWithoutProjection()
-                : await BuildAsync(projection, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    private CardModel StatusWithoutProjection()
-    {
-        var state = _configuration is null ? CardState.NeedsConfiguration
-            : _restore?.State switch
+        var state = configuration is null ? CardState.NeedsConfiguration
+            : session?.State switch
             {
                 SessionState.SignedOut => CardState.NeedsSignIn,
                 SessionState.Expired => CardState.SessionExpired,
@@ -193,44 +292,55 @@ public sealed class MobileKernel
             state == CardState.Offline ? "离线：显示当前账号的已保存任务" : null);
     }
 
-    private async Task<TaskProjection?> EnsureProjectionAsync(CancellationToken cancellationToken)
+    private async Task<(ServerConfiguration? Configuration, SessionRestoreResult? Session, TaskProjection? Projection)> OpenCachedProjectionAsync(
+        CancellationToken cancellationToken)
     {
-        _configuration = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
-        if (_configuration is null)
+        var configuration = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
+        var session = configuration is null ? null : await _session.ReadLocalAsync(configuration, cancellationToken).ConfigureAwait(false);
+        return (configuration, session, await OpenProjectionAsync(configuration, session, cancellationToken).ConfigureAwait(false));
+    }
+
+    // The caller holds _gate only for local work. A sync keeps its projection
+    // alive while another account opens its own cache.
+    private async Task<TaskProjection?> OpenProjectionAsync(ServerConfiguration? configuration,
+        SessionRestoreResult? session, CancellationToken cancellationToken)
+    {
+        if (configuration is null || session?.State != SessionState.SignedIn)
         {
             return null;
         }
 
-        _restore = await _session.RestoreAsync(_configuration, cancellationToken).ConfigureAwait(false);
-        if (_restore.State != SessionState.SignedIn)
-        {
-            return null;
-        }
-
-        var identity = ProjectionIdentity.Create(_configuration.NormalizedOrigin, _restore.UserId!);
+        var identity = ProjectionIdentity.Create(configuration.NormalizedOrigin, session.UserId!);
         if (_projection is not null && _identity == identity)
         {
             return _projection;
         }
 
-        if (_projection is not null)
+        if (_projection is not null && _projection != _syncProjection)
         {
             await _projection.DisposeAsync().ConfigureAwait(false);
-            _projection = null;
         }
+        _projection = null;
 
-        var open = await TaskProjection.OpenAsync(identity, _appDataDirectory, cancellationToken).ConfigureAwait(false);
-        if (!open.IsOpened)
+        if (_syncProjection?.OwnerKey == identity.OwnerKey)
         {
-            return null;
+            _projection = _syncProjection;
         }
-
+        else
+        {
+            var open = await TaskProjection.OpenAsync(identity, _appDataDirectory, cancellationToken).ConfigureAwait(false);
+            if (!open.IsOpened)
+            {
+                return null;
+            }
+            _projection = open.Projection;
+        }
         _identity = identity;
-        _projection = open.Projection;
         return _projection;
     }
 
-    private async Task<CardModel> BuildAsync(TaskProjection projection, CancellationToken cancellationToken)
+    private async Task<CardModel> BuildAsync(TaskProjection projection, ServerConfiguration configuration,
+        SessionRestoreResult session, CancellationToken cancellationToken)
     {
         var display = await projection.ReadDisplayAsync(cancellationToken).ConfigureAwait(false);
         var counts = display.Counts;
@@ -244,8 +354,8 @@ public sealed class MobileKernel
         {
             OwnerKey = projection.OwnerKey,
             RenderVersion = display.RenderVersion,
-            AccountName = _restore?.UserId ?? string.Empty,
-            ServerName = _configuration?.BaseUri.Host ?? string.Empty,
+            AccountName = session.UserId ?? string.Empty,
+            ServerName = configuration.BaseUri.Host,
         };
     }
 

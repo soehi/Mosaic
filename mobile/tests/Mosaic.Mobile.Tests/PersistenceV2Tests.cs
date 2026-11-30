@@ -132,15 +132,50 @@ public sealed class PersistenceV2Tests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => projection.ApplyAuthoritativeAsync("fedcba9876543210fedcba9876543210", [], "8", true, DateTimeOffset.UtcNow, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(Epoch, true)]
+    [InlineData("fedcba9876543210fedcba9876543210", false)]
+    public async Task Snapshot_recovery_keeps_local_completion(string epoch, bool keepsOperation)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var projection = await OpenAsync("one");
+        await SeedAsync(projection, 5);
+        var saved = await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Complete, "device", DateTimeOffset.UtcNow, ct);
+        Assert.Equal(CommandOutcome.Queued, saved.Outcome);
+        var original = await projection.MaterializeNextAsync("device", ct);
+        await projection.MarkDispatchAsync(original.OperationId, CommandDispatchStage.Sent, ct);
+        var originalState = (await projection.GetQueueAsync(Sample.TaskId, ct))!.State;
+
+        await SeedAsync(projection, 6, epoch: epoch, preserveIntents: true);
+
+        Assert.True((await projection.FindAsync(Sample.TaskId, ct))!.IsCompleted);
+        var queued = await projection.GetQueueAsync(Sample.TaskId, ct);
+        Assert.NotNull(queued);
+        if (keepsOperation)
+        {
+            Assert.Equal(original.OperationId, queued.OperationId);
+            Assert.Equal(original.RequestSha256, queued.RequestSha256);
+            Assert.Equal(originalState, queued.State);
+        }
+        else
+        {
+            Assert.NotEqual(original.OperationId, queued.OperationId);
+            Assert.Equal("pending", queued.State);
+            Assert.Equal(6, queued.BaseServerRevision);
+        }
+    }
+
     [Fact]
     public async Task Empty_attachment_changes_do_not_delete_metadata_and_incomplete_task_is_not_sent()
     {
         await using var projection = await OpenAsync("one");
         await SeedAsync(projection, 5, incompleteAttachments: true);
         var result = await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Complete, "device", DateTimeOffset.UtcNow, CancellationToken.None);
-        Assert.Equal(CommandOutcome.NotReady, result.Outcome);
+        Assert.Equal(CommandOutcome.Queued, result.Outcome);
         var task = await projection.FindAsync(Sample.TaskId, CancellationToken.None);
-        Assert.False(task!.IsCompleted);
+        Assert.True(task!.IsCompleted);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => projection.MaterializeNextAsync("device", CancellationToken.None));
+        Assert.Equal("sync.attachment_metadata_required", error.Message);
     }
 
     [Fact]
@@ -169,13 +204,14 @@ public sealed class PersistenceV2Tests : IDisposable
         return open.Projection!;
     }
 
-    private static async Task SeedAsync(TaskProjection projection, long revision, Guid? id = null, bool incompleteAttachments = false)
+    private static async Task SeedAsync(TaskProjection projection, long revision, Guid? id = null, bool incompleteAttachments = false,
+        string epoch = Epoch, bool preserveIntents = false)
     {
         var task = id ?? Sample.TaskId;
         var snapshot = new SnapshotV2Dto
         {
             Protocol = 2, Format = "mosaic-sync-snapshot-v2", SnapshotId = "0123456789abcdef0123456789abcdef",
-            Sequence = revision, Epoch = Epoch, Cursor = revision.ToString(), StartCursor = revision.ToString(), Floor = "0", SelfContained = true,
+            Sequence = revision, Epoch = epoch, Cursor = revision.ToString(), StartCursor = revision.ToString(), Floor = "0", SelfContained = true,
             CreatedAt = DateTimeOffset.UtcNow, Items = [new SnapshotItemDto
             {
                 Kind = "task", Key = task.ToString(), Revision = revision, ServerRevision = revision,
@@ -183,6 +219,6 @@ public sealed class PersistenceV2Tests : IDisposable
             }],
         };
         snapshot = snapshot with { ContentSha256 = CanonicalJsonV2.SnapshotDigest(snapshot) };
-        await projection.ReplaceSnapshotAsync(snapshot, DateTimeOffset.UtcNow, CancellationToken.None);
+        await projection.ReplaceSnapshotAsync(snapshot, DateTimeOffset.UtcNow, CancellationToken.None, preserveIntents);
     }
 }

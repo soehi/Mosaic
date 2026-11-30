@@ -47,53 +47,46 @@ internal static class WidgetRenderer
     private static RemoteViews BuildViews(Context context, int appWidgetId, WidgetViewport viewport, CardModel model)
     {
         var views = new RemoteViews(context.PackageName, viewport.Rows == 2 ? Resource.Layout.widget_tasks_tall : Resource.Layout.widget_tasks);
-        var signedOut = model.State is CardState.NeedsConfiguration or CardState.NeedsSignIn or CardState.SessionExpired;
-        var showList = model.State == CardState.Ready && model.Rows.Count > 0;
-        views.SetViewVisibility(Resource.Id.widget_mark, viewport.ShowMark && showList ? ViewStates.Visible : ViewStates.Gone);
+        var signedOut = IsSignedOut(model);
+        var pairing = PairingText(context, signedOut);
+        var showList = pairing is null && model.State == CardState.Ready && model.Rows.Count > 0;
+        var expired = model.State == CardState.SessionExpired;
+        var refreshing = WidgetRefreshWorker.IsRefreshing;
+        var headline = refreshing && pairing is null ? string.Empty : pairing?.Headline ?? (signedOut
+            ? context.GetString(expired ? Resource.String.widget_session_expired : Resource.String.widget_signed_out)
+            : model.Headline);
+        var detail = refreshing && pairing is null ? string.Empty : pairing?.Detail ?? (signedOut
+            ? context.GetString(expired ? Resource.String.widget_session_expired_hint : Resource.String.widget_scan_hint)
+            : model.Detail);
         views.SetViewVisibility(Resource.Id.widget_list, showList ? ViewStates.Visible : ViewStates.Gone);
         views.SetViewVisibility(Resource.Id.widget_auth, showList ? ViewStates.Gone : ViewStates.Visible);
-        if (signedOut)
-        {
-            var pending = PendingPairingStore.LoadCode(context);
-            if (pending is { } code)
-            {
-                views.SetTextViewText(Resource.Id.widget_auth_text, "配对码 " + code.Code);
-                views.SetTextViewText(Resource.Id.widget_auth_detail, "在桌面输入这 6 位数字并批准");
-            }
-            else if (PendingPairingStore.LoadError(context) is { } error)
-            {
-                views.SetTextViewText(Resource.Id.widget_auth_text, "配对未完成");
-                views.SetTextViewText(Resource.Id.widget_auth_detail, error);
-            }
-            else
-            {
-                var expired = model.State == CardState.SessionExpired;
-                views.SetTextViewText(Resource.Id.widget_auth_text,
-                    context.GetString(expired ? Resource.String.widget_session_expired : Resource.String.widget_signed_out));
-                views.SetTextViewText(Resource.Id.widget_auth_detail,
-                    context.GetString(expired ? Resource.String.widget_session_expired_hint : Resource.String.widget_scan_hint));
-            }
-        }
-        else
-        {
-            views.SetTextViewText(Resource.Id.widget_auth_text, model.Headline);
-            views.SetTextViewText(Resource.Id.widget_auth_detail, model.Detail);
-        }
-        var pendingCode = signedOut && PendingPairingStore.LoadCode(context) is not null;
-        views.SetViewVisibility(Resource.Id.widget_scan_button, signedOut && !pendingCode ? ViewStates.Visible : ViewStates.Gone);
+        views.SetTextViewText(Resource.Id.widget_auth_text, headline);
+        views.SetTextViewText(Resource.Id.widget_auth_detail, detail);
+        views.SetViewVisibility(Resource.Id.widget_scan_button, signedOut && pairing?.InProgress != true ? ViewStates.Visible : ViewStates.Gone);
 
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
             views.SetViewLayoutHeight(Resource.Id.widget_list, viewport.Rows * viewport.RowHeightPx, (int)ComplexUnitType.Px);
         var adapter = new Intent(context, typeof(TaskWidgetService));
         adapter.PutExtra(AppWidgetManager.ExtraAppwidgetId, appWidgetId);
         adapter.PutExtra(WidgetViewport.RowHeightExtra, viewport.RowHeightPx);
-        adapter.PutExtra(WidgetViewport.MarkExtra, viewport.ShowMark);
-        adapter.SetData(Android.Net.Uri.Parse($"mosaic-widget://rows/{appWidgetId}/{viewport.RowHeightPx}/{viewport.ShowMark}"));
+        adapter.SetData(Android.Net.Uri.Parse($"mosaic-widget://rows/{appWidgetId}/{viewport.RowHeightPx}"));
 #pragma warning disable CA1422
         views.SetRemoteAdapter(Resource.Id.widget_list, adapter);
         views.SetPendingIntentTemplate(Resource.Id.widget_list, TaskTemplate(context, appWidgetId));
 #pragma warning restore CA1422
         views.SetOnClickPendingIntent(Resource.Id.widget_scan_button, ScanPendingIntent(context, appWidgetId));
+        var serverReachable = WidgetServerStatusStore.Read(context);
+        var connected = serverReachable == true;
+        views.SetImageViewResource(Resource.Id.widget_server_status,
+            connected ? Resource.Drawable.widget_network_connected : Resource.Drawable.widget_network_disconnected);
+        views.SetContentDescription(Resource.Id.widget_server_status, context.GetString(serverReachable switch
+        {
+            true => Resource.String.widget_server_status_connected,
+            false => Resource.String.widget_server_status_disconnected,
+            _ => Resource.String.widget_server_status_unknown,
+        }));
+        views.SetViewVisibility(Resource.Id.widget_refresh_button, refreshing ? ViewStates.Gone : ViewStates.Visible);
+        views.SetViewVisibility(Resource.Id.widget_refresh_progress, refreshing ? ViewStates.Visible : ViewStates.Gone);
         views.SetOnClickPendingIntent(Resource.Id.widget_refresh_button, RefreshPendingIntent(context, appWidgetId));
         return views;
     }
@@ -117,13 +110,27 @@ internal static class WidgetRenderer
         }
     }
 
+    private static bool IsSignedOut(CardModel model) =>
+        model.State is CardState.NeedsConfiguration or CardState.NeedsSignIn or CardState.SessionExpired;
+
+    private static (string Headline, string Detail, bool InProgress)? PairingText(Context context, bool signedOut)
+    {
+        var pairing = PendingPairingStore.Presentation(context);
+        if (pairing.Code is { } code) return ("配对码 " + code, "在电脑上输入这 6 位数字并批准", true);
+        if (pairing.IsPairing) return ("正在获取配对码…", "请保持电脑端配对窗口打开", true);
+        if (signedOut && pairing.Error is { } error) return ("配对未完成", error, false);
+        return null;
+    }
+
     private static void RenderSafe(Context context, AppWidgetManager manager, int appWidgetId, CardModel model)
     {
         try
         {
+            var pairing = PairingText(context, IsSignedOut(model));
+            var refreshing = WidgetRefreshWorker.IsRefreshing;
             var views = new RemoteViews(context.PackageName, Resource.Layout.widget_tasks_safe);
-            views.SetTextViewText(Resource.Id.safe_headline, model.Headline);
-            views.SetTextViewText(Resource.Id.safe_detail, model.Detail);
+            views.SetTextViewText(Resource.Id.safe_headline, refreshing ? string.Empty : pairing?.Headline ?? model.Headline);
+            views.SetTextViewText(Resource.Id.safe_detail, refreshing && pairing is null ? string.Empty : pairing?.Detail ?? model.Detail);
             manager.UpdateAppWidget(appWidgetId, views);
         }
         catch (Exception exception) when (exception is Java.Lang.Exception or InvalidOperationException or ArgumentException)

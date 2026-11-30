@@ -15,11 +15,13 @@ public partial class AccountView : UserControl
 
     public Task InitializeAsync() => Model?.InitializeAsync() ?? Task.CompletedTask;
 
-    private void OpenMobilePairing(object sender, RoutedEventArgs e)
+    private async void OpenMobilePairing(object sender, RoutedEventArgs e)
     {
-        if (Model is { } model)
-        {
-            new MobilePairingWindow(model.Auth, model.Pairing) { Owner = Window.GetWindow(this) }.ShowDialog();
-        }
+        if (Model is not { } model) return;
+
+        var pairing = new MobilePairingWindow(model.Auth, model.Pairing) { Owner = Window.GetWindow(this) };
+        pairing.ShowDialog();
+        if (pairing.IsBound && model.RefreshSessionsCommand.CanExecute(null))
+            await model.RefreshSessionsCommand.ExecuteAsync(null);
     }
 }

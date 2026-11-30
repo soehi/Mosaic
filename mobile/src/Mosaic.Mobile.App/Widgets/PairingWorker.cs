@@ -1,207 +1,235 @@
-using System.Net.Http.Json;
-using System.Security.Cryptography;
-using System.Text.Json;
+using System.Net;
 using Android.App;
 using Android.Content;
+using Android.Content.PM;
 using Android.OS;
-using Android.Util;
 using Android.Runtime;
+using Android.Util;
 using AndroidX.Work;
 using Mosaic.Mobile.App.Platform;
-using Mosaic.Mobile.Core;
+using Mosaic.Mobile.Core.Api;
 using Mosaic.Mobile.Core.Auth;
 using Mosaic.Mobile.Core.Cards;
-using OperationCanceledException = System.OperationCanceledException;
 using Mosaic.Mobile.Core.Configuration;
 using Mosaic.Mobile.Wire;
+using OperationCanceledException = System.OperationCanceledException;
 
 namespace Mosaic.Mobile.App.Widgets;
 
-/// <summary>Remembers the pairing code so the widget can show it without opening the app UI.</summary>
 internal static class PendingPairingStore
 {
     private const string FileName = "mosaic.mobile.pairing";
+    private const string WorkKey = "work";
     private const string CodeKey = "code";
     private const string ExpiresKey = "expires";
     private const string LinkKey = "link";
     private const string ErrorKey = "error";
+    private static readonly object Gate = new();
 
     private static ISharedPreferences Prefs(Context context) =>
         context.GetSharedPreferences(FileName, FileCreationMode.Private)!;
 
-    public static void SaveLink(Context context, string link) =>
-        Prefs(context).Edit()!.PutString(LinkKey, link)!.Apply();
-
-    public static string? LoadLink(Context context) => Prefs(context).GetString(LinkKey, null);
-
-    public static void SaveCode(Context context, string code, long expiresAtUnix) =>
-        Prefs(context).Edit()!.PutString(CodeKey, code)!.PutLong(ExpiresKey, expiresAtUnix)!.Apply();
-
-    public static void Clear(Context context) =>
-        Prefs(context).Edit()!.Remove(CodeKey)!.Remove(ExpiresKey)!.Remove(LinkKey)!.Remove(ErrorKey)!.Apply();
-
-    public static void SaveError(Context context, string message) =>
-        Prefs(context).Edit()!.PutString(ErrorKey, message)!.Remove(CodeKey)!.Apply();
-
-    public static string? LoadError(Context context) => Prefs(context).GetString(ErrorKey, null);
-
-    public static (string Code, long ExpiresAtUnix)? LoadCode(Context context)
+    public static void Begin(Context context, string workId, string link)
     {
-        var code = Prefs(context).GetString(CodeKey, null);
-        var expires = Prefs(context).GetLong(ExpiresKey, 0);
-        return string.IsNullOrWhiteSpace(code) || expires <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            ? null
-            : (code, expires);
+        lock (Gate)
+        {
+            Prefs(context).Edit()!.Clear()!.PutString(WorkKey, workId)!.PutString(LinkKey, link)!.Apply();
+        }
     }
+
+    public static string? LoadLink(Context context, string workId)
+    {
+        lock (Gate)
+        {
+            var prefs = Prefs(context);
+            return OwnsLink(prefs, workId) ? prefs.GetString(LinkKey, null) : null;
+        }
+    }
+
+    public static bool ShowCode(Context context, string workId, PairingRecoveryRecord claim)
+    {
+        lock (Gate)
+        {
+            var prefs = Prefs(context);
+            if (!OwnsLink(prefs, workId)) return false;
+            prefs.Edit()!.PutString(CodeKey, claim.ShortCode)!.PutLong(ExpiresKey, claim.ExpiresAtUnixSeconds)!.Apply();
+            return true;
+        }
+    }
+
+    public static bool Finish(Context context, string workId, string? error)
+    {
+        lock (Gate)
+        {
+            var prefs = Prefs(context);
+            if (!OwnsLink(prefs, workId)) return false;
+            prefs.Edit()!.Clear()!.PutString(ErrorKey, error)!.Apply();
+            return true;
+        }
+    }
+
+    public static (string? Code, bool IsPairing, string? Error) Presentation(Context context)
+    {
+        lock (Gate)
+        {
+            var prefs = Prefs(context);
+            var expires = prefs.GetLong(ExpiresKey, 0);
+            var code = expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds() ? prefs.GetString(CodeKey, null) : null;
+            return (code, prefs.Contains(LinkKey) && expires == 0, prefs.GetString(ErrorKey, null));
+        }
+    }
+
+    private static bool OwnsLink(ISharedPreferences prefs, string workId) =>
+        // 升级前已入队的任务没有 work 字段，仍可按原链接恢复。
+        prefs.Contains(LinkKey) && (prefs.GetString(WorkKey, null) is not { } owner || owner == workId);
 }
 
-/// <summary>Runs the whole pairing handshake headlessly; the widget is the only surface.</summary>
 internal static class PairingRunner
 {
-    private static readonly HttpClient Http = new();
     private const string PairingGateName = "mosaic.pairing";
+    private const string ExpiredMessage = "配对已失效，请在电脑上打开新的二维码后重新扫码。";
+    private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    public static void Start(Context context, Uri origin, string reference)
+    public static bool TryStart(Context context, string? value)
     {
-        PendingPairingStore.Clear(context);
-        PendingPairingStore.SaveLink(context, new Uri(origin, "/device/mobile/connect#" + reference).AbsoluteUri);
-        var request = new OneTimeWorkRequest.Builder(typeof(PairingWorker))
-            .SetBackoffCriteria(BackoffPolicy.Exponential!, TimeSpan.FromSeconds(5))
-            .AddTag("mosaic-pairing")
-            .Build();
+        if (!TryResolveLink(context, value, out var canonicalUrl, out _)) return false;
+
+        var request = new OneTimeWorkRequest.Builder(typeof(PairingWorker)).AddTag("mosaic-pairing").Build();
+        PendingPairingStore.Begin(context, request.Id.ToString(), canonicalUrl);
         WorkManager.GetInstance(context).EnqueueUniqueWork(PairingGateName, ExistingWorkPolicy.Replace!, request);
+        RenderPending(context);
+        return true;
     }
 
-    internal static async Task<CardModel> RunAsync(Context context, CancellationToken cancellationToken)
+    internal static async Task<bool> RunAsync(Context context, string workId, int attempts, CancellationToken cancellationToken)
     {
-        if (PendingPairingStore.LoadCode(context) is { } pending)
+        await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            return PairingModel(pending.Code);
-        }
+            var link = PendingPairingStore.LoadLink(context, workId);
+            if (link is null) return true;
+            if (!TryResolveLink(context, link, out var canonicalUrl, out var reference)
+                || !ServerAddress.TryNormalize(new Uri(canonicalUrl).GetLeftPart(UriPartial.Authority), out var configuration))
+            {
+                await FinishAsync(context, workId, ExpiredMessage).ConfigureAwait(false);
+                return true;
+            }
 
-        var link = PendingPairingStore.LoadLink(context);
-        if (string.IsNullOrWhiteSpace(link) || !Uri.TryCreate(link, UriKind.Absolute, out var origin))
-        {
-            return CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available());
-        }
+            var label = string.Join(' ', Build.Manufacturer, Build.Model).Trim();
+            if (label.Length > 0)
+                configuration = configuration with { DeviceLabel = label };
+            var storage = new PairingRecoveryStore(new AndroidSecretStorage(context));
+            using var api = new HttpMosaicApi(configuration.BaseUri);
+            try
+            {
+                var claim = await storage.LoadActiveAsync(configuration.NormalizedOrigin, reference,
+                    DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false)
+                    ?? await ClaimAsync(context, api, configuration, reference, storage, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!PendingPairingStore.ShowCode(context, workId, claim)) return true;
+                RenderPending(context);
 
-        var reference = origin.Fragment.TrimStart('#');
-        if (reference.Length != 43)
-        {
-            PendingPairingStore.Clear(context);
-            return CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available());
+                await PollAsync(context, workId, api, configuration, claim, cancellationToken).ConfigureAwait(false);
+                await storage.DeleteAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (HttpRequestException exception) when (attempts < 3 && IsRetryable(exception))
+            {
+                return false;
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+            {
+                Log.Warn("MosaicPairing", "pairing failed: " + exception.GetType().Name);
+                var message = exception is HttpRequestException { StatusCode: HttpStatusCode.NotFound } ? ExpiredMessage
+                    : "配对失败，请重新扫码或检查服务器连接。";
+                await FinishAsync(context, workId, message).ConfigureAwait(false);
+            }
+            return true;
         }
-
-        var storage = new PairingRecoveryStore(new AndroidSecretStorage(context));
-        var saved = await storage.LoadActiveAsync(DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
-        if (saved is not null)
+        finally
         {
-            return PairingModel(saved.ShortCode);
+            Gate.Release();
         }
+    }
 
-        var configuration = ServerAddress.TryNormalize(origin.AbsoluteUri, out var normalized)
-            ? normalized : throw new InvalidDataException();
-        var claim = await PostAsync<Claim>(origin, "claim", new
+    private static async Task<PairingRecoveryRecord> ClaimAsync(Context context, HttpMosaicApi api, ServerConfiguration configuration,
+        string reference, PairingRecoveryStore storage, CancellationToken cancellationToken)
+    {
+        var version = context.PackageManager?.GetPackageInfo(context.PackageName!, 0)?.VersionName;
+        var claim = await PostAsync<MobilePairingClaimDto>(api, "claim",
+            new MobilePairingClaimRequestDto(reference, configuration.DeviceLabel, version), cancellationToken).ConfigureAwait(false);
+        if (claim.DeviceCode is not { } deviceCode || !PairingLink.IsReference(deviceCode)
+            || claim.ShortCode is not { Length: 6 } shortCode || !shortCode.All(char.IsAsciiDigit)
+            || claim.ExpiresIn is < 1 or > 300 || claim.Interval < 1)
         {
-            reference,
-            deviceLabel = string.Join(' ', Build.Manufacturer, Build.Model).Trim(),
-            appVersion = typeof(PairingWorker).Assembly.GetName().Version?.ToString(3),
-        }, cancellationToken).ConfigureAwait(false);
-        if (claim.DeviceCode is not { Length: 43 } || claim.ShortCode is not { Length: 6 } || claim.ExpiresIn is < 1 or > 300)
-        {
-            throw new InvalidDataException();
+            throw new InvalidDataException("pairing.claim_invalid");
         }
 
         var expiresAt = DateTimeOffset.UtcNow.AddSeconds(claim.ExpiresIn).ToUnixTimeSeconds();
-        await storage.SaveAsync(new PairingRecoveryRecord(configuration.NormalizedOrigin, PairingRecoveryStore.ReferenceDigest(reference),
-            claim.DeviceCode, claim.ShortCode, expiresAt, Math.Clamp(claim.Interval, 2, 10),
-            PairingRecoveryStage.Claimed, null, null, claim.ClaimSha256), cancellationToken).ConfigureAwait(false);
-        PendingPairingStore.SaveCode(context, claim.ShortCode, expiresAt);
-        Log.Info("MosaicPairing", "claimed code=" + claim.ShortCode + " expires=" + expiresAt);
-        return PairingModel(claim.ShortCode);
+        var record = new PairingRecoveryRecord(configuration.NormalizedOrigin, PairingRecoveryStore.ReferenceDigest(reference),
+            deviceCode, shortCode, expiresAt, claim.Interval, PairingRecoveryStage.Claimed, null, null);
+        await storage.SaveAsync(record, cancellationToken).ConfigureAwait(false);
+        return record;
     }
 
-    internal static async Task<CardModel> PollAsync(Context context, CancellationToken cancellationToken)
+    private static async Task PollAsync(Context context, string workId, HttpMosaicApi api, ServerConfiguration configuration,
+        PairingRecoveryRecord claim, CancellationToken cancellationToken)
     {
-        var storage = new PairingRecoveryStore(new AndroidSecretStorage(context));
-        var saved = await storage.LoadActiveAsync(DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
-        if (saved is null)
-        {
-            PendingPairingStore.Clear(context);
-            return CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available());
-        }
-
-        var origin = new Uri(saved.ServerOrigin);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var remaining = DateTimeOffset.FromUnixTimeSeconds(saved.ExpiresAtUnixSeconds) - DateTimeOffset.UtcNow;
+        var remaining = DateTimeOffset.FromUnixTimeSeconds(claim.ExpiresAtUnixSeconds) - DateTimeOffset.UtcNow;
         if (remaining <= TimeSpan.Zero)
         {
-            await ExpireAsync(context, storage).ConfigureAwait(false);
-            return CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available());
+            await FinishAsync(context, workId, ExpiredMessage).ConfigureAwait(false);
+            return;
         }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(remaining);
         try
         {
-            var interval = Math.Clamp(saved.Interval, 2, 10);
+            long interval = Math.Max(1, claim.Interval);
             while (true)
             {
-                await Task.Delay(TimeSpan.FromSeconds(interval), deadline.Token).ConfigureAwait(false);
-                var poll = await PostAsync<DevicePollDto>(origin, "poll", new { deviceCode = saved.DeviceCode }, deadline.Token).ConfigureAwait(false);
-                Log.Info("MosaicPairing", "poll status=" + poll.Status);
-                if (poll.Status == "approved" && poll.Session is { } session)
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(interval, 300)), deadline.Token).ConfigureAwait(false);
+                var poll = await PostAsync<DevicePollDto>(api, "poll", new DevicePollRequestDto(claim.DeviceCode), deadline.Token).ConfigureAwait(false);
+                switch (poll.Status)
                 {
-                    await SaveSessionAsync(context, ServerAddress.TryNormalize(saved.ServerOrigin, out var configuration) ? configuration : throw new InvalidDataException(), session).ConfigureAwait(false);
-                    await storage.DeleteAsync(CancellationToken.None).ConfigureAwait(false);
-                    PendingPairingStore.Clear(context);
-                    var model = await WidgetRuntime.RefreshAsync(context).ConfigureAwait(false);
-                    WidgetRuntime.RenderAll(context, model);
-                    return model;
-                }
-                if (poll.Status is "expired" or "consumed")
-                {
-                    await ExpireAsync(context, storage).ConfigureAwait(false);
-                    return CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available());
-                }
-                if (poll.Status == "slow_down")
-                {
-                    interval = Math.Min(interval + 2, 10);
-                }
-                else if (poll.Status != "pending")
-                {
-                    throw new InvalidDataException();
+                    case DevicePollStatus.Approved when poll.Session is { } session:
+                        await WidgetRuntime.ApplyPairingAsync(context, ct => PendingPairingStore.LoadLink(context, workId) is null
+                            ? Task.CompletedTask : SaveSessionAsync(context, configuration, session, ct), cancellationToken).ConfigureAwait(false);
+                        await FinishAsync(context, workId, null).ConfigureAwait(false);
+                        return;
+                    case DevicePollStatus.Expired or DevicePollStatus.Denied or DevicePollStatus.Consumed:
+                        await FinishAsync(context, workId, ExpiredMessage).ConfigureAwait(false);
+                        return;
+                    case DevicePollStatus.SlowDown:
+                        interval = Math.Max(poll.Interval, interval + 2);
+                        break;
+                    case DevicePollStatus.Pending:
+                        interval = Math.Max(poll.Interval, interval);
+                        break;
+                    default:
+                        throw new InvalidDataException("pairing.poll_invalid");
                 }
             }
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            await ExpireAsync(context, storage).ConfigureAwait(false);
-            return CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available());
+            await FinishAsync(context, workId, ExpiredMessage).ConfigureAwait(false);
         }
     }
 
-    private static async Task ExpireAsync(Context context, PairingRecoveryStore storage)
-    {
-        await storage.DeleteAsync(CancellationToken.None).ConfigureAwait(false);
-        PendingPairingStore.Clear(context);
-    }
-
-    private static async Task SaveSessionAsync(Context context, ServerConfiguration configuration, SessionDto session)
+    private static async Task SaveSessionAsync(Context context, ServerConfiguration configuration, SessionDto session, CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
         if (session.User?.Id is not { Length: > 0 } id || session.AccessToken is not { Length: > 0 } access
             || session.RefreshToken is not { Length: > 0 } refresh || session.AccessTokenExpiresAt is not { } accessExpiry
             || session.RefreshTokenExpiresAt is not { } refreshExpiry || accessExpiry <= now || refreshExpiry <= now)
         {
-            throw new InvalidDataException();
+            throw new InvalidDataException("pairing.session_invalid");
         }
 
         var config = new AndroidServerConfigProvider(context);
         var tokens = new TokenStore(new AndroidSecretStorage(context));
-        var device = await tokens.GetOrCreateDeviceIdAsync(CancellationToken.None).ConfigureAwait(false);
-        if (!config.Save(configuration))
-        {
-            throw new IOException("无法保存服务器配置。");
-        }
+        var device = await tokens.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false);
         await tokens.SaveSessionAsync(new StoredSession
         {
             ServerOrigin = configuration.NormalizedOrigin,
@@ -212,50 +240,61 @@ internal static class PairingRunner
             RefreshTokenExpiresAt = refreshExpiry,
             DeviceId = device,
             DeviceLabel = configuration.DeviceLabel,
-        }, CancellationToken.None).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
+        if (!config.Save(configuration))
+        {
+            throw new IOException("无法保存服务器配置。");
+        }
     }
 
-    private static CardModel PairingModel(string code) =>
-        new(CardState.NeedsSignIn, "配对码 " + code, "在桌面输入这 6 位数字并批准", 0, 0, [], FluidCloudStatus.Available());
-
-    private static async Task<T> PostAsync<T>(Uri origin, string action, object body, CancellationToken cancellationToken)
+    private static bool TryResolveLink(Context context, string? value, out string canonicalUrl, out string reference)
     {
-        using var response = await Http.PostAsJsonAsync(new Uri(origin, "/v1/mobile/pairing/" + action), body, cancellationToken).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<T>(cancellationToken: cancellationToken).ConfigureAwait(false) ?? throw new InvalidDataException();
+        var metadata = context.PackageManager?.GetApplicationInfo(context.PackageName!, PackageInfoFlags.MetaData)?.MetaData;
+        return PairingLink.TryNormalize(value, metadata?.GetString("mosaicAppLinkHost") ?? string.Empty, out canonicalUrl, out reference);
     }
 
-    private sealed record Claim(string? DeviceCode, string? ShortCode, long ExpiresIn, int Interval, string? ClaimSha256);
+    private static void RenderPending(Context context) =>
+        WidgetRuntime.RenderAll(context, CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available()));
+
+    private static async Task FinishAsync(Context context, string workId, string? error)
+    {
+        if (!PendingPairingStore.Finish(context, workId, error)) return;
+        var model = await WidgetRuntime.RefreshAsync(context).ConfigureAwait(false);
+        WidgetRuntime.RenderAll(context, model);
+    }
+
+    private static bool IsRetryable(HttpRequestException exception) =>
+        exception.StatusCode is null or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError;
+
+    private static async Task<T> PostAsync<T>(HttpMosaicApi api, string action, object body, CancellationToken cancellationToken)
+    {
+        var response = await api.PostAsync<T>("v1/mobile/pairing/" + action, body, null, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (response.IsSuccess && response.Value is { } value) return value;
+        throw new HttpRequestException("pairing." + action, null, response.IsTransportFailure ? null : (HttpStatusCode)response.StatusCode);
+    }
 }
 
-[Service(Exported = false, Permission = "android.permission.BIND_JOB_SERVICE")]
 public sealed class PairingWorker(Context context, WorkerParameters parameters) : Worker(context, parameters)
 {
+    private readonly CancellationTokenSource _stop = new();
+
     public override Result DoWork()
     {
         try
         {
-            var context = Application.Context;
-            if (PendingPairingStore.LoadCode(context) is null)
-            {
-                var model = PairingRunner.RunAsync(context, CancellationToken.None).GetAwaiter().GetResult();
-                WidgetRuntime.RenderAll(context, model);
-                if (PendingPairingStore.LoadCode(context) is null)
-                {
-                    return Result.InvokeFailure();
-                }
-            }
-
-            var polled = PairingRunner.PollAsync(context, CancellationToken.None).GetAwaiter().GetResult();
-            WidgetRuntime.RenderAll(context, polled);
-            return PendingPairingStore.LoadCode(context) is null ? Result.InvokeSuccess() : Result.InvokeFailure();
+            var finished = PairingRunner.RunAsync(Application.Context, Id.ToString(), RunAttemptCount, _stop.Token).GetAwaiter().GetResult();
+            return finished ? Result.InvokeSuccess() : Result.InvokeRetry();
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {
-            Log.Warn("MosaicPairing", "pairing failed: " + exception.Message);
-            PendingPairingStore.SaveError(Application.Context, "配对失败，请重新扫码或检查服务器连接。");
-            WidgetRuntime.RenderAll(Application.Context, CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available()));
-            return Result.InvokeFailure();
+            return Result.InvokeSuccess();
         }
+    }
+
+    public override void OnStopped()
+    {
+        _stop.Cancel();
+        base.OnStopped();
     }
 }

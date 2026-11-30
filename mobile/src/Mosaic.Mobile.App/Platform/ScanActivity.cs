@@ -13,7 +13,6 @@ using AndroidX.Activity;
 using AndroidX.Camera.Lifecycle;
 using AndroidX.Core.Content;
 using Mosaic.Mobile.App.Widgets;
-using Mosaic.Mobile.Core.Auth;
 using ZXing;
 using ZXing.Common;
 
@@ -31,17 +30,11 @@ public sealed class ScanActivity : ComponentActivity
     private const int PermissionRequest = 0x5343;
     private PreviewView? _preview;
     private ProcessCameraProvider? _provider;
-    private int _decoding;
     private bool _opened;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        if (Intent?.Action == Intent.ActionView && Intent.DataString is { Length: > 0 } linked)
-        {
-            HandleLink(linked);
-            return;
-        }
         BuildSurface();
         if (ContextCompat.CheckSelfPermission(this, Manifest.Permission.Camera) == Permission.Granted)
         {
@@ -120,6 +113,7 @@ public sealed class ScanActivity : ComponentActivity
 
     private void BindCamera(ProcessCameraProvider? provider)
     {
+        if (IsFinishing || IsDestroyed) return;
         if (provider is null || _preview is null)
         {
             ShowPasteFallback();
@@ -150,9 +144,8 @@ public sealed class ScanActivity : ComponentActivity
         {
             using var bitmap = _preview.Bitmap;
             var value = bitmap is null ? null : Decode(bitmap);
-            if (!string.IsNullOrWhiteSpace(value))
+            if (value is not null && TryFinishScan(value))
             {
-                HandleLink(value);
                 return;
             }
         }
@@ -204,28 +197,17 @@ public sealed class ScanActivity : ComponentActivity
 
     protected override void OnDestroy()
     {
+        _handler.RemoveCallbacksAndMessages(null);
         _provider?.UnbindAll();
         base.OnDestroy();
     }
 
-    private void HandleLink(string? value)
+    private bool TryFinishScan(string? value)
     {
-        if (_opened)
-        {
-            return;
-        }
-        var metadata = PackageManager?.GetApplicationInfo(PackageName!, PackageInfoFlags.MetaData)?.MetaData;
-        var host = metadata?.GetString("mosaicAppLinkHost");
-        if (string.IsNullOrWhiteSpace(host) || !PairingLink.TryNormalize(value, host, out var canonicalUrl, out var reference))
-        {
-            Interlocked.Exchange(ref _decoding, 0);
-            Toast.MakeText(this, "不是有效的 Mosaic 配对二维码", ToastLength.Short)?.Show();
-            return;
-        }
+        if (_opened || !PairingRunner.TryStart(this, value)) return false;
         _opened = true;
-        // Pairing runs in the background worker; the widget shows the 6-digit code.
-        PairingRunner.Start(this, new Uri(canonicalUrl), reference);
         Finish();
+        return true;
     }
 
     private void ShowPasteFallback(string? message = null)
@@ -244,7 +226,11 @@ public sealed class ScanActivity : ComponentActivity
         builder.SetTitle("扫码绑定");
         builder.SetMessage(message ?? "无法打开相机，请粘贴链接继续。");
         builder.SetView(input);
-        builder.SetPositiveButton("继续", (_, _) => HandleLink(input.Text));
+        builder.SetPositiveButton("继续", (_, _) =>
+        {
+            if (!TryFinishScan(input.Text))
+                Toast.MakeText(this, "不是有效的 Mosaic 配对链接", ToastLength.Short)?.Show();
+        });
         builder.SetNegativeButton("取消", (_, _) => Finish());
         var dialog = builder.Create()!;
         dialog.SetOnDismissListener(new DismissListener(this));

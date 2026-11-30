@@ -1,13 +1,14 @@
 using Android.App;
 using Android.Content;
 using Mosaic.Mobile.Core;
+using Mosaic.Mobile.Core.Cards;
 
 namespace Mosaic.Mobile.App.Widgets;
 
 /// <summary>
-/// The widget's only click sink. Task rows never enqueue or execute anything on
-/// the phone: every task click shows <see cref="MobileKernel.ReadOnlyMessage"/>
-/// and a refresh click only schedules the read-only pull.
+/// The widget's only click sink. A circle tap for an open task schedules the
+/// completion worker; a tap on the row body (or on an already completed task)
+/// stays read-only so the title can never complete a task by accident.
 /// </summary>
 [BroadcastReceiver(Exported = false, Enabled = true)]
 [IntentFilter(new[] { ActionTask })]
@@ -30,14 +31,23 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
         var appContext = context.ApplicationContext ?? context;
         if (intent.Action == ActionRefresh)
         {
-            WidgetRuntime.RenderAll(appContext, MobileServices.Syncing());
-            SyncScheduler.EnqueueNow(appContext);
+            WidgetRefreshWorker.Enqueue(appContext);
             return;
         }
 
-        if (intent.Action == ActionTask)
+        if (intent.Action != ActionTask)
         {
-            WidgetRuntime.ShowToast(appContext, MobileKernel.ReadOnlyMessage);
+            return;
         }
+
+        if (intent.GetBooleanExtra(ExtraReadOnly, false)
+            || !string.Equals(intent.GetStringExtra(ExtraAction), CardActionCodec.CompleteWire, StringComparison.Ordinal)
+            || !Guid.TryParse(intent.GetStringExtra(ExtraTaskId), out var taskId))
+        {
+            WidgetRuntime.ShowToast(appContext, MobileKernel.RowHintMessage);
+            return;
+        }
+
+        WidgetTaskActionWorker.Enqueue(appContext, taskId);
     }
 }

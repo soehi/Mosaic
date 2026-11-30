@@ -361,6 +361,9 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
 
     public bool HasSessions => Sessions.Count > 0;
 
+    public bool HasBoundMobile => Sessions.Any(session => session.ExpiresAtUtc > DateTimeOffset.UtcNow
+        && string.Equals(session.Platform, "android", StringComparison.OrdinalIgnoreCase));
+
     public bool ShowSessionsLoading => !HasSessions && SessionsBusy;
 
     public bool SessionsBusy
@@ -602,6 +605,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         _sessions.Clear();
         foreach (var session in sessions) _sessions.Add(session);
         OnPropertyChanged(nameof(HasSessions));
+        OnPropertyChanged(nameof(HasBoundMobile));
         OnPropertyChanged(nameof(ShowSessionsLoading));
     }
 

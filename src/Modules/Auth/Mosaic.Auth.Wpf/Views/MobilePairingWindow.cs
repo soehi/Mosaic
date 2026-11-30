@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
+using System.Windows.Input;
+using System.Windows.Threading;
 using Mosaic.Auth.Contracts;
 using Mosaic.Contracts;
 using Mosaic.Auth.Wpf.Internal;
@@ -27,11 +28,22 @@ internal sealed class MobilePairingWindow : Window
         FontSize = 12,
         Opacity = 0.72,
     };
-    private readonly TextBox _code = new() { Width = 118, Height = 34, FontSize = 22, MaxLength = 6, HorizontalContentAlignment = HorizontalAlignment.Center };
-    private readonly Button _approve = new() { Content = "连接手机", Margin = new Thickness(12, 0, 0, 0), IsEnabled = false };
+    private readonly TextBox _code = new()
+    {
+        Width = 168,
+        MinHeight = 54,
+        Padding = new Thickness(12, 4, 12, 4),
+        FontSize = 26,
+        MaxLength = 6,
+        TextAlignment = TextAlignment.Left,
+        VerticalContentAlignment = VerticalAlignment.Center,
+    };
+    private readonly Button _approve = new() { Content = "连接手机", Margin = new Thickness(12, 0, 0, 0), IsEnabled = false, IsDefault = true };
+    private readonly string _requestKey = Guid.NewGuid().ToString("N");
     private string? _reference;
+    private MobilePairingState _state;
+    private bool _submitting;
     private bool _closePending;
-    private bool _paired;
     private bool _started;
 
     public MobilePairingWindow(IAuthApi auth, IMobilePairingApi pairing)
@@ -47,7 +59,15 @@ internal sealed class MobilePairingWindow : Window
         var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(_status);
         panel.Children.Add(_qr);
-        _code.TextChanged += (_, _) => _approve.IsEnabled = _code.Text.Length == 6;
+        System.Windows.Automation.AutomationProperties.SetName(_code, "6 位手机配对码");
+        InputMethod.SetIsInputMethodEnabled(_code, false);
+        _code.PreviewTextInput += (_, args) => args.Handled = !args.Text.All(char.IsAsciiDigit);
+        DataObject.AddPastingHandler(_code, (_, args) =>
+        {
+            if (args.DataObject.GetData(DataFormats.UnicodeText) is not string text || !text.All(char.IsAsciiDigit))
+                args.CancelCommand();
+        });
+        _code.TextChanged += (_, _) => UpdateApproval();
         _approve.Click += async (_, _) => await ApproveAsync();
         _confirmation.Children.Add(_code);
         _confirmation.Children.Add(_approve);
@@ -58,7 +78,7 @@ internal sealed class MobilePairingWindow : Window
         Closed += (_, _) =>
         {
             _auth.StateChanged -= OnAuthStateChanged;
-            if (!_paired && _reference is { } reference)
+            if (_state is MobilePairingState.Waiting or MobilePairingState.Pending && _reference is { } reference)
                 _ = _pairing.CancelAsync(reference, CancellationToken.None);
             _stop.Cancel();
             _stop.Dispose();
@@ -71,72 +91,102 @@ internal sealed class MobilePairingWindow : Window
         if (_started) return;
         _started = true;
         _status.Text = "正在准备安全配对…";
-        var result = await _pairing.StartAsync(null, _stop.Token);
-        if (_stop.IsCancellationRequested) return;
-        if (!result.IsSuccess)
+        try
         {
-            ShowError(result.Error?.Code, result.Error?.Message);
-            return;
-        }
-        _reference = result.Value.Reference;
-        _qr.Source = PairingQrCode.Render(result.Value.ConnectUri.AbsoluteUri);
-        _qr.Visibility = Visibility.Visible;
-        _status.Text = "用手机 Mosaic 扫描二维码，然后输入手机显示的 6 位确认码。";
-        _confirmation.Visibility = Visibility.Visible;
-        _code.Focus();
-        _ = MonitorAsync(_reference);
-    }
-
-    private async Task ApproveAsync()
-    {
-        if (_reference is null || _code.Text.Length != 6) return;
-        _approve.IsEnabled = false;
-        var result = await _pairing.ApproveAsync(_reference, _code.Text, _stop.Token);
-        if (_stop.IsCancellationRequested) return;
-        if (!result.IsSuccess)
-        {
-            _status.Text = result.Error?.Code == "mobile.approval_invalid" ? "确认码不匹配，请检查手机上的确认码。" : Explain(result.Error?.Code, result.Error?.Message);
-            _approve.IsEnabled = true;
-            return;
-        }
-        _status.Text = "已确认，正在等待手机完成连接。";
-    }
-
-    private async Task MonitorAsync(string reference)
-    {
-        while (!_stop.IsCancellationRequested)
-        {
-            var result = await _pairing.GetStatusAsync(reference, _stop.Token);
+            var result = await _pairing.StartAsync(_requestKey, _stop.Token);
             if (_stop.IsCancellationRequested) return;
             if (!result.IsSuccess)
             {
-                _status.Text = Explain(result.Error?.Code, result.Error?.Message);
-                await DelayAsync();
-                continue;
+                ShowError(result.Error?.Code, result.Error?.Message);
+                return;
             }
-            switch (result.Value.State)
+            _reference = result.Value.Reference;
+            _qr.Source = PairingQrCode.Render(result.Value.ConnectUri.AbsoluteUri);
+            _qr.Visibility = Visibility.Visible;
+            _status.Text = "请用手机小组件扫码，再输入组件显示的 6 位配对码。";
+            _confirmation.Visibility = Visibility.Visible;
+            await Dispatcher.InvokeAsync(() =>
             {
-                case MobilePairingState.Approved:
-                case MobilePairingState.Consumed:
-                    _paired = true;
-                    _status.Text = "手机已连接，可以关闭此窗口。";
-                    _confirmation.Visibility = Visibility.Collapsed;
-                    return;
-                case MobilePairingState.Expired:
-                case MobilePairingState.Denied:
-                case MobilePairingState.Cancelled:
-                    _status.Text = "配对已失效，请关闭窗口后重试。";
-                    _confirmation.Visibility = Visibility.Collapsed;
-                    return;
-            }
-            await DelayAsync();
+                if (_confirmation.IsVisible)
+                    Keyboard.Focus(_code);
+            }, DispatcherPriority.Input, _stop.Token);
+            _ = MonitorAsync(_reference, _stop.Token);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    internal bool IsBound => _state == MobilePairingState.Consumed;
+
+    private bool CanApprove => _state == MobilePairingState.Pending && !_submitting
+        && _code.Text.Length == _code.MaxLength && _code.Text.All(char.IsAsciiDigit);
+
+    private void UpdateApproval() => _approve.IsEnabled = CanApprove;
+
+    private async Task ApproveAsync()
+    {
+        if (_reference is null || !CanApprove) return;
+        _submitting = true;
+        UpdateApproval();
+        try
+        {
+            var result = await _pairing.ApproveAsync(_reference, _code.Text, _stop.Token);
+            if (_stop.IsCancellationRequested || _state != MobilePairingState.Pending) return;
+            if (result.IsSuccess)
+                ShowState(MobilePairingState.Approved);
+            else
+                _status.Text = result.Error?.Code == "mobile.approval_invalid"
+                    ? "配对码不匹配，请检查手机小组件上的配对码。"
+                    : Explain(result.Error?.Code, result.Error?.Message);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        finally
+        {
+            _submitting = false;
+            UpdateApproval();
         }
     }
 
-    private async Task DelayAsync()
+    private async Task MonitorAsync(string reference, CancellationToken cancellationToken)
     {
-        try { await Task.Delay(TimeSpan.FromSeconds(2), _stop.Token); }
-        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var result = await _pairing.GetStatusAsync(reference, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!result.IsSuccess)
+                    _status.Text = Explain(result.Error?.Code, result.Error?.Message);
+                else if (result.Value.State != _state
+                    && !(_state == MobilePairingState.Approved && result.Value.State == MobilePairingState.Pending))
+                    ShowState(result.Value.State);
+
+                if (_state is MobilePairingState.Consumed or MobilePairingState.Expired or MobilePairingState.Denied or MobilePairingState.Cancelled)
+                    return;
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+    }
+
+    private void ShowState(MobilePairingState state)
+    {
+        _state = state;
+        _status.Text = state switch
+        {
+            MobilePairingState.Waiting => "请用手机小组件扫码，再输入组件显示的 6 位配对码。",
+            MobilePairingState.Pending => "请输入手机小组件显示的 6 位配对码。",
+            MobilePairingState.Approved => "已确认，正在等待手机完成连接。",
+            MobilePairingState.Consumed => AuthLocalization.Localize("Auth.Mobile.BindingComplete", "手机已绑定，可以关闭此窗口。"),
+            _ => "配对已失效，请关闭窗口后重试。",
+        };
+        _confirmation.Visibility = state is MobilePairingState.Waiting or MobilePairingState.Pending
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (IsBound)
+        {
+            _qr.Visibility = Visibility.Collapsed;
+            _downloadHint.Visibility = Visibility.Collapsed;
+        }
+        UpdateApproval();
     }
 
     private void OnAuthStateChanged(object? sender, EventArgs e)

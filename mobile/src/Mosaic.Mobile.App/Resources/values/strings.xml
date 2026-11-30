@@ -2,7 +2,7 @@
 <resources>
   <string name="app_name">Mosaic</string>
   <string name="widget_label">Mosaic 任务</string>
-  <string name="widget_description">显示任务的 Mosaic 小组件，长按后可配置任务组，点圆圈标记完成。</string>
+  <string name="widget_description">显示任务的 Mosaic 小组件，长按可配置任务组，点刷新可同步任务。</string>
   <string name="widget_empty">暂无任务</string>
   <string name="widget_config_label">选择任务组</string>
   <string name="widget_config_title">选择此小组件显示的任务组</string>
@@ -25,5 +25,11 @@
   <string name="scan_failed">无法启动相机扫描，请用系统相机扫描桌面二维码，或粘贴链接。</string>
   <string name="scan_scanning">正在打开相机…</string>
   <string name="scan_found">已识别，正在进入配对…</string>
-  <string name="widget_refresh">刷新</string>
+  <string name="widget_refresh">刷新任务</string>
+  <string name="widget_refreshing">正在刷新任务</string>
+  <string name="widget_server_status_unknown">尚未检测服务器连接</string>
+  <string name="widget_server_status_connected">已连接服务器</string>
+  <string name="widget_server_status_disconnected">未连接服务器，显示手机已保存的数据</string>
+  <string name="widget_task_completed_details">已完成</string>
+  <string name="widget_task_pending_details">未完成，点击标记完成</string>
 </resources>

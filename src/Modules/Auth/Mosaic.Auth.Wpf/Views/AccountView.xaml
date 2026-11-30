@@ -269,10 +269,17 @@
                                     Padding="12,7" MinHeight="36" Margin="0,0,0,4"
                                     AutomationProperties.AutomationId="RefreshBackupButton"/>
                         </WrapPanel>
-                        <Button Content="{DynamicResource Auth.Mobile.Title}" Click="OpenMobilePairing"
-                                HorizontalAlignment="Left" Padding="12,7" MinHeight="36" Margin="0,8,0,0"
-                                Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                                AutomationProperties.AutomationId="DownloadMobileWidgetButton"/>
+                        <WrapPanel Margin="0,8,0,0">
+                            <Button Content="{DynamicResource Auth.Mobile.Title}" Click="OpenMobilePairing"
+                                    Padding="12,7" MinHeight="36"
+                                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                    AutomationProperties.AutomationId="DownloadMobileWidgetButton"/>
+                            <TextBlock Text="{DynamicResource Auth.Mobile.Bound}" Margin="10,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                                       Visibility="{Binding HasBoundMobile, Converter={StaticResource BoolVisibility}}"
+                                       AutomationProperties.AutomationId="MobileBindingStatus"/>
+                        </WrapPanel>
                     </StackPanel>
                 </Border>
 

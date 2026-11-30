@@ -2,6 +2,8 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <sys:String x:Key="Auth.Mobile.Title">Download mobile widget</sys:String>
+    <sys:String x:Key="Auth.Mobile.Bound">Paired</sys:String>
+    <sys:String x:Key="Auth.Mobile.BindingComplete">Your phone is paired. You can close this window.</sys:String>
     <sys:String x:Key="Auth.Mobile.Code">Six-digit code shown on your phone</sys:String>
     <sys:String x:Key="Auth.Mobile.Approve">Approve connection</sys:String>
     <sys:String x:Key="Auth.Mobile.Preparing">Requesting a pairing QR code…</sys:String>

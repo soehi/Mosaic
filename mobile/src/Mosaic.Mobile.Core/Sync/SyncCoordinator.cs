@@ -1,3 +1,4 @@
+using Mosaic.Mobile.Core.Cards;
 using Mosaic.Mobile.Core.Projection;
 using Mosaic.Mobile.Wire;
 
@@ -6,14 +7,125 @@ namespace Mosaic.Mobile.Core.Sync;
 public sealed record SyncRunResult(SyncActionOutcome Outcome, string? ErrorCode, int Applied = 0, int Confirmed = 0);
 
 /// <summary>
-/// Capabilities → epoch/snapshot restore → pull, all in a bounded run. The
-/// mobile client is read-only: local intents stay local and are never uploaded,
-/// so the server projection is the only source of task data.
+/// Capabilities → epoch/snapshot recovery → push → pull, all in a bounded run.
+/// The phone may complete or archive a task; that intent is persisted before any
+/// network work and survives snapshot rebuilds and process death. Reads still
+/// converge on the server projection. <see cref="PullReadOnlyAsync"/> remains for
+/// callers that only need the pull half.
 /// </summary>
 public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider? time = null)
 {
+    public const int MaxCommandsPerRun = 100;
     public const int MaxPagesPerRun = 200;
     private readonly TimeProvider _time = time ?? TimeProvider.System;
+
+    public async Task<SyncRunResult> SynchronizeAsync(TaskProjection projection, string deviceId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(projection);
+        await projection.RecoverInFlightAsync(cancellationToken).ConfigureAwait(false);
+        var capabilities = await transport.CapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+        var failed = await MapFailureAsync(projection, null, capabilities, deviceId, cancellationToken).ConfigureAwait(false);
+        if (failed is not null)
+        {
+            return failed;
+        }
+
+        if (!string.Equals(capabilities.Value!.Epoch, projection.Epoch, StringComparison.Ordinal)
+            || projection.Baseline is null)
+        {
+            var restored = await RestoreSnapshotAsync(projection, deviceId, cancellationToken, preserveIntents: true).ConfigureAwait(false);
+            if (restored is not null)
+            {
+                return restored;
+            }
+        }
+        else
+        {
+            await projection.ApplyAuthoritativeAsync(projection.Epoch!, [], projection.Cursor, false, _time.GetUtcNow(), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var confirmed = 0;
+        for (var attempted = 0; attempted < MaxCommandsPerRun; attempted++)
+        {
+            var queue = (await projection.ListCommandsAsync(cancellationToken).ConfigureAwait(false))
+                .Where(entry => entry.State is "pending" or "ready" or "unknown" or "in_flight")
+                .OrderBy(entry => entry.ClientRevision)
+                .ThenBy(entry => entry.ItemKey, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (queue is null)
+            {
+                break;
+            }
+
+            if (queue.State is "unknown" or "in_flight")
+            {
+                var reconciled = await ReconcileUnknownAsync(projection, queue, deviceId, cancellationToken).ConfigureAwait(false);
+                if (reconciled is not null)
+                {
+                    return reconciled;
+                }
+
+                var after = await projection.GetQueueAsync(Guid.Parse(queue.ItemKey), cancellationToken).ConfigureAwait(false);
+                if (after?.State is "conflict" or "blocked")
+                {
+                    return new SyncRunResult(SyncActionOutcome.Conflict, after.LastErrorCode);
+                }
+                continue;
+            }
+
+            CommandMaterialization command;
+            try
+            {
+                command = await projection.MaterializeNextAsync(deviceId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException exception) when (exception.Message.StartsWith("sync.", StringComparison.Ordinal))
+            {
+                if (exception.Message == "sync.no_ready_command")
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            await projection.MarkDispatchAsync(command.OperationId, CommandDispatchStage.Sent, cancellationToken).ConfigureAwait(false);
+            var pushed = await transport.PushAsync(command, CommandDispatchStage.Sent, cancellationToken).ConfigureAwait(false);
+            var queueForPush = await projection.GetQueueAsync(Guid.Parse(command.Request.Key), cancellationToken).ConfigureAwait(false);
+            var failedPush = await MapFailureAsync(projection, queueForPush, pushed, deviceId, cancellationToken).ConfigureAwait(false);
+            if (failedPush is not null)
+            {
+                return failedPush with { Confirmed = confirmed };
+            }
+
+            IReadOnlyList<AuthoritativeChange> changes;
+            try
+            {
+                changes = ValidatePush(command, pushed.Value!, projection.Epoch!);
+            }
+            catch (InvalidOperationException exception) when (exception.Message.StartsWith("sync.", StringComparison.Ordinal))
+            {
+                if (queueForPush?.OperationId is { } unknown)
+                {
+                    await projection.MarkUnknownAsync(unknown, exception.Message, Backoff(queueForPush.AttemptCount), cancellationToken).ConfigureAwait(false);
+                }
+                return new SyncRunResult(SyncActionOutcome.Unknown, exception.Message, Confirmed: confirmed);
+            }
+
+            await projection.ConfirmCommandAsync(command.OperationId, command.RequestSha256, projection.Epoch!,
+                changes, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            confirmed++;
+        }
+
+        var pulled = await PullAsync(projection, deviceId, cancellationToken, preserveIntents: true).ConfigureAwait(false);
+        if (pulled.Outcome == SyncActionOutcome.Completed
+            && (await projection.ListCommandsAsync(cancellationToken).ConfigureAwait(false))
+                .Any(entry => entry.State is "pending" or "ready" or "unknown" or "in_flight"))
+        {
+            return pulled with { Outcome = SyncActionOutcome.Queued, Confirmed = confirmed };
+        }
+        return pulled with { Confirmed = confirmed };
+    }
 
     public async Task<SyncRunResult> PullReadOnlyAsync(TaskProjection projection, string deviceId, CancellationToken cancellationToken)
     {
@@ -26,9 +138,6 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
             return failed;
         }
 
-        // An upgraded install may still carry optimistic rows from the removed
-        // push path. A full snapshot is the only way to prove those rows are
-        // server-authoritative; once applied, the local intents are discarded.
         var localIntents = await projection.ListCommandsAsync(cancellationToken).ConfigureAwait(false);
         if (localIntents.Count > 0
             || !string.Equals(capabilities.Value!.Epoch, projection.Epoch, StringComparison.Ordinal)
@@ -47,18 +156,25 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
         }
         else
         {
-            await projection.ApplyAuthoritativeAsync(projection.Epoch!, [], projection.Cursor, false, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            await projection.ApplyAuthoritativeAsync(projection.Epoch!, [], projection.Cursor, false, _time.GetUtcNow(), cancellationToken)
+                .ConfigureAwait(false);
         }
 
         return await PullAsync(projection, deviceId, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<SyncRunResult> PullAsync(TaskProjection projection, string deviceId, CancellationToken cancellationToken)
+    public async Task<SyncRunResult> PullAsync(TaskProjection projection, string deviceId, CancellationToken cancellationToken,
+        bool preserveIntents = false)
     {
         var applied = 0;
         for (var page = 0; page < MaxPagesPerRun; page++)
         {
             var response = await transport.PullAsync(deviceId, projection.Cursor ?? "0", projection.Epoch, cancellationToken).ConfigureAwait(false);
+            if (response.Failure == SyncTransportFailure.CursorInvalid)
+            {
+                var restored = await RestoreSnapshotAsync(projection, deviceId, cancellationToken, preserveIntents).ConfigureAwait(false);
+                return restored ?? new SyncRunResult(SyncActionOutcome.Completed, null, applied);
+            }
             var failed = await MapFailureAsync(projection, null, response, deviceId, cancellationToken).ConfigureAwait(false);
             if (failed is not null)
             {
@@ -86,7 +202,73 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
         return new SyncRunResult(SyncActionOutcome.Unknown, "sync.too_many_pages", applied);
     }
 
-    private async Task<SyncRunResult?> RestoreSnapshotAsync(TaskProjection projection, string deviceId, CancellationToken cancellationToken)
+    private async Task<SyncRunResult?> ReconcileUnknownAsync(
+        TaskProjection projection,
+        CommandQueueView queue,
+        string deviceId,
+        CancellationToken cancellationToken)
+    {
+        if (queue.OperationId is null || queue.RequestSha256 is null)
+        {
+            await projection.MarkBlockedAsync(queue.OperationId ?? queue.ItemKey, "sync.request_missing", cancellationToken).ConfigureAwait(false);
+            return new SyncRunResult(SyncActionOutcome.Rejected, "sync.request_missing");
+        }
+
+        var lookup = await transport.GetCommandAsync(queue.OperationId, cancellationToken).ConfigureAwait(false);
+        var failed = await MapFailureAsync(projection, queue, lookup, deviceId, cancellationToken).ConfigureAwait(false);
+        if (failed is not null)
+        {
+            return failed;
+        }
+
+        if (lookup.Value!.Found && lookup.Value.Receipt is { } receipt)
+        {
+            var request = WireJson.Deserialize<ChangePushRequestDto>(queue.RequestJson!)!;
+            var response = lookup.Value.Response ?? new ChangePushResponseDto
+            {
+                Protocol = 2,
+                Outcome = receipt.Outcome,
+                Receipt = receipt,
+                Change = receipt.Change,
+                Changes = receipt.Change is null ? null : [receipt.Change],
+                AckCursor = receipt.AckCursor,
+                Epoch = lookup.Value.Epoch ?? projection.Epoch,
+                Replayed = true,
+            };
+            var changes = ValidatePush(new CommandMaterialization(queue.OperationId, request, queue.RequestJson!, queue.RequestSha256), response, projection.Epoch!);
+            await projection.ConfirmCommandAsync(queue.OperationId, queue.RequestSha256, projection.Epoch!, changes, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+
+        var item = await transport.GetItemAsync(SyncKinds.Task, queue.ItemKey, cancellationToken).ConfigureAwait(false);
+        failed = await MapFailureAsync(projection, queue, item, deviceId, cancellationToken).ConfigureAwait(false);
+        if (failed is not null)
+        {
+            return failed;
+        }
+
+        var current = item.Value?.Item;
+        if (current is not null && string.Equals(current.OriginOperationId, queue.OperationId, StringComparison.Ordinal))
+        {
+            var request = WireJson.Deserialize<ChangePushRequestDto>(queue.RequestJson!)!;
+            if (current.Payload is not null
+                && string.Equals(CanonicalJsonV2.Sha256Hex(CanonicalJsonV2.Serialize(request.Payload!.Value)),
+                    CanonicalJsonV2.Sha256Hex(CanonicalJsonV2.Serialize(current.Payload.Value)), StringComparison.Ordinal))
+            {
+                // Observed origin+payload is a local confirmation only; no server receipt is fabricated.
+                await projection.ConfirmCommandAsync(queue.OperationId, queue.RequestSha256, projection.Epoch!,
+                    [AuthoritativeChange.From(current)], _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        // command_not_found after dispatch remains Unknown. A request proven not
+        // sent may retry the same immutable key/body in the explicit recovery path.
+        await projection.MarkUnknownAsync(queue.OperationId, "sync.reconcile_unresolved", Backoff(queue.AttemptCount), cancellationToken).ConfigureAwait(false);
+        return null;
+    }
+
+    private async Task<SyncRunResult?> RestoreSnapshotAsync(TaskProjection projection, string deviceId, CancellationToken cancellationToken,
+        bool preserveIntents = false)
     {
         var latest = await transport.CreateV2SnapshotAsync(deviceId, cancellationToken).ConfigureAwait(false);
         var failed = await MapFailureAsync(projection, null, latest, deviceId, cancellationToken).ConfigureAwait(false);
@@ -110,8 +292,30 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
             return new SyncRunResult(SyncActionOutcome.Unknown, "sync.snapshot_manifest_mismatch");
         }
 
-        await projection.ReplaceSnapshotAsync(snapshot, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        await projection.ReplaceSnapshotAsync(snapshot, _time.GetUtcNow(), cancellationToken, preserveIntents).ConfigureAwait(false);
         return null;
+    }
+
+    private IReadOnlyList<AuthoritativeChange> ValidatePush(CommandMaterialization command, ChangePushResponseDto response, string epoch)
+    {
+        if (response.Protocol != 2 || response.Receipt is null || response.Epoch != epoch
+            || response.AckCursor is null || response.Changes is null || response.Receipt.OperationId != command.OperationId
+            || response.Receipt.RequestSha256 != command.RequestSha256 || response.Receipt.Outcome != "applied"
+            || response.Receipt.AckCursor != response.AckCursor || response.Receipt.Cursor != response.AckCursor)
+        {
+            throw new InvalidOperationException("sync.receipt_invalid");
+        }
+
+        var task = response.Changes.LastOrDefault(change => change.Kind == SyncKinds.Task && change.Key == command.Request.Key);
+        if (task is null || task.ServerRevision != response.Receipt.ServerRevision
+            || task.Payload?.GetRawText() is not { } payload
+            || CanonicalJsonV2.Sha256Hex(CanonicalJsonV2.Serialize(task.Payload.Value))
+                != CanonicalJsonV2.Sha256Hex(CanonicalJsonV2.Serialize(command.Request.Payload!.Value)))
+        {
+            throw new InvalidOperationException("sync.receipt_task_mismatch");
+        }
+
+        return response.Changes.Select(AuthoritativeChange.From).ToArray();
     }
 
     private async Task<SyncRunResult?> MapFailureAsync<T>(TaskProjection projection, CommandQueueView? queue, SyncTransportResult<T> response, string deviceId, CancellationToken cancellationToken)
@@ -163,9 +367,6 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
             case SyncTransportFailure.CapabilityUnsupported:
                 await projection.MarkCapabilityUnsupportedAsync(response.ErrorCode ?? "sync.capability_unsupported", cancellationToken).ConfigureAwait(false);
                 return new SyncRunResult(SyncActionOutcome.CapabilityUnsupported, response.ErrorCode);
-            case SyncTransportFailure.CursorInvalid:
-                var restored = await RestoreSnapshotAsync(projection, deviceId, cancellationToken).ConfigureAwait(false);
-                return restored ?? new SyncRunResult(SyncActionOutcome.Completed, null);
             default:
                 return new SyncRunResult(SyncActionOutcome.Unknown, response.ErrorCode);
         }

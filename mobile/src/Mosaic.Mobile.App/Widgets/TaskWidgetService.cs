@@ -26,8 +26,7 @@ public sealed class TaskWidgetService : RemoteViewsService
         var appWidgetId = intent?.GetIntExtra(AppWidgetManager.ExtraAppwidgetId, AppWidgetManager.InvalidAppwidgetId)
             ?? AppWidgetManager.InvalidAppwidgetId;
         return new TaskRowFactory(ApplicationContext ?? this, appWidgetId,
-            intent?.GetIntExtra(WidgetViewport.RowHeightExtra, 0) ?? 0,
-            intent?.GetBooleanExtra(WidgetViewport.MarkExtra, false) ?? false);
+            intent?.GetIntExtra(WidgetViewport.RowHeightExtra, 0) ?? 0);
     }
 }
 
@@ -41,14 +40,12 @@ internal sealed class TaskRowFactory : Java.Lang.Object, RemoteViewsService.IRem
     private WidgetTaskGroup _group = WidgetTaskGroup.Pending;
 
     private readonly int _rowHeightPx;
-    private readonly bool _showMark;
 
-    public TaskRowFactory(Context context, int appWidgetId, int rowHeightPx, bool showMark)
+    public TaskRowFactory(Context context, int appWidgetId, int rowHeightPx)
     {
         _context = context;
         AppWidgetId = appWidgetId;
         _rowHeightPx = rowHeightPx;
-        _showMark = showMark;
     }
 
     public int AppWidgetId { get; }
@@ -90,31 +87,29 @@ internal sealed class TaskRowFactory : Java.Lang.Object, RemoteViewsService.IRem
         var row = _rows[position];
         var views = new RemoteViews(_context.PackageName, Resource.Layout.widget_task_row);
         views.SetTextViewText(Resource.Id.widget_row_title, row.Title);
-        ConfigureHeight(views, Resource.Id.widget_row_root);
-        if (_showMark)
-        {
-            var density = _context.Resources!.DisplayMetrics!.Density;
-            var start = (int)(4 * density);
-            var end = (int)(48 * density);
-            var rtl = _context.Resources.Configuration?.LayoutDirection == Android.Views.LayoutDirection.Rtl;
-            views.SetViewPadding(Resource.Id.widget_row_root, rtl ? end : start, 0, rtl ? start : end, 0);
-        }
+        ConfigureHeight(views, Resource.Id.widget_row_frame);
         views.SetImageViewResource(
             Resource.Id.widget_row_circle,
             row.IsCompleted ? Resource.Drawable.widget_circle_checked : Resource.Drawable.widget_circle_outline);
+        views.SetContentDescription(Resource.Id.widget_row_circle, _context.GetString(row.IsCompleted
+            ? Resource.String.widget_task_completed_details : Resource.String.widget_task_pending_details));
 
-        // Every row, complete or not, is read-only on the phone. The whole row
-        // and the circle both carry the same fill-in intent so a tap anywhere
-        // reaches the receiver, which shows the desktop-only prompt. The id is
-        // still per-row: a recycled row may never reuse another row's click.
-        var fillIn = new Intent();
-        fillIn.SetAction(WidgetActionReceiver.ActionTask);
-        fillIn.PutExtra(WidgetActionReceiver.ExtraTaskId, row.Id);
-        fillIn.PutExtra(WidgetActionReceiver.ExtraAction, CardActionCodec.CompleteWire);
-        fillIn.PutExtra(WidgetActionReceiver.ExtraReadOnly, true);
+        // The row body stays read-only, so tapping the title can never complete a
+        // task by accident. Only the circle of an open task carries the completion
+        // action. The outer frame also receives the read-only fill-in because some
+        // launchers dispatch the tap to the collection item root instead of the
+        // nested row; without it those devices behave as if nothing was clickable.
+        var openIntent = new Intent();
+        openIntent.SetAction(WidgetActionReceiver.ActionTask);
+        openIntent.PutExtra(WidgetActionReceiver.ExtraTaskId, row.Id);
+        openIntent.PutExtra(WidgetActionReceiver.ExtraAction, CardActionCodec.CompleteWire);
 
-        views.SetOnClickFillInIntent(Resource.Id.widget_row_circle, fillIn);
-        views.SetOnClickFillInIntent(Resource.Id.widget_row_root, fillIn);
+        var readOnlyIntent = new Intent(openIntent);
+        readOnlyIntent.PutExtra(WidgetActionReceiver.ExtraReadOnly, true);
+
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_circle, row.IsCompleted ? readOnlyIntent : openIntent);
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_root, readOnlyIntent);
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_frame, readOnlyIntent);
         return views;
     }
 

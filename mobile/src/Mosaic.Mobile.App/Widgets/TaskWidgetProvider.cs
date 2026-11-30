@@ -17,9 +17,20 @@ public sealed class TaskWidgetProvider : AppWidgetProvider
             return;
         }
 
-        // Show a status frame immediately; the worker replaces it after syncing.
-        WidgetRuntime.RenderAll(context, WidgetRuntime.LastModel ?? MobileServices.Syncing());
         SyncScheduler.EnqueueNow(context);
+        _ = RenderFromCacheAsync(context, GoAsync());
+    }
+
+    private static async Task RenderFromCacheAsync(Context context, BroadcastReceiver.PendingResult? pending)
+    {
+        try
+        {
+            await Task.Run(() => WidgetRuntime.RenderCachedAsync(context)).ConfigureAwait(false);
+        }
+        finally
+        {
+            pending?.Finish();
+        }
     }
 
     public override void OnEnabled(Context? context)

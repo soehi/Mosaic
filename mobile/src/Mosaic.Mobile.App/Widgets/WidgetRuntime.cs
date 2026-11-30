@@ -8,15 +8,14 @@ using Mosaic.Mobile.Core.Commands;
 namespace Mosaic.Mobile.App.Widgets;
 
 /// <summary>
-/// Shared widget pipeline: run the kernel with a hard time budget, persist the
-/// full snapshot the list factory cuts every group from, and redraw the widget
-/// instances.
+/// Renders widget instances from the local projection and applies server reachability updates.
 /// </summary>
 internal static class WidgetRuntime
 {
     private static readonly TimeSpan WorkBudget = TimeSpan.FromSeconds(8);
     private static readonly SemaphoreSlim Operations = new(1, 1);
 
+    private static readonly object RenderGate = new();
     private static CardModel? _lastModel;
 
     public static async Task ApplyPairingAsync(Context context, Func<CancellationToken, Task> saveSession, CancellationToken ct)
@@ -24,8 +23,12 @@ internal static class WidgetRuntime
         await Operations.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await saveSession(ct).ConfigureAwait(false);
-            _lastModel = null;
+            await MobileServices.Kernel.ChangeSessionAsync(saveSession, ct).ConfigureAwait(false);
+            lock (RenderGate)
+            {
+                _lastModel = null;
+                WidgetServerStatusStore.Reset(context);
+            }
             WidgetRenderer.NotifyRowsChanged(context);
         }
         finally
@@ -34,7 +37,44 @@ internal static class WidgetRuntime
         }
     }
 
-    public static CardModel? LastModel => _lastModel;
+    public static void RenderCurrent(Context context)
+    {
+        lock (RenderGate)
+        {
+            if (_lastModel is not null)
+            {
+                Draw(context, _lastModel);
+            }
+        }
+    }
+
+    public static async Task RenderCachedAsync(Context context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        try
+        {
+            using var budget = new CancellationTokenSource(WorkBudget);
+            await Operations.WaitAsync(budget.Token).ConfigureAwait(false);
+            try
+            {
+                var cached = await MobileServices.Kernel.ReadCachedModelAsync(budget.Token).ConfigureAwait(false);
+                RenderAll(context, cached);
+                WidgetRenderer.NotifyRowsChanged(context);
+            }
+            finally
+            {
+                Operations.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            RenderCurrent(context);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            RenderCurrent(context);
+        }
+    }
 
     public static async Task<CardModel> RefreshAsync(Context context)
     {
@@ -42,55 +82,33 @@ internal static class WidgetRuntime
         try
         {
             using var budget = new CancellationTokenSource(WorkBudget);
-            await Operations.WaitAsync(budget.Token).ConfigureAwait(false);
-            try
-            {
-                var refresh = await MobileServices.Kernel.RefreshWidgetAsync(budget.Token).ConfigureAwait(false);
-                return Remember(refresh.Model);
-            }
-            finally
-            {
-                Operations.Release();
-            }
+            return await MobileServices.Kernel.RefreshAsync(budget.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            return Remember(MobileServices.Fallback("同步超时，请稍后刷新"));
+            return WithDetail(string.Empty) with { ServerReachable = false };
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return Remember(MobileServices.Fallback("同步失败，请稍后刷新"));
+            var previous = WithDetail(string.Empty);
+            return previous with { ServerReachable = false };
         }
     }
 
-    public static async Task<CardActionResult> ExecuteAsync(Context context, Guid taskId, CardAction action)
+    public static async Task<CardActionResult> SaveCompletionAsync(Context context, Guid taskId)
     {
-        ArgumentNullException.ThrowIfNull(context);
+        using var budget = new CancellationTokenSource(WorkBudget);
+        await Operations.WaitAsync(budget.Token).ConfigureAwait(false);
         try
         {
-            using var budget = new CancellationTokenSource(WorkBudget);
-            await Operations.WaitAsync(budget.Token).ConfigureAwait(false);
-            try
-            {
-                var result = await MobileServices.Kernel.ExecuteAsync(taskId, action, budget.Token).ConfigureAwait(false);
-                Remember(result.Model);
-                WidgetRenderer.NotifyRowsChanged(context);
-                return result;
-            }
-            finally
-            {
-                Operations.Release();
-            }
+            var result = await MobileServices.Kernel.SaveTaskIntentAsync(taskId, TaskAction.Complete, budget.Token).ConfigureAwait(false);
+            RenderAll(context, result.Model);
+            WidgetRenderer.NotifyRowsChanged(context);
+            return result;
         }
-        catch (OperationCanceledException)
+        finally
         {
-            var fallback = Remember(MobileServices.Fallback("操作超时，未提交"));
-            return new CardActionResult(CommandOutcome.Cancelled, "操作超时，未提交", fallback);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            var fallback = Remember(MobileServices.Fallback("操作失败，请稍后刷新"));
-            return new CardActionResult(CommandOutcome.ServerError, "操作失败，请稍后刷新", fallback);
+            Operations.Release();
         }
     }
 
@@ -99,11 +117,21 @@ internal static class WidgetRuntime
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(model);
 
-        var manager = AppWidgetManager.GetInstance(context);
-        if (manager is null)
+        lock (RenderGate)
         {
-            return;
+            WidgetServerStatusStore.Remember(context, model);
+            if (_lastModel is null || _lastModel.OwnerKey != model.OwnerKey || _lastModel.RenderVersion <= model.RenderVersion)
+            {
+                _lastModel = model;
+            }
+            Draw(context, _lastModel);
         }
+    }
+
+    private static void Draw(Context context, CardModel model)
+    {
+        var manager = AppWidgetManager.GetInstance(context);
+        if (manager is null) return;
 
         foreach (var id in InstanceIds(context, manager))
         {
@@ -122,8 +150,10 @@ internal static class WidgetRuntime
             return;
         }
 
-        var model = _lastModel ?? MobileServices.Fallback(string.Empty);
-        WidgetRenderer.Render(context, manager, appWidgetId, model);
+        lock (RenderGate)
+        {
+            WidgetRenderer.Render(context, manager, appWidgetId, _lastModel ?? MobileServices.Syncing());
+        }
     }
 
     public static int[] InstanceIds(Context context, AppWidgetManager manager)
@@ -147,9 +177,14 @@ internal static class WidgetRuntime
         }
     }
 
-    private static CardModel Remember(CardModel model)
+    /// <summary>Keeps the last task rows visible when a background round trip fails.</summary>
+    private static CardModel WithDetail(string detail)
     {
-        _lastModel = model;
-        return model;
+        lock (RenderGate)
+        {
+            return _lastModel is null
+                ? MobileServices.Fallback(detail)
+                : _lastModel with { Detail = detail };
+        }
     }
 }

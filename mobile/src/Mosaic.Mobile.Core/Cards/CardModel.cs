@@ -37,6 +37,8 @@ public sealed record CardModel(
     public string? OwnerKey { get; init; }
     public string AccountName { get; init; } = string.Empty;
     public string ServerName { get; init; } = string.Empty;
+    /// <summary>Last authoritative server reachability result; null means no network check has completed.</summary>
+    public bool? ServerReachable { get; init; }
 }
 
 public static class CardModelBuilder

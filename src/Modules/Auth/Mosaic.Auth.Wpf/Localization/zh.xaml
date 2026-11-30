@@ -2,6 +2,8 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <sys:String x:Key="Auth.Mobile.Title">下载手机组件</sys:String>
+    <sys:String x:Key="Auth.Mobile.Bound">已绑定</sys:String>
+    <sys:String x:Key="Auth.Mobile.BindingComplete">手机已绑定，可以关闭此窗口。</sys:String>
     <sys:String x:Key="Auth.Mobile.SignIn">登录已失效。请在「账户与备份」重新登录后再打开此窗口。</sys:String>
     <sys:String x:Key="Auth.Mobile.RouteMissing">当前服务器还未上线手机组件配对。服务器更新后请再试。</sys:String>
     <sys:String x:Key="Auth.Mobile.ReleaseMissing">服务器已支持配对，但手机组件安装包或发布清单尚未就绪。</sys:String>

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Mosaic.Mobile.Wire;
 
 namespace Mosaic.Server.Tests;
 
@@ -85,6 +86,8 @@ public sealed class MobilePairingTests
         var (deviceCode, shortCode) = await ClaimAsync(host, reference);
         var pending = await TestServerHost.JsonAsync(await host.PostAsync(Pair("status"), new { reference }, access));
         Assert.Equal("pending", pending.GetProperty("state").GetString());
+        Assert.Equal("Android Test", pending.GetProperty("deviceLabel").GetString());
+        Assert.Equal("0.3.5", pending.GetProperty("appVersion").GetString());
         Assert.False(pending.TryGetProperty("shortCode", out _));
         var claimedAgain = await TestServerHost.JsonAsync(await host.PostAsync(Pair("claim"), new { reference }));
         Assert.Equal(deviceCode, claimedAgain.GetProperty("deviceCode").GetString());
@@ -102,7 +105,18 @@ public sealed class MobilePairingTests
 
         var results = await Task.WhenAll(PollAsync(host, deviceCode), PollAsync(host, deviceCode));
         var mobile = results[0].GetProperty("session");
-        Assert.All(results, result => Assert.Equal("approved", result.GetProperty("status").GetString()));
+        Assert.All(results, result =>
+        {
+            var poll = Assert.IsType<DevicePollDto>(result.Deserialize<DevicePollDto>(WireJson.Options));
+            Assert.Equal(DevicePollStatus.Approved, poll.Status);
+            var session = Assert.IsType<SessionDto>(poll.Session);
+            Assert.Equal(email, session.User?.Email);
+            Assert.NotEmpty(session.User!.Id!);
+            Assert.Equal(TestServerHost.AccessToken(mobile), session.AccessToken);
+            Assert.Equal(TestServerHost.RefreshToken(mobile), session.RefreshToken);
+            Assert.NotNull(session.AccessTokenExpiresAt);
+            Assert.NotNull(session.RefreshTokenExpiresAt);
+        });
         Assert.All(results, result => Assert.Equal(TestServerHost.RefreshToken(mobile), TestServerHost.RefreshToken(result.GetProperty("session"))));
         var recovered = await PollAsync(host, deviceCode);
         Assert.Equal(TestServerHost.RefreshToken(mobile), TestServerHost.RefreshToken(recovered.GetProperty("session")));
@@ -137,6 +151,8 @@ public sealed class MobilePairingTests
 
         var status = await TestServerHost.JsonAsync(await host.PostAsync(Pair("status"), new { reference }, access));
         Assert.Equal("expired", status.GetProperty("state").GetString());
+        using var repeatedClaim = await host.PostAsync(Pair("claim"), new { reference });
+        Assert.Equal(HttpStatusCode.NotFound, repeatedClaim.StatusCode);
         using var approval = await host.PostAsync(Pair("approve"), new { reference, shortCode }, access);
         Assert.Equal(HttpStatusCode.Conflict, approval.StatusCode);
         var poll = await PollAsync(host, deviceCode);
@@ -253,10 +269,15 @@ public sealed class MobilePairingTests
 
     private static async Task<(string DeviceCode, string ShortCode)> ClaimAsync(TestServerHost host, string reference)
     {
-        using var claim = await host.PostAsync(Pair("claim"), new { reference, deviceLabel = "Android Test", appVersion = "0.3.5" });
+        using var claim = await host.PostAsync(Pair("claim"), new MobilePairingClaimRequestDto(reference, "Android Test", "0.3.5"));
         Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
-        var result = await TestServerHost.JsonAsync(claim);
-        return (result.GetProperty("deviceCode").GetString()!, result.GetProperty("shortCode").GetString()!);
+        var body = await TestServerHost.JsonAsync(claim);
+        var result = Assert.IsType<MobilePairingClaimDto>(body.Deserialize<MobilePairingClaimDto>(WireJson.Options));
+        Assert.Matches("^[A-Za-z0-9_-]{43}$", result.DeviceCode!);
+        Assert.Matches("^[0-9]{6}$", result.ShortCode!);
+        Assert.InRange(result.ExpiresIn, 1, 300);
+        Assert.True(result.Interval > 0);
+        return (result.DeviceCode!, result.ShortCode!);
     }
 
     private static async Task<JsonElement> PollAsync(TestServerHost host, string deviceCode)

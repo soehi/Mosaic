@@ -30,6 +30,21 @@ public sealed class PairingRecoveryTests
         Assert.Null(await store.LoadActiveAsync(DateTimeOffset.UtcNow, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task A_new_scan_can_only_recover_the_claim_for_its_reference_and_origin()
+    {
+        var store = new PairingRecoveryStore(new MemoryStorage());
+        var now = DateTimeOffset.UtcNow;
+        var reference = new string('A', 43);
+        var claim = new PairingRecoveryRecord("https://mosaic.test/", PairingRecoveryStore.ReferenceDigest(reference),
+            new string('B', 43), "001234", now.AddMinutes(3).ToUnixTimeSeconds(), 2, PairingRecoveryStage.Claimed, null, null);
+        await store.SaveAsync(claim, CancellationToken.None);
+
+        Assert.Null(await store.LoadActiveAsync(claim.ServerOrigin, new string('C', 43), now, CancellationToken.None));
+        Assert.Null(await store.LoadActiveAsync("https://other.test/", reference, now, CancellationToken.None));
+        Assert.Equal(claim, await store.LoadActiveAsync(claim.ServerOrigin, reference, now, CancellationToken.None));
+    }
+
     private sealed class MemoryStorage : ISecretStorage
     {
         private readonly Dictionary<string, byte[]> _data = [];
