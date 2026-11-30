@@ -83,6 +83,7 @@ internal sealed class MobilePairingWindow : Window
         _qr.Visibility = Visibility.Visible;
         _status.Text = "用手机 Mosaic 扫描二维码，然后输入手机显示的 6 位确认码。";
         _confirmation.Visibility = Visibility.Visible;
+        _code.Focus();
         _ = MonitorAsync(_reference);
     }
 

@@ -60,6 +60,11 @@ internal static class WidgetRenderer
                 views.SetTextViewText(Resource.Id.widget_auth_text, "配对码 " + code.Code);
                 views.SetTextViewText(Resource.Id.widget_auth_detail, "在桌面输入这 6 位数字并批准");
             }
+            else if (PendingPairingStore.LoadError(context) is { } error)
+            {
+                views.SetTextViewText(Resource.Id.widget_auth_text, "配对未完成");
+                views.SetTextViewText(Resource.Id.widget_auth_detail, error);
+            }
             else
             {
                 var expired = model.State == CardState.SessionExpired;

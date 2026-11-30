@@ -24,6 +24,7 @@ internal static class PendingPairingStore
     private const string CodeKey = "code";
     private const string ExpiresKey = "expires";
     private const string LinkKey = "link";
+    private const string ErrorKey = "error";
 
     private static ISharedPreferences Prefs(Context context) =>
         context.GetSharedPreferences(FileName, FileCreationMode.Private)!;
@@ -37,7 +38,12 @@ internal static class PendingPairingStore
         Prefs(context).Edit()!.PutString(CodeKey, code)!.PutLong(ExpiresKey, expiresAtUnix)!.Apply();
 
     public static void Clear(Context context) =>
-        Prefs(context).Edit()!.Remove(CodeKey)!.Remove(ExpiresKey)!.Remove(LinkKey)!.Apply();
+        Prefs(context).Edit()!.Remove(CodeKey)!.Remove(ExpiresKey)!.Remove(LinkKey)!.Remove(ErrorKey)!.Apply();
+
+    public static void SaveError(Context context, string message) =>
+        Prefs(context).Edit()!.PutString(ErrorKey, message)!.Remove(CodeKey)!.Apply();
+
+    public static string? LoadError(Context context) => Prefs(context).GetString(ErrorKey, null);
 
     public static (string Code, long ExpiresAtUnix)? LoadCode(Context context)
     {
@@ -57,6 +63,7 @@ internal static class PairingRunner
 
     public static void Start(Context context, Uri origin, string reference)
     {
+        PendingPairingStore.Clear(context);
         PendingPairingStore.SaveLink(context, new Uri(origin, "/device/mobile/connect#" + reference).AbsoluteUri);
         var request = new OneTimeWorkRequest.Builder(typeof(PairingWorker))
             .SetBackoffCriteria(BackoffPolicy.Exponential!, TimeSpan.FromSeconds(5))
@@ -245,7 +252,10 @@ public sealed class PairingWorker(Context context, WorkerParameters parameters) 
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return Result.InvokeRetry();
+            Log.Warn("MosaicPairing", "pairing failed: " + exception.Message);
+            PendingPairingStore.SaveError(Application.Context, "配对失败，请重新扫码或检查服务器连接。");
+            WidgetRuntime.RenderAll(Application.Context, CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available()));
+            return Result.InvokeFailure();
         }
     }
 }

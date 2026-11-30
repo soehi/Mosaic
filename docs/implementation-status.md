@@ -2401,3 +2401,10 @@ pwsh -File build/test-install.ps1
 - 环境：MuMu 实例 0（Android 15，adb 127.0.0.1:16384）。旧版 0.3.3+diag 使用 debug 签名，无法覆盖安装，已卸载后安装新包；签名一致后正常安装。
 - 已验证：APK versionCode 11 / 0.3.6 安装成功；释放签名 `33:48:6E…`；`MainActivity` 正常渲染（扫码绑定/如何添加组件/说明文案）；TaskWidgetProvider 已注册；App Link `https://mosaic.bansonic.top/device/mobile/connect#…` 直接拉起 `ScanActivity` 后立即退出，页面回到桌面（不进入应用界面），`PairingWorker` 被调度并执行（伪造 reference 时按预期 RETRY，无崩溃）。
 - 未能验证：真实二维码扫码与配对码显示需要桌面窗口生成有效 reference，模拟器无真实相机且无法自动化桌面点击；组件添加到桌面后的配对码文本也需真机/桌面配合确认。APK 最终 SHA-256 `af5fab98…`。
+
+### 手机端移除 UI 与配对码可见性（2026-11-30，同版本 0.3.6）
+
+- 按要求移除手机端所有应用界面：删除 `MainActivity` 与 `PairingActivity` 及其清单入口，安装后没有启动入口（`cmd package resolve-activity` 返回 No activity found），只保留桌面组件与相机扫码页。
+- 配对失败时组件会显示「配对未完成 / 配对失败，请重新扫码或检查服务器连接。」，不再沉默；`PairingWorker` 写入 WARN 日志便于定位。
+- 桌面配对窗口在二维码显示后自动聚焦 6 位确认码输入框。
+- MuMu 实测：无启动入口、组件 Provider 注册、App Link 拉起 ScanActivity 后立即返回桌面、PairingWorker 执行（伪造 reference 报 GenericInvalidData 并显示错误）。最终 APK SHA-256 `5c1005a6…`，版本 0.3.6 / versionCode 11。
