@@ -1,5 +1,18 @@
 # Mosaic：实施与验证记录
 
+## Android 0.3.11 小组件未归档列表、备注详情与归档（2026-11-30）
+
+- 根因位置：旧 `mobile/src/Mosaic.Mobile.App/Widgets/TaskWidgetService.cs` 的 `GetViewAt` 只按 `WidgetGroupStore` 保存的 pending/completed/archived/all 分组渲染，行正文点击只弹 `MobileKernel.RowHintMessage`，没有备注读取和详情界面；归档只能从桌面端发起。`WidgetActionReceiver.OnReceive` 只处理完成动作，`WidgetRenderer.BuildViews` 只绑定列表布局。
+- 列表改动：`TaskProjection.ListWidgetRowsAsync` 直接按 `owner_key` 读取全部 `archived_at_utc IS NULL` 的任务，`MobileKernel.ReadWidgetRowsAsync` 校验 owner 后返回。`TaskWidgetService` 改为始终渲染未归档列表，每行右上角增加 `widget_row_archive` 归档图标；`WidgetTaskActionWorker.Enqueue` 接收 `TaskAction` 与 owner，`WidgetRuntime.SaveTaskActionAsync` 在本地保存后重绘并安排静默同步。`MobileKernel.SaveTaskIntentAsync` 新增 owner 重载，旧调用保持不变。
+- 详情改动：`WidgetActionReceiver` 在 450 ms 内收到同一实例、同一 owner、同一任务的两次正文点击时，经 `WidgetRuntime.ExpandTaskAsync` 展开；`TaskProjection.ListWidgetRowsAsync` 的同源 `FindAsync` 由 `MobileKernel.ReadWidgetDetailAsync` 读取 `TaskPayload.ReadNotes`。`WidgetRenderer.BuildDetailViews` 用整块 `widget_task_detail` 布局替换列表，右下角 `widget_detail_collapse` 倒三角经 `WidgetActionReceiver.ActionCollapse` 收回。备注为空或任务已归档时不展开。
+- 布局与图标：新增 `Resources/layout/widget_status_control.xml`，服务器连接图标移到左上角；`widget_refresh_control.xml` 只保留右上角刷新按钮；`widget_task_row.xml` 的 32 dp 归档图标固定在每行右上角；`widget_task_detail.xml`、`widget_task_detail_row.xml` 提供整块详情和右下角倒三角，详情同样显示左上角连接图标。新增 `widget_archive_icon.xml`、`widget_collapse_triangle.xml`；`strings.xml` 更新小组件描述与三个新辅助文本。
+- 兼容与迁移：不再读取 `SharedPreferences("widget_prefs")` 的 `filter_<appWidgetId>`，也不再写入旧行快照；旧值保留在设备上但不再影响显示，无需数据库迁移。0.3.10 遗留的 `WidgetTaskActionWorker` 输入没有 action 时按 Complete 处理，覆盖安装后可继续完成旧队列。现有已绑定会话与投影数据库不变。
+- 交互限制：`RemoteViews` 不向应用提供横向滑动事件，Launcher 只派发点击。因此归档入口放在每行右侧的归档图标，而不是右划；列表滚动和圆圈完成保持原行为。
+- 测试位置：`mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs` 的 `Widget_lists_every_unarchived_task_and_opens_only_current_owner_notes` 覆盖 103 条未归档任务、归档过滤、完成状态保留、备注读取、空白备注、过期 owner 拒绝和本地归档不触发 HTTP；`TestSupport.cs` 的 `Sample.Payload` 增加 `notes` 参数。Android 核心测试 95 项通过。
+- 设备验收：MuMu Android 15、x86_64 隔离包。配对后列表显示未归档任务；双击有备注的任务展开整块详情和备注，右下角倒三角收回；每行右上角归档图标移除任务；离线点击圆圈后已完成任务保留在列表且刷新按钮静止；恢复连接并刷新后左上角连接图标变绿。验收脚本与截图位于 `artifacts/widget-details-verify/`，最终画面为 `final2.png`。
+- 交付包：`D:\Code\Mosaic\artifacts\widget-details-delivery\Mosaic-Mobile-0.3.11-arm64-test-signed.apk`，SHA-256 `a037275dd777adfa450c43c9e4fab8313302b39c2bf70016b1d2b4d37d083602`，与 0.3.10 使用同一调试证书。
+- 回滚：本轮改动前的移动端源码与记录备份在 `D:\Code\Mosaic\artifacts\widget-details-before-5470d9d.zip`。
+
 ## Android 0.3.10 小组件离线完成与连接图标（2026-11-30）
 
 - 根因位置：旧 `mobile/src/Mosaic.Mobile.App/Widgets/WidgetTaskActionWorker.cs` 的 `Enqueue` 给完成动作加了联网约束，`DoWork` 进入旧 `WidgetRuntime.ExecuteAsync`，经 `MobileKernel.ApplyTaskActionAsync` 等待会话和同步 HTTP 后才刷新列表。旧 `SyncCoordinator.SynchronizeAsync` 在下载快照前读取命令队列，快照替换会清除下载期间新增的命令。原 `Resources/drawable/widget_network_connected.xml` 和 `widget_network_disconnected.xml` 使用四方块图案。

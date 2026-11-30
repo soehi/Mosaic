@@ -17,6 +17,7 @@ internal static class WidgetRuntime
 
     private static readonly object RenderGate = new();
     private static CardModel? _lastModel;
+    private static readonly Dictionary<int, (string Owner, Guid TaskId)> Expanded = new();
 
     public static async Task ApplyPairingAsync(Context context, Func<CancellationToken, Task> saveSession, CancellationToken ct)
     {
@@ -27,6 +28,7 @@ internal static class WidgetRuntime
             lock (RenderGate)
             {
                 _lastModel = null;
+                Expanded.Clear();
                 WidgetServerStatusStore.Reset(context);
             }
             WidgetRenderer.NotifyRowsChanged(context);
@@ -95,13 +97,23 @@ internal static class WidgetRuntime
         }
     }
 
-    public static async Task<CardActionResult> SaveCompletionAsync(Context context, Guid taskId)
+    public static async Task<CardActionResult> SaveTaskActionAsync(Context context, Guid taskId, TaskAction action, string? owner)
     {
         using var budget = new CancellationTokenSource(WorkBudget);
         await Operations.WaitAsync(budget.Token).ConfigureAwait(false);
         try
         {
-            var result = await MobileServices.Kernel.SaveTaskIntentAsync(taskId, TaskAction.Complete, budget.Token).ConfigureAwait(false);
+            var result = await MobileServices.Kernel.SaveTaskIntentAsync(taskId, action, owner, budget.Token).ConfigureAwait(false);
+            if (result.IsSuccess && action == TaskAction.Archive)
+            {
+                lock (RenderGate)
+                {
+                    foreach (var id in Expanded.Where(entry => entry.Value == (result.Model.OwnerKey, taskId)).Select(entry => entry.Key).ToArray())
+                    {
+                        Expanded.Remove(id);
+                    }
+                }
+            }
             RenderAll(context, result.Model);
             WidgetRenderer.NotifyRowsChanged(context);
             return result;
@@ -120,6 +132,10 @@ internal static class WidgetRuntime
         lock (RenderGate)
         {
             WidgetServerStatusStore.Remember(context, model);
+            if (_lastModel is not null && _lastModel.OwnerKey != model.OwnerKey)
+            {
+                Expanded.Clear();
+            }
             if (_lastModel is null || _lastModel.OwnerKey != model.OwnerKey || _lastModel.RenderVersion <= model.RenderVersion)
             {
                 _lastModel = model;
@@ -135,24 +151,67 @@ internal static class WidgetRuntime
 
         foreach (var id in InstanceIds(context, manager))
         {
-            WidgetRenderer.Render(context, manager, id, model);
+            RenderInstance(context, manager, id, model);
         }
     }
 
-    /// <summary>Redraws one instance after its group changed.</summary>
-    public static void RenderOne(Context context, int appWidgetId)
+    private static void RenderInstance(Context context, AppWidgetManager manager, int id, CardModel model)
     {
-        ArgumentNullException.ThrowIfNull(context);
+        Guid? detailId = Expanded.TryGetValue(id, out var detail) && detail.Owner == model.OwnerKey
+            ? detail.TaskId : null;
+        WidgetRenderer.Render(context, manager, id, model, detailId);
+    }
 
-        var manager = AppWidgetManager.GetInstance(context);
-        if (manager is null)
+    public static async Task ExpandTaskAsync(Context context, int id, string owner, Guid taskId)
+    {
+        using var budget = new CancellationTokenSource(WorkBudget);
+        await Operations.WaitAsync(budget.Token).ConfigureAwait(false);
+        try
         {
-            return;
+            var model = await MobileServices.Kernel.ReadCachedModelAsync(budget.Token).ConfigureAwait(false);
+            if (model.OwnerKey != owner || await MobileServices.Kernel.ReadWidgetDetailAsync(taskId, owner, budget.Token).ConfigureAwait(false) is null)
+            {
+                return;
+            }
+
+            var manager = AppWidgetManager.GetInstance(context);
+            if (manager is null || !InstanceIds(context, manager).Contains(id)) return;
+
+            lock (RenderGate)
+            {
+                if (_lastModel is not null && _lastModel.OwnerKey != owner) return;
+                Expanded[id] = (owner, taskId);
+                RenderInstance(context, manager, id, _lastModel ?? model);
+            }
         }
+        finally
+        {
+            Operations.Release();
+        }
+    }
+
+    public static void CollapseTask(Context context, int id)
+    {
+        ForgetWidget(id);
+        var manager = AppWidgetManager.GetInstance(context);
+        if (manager is null || !InstanceIds(context, manager).Contains(id)) return;
 
         lock (RenderGate)
         {
-            WidgetRenderer.Render(context, manager, appWidgetId, _lastModel ?? MobileServices.Syncing());
+            if (_lastModel is not null)
+            {
+                RenderInstance(context, manager, id, _lastModel);
+                return;
+            }
+        }
+        _ = RenderCachedAsync(context);
+    }
+
+    public static void ForgetWidget(int id)
+    {
+        lock (RenderGate)
+        {
+            Expanded.Remove(id);
         }
     }
 

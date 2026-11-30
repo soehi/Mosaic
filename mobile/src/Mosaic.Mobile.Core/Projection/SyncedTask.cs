@@ -127,6 +127,14 @@ public static class TaskPayload
         }
     }
 
+    public static string? ReadNotes(string payloadJson)
+    {
+        using var document = JsonDocument.Parse(payloadJson);
+        return !document.RootElement.TryGetProperty("notes", out var notes)
+            || notes.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(notes.GetString()) ? null : notes.GetString();
+    }
+
     public static string SetComplete(string payloadJson, DateTimeOffset now)
     {
         var node = Parse(payloadJson);

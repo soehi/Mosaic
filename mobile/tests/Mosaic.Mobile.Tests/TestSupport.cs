@@ -226,6 +226,7 @@ internal static class Sample
         Guid id,
         long revision = 2,
         string title = "整理周报",
+        string notes = "不应出现在卡片上的备注",
         bool isCompleted = false,
         DateTimeOffset? archivedAt = null,
         DateTimeOffset? completedAt = null,
@@ -235,7 +236,7 @@ internal static class Sample
         {
             ["id"] = id.ToString("D"),
             ["title"] = title,
-            ["notes"] = "不应出现在卡片上的备注",
+            ["notes"] = notes,
             ["isCompleted"] = isCompleted,
             ["createdAtUtc"] = "2026-11-20T01:02:03Z",
             ["updatedAtUtc"] = "2026-11-25T01:02:03Z",

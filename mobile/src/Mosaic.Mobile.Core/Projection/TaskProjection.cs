@@ -974,6 +974,36 @@ public sealed class TaskProjection : IAsyncDisposable
         }
     }
 
+    public async Task<IReadOnlyList<CardTaskRow>> ListWidgetRowsAsync(CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (MigrationState is not ("ready" or "restoring"))
+            {
+                return [];
+            }
+
+            await using var command = CreateCommand("""
+                SELECT id,title,is_completed FROM tasks
+                WHERE owner_key=$owner AND archived_at_utc IS NULL
+                ORDER BY updated_at_utc DESC,id ASC;
+                """, null);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            var rows = new List<CardTaskRow>();
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                rows.Add(new CardTaskRow(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetInt32(2) != 0));
+            }
+
+            return rows;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<SyncedTask>> ListForWidgetAsync(int limit, CancellationToken cancellationToken)
     {
         // Keep the compatibility read bounded but independent from every group's cap.

@@ -156,6 +156,44 @@ public sealed class KernelTests : IDisposable
     }
 
     [Fact]
+    public async Task Widget_lists_every_unarchived_task_and_opens_only_current_owner_notes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateHarness(configured: true, withSession: true, accessTokenExpired: true);
+        harness.Api.Responder = (_, path, _) => throw new InvalidOperationException(path);
+        var completedId = Guid.NewGuid();
+        var archivedId = Guid.NewGuid();
+        var blankId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var remaining = Enumerable.Range(0, 101).Select(_ => Guid.NewGuid())
+            .Select(id => Sample.Task(id, Sample.Payload(id)));
+        await using var projection = SeedProjection(harness.Configuration,
+            [Sample.Task(completedId, Sample.Payload(completedId, isCompleted: true, completedAt: now)),
+             Sample.Task(archivedId, Sample.Payload(archivedId, archivedAt: now)), Sample.Task(blankId, Sample.Payload(blankId, title: "无备注任务", notes: "   ")), .. remaining]);
+        var owner = (await harness.Kernel.ReadCachedModelAsync(ct)).OwnerKey!;
+        var rows = await harness.Kernel.ReadWidgetRowsAsync(owner, ct);
+
+        Assert.Equal(103, rows.Count);
+        Assert.Contains(rows, row => row.Id == completedId && row.IsCompleted);
+        Assert.DoesNotContain(rows, row => row.Id == archivedId);
+        Assert.Equal(("整理周报", "不应出现在卡片上的备注"), await harness.Kernel.ReadWidgetDetailAsync(completedId, owner, ct));
+        Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(blankId, owner, ct));
+        Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(archivedId, owner, ct));
+        Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(completedId, "stale-owner", ct));
+        Assert.Empty(await harness.Kernel.ReadWidgetRowsAsync("stale-owner", ct));
+
+        Assert.Equal(CommandOutcome.NotFound,
+            (await harness.Kernel.SaveTaskIntentAsync(completedId, TaskAction.Archive, "stale-owner", ct)).Outcome);
+        Assert.Null(await projection.GetQueueAsync(completedId, ct));
+        Assert.Equal(CommandOutcome.Queued,
+            (await harness.Kernel.SaveTaskIntentAsync(completedId, TaskAction.Archive, owner, ct)).Outcome);
+        Assert.DoesNotContain(await harness.Kernel.ReadWidgetRowsAsync(owner, ct), row => row.Id == completedId);
+        Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(completedId, owner, ct));
+        Assert.True((await projection.FindAsync(completedId, ct))!.IsCompleted);
+        Assert.Empty(harness.Api.Requests);
+    }
+
+    [Fact]
     public async Task Completion_saves_while_a_sync_is_waiting_for_the_server()
     {
         var harness = CreateHarness(configured: true, withSession: true);

@@ -2,10 +2,11 @@
 <resources>
   <string name="app_name">Mosaic</string>
   <string name="widget_label">Mosaic 任务</string>
-  <string name="widget_description">显示任务的 Mosaic 小组件，长按可配置任务组，点刷新可同步任务。</string>
-  <string name="widget_empty">暂无任务</string>
-  <string name="widget_config_label">选择任务组</string>
-  <string name="widget_config_title">选择此小组件显示的任务组</string>
+  <string name="widget_description">显示所有未归档任务。双击有备注的任务查看详情，点行尾图标归档。</string>
+  <string name="widget_empty">暂无未归档任务</string>
+  <string name="widget_task_archive">归档任务</string>
+  <string name="widget_detail_collapse">收起任务详情</string>
+  <string name="widget_detail_unavailable">任务详情已不可用</string>
   <string name="widget_default_headline">正在同步</string>
   <string name="widget_preview_title_1">整理本周项目周报</string>
   <string name="widget_signed_out">未登录</string>

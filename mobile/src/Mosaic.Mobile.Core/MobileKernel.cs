@@ -55,7 +55,10 @@ public sealed class MobileKernel
         (await SaveTaskIntentAsync(taskId, action, cancellationToken).ConfigureAwait(false)).Model;
 
     /// <summary>Commits the task intent and its display state using only local storage.</summary>
-    public async Task<CardActionResult> SaveTaskIntentAsync(Guid taskId, TaskAction action, CancellationToken cancellationToken)
+    public Task<CardActionResult> SaveTaskIntentAsync(Guid taskId, TaskAction action, CancellationToken cancellationToken) =>
+        SaveTaskIntentAsync(taskId, action, expectedOwner: null, cancellationToken);
+
+    public async Task<CardActionResult> SaveTaskIntentAsync(Guid taskId, TaskAction action, string? expectedOwner, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -65,6 +68,12 @@ public sealed class MobileKernel
             {
                 var missing = StatusWithoutProjection(configuration, session);
                 return new CardActionResult(CommandOutcome.NotReady, missing.Detail ?? "未绑定账号", missing);
+            }
+
+            if (expectedOwner is not null && projection.OwnerKey != expectedOwner)
+            {
+                var current = await BuildAsync(projection, configuration!, session!, cancellationToken).ConfigureAwait(false);
+                return new CardActionResult(CommandOutcome.NotFound, "任务不在当前账号投影中", current);
             }
 
             var deviceId = await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false);
@@ -133,6 +142,42 @@ public sealed class MobileKernel
         {
             var (_, _, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
             return projection is null ? [] : await projection.ListForWidgetAsync(group, limit, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<CardTaskRow>> ReadWidgetRowsAsync(string owner, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (_, _, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
+            return projection is not null && projection.OwnerKey == owner
+                ? await projection.ListWidgetRowsAsync(cancellationToken).ConfigureAwait(false) : [];
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<(string Title, string Notes)?> ReadWidgetDetailAsync(Guid taskId, string owner, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (_, _, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
+            var task = projection is not null && projection.OwnerKey == owner
+                ? await projection.FindAsync(taskId, cancellationToken).ConfigureAwait(false) : null;
+            if (task is null || task.IsArchived || TaskPayload.ReadNotes(task.PayloadJson) is not { } notes)
+            {
+                return null;
+            }
+
+            return (task.Title, notes);
         }
         finally
         {

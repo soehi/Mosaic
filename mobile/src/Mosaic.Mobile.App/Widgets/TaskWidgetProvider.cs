@@ -42,6 +42,15 @@ public sealed class TaskWidgetProvider : AppWidgetProvider
         }
     }
 
+    public override void OnDeleted(Context? context, int[]? appWidgetIds)
+    {
+        foreach (var id in appWidgetIds ?? [])
+        {
+            WidgetActionReceiver.ForgetWidget(id);
+            WidgetRuntime.ForgetWidget(id);
+        }
+    }
+
     public override void OnDisabled(Context? context)
     {
         if (context is not null)

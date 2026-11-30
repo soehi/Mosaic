@@ -7,128 +7,111 @@ using Mosaic.Mobile.Core.Cards;
 
 namespace Mosaic.Mobile.App.Widgets;
 
-/// <summary>
-/// Backs the widget list with a native <see cref="ListView"/>. This is the only
-/// supported way to give an app widget a real vertical scroll gesture: plain
-/// RemoteViews cannot receive touch events, so a custom swipe would have to be
-/// faked with clickable areas and would not scroll.
-///
-/// This service must be exported. The launcher is a different UID and binds to
-/// it with <c>RemoteViewsService.SERVICE_INTERFACE</c>; with
-/// <c>exported="false"</c> the bind silently fails, the <c>ListView</c> never
-/// receives its factory, and the card shows only its background.
-/// </summary>
+/// <summary>Provides the native Launcher list for tasks and for scrollable task details.</summary>
 [Service(Exported = true, Permission = "android.permission.BIND_REMOTEVIEWS")]
 public sealed class TaskWidgetService : RemoteViewsService
 {
     public override IRemoteViewsFactory OnGetViewFactory(Intent? intent)
     {
-        var appWidgetId = intent?.GetIntExtra(AppWidgetManager.ExtraAppwidgetId, AppWidgetManager.InvalidAppwidgetId)
+        var id = intent?.GetIntExtra(AppWidgetManager.ExtraAppwidgetId, AppWidgetManager.InvalidAppwidgetId)
             ?? AppWidgetManager.InvalidAppwidgetId;
-        return new TaskRowFactory(ApplicationContext ?? this, appWidgetId,
+        var owner = intent?.GetStringExtra(WidgetActionReceiver.ExtraOwner);
+        Guid? detailId = Guid.TryParse(intent?.GetStringExtra(WidgetActionReceiver.ExtraTaskId), out var taskId) ? taskId : null;
+        return new TaskRowFactory(ApplicationContext ?? this, id, owner, detailId,
             intent?.GetIntExtra(WidgetViewport.RowHeightExtra, 0) ?? 0);
     }
 }
 
-/// <summary>Builds the rows for this widget's configured group.</summary>
-internal sealed class TaskRowFactory : Java.Lang.Object, RemoteViewsService.IRemoteViewsFactory
+internal sealed class TaskRowFactory(Context context, int widgetId, string? owner, Guid? detailId, int rowHeightPx)
+    : Java.Lang.Object, RemoteViewsService.IRemoteViewsFactory
 {
-    private readonly Context _context;
+    private IReadOnlyList<CardTaskRow> _rows = [];
+    private (string Title, string Notes)? _detail;
 
-    private IReadOnlyList<WidgetRow> _rows = [];
-
-    private WidgetTaskGroup _group = WidgetTaskGroup.Pending;
-
-    private readonly int _rowHeightPx;
-
-    public TaskRowFactory(Context context, int appWidgetId, int rowHeightPx)
-    {
-        _context = context;
-        AppWidgetId = appWidgetId;
-        _rowHeightPx = rowHeightPx;
-    }
-
-    public int AppWidgetId { get; }
-
-    public int Count => _rows.Count == 0 ? 1 : _rows.Count;
-
+    public int Count => detailId is not null || _rows.Count == 0 ? 1 : _rows.Count;
     public bool HasStableIds => true;
+    public RemoteViews? LoadingView => null;
+    public int ViewTypeCount => 3;
 
-    public void OnCreate()
-    {
-    }
+    public void OnCreate() { }
+    public void OnDestroy() { }
 
     public void OnDataSetChanged()
     {
-        _group = WidgetGroupStore.Get(_context, AppWidgetId);
-        _rows = LoadRows(_context, _group);
-        WidgetDiagnostics.LogOptions(_context, AppWidgetId);
-    }
+        if (string.IsNullOrEmpty(owner)) return;
 
-    public void OnDestroy()
-    {
+        if (detailId is { } taskId)
+        {
+            _detail = MobileServices.Kernel.ReadWidgetDetailAsync(taskId, owner, CancellationToken.None).GetAwaiter().GetResult();
+            return;
+        }
+
+        _rows = MobileServices.Kernel.ReadWidgetRowsAsync(owner, CancellationToken.None).GetAwaiter().GetResult();
+        WidgetDiagnostics.LogOptions(context, widgetId);
     }
 
     public RemoteViews? GetViewAt(int position)
     {
-        if (_rows.Count == 0)
+        if (detailId is not null)
         {
-            var empty = new RemoteViews(_context.PackageName, Resource.Layout.widget_task_empty);
-            empty.SetTextViewText(Resource.Id.widget_empty_text, WidgetTaskGroups.EmptyText(_group));
+            var detail = new RemoteViews(context.PackageName, Resource.Layout.widget_task_detail_row);
+            detail.SetTextViewText(Resource.Id.widget_detail_title, _detail?.Title ?? context.GetString(Resource.String.widget_detail_unavailable));
+            detail.SetTextViewText(Resource.Id.widget_detail_notes, _detail?.Notes ?? string.Empty);
+            return detail;
+        }
+
+        var rows = _rows;
+        if (rows.Count == 0)
+        {
+            var empty = new RemoteViews(context.PackageName, Resource.Layout.widget_task_empty);
+            empty.SetTextViewText(Resource.Id.widget_empty_text, context.GetString(Resource.String.widget_empty));
             ConfigureHeight(empty, Resource.Id.widget_empty_text);
             return empty;
         }
 
-        if (position < 0 || position >= _rows.Count)
-        {
-            return null;
-        }
+        if (position < 0 || position >= rows.Count) return null;
 
-        var row = _rows[position];
-        var views = new RemoteViews(_context.PackageName, Resource.Layout.widget_task_row);
+        var row = rows[position];
+        var views = new RemoteViews(context.PackageName, Resource.Layout.widget_task_row);
         views.SetTextViewText(Resource.Id.widget_row_title, row.Title);
         ConfigureHeight(views, Resource.Id.widget_row_frame);
-        views.SetImageViewResource(
-            Resource.Id.widget_row_circle,
+        views.SetImageViewResource(Resource.Id.widget_row_circle,
             row.IsCompleted ? Resource.Drawable.widget_circle_checked : Resource.Drawable.widget_circle_outline);
-        views.SetContentDescription(Resource.Id.widget_row_circle, _context.GetString(row.IsCompleted
+        views.SetContentDescription(Resource.Id.widget_row_circle, context.GetString(row.IsCompleted
             ? Resource.String.widget_task_completed_details : Resource.String.widget_task_pending_details));
 
-        // The row body stays read-only, so tapping the title can never complete a
-        // task by accident. Only the circle of an open task carries the completion
-        // action. The outer frame also receives the read-only fill-in because some
-        // launchers dispatch the tap to the collection item root instead of the
-        // nested row; without it those devices behave as if nothing was clickable.
-        var openIntent = new Intent();
-        openIntent.SetAction(WidgetActionReceiver.ActionTask);
-        openIntent.PutExtra(WidgetActionReceiver.ExtraTaskId, row.Id);
-        openIntent.PutExtra(WidgetActionReceiver.ExtraAction, CardActionCodec.CompleteWire);
-
-        var readOnlyIntent = new Intent(openIntent);
-        readOnlyIntent.PutExtra(WidgetActionReceiver.ExtraReadOnly, true);
-
-        views.SetOnClickFillInIntent(Resource.Id.widget_row_circle, row.IsCompleted ? readOnlyIntent : openIntent);
-        views.SetOnClickFillInIntent(Resource.Id.widget_row_root, readOnlyIntent);
-        views.SetOnClickFillInIntent(Resource.Id.widget_row_frame, readOnlyIntent);
+        var body = RowAction(row.Id, WidgetActionReceiver.DetailAction);
+        // Some launchers dispatch collection clicks to the row root.
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_frame, body);
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_root, body);
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_title, body);
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_circle,
+            row.IsCompleted ? body : RowAction(row.Id, CardActionCodec.CompleteWire));
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_archive, RowAction(row.Id, CardActionCodec.ArchiveWire));
         return views;
     }
 
-    public RemoteViews? LoadingView => null;
+    public long GetItemId(int position)
+    {
+        var rows = _rows;
+        if (position < 0 || position >= rows.Count) return 0;
 
-    public int ViewTypeCount => 2;
+        Span<byte> bytes = stackalloc byte[16];
+        rows[position].Id.TryWriteBytes(bytes);
+        return BitConverter.ToInt64(bytes[..8]) ^ BitConverter.ToInt64(bytes[8..]);
+    }
 
-    public long GetItemId(int position) => position;
+    private static Intent RowAction(Guid id, string action)
+    {
+        var intent = new Intent();
+        intent.PutExtra(WidgetActionReceiver.ExtraTaskId, id.ToString("D"));
+        intent.PutExtra(WidgetActionReceiver.ExtraAction, action);
+        return intent;
+    }
 
     private void ConfigureHeight(RemoteViews views, int id)
     {
-        if (_rowHeightPx > 0 && OperatingSystem.IsAndroidVersionAtLeast(31))
-            views.SetViewLayoutHeight(id, _rowHeightPx, (int)ComplexUnitType.Px);
-    }
-
-    private static IReadOnlyList<WidgetRow> LoadRows(Context context, WidgetTaskGroup group)
-    {
-        return TaskRowReader.LoadAsync(group, CancellationToken.None).GetAwaiter().GetResult()
-            .Select(item => new WidgetRow(item.Id.ToString("D"), item.Title, item.IsCompleted, item.IsArchived, item.UpdatedAtUtc))
-            .ToList();
+        if (rowHeightPx > 0 && OperatingSystem.IsAndroidVersionAtLeast(31))
+            views.SetViewLayoutHeight(id, rowHeightPx, (int)ComplexUnitType.Px);
     }
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_server_status"
+    android:layout_width="24dp" android:layout_height="24dp"
+    android:layout_gravity="top|start" android:layout_marginStart="4dp" android:layout_marginTop="2dp"
+    android:contentDescription="@string/widget_server_status_unknown"
+    android:importantForAccessibility="yes" android:src="@drawable/widget_network_disconnected" />

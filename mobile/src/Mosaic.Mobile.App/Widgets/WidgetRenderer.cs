@@ -8,19 +8,10 @@ using Mosaic.Mobile.Core.Cards;
 
 namespace Mosaic.Mobile.App.Widgets;
 
-/// <summary>
-/// Binds a <see cref="CardModel"/> to the widget. The visible surface is a
-/// single <see cref="Android.Widget.ListView"/> fed by
-/// <see cref="TaskWidgetService"/>: rows come from the list factory, so the
-/// widget scrolls natively. Rows are read-only; a signed-out instance swaps the
-/// list for the "未登录" panel and its 扫码绑定 button.
-///
-/// Rendering is defensive: a launcher that rejects the layout degrades to
-/// <c>widget_tasks_safe</c>, which is TextView-only and has no actions.
-/// </summary>
+/// <summary>Renders the task list, its expanded detail, or the current sign-in state.</summary>
 internal static class WidgetRenderer
 {
-    public static void Render(Context context, AppWidgetManager manager, int appWidgetId, CardModel model)
+    public static void Render(Context context, AppWidgetManager manager, int appWidgetId, CardModel model, Guid? detailId)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(manager);
@@ -29,8 +20,11 @@ internal static class WidgetRenderer
         try
         {
             Log.Info(WidgetDiagnostics.Tag, "Render start for id=" + appWidgetId);
-            var views = WidgetViewport.ForHost(context, manager, appWidgetId,
-                viewport => BuildViews(context, appWidgetId, viewport, model));
+            var pairing = PairingText(context, IsSignedOut(model));
+            var views = detailId is { } taskId && model.OwnerKey is { } owner && pairing is null && model.State == CardState.Ready
+                ? BuildDetailViews(context, appWidgetId, owner, taskId, model)
+                : WidgetViewport.ForHost(context, manager, appWidgetId,
+                    viewport => BuildViews(context, appWidgetId, viewport, model, pairing));
 #pragma warning disable CA1422
             manager.UpdateAppWidget(appWidgetId, views);
             manager.NotifyAppWidgetViewDataChanged(appWidgetId, Resource.Id.widget_list);
@@ -44,11 +38,11 @@ internal static class WidgetRenderer
         }
     }
 
-    private static RemoteViews BuildViews(Context context, int appWidgetId, WidgetViewport viewport, CardModel model)
+    private static RemoteViews BuildViews(Context context, int appWidgetId, WidgetViewport viewport, CardModel model,
+        (string Headline, string Detail, bool InProgress)? pairing)
     {
         var views = new RemoteViews(context.PackageName, viewport.Rows == 2 ? Resource.Layout.widget_tasks_tall : Resource.Layout.widget_tasks);
         var signedOut = IsSignedOut(model);
-        var pairing = PairingText(context, signedOut);
         var showList = pairing is null && model.State == CardState.Ready && model.Rows.Count > 0;
         var expired = model.State == CardState.SessionExpired;
         var refreshing = WidgetRefreshWorker.IsRefreshing;
@@ -66,29 +60,59 @@ internal static class WidgetRenderer
 
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
             views.SetViewLayoutHeight(Resource.Id.widget_list, viewport.Rows * viewport.RowHeightPx, (int)ComplexUnitType.Px);
-        var adapter = new Intent(context, typeof(TaskWidgetService));
-        adapter.PutExtra(AppWidgetManager.ExtraAppwidgetId, appWidgetId);
-        adapter.PutExtra(WidgetViewport.RowHeightExtra, viewport.RowHeightPx);
-        adapter.SetData(Android.Net.Uri.Parse($"mosaic-widget://rows/{appWidgetId}/{viewport.RowHeightPx}"));
-#pragma warning disable CA1422
-        views.SetRemoteAdapter(Resource.Id.widget_list, adapter);
-        views.SetPendingIntentTemplate(Resource.Id.widget_list, TaskTemplate(context, appWidgetId));
-#pragma warning restore CA1422
+        if (showList && model.OwnerKey is { } owner)
+        {
+            BindAdapter(context, views, appWidgetId, owner, viewport.RowHeightPx, detailId: null);
+            views.SetPendingIntentTemplate(Resource.Id.widget_list, TaskTemplate(context, appWidgetId, owner));
+        }
         views.SetOnClickPendingIntent(Resource.Id.widget_scan_button, ScanPendingIntent(context, appWidgetId));
-        var serverReachable = WidgetServerStatusStore.Read(context);
-        var connected = serverReachable == true;
+        BindServerStatus(context, views, model);
+        views.SetViewVisibility(Resource.Id.widget_refresh_button, refreshing ? ViewStates.Gone : ViewStates.Visible);
+        views.SetViewVisibility(Resource.Id.widget_refresh_progress, refreshing ? ViewStates.Visible : ViewStates.Gone);
+        views.SetOnClickPendingIntent(Resource.Id.widget_refresh_button, RefreshPendingIntent(context, appWidgetId));
+        return views;
+    }
+
+    private static RemoteViews BuildDetailViews(Context context, int appWidgetId, string owner, Guid taskId, CardModel model)
+    {
+        var views = new RemoteViews(context.PackageName, Resource.Layout.widget_task_detail);
+        BindAdapter(context, views, appWidgetId, owner, rowHeightPx: 0, taskId);
+        BindServerStatus(context, views, model);
+        views.SetOnClickPendingIntent(Resource.Id.widget_detail_collapse,
+            ControlPendingIntent(context, appWidgetId, WidgetActionReceiver.ActionCollapse, "collapse", 0x4D4F3300));
+        return views;
+    }
+
+    private static void BindServerStatus(Context context, RemoteViews views, CardModel model)
+    {
+        var serverReachable = model.ServerReachable ?? WidgetServerStatusStore.Read(context);
         views.SetImageViewResource(Resource.Id.widget_server_status,
-            connected ? Resource.Drawable.widget_network_connected : Resource.Drawable.widget_network_disconnected);
+            serverReachable == true ? Resource.Drawable.widget_network_connected : Resource.Drawable.widget_network_disconnected);
         views.SetContentDescription(Resource.Id.widget_server_status, context.GetString(serverReachable switch
         {
             true => Resource.String.widget_server_status_connected,
             false => Resource.String.widget_server_status_disconnected,
             _ => Resource.String.widget_server_status_unknown,
         }));
-        views.SetViewVisibility(Resource.Id.widget_refresh_button, refreshing ? ViewStates.Gone : ViewStates.Visible);
-        views.SetViewVisibility(Resource.Id.widget_refresh_progress, refreshing ? ViewStates.Visible : ViewStates.Gone);
-        views.SetOnClickPendingIntent(Resource.Id.widget_refresh_button, RefreshPendingIntent(context, appWidgetId));
-        return views;
+    }
+
+    private static void BindAdapter(Context context, RemoteViews views, int id, string owner, int rowHeightPx, Guid? detailId)
+    {
+        var adapter = new Intent(context, typeof(TaskWidgetService));
+        adapter.PutExtra(AppWidgetManager.ExtraAppwidgetId, id);
+        adapter.PutExtra(WidgetViewport.RowHeightExtra, rowHeightPx);
+        adapter.PutExtra(WidgetActionReceiver.ExtraOwner, owner);
+        if (detailId is { } taskId)
+        {
+            adapter.PutExtra(WidgetActionReceiver.ExtraTaskId, taskId.ToString("D"));
+        }
+        // The owner can contain separators that a URI would reject; keep it in
+        // the extras and use only a stable-per-process hash for adapter identity.
+        var key = $"{rowHeightPx}/{detailId?.ToString("N") ?? "list"}/{owner.GetHashCode():X8}";
+        adapter.SetData(Android.Net.Uri.Parse($"mosaic-widget://rows/{id}/{key}"));
+#pragma warning disable CA1422
+        views.SetRemoteAdapter(Resource.Id.widget_list, adapter);
+#pragma warning restore CA1422
     }
 
     /// <summary>Asks every instance of this provider to rebuild its list rows.</summary>
@@ -139,18 +163,14 @@ internal static class WidgetRenderer
         }
     }
 
-    /// <summary>
-    /// One template for every row. The row's fill-in intent supplies only the
-    /// task id; the merged intent can reach nothing but the read-only receiver,
-    /// which shows the desktop-only prompt instead of enqueueing a command.
-    /// </summary>
-    private static PendingIntent TaskTemplate(Context context, int appWidgetId)
+    /// <summary>The row supplies the task ID and action. The template binds both to the rendered account.</summary>
+    private static PendingIntent TaskTemplate(Context context, int appWidgetId, string owner)
     {
         var intent = new Intent(context, typeof(WidgetActionReceiver));
         intent.SetAction(WidgetActionReceiver.ActionTask);
-        intent.SetData(Android.Net.Uri.Parse("mosaic-widget://readonly/" + appWidgetId));
-        intent.PutExtra(WidgetActionReceiver.ExtraAction, CardActionCodec.CompleteWire);
+        intent.SetData(Android.Net.Uri.Parse($"mosaic-widget://task/{appWidgetId}/{owner}"));
         intent.PutExtra(WidgetActionReceiver.ExtraWidgetId, appWidgetId);
+        intent.PutExtra(WidgetActionReceiver.ExtraOwner, owner);
 
         // A widget list template must be MUTABLE so the launcher can fill in each
         // row's extras; FLAG_IMMUTABLE is only the default from API 31 onward, and
@@ -188,18 +208,21 @@ internal static class WidgetRenderer
 
     private static int ScanRequestCode(int appWidgetId) => 0x4D4F3100 + (appWidgetId & 0x0FFF);
 
-    private static PendingIntent RefreshPendingIntent(Context context, int appWidgetId)
+    private static PendingIntent RefreshPendingIntent(Context context, int appWidgetId) =>
+        ControlPendingIntent(context, appWidgetId, WidgetActionReceiver.ActionRefresh, "refresh", 0x4D4F3200);
+
+    private static PendingIntent ControlPendingIntent(Context context, int appWidgetId, string action, string path, int requestCode)
     {
         var intent = new Intent(context, typeof(WidgetActionReceiver));
-        intent.SetAction(WidgetActionReceiver.ActionRefresh);
-        intent.SetData(Android.Net.Uri.Parse("mosaic-widget://refresh/" + appWidgetId));
+        intent.SetAction(action);
+        intent.SetData(Android.Net.Uri.Parse($"mosaic-widget://{path}/{appWidgetId}"));
         intent.PutExtra(WidgetActionReceiver.ExtraWidgetId, appWidgetId);
         var flags = PendingIntentFlags.UpdateCurrent;
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
         {
             flags |= PendingIntentFlags.Immutable;
         }
-        return PendingIntent.GetBroadcast(context, 0x4D4F3200 + (appWidgetId & 0x0FFF), intent, flags)
+        return PendingIntent.GetBroadcast(context, requestCode + (appWidgetId & 0x0FFF), intent, flags)
             ?? throw new InvalidOperationException("Refresh PendingIntent creation failed.");
     }
 }
