@@ -49,6 +49,20 @@ public sealed class HttpMobilePairingTransportTests
     }
 
     [Fact]
+    public async Task Status_posts_the_reference_to_the_server_route()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (200, JsonSerializer.Serialize(new { state = "Waiting", deviceLabel = (string?)null, appVersion = (string?)null }));
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var reference = new string('A', 43);
+        var result = await transport.GetStatusAsync(server.BaseUri, "access", reference);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("/v1/mobile/pairing/status", server.Requests.Single().Path);
+        Assert.Contains("\"reference\":\"" + reference + "\"", server.Requests.Single().Body);
+    }
+
+    [Fact]
     public async Task Approve_posts_confirmation_and_does_not_log_the_code()
     {
         await using var server = new LoopbackServer();

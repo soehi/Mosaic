@@ -2383,3 +2383,8 @@ pwsh -File build/test-install.ps1
 - 根因：自制 ZXing 扫码页需要打开应用界面；最初引入 Google Code Scanner 时与 WorkManager 的 AndroidX 版本上界冲突。
 - 改动：`Platform/ScanActivity.cs` 改为全屏 CameraX 相机预览，每 600ms 取一帧用 ZXing.Net 本地解码（不动画识别、无应用列表）；界面只有标题、关闭与取景框。扫码成功明确以 `PairingActivity` 为目标启动；相机权限被拒或解码失败时提供粘贴链接兜底。依赖：CameraX 1.6.2（Core/Camera2/Lifecycle/View）+ ZXing.Net 0.16.11；保留 Work 2.10.0.4、Lifecycle 2.11.0.1、LiveData 2.11.0.1、Tracing 2.0.5、Concurrent.Futures 1.3.0.4 的版本固定。
 - 版本保持 0.3.6 / versionCode 11；APK SHA-256 `79a57a6a…`。`deploy/release.json` 已更新，服务器需用同版本镜像重新部署后 `/device/mobile.apk` 才会提供新包。
+
+### 配对状态查询动词修复（2026-11-30，同版本 0.19.10）
+
+- 根因：`src/Modules/Auth/Mosaic.Auth.Http/HttpMobilePairingTransport.cs` `GetStatusAsync` 用 `GET /v1/mobile/pairing/status?reference=...`，服务端端点只接受 `POST` JSON，返回 404/405；配对窗口显示「此服务器还未上线手机配对功能。」，手机扫码后永远等不到确认。
+- 改动：状态查询改为 `POST status` 并发送 `{ reference }`；`tests/Mosaic.Auth.Http.Tests/HttpAuthTransportTests.cs` 增加请求方法/路径/请求体断言。版本保持不变，不发布。

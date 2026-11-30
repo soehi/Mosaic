@@ -16,7 +16,7 @@ public sealed class HttpMobilePairingTransport(
     public Task<OperationResult<MobilePairingStart>> StartAsync(Uri server, string accessToken, string? requestKey, CancellationToken ct = default) =>
         CallAsync(HttpMethod.Post, server, "start", accessToken, new { requestKey }, ReadStartAsync, ct);
     public Task<OperationResult<MobilePairingStatusDto>> GetStatusAsync(Uri server, string accessToken, string reference, CancellationToken ct = default) =>
-        CallAsync(HttpMethod.Get, server, $"status?reference={System.Uri.EscapeDataString(reference)}", accessToken, null, ReadStatusAsync, ct);
+        CallAsync(HttpMethod.Post, server, "status", accessToken, new { reference }, ReadStatusAsync, ct);
     public async Task<OperationResult> ApproveAsync(Uri server, string accessToken, string reference, string shortCode, CancellationToken ct = default)
     {
         var result = await CallAsync<object?>(HttpMethod.Post, server, "approve", accessToken, new { reference, shortCode }, (_, _) => Task.FromResult<object?>(null), ct).ConfigureAwait(false);
