@@ -33,7 +33,10 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
-    <activity android:name="app.mosaic.tasks.PairingActivity" android:exported="true" android:excludeFromRecents="true" android:noHistory="false">
+    <activity android:name="app.mosaic.tasks.PairingActivity" android:exported="false" android:excludeFromRecents="true" />
+    <activity android:name="app.mosaic.tasks.ScanActivity" android:exported="true" android:excludeFromRecents="true"
+              android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+      <!-- App Links run headless: the widget shows the pairing code. -->
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />

@@ -37,6 +37,11 @@ public sealed class ScanActivity : ComponentActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        if (Intent?.Action == Intent.ActionView && Intent.DataString is { Length: > 0 } linked)
+        {
+            HandleLink(linked);
+            return;
+        }
         BuildSurface();
         if (ContextCompat.CheckSelfPermission(this, Manifest.Permission.Camera) == Permission.Granted)
         {

@@ -2395,3 +2395,9 @@ pwsh -File build/test-install.ps1
 - 改动：新增 `Widgets/PairingWorker.cs`（`PairingRunner` + `PendingPairingStore` + `PairingWorker`）：扫码链接写入本地，Worker 调用 `/v1/mobile/pairing/claim` 领取配对码并保存到组件偏好，组件在未登录面板显示「配对码 XXXXXX / 在桌面输入这 6 位数字并批准」，同时隐藏扫码按钮；Worker 在后台按服务端间隔轮询 `/poll`，批准后保存会话、清空配对码并刷新任务，过期则恢复「未登录」。
 - `ScanActivity` 扫到有效链接后只启动后台配对并立即结束，不再启动 `PairingActivity`。
 - 版本保持 0.3.6 / versionCode 11；APK SHA-256 `e395f097…`。
+
+### MuMu 模拟器实测（2026-11-30，同版本 0.3.6）
+
+- 环境：MuMu 实例 0（Android 15，adb 127.0.0.1:16384）。旧版 0.3.3+diag 使用 debug 签名，无法覆盖安装，已卸载后安装新包；签名一致后正常安装。
+- 已验证：APK versionCode 11 / 0.3.6 安装成功；释放签名 `33:48:6E…`；`MainActivity` 正常渲染（扫码绑定/如何添加组件/说明文案）；TaskWidgetProvider 已注册；App Link `https://mosaic.bansonic.top/device/mobile/connect#…` 直接拉起 `ScanActivity` 后立即退出，页面回到桌面（不进入应用界面），`PairingWorker` 被调度并执行（伪造 reference 时按预期 RETRY，无崩溃）。
+- 未能验证：真实二维码扫码与配对码显示需要桌面窗口生成有效 reference，模拟器无真实相机且无法自动化桌面点击；组件添加到桌面后的配对码文本也需真机/桌面配合确认。APK 最终 SHA-256 `af5fab98…`。

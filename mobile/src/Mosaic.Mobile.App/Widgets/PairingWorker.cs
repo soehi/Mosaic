@@ -4,6 +4,7 @@ using System.Text.Json;
 using Android.App;
 using Android.Content;
 using Android.OS;
+using Android.Util;
 using Android.Runtime;
 using AndroidX.Work;
 using Mosaic.Mobile.App.Platform;
@@ -109,6 +110,7 @@ internal static class PairingRunner
             claim.DeviceCode, claim.ShortCode, expiresAt, Math.Clamp(claim.Interval, 2, 10),
             PairingRecoveryStage.Claimed, null, null, claim.ClaimSha256), cancellationToken).ConfigureAwait(false);
         PendingPairingStore.SaveCode(context, claim.ShortCode, expiresAt);
+        Log.Info("MosaicPairing", "claimed code=" + claim.ShortCode + " expires=" + expiresAt);
         return PairingModel(claim.ShortCode);
     }
 
@@ -138,6 +140,7 @@ internal static class PairingRunner
             {
                 await Task.Delay(TimeSpan.FromSeconds(interval), deadline.Token).ConfigureAwait(false);
                 var poll = await PostAsync<DevicePollDto>(origin, "poll", new { deviceCode = saved.DeviceCode }, deadline.Token).ConfigureAwait(false);
+                Log.Info("MosaicPairing", "poll status=" + poll.Status);
                 if (poll.Status == "approved" && poll.Session is { } session)
                 {
                     await SaveSessionAsync(context, ServerAddress.TryNormalize(saved.ServerOrigin, out var configuration) ? configuration : throw new InvalidDataException(), session).ConfigureAwait(false);
