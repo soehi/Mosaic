@@ -2772,3 +2772,46 @@ pwsh -File build/test-install.ps1
 - 配对失败时组件会显示「配对未完成 / 配对失败，请重新扫码或检查服务器连接。」，不再沉默；`PairingWorker` 写入 WARN 日志便于定位。
 - 桌面配对窗口在二维码显示后自动聚焦 6 位确认码输入框。
 - MuMu 实测：无启动入口、组件 Provider 注册、App Link 拉起 ScanActivity 后立即返回桌面、PairingWorker 执行（伪造 reference 报 GenericInvalidData 并显示错误）。最终 APK SHA-256 `5c1005a6…`，版本 0.3.6 / versionCode 11。
+
+## 桌面烟测回归修复与全量 Release 转绿（2026-12-01，0.19.16 基线）
+
+复现基线：本地 `fix/peek-detach-0.18.8` 的 `e53350c`（0.19.16）。`build/test.ps1 -Configuration Release` 下 `Mosaic.Desktop.SmokeTests` 55 项曾失败 10 项（2026-11-30 记录的 8 项，加上本机新增的 `Peek_completion_and_filter_use_real_persisted_task_state`、`Floating_header_buttons_move_on_drag_and_still_click_on_short_press`）。修复后 55/55 通过；全量 16 个测试项目、526 项全部通过（`FULL_EXIT=0`）。
+
+### 根因与改动位置
+
+1. 默认配置迁移漂移（影响 `Configuration_presence_migration` 的 `already-migrated-disabled`、`Healthy_configuration_keeps_its_bindings_and_file_untouched`、`Inspection_accepts_a_healthy_configuration_without_writing`、`Disabled_and_invalid_configurations_do_not_create_task_views` 的 `empty`/`backend`）
+   - 根因位置：`src/Mosaic.Desktop/appsettings.json:3` 的 `appliedMigrations` 缺少 0.19.6 引入的 `task-sync-store-v1`，而同一模板已含 `tasks.sync.store@1` provider；`src/Mosaic.Desktop/AppConfiguration.cs:69`（`Load`）用 record 引用相等判断是否写盘，`AppConfiguration.MarkMigration` 即使标记已存在也会 `Append(...).ToArray()` 生成新数组。健康配置因此每次启动都被判定有迁移并重写成缩进格式，维护页 `Inspect` 也持续报告待迁移。
+   - 改动位置：`src/Mosaic.Desktop/appsettings.json:8` 增加 `task-sync-store-v1`；`src/Mosaic.Desktop/AppConfiguration.cs:393`（`MarkMigration`）在标记已存在时返回原数组；`AppConfiguration.cs:75`（`Load`）新增 `HasContentChange` 判定，仅在内容真正变化时写盘；`AppConfiguration.cs:480` 新增 `HasContentChange`/`DictionaryEquals`/`SettingsEqual`。
+2. 迁移对禁用模块添加孤立绑定（影响 `Floating_configuration_migration_updates_effective_layer_once` 的 `empty`，30 秒超时 `Floating migration not persisted`）
+   - 根因位置：`src/Mosaic.Desktop/AppConfiguration.cs:404`（`ApplyTaskSyncStoreMigration`）无条件写入 `tasks.sync.store@1`；`modules` 为空的配置在 `Load` 的 `ValidateCoreConfiguration(validateDependencies: true)` 因 provider 引用未启用模块而抛 `ConfigurationException`，应用无法启动、配置也未落盘。
+   - 改动位置：`src/Mosaic.Desktop/AppConfiguration.cs:404`（`ApplyTaskSyncStoreMigration`）先读取有效模块层，`tasks-sqlite` 未启用时只记录迁移标记、不添加绑定。
+3. 迁移写盘产生 `"settings": null`（直接影响 `StartupStorageRelocationTests.Failed_relocation_keeps_the_source_and_reports_the_failure`；本机 `Peek_completion_and_filter_use_real_persisted_task_state` 的 presence 主窗口未出现也出现在同一启动期配置重写路径上，修复后该用例通过，但未单独隔离到该行）
+   - 根因位置：`src/Mosaic.Desktop/AppConfiguration.cs:498`（`WriteConfiguration`）无条件写入 `["settings"] = configuration.Settings`；当配置没有 `settings` 字段且迁移只改 `AppliedMigrations` 时写出 `"settings": null`，`StartupStorageRelocationTests.PersistedLocation()` 的 `settings.TryGetProperty` 抛 `InvalidOperationException`（JsonElement 类型不匹配）。
+   - 改动位置：`src/Mosaic.Desktop/AppConfiguration.cs:522` 仅在 `Settings` 非 null 时输出该键。
+4. 测试期望过期（影响 `Floating_configuration_migration_updates_effective_layer_once` 的 `disabled`）
+   - 根因位置：`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:520` 的 `disabled` 场景只种子了 presence/release-summary/floating 三个标记，auth-sync/maintenance/task-sync-store 迁移仍会改写文件，与“文件不再被改写”断言冲突。
+   - 改动位置：`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:520` 种子列表补全为 6 个已知标记。
+5. 真实指针用例的环境依赖（影响 `Floating_real_pointer_moves_resizes_clicks_and_restores_saved_bounds`、`Floating_header_buttons_move_on_drag_and_still_click_on_short_press`）
+   - 根因位置：`tests/Mosaic.Desktop.SmokeTests/FloatingDragTests.cs:36`（标题拖动）首次 `PointerGesture` 常只把窗口带到前台而未进入移动循环，位移为 0；`FloatingDragTests.cs:151` 的标题拖动容差 `dy-10` 在非 100% DPI 下少 1 像素（实测 19，断言下限 20）——系统拖动阈值按设备像素取整。
+   - 改动位置：`tests/Mosaic.Desktop.SmokeTests/FloatingDragTests.cs:37` 增加最多 3 次前台激活 + 拖动重试，最终不达标仍断言失败；`FloatingDragTests.cs:158` 容差改为 `dx-11`/`dy-11`。
+6. 同步操作 ID 主键冲突（全量套件暴露，`Mosaic.Tasks.Contract.Tests` 的 `Repository_contract_supports_sort_filter_atomic_version_and_delete(sqlite: True)`，`STORAGE_UNAVAILABLE`）
+   - 根因位置：`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs:139`（`SyncMutation.Record`）取 GUID 前 12 字节派生 operation id；两个仅尾部不同的 GUID（顺序 ID、测试手写 ID）得到相同 `sync_outbox.operation_id`，违反该表主键。`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:258` 的旧 ID 规范化使用同一派生方式。
+   - 改动位置：`SqliteTaskRepository.cs:143` 与 `SyncService.cs:259` 改为 GUID 末 12 字节（偏移 4）+ 大端 revision。
+7. 删除语义与仓储契约不一致（同一合约用例，修复上一条后暴露）
+   - 根因位置：`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs:38`（`DeleteAsync`）对已不存在的行返回 `NotFound`；`tests/Shared/MemoryTaskRepository.cs:85` 与 `RepositoryContractTests.cs:68` 约定为 `Conflict`（重试删除视为过期版本冲突）。
+   - 改动位置：`SqliteTaskRepository.cs:38` 改为返回 `ErrorCodes.Conflict`。
+8. WPF 测试未初始化主题资源（全量串行模式下 `Mosaic.Wpf.Tests` 的 `MaintenanceViewModelTests.View_loads_with_theme_resources_and_bindings` 失败）
+   - 根因位置：`tests/Mosaic.Wpf.Tests/MaintenanceViewModelTests.cs:217`（`ThemedView`）直接构造 `MaintenanceView`；`MaintenanceView.xaml:10` 用 `StaticResource MosaicTheme.GroupSurfaceKey`，BAML 解析时 `Application.Resources` 尚未合并 `Theme.xaml`（与 `AccountView` 相同的要求，`UiTestApplication` 注释已说明）。
+   - 改动位置：`tests/Mosaic.Wpf.Tests/MaintenanceViewModelTests.cs:221` 在构造视图前调用 `UiTestApplication.EnsureTheme()`。
+
+### 旧数据与迁移验收
+
+- 已有安装：配置文件若已含旧标记，启动时只应用 `task-sync-store-v1` 一次；`tasks-sqlite` 已启用则补 `tasks.sync.store@1` 绑定，`host.modules` 明确禁用任务存储时只记录标记、不添加绑定。写盘不再产生 `"settings": null`，且迁移后二次启动内容不变、文件不再被重写。
+- 验收项（已验证）：`Mosaic.Desktop.SmokeTests` 的配置迁移/健康检查/禁用配置/浮窗迁移/存储重定位用例通过，覆盖“迁移一次、二次启动不改写、健康文件不被 Inspect 报告待迁移”。
+- 验收项（现场）：维护页“检查”应显示配置健康；配置文件 `appliedMigrations` 含 `task-sync-store-v1`，连续两次启动文件时间戳不变。
+
+### 实跑结果
+
+- 定向复跑：配置相关 22 项、指针相关 3 项、`Mosaic.Tasks.Contract.Tests` 10 项、`Mosaic.Wpf.Tests` 该用例均通过。
+- 全量 Release（最终一次）：`Mosaic.Desktop.SmokeTests` 55/55、`Mosaic.Wpf.Tests` 199/199、其余 14 个项目全部通过，共 526 项、0 失败、0 跳过，`FULL_EXIT=0`。
+- 未验证项：真实指针用例依赖交互式桌面会话（前台窗口 + `SendInput` 可用）；本机先清理残留 `Mosaic.Desktop` 进程后通过，无桌面的 CI 会话需现场验收。本次改动未提交、未打 tag、未发布 Release。

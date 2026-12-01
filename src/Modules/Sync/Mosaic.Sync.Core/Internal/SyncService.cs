@@ -248,14 +248,15 @@ internal sealed class SyncService(
             proof = JsonSerializer.SerializeToElement(new { sourceOperation = record.SourceOperation }, SyncCanonicalJson.Options);
         var changes = record.Deleted ? [] : record.Attachments.Where(a => a.Sha256 is not null).Select(a => new SyncAttachmentChange(a.Id, a.ServerRevision, false, JsonSerializer.SerializeToElement(new { taskId = id, a.FileName, a.SizeBytes, a.Sha256, a.AddedAtUtc }, SyncCanonicalJson.Options))).ToArray();
         // Outbox rows persisted before the id format fix carry "<guid>-<revision>" ids that
-        // the server rejects. Derive the canonical 128-bit hex id deterministically (first
+        // the server rejects. Derive the canonical 128-bit hex id deterministically (last
         // 12 GUID bytes + big-endian revision) and persist it so the retried entry replaces
-        // the legacy one 1:1 — same key, same payload, no duplicate writes.
+        // the legacy one 1:1 — same key, same payload, no duplicate writes. The GUID tail is
+        // used because prefix-only ids collide on sequential or tail-distinct task ids.
         var operationId = pending.OperationId;
         if (!Guid.TryParseExact(operationId, "N", out _))
         {
             var bytes = record.Task.Id.ToByteArray();
-            operationId = Convert.ToHexString(bytes, 0, 12).ToLowerInvariant()
+            operationId = Convert.ToHexString(bytes, 4, 12).ToLowerInvariant()
                 + record.Task.Revision.ToString("X8", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
             var renamed = await store.RenamePendingAsync(pending.OperationId, operationId, token).ConfigureAwait(false);
             if (!renamed.IsSuccess) return OperationResult<SyncCommand>.Failure(renamed.Error!);
