@@ -4,12 +4,12 @@
 
 - 根因位置：`mobile/src/Mosaic.Mobile.App/Resources/layout/widget_task_row.xml` 每行绘制独立归档图标，导致归档动作分散在行内；`widget_status_control.xml` 的连接标识只有 24 dp，而右侧刷新按钮是 44 dp，控件占位不等高；`TaskProjection.ListWidgetRowsAsync` 固定过滤 `archived_at_utc IS NULL`，小组件没有已归档页。
 - 改动位置：新增 `mobile/src/Mosaic.Mobile.App/Widgets/WidgetPageStore.cs`，按 `appWidgetId` 保存归档页状态，实例删除时清理。`TaskProjection.ListWidgetRowsAsync(bool archived, ...)` 按归档时间分别查询归档与未归档任务，`MobileKernel.ReadWidgetRowsAsync(owner, archived, ...)` 校验 owner 后读取；`TaskWidgetService.OnDataSetChanged` 依小组件页状态加载对应列表，空态分别显示「暂无未归档任务」和「暂无已归档任务」。
-- 控件位置：移除 `widget_task_row.xml` 行内归档图标及其点击 action。`widget_refresh_control.xml` 改为宽 88 dp、由两个 44 dp 触控区组成的右上角控件栏：刷新、归档页切换；左侧 `widget_status_control.xml` 外框和右侧同为 44 dp，网络图标自身通过 padding 保持 20 dp 绘制尺寸。详情页复用刷新/归档控件，保留右下角倒三角。
+- 控件位置：移除 `widget_task_row.xml` 行内归档图标及其点击 action。`widget_refresh_control.xml` 改为宽 88 dp、由两个 44 dp 触控区组成的右上角控件栏：左侧归档页切换、最右侧刷新；左侧 `widget_status_control.xml` 外框和右侧同为 44 dp，网络图标自身通过 padding 保持 20 dp 绘制尺寸。详情页复用刷新/归档控件，保留右下角倒三角。
 - 页面切换：`WidgetActionReceiver.ActionToggleArchived` 调度 `WidgetRuntime.ToggleArchived`；更新该实例偏好、重绘并通知 Launcher 刷新 RemoteViews 数据。图标在「归档」和「返回未归档」之间切换。归档页面下同一按钮返回未归档页面。
 - 回归测试：`mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs` 的 `Widget_lists_every_unarchived_task_and_opens_only_current_owner_notes` 同时断言归档任务不在默认列表、显式归档页查询能读到该任务。Android Core 测试 95 项通过；Android x86_64 Debug 构建通过。
 - 数据兼容：新页面状态存入独立的 `mosaic_widget_page` SharedPreferences，以 widgetId 为键；不改 SQLite schema、不迁移现有任务或会话。升级前创建的小组件默认进入未归档页。
-- 设备验收：当前 MuMu 设备已有 0.3.11 测试包实例；x86_64 试用构建受包名 versionName 条件限制，实际运行前需用独立的验收包名/本地 manifest 配置或单独干净实例复验归档按钮页面切换。ARM64 正式试用包已成功生成、签名与版本核验通过。
-- 交付包：`D:\Code\Mosaic\artifacts\widget-archive-page-delivery\Mosaic-Mobile-0.3.12-arm64-test-signed.apk`，SHA-256 `d1c1046474c245692c240af027446257554d1dbb69507f722b35fbda23cbc8c7`；versionCode 17、ARM64、签名证书与 0.3.11 相同。
+- 设备验收：MuMu ADB 已恢复，隔离 x86_64 包已安装；配对 Worker 未稳定显示配对码，页面切换点击断言未完成，因此设备级页面切换仍标记为未验收。最终操作栏换位后的 x86_64 Debug 构建通过，Android Core 测试 95 项通过。
+- 交付包：最终控件换位后的 ARM64 Release APK 已重建并核验，versionCode 17、arm64-v8a、签名证书与 0.3.11 相同；路径 `D:\Code\Mosaic\artifacts\widget-archive-page-delivery\Mosaic-Mobile-0.3.12-arm64-test-signed.apk`，SHA-256 `7f6dd8f15bfe24b24a8312417c74f16db7bf80a4e0f5a3f7e0df546436f7e47c`。
 - 回滚：`git revert <本轮提交>`。本轮改动前源码归档在 `D:\Code\Mosaic\artifacts\widget-archive-page-before-8ac19bd.zip`。
 
 ## Android 0.3.11 小组件未归档列表、备注详情与归档（2026-11-30）
@@ -21,8 +21,8 @@
 - 兼容与迁移：不再读取 `SharedPreferences("widget_prefs")` 的 `filter_<appWidgetId>`，也不再写入旧行快照；旧值保留在设备上但不再影响显示，无需数据库迁移。0.3.10 遗留的 `WidgetTaskActionWorker` 输入没有 action 时按 Complete 处理，覆盖安装后可继续完成旧队列。现有已绑定会话与投影数据库不变。
 - 交互限制：`RemoteViews` 不向应用提供横向滑动事件，Launcher 只派发点击。因此归档入口放在每行右侧的归档图标，而不是右划；列表滚动和圆圈完成保持原行为。
 - 测试位置：`mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs` 的 `Widget_lists_every_unarchived_task_and_opens_only_current_owner_notes` 覆盖 103 条未归档任务、归档过滤、完成状态保留、备注读取、空白备注、过期 owner 拒绝和本地归档不触发 HTTP；`TestSupport.cs` 的 `Sample.Payload` 增加 `notes` 参数。Android 核心测试 95 项通过。
-- 设备验收：0.3.11 已在 MuMu Android 15、x86_64 隔离包上验证未归档列表、备注详情展开/收起、旧版行内归档、离线完成及恢复同步。0.3.12 的顶部归档页切换尚未完成设备交互验收：MuMu ADB 在本轮返回空设备列表；现有页面脚本未运行到切换断言。未归档/已归档页面切换现有 Android Core 测试覆盖了投影查询，95 项核心测试通过，但不代表点击交互通过。
-- 本轮尚无可交付 0.3.12 APK；之前保存到 `artifacts/widget-archive-page-delivery/` 的 APK 构建时间早于最后一次控件布局更改，不能作为本轮试用交付。正式 Release APK 应在页面切换设备验收后重新构建和发放。
+- 设备验收：0.3.11 已在 MuMu Android 15、x86_64 隔离包上验证未归档列表、备注详情展开/收起、离线完成及恢复同步。0.3.12 在 MuMu 恢复连接后，已安装隔离 x86_64 包并启动全链路页面验收；前置配对未显示配对码，页面切换断言尚未执行。当前已定位隔离构建的 App Link host 为 `127.0.0.1`，设备 ADB reverse 与服务端已监听 8443；继续复验需先查明 Android PairingWorker 未发布配对码的网络请求错误。
+- Android Core 测试 95 项通过，ARM64 Release APK 的 versionCode 17、arm64-v8a ABI 与同证书签名已核验；最后一次右侧按钮换位后的二进制未重新构建并验证。当前不将归档页切换报告为设备验收通过，不发送 0.3.12 APK。正式 Release APK 应在页面切换设备验收后重新构建和发放。
 - 回滚：本轮改动前的移动端源码与记录备份在 `D:\Code\Mosaic\artifacts\widget-details-before-5470d9d.zip`。
 
 ## Android 0.3.10 小组件离线完成与连接图标（2026-11-30）
