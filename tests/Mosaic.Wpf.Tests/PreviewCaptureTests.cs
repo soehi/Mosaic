@@ -17,6 +17,7 @@ using Mosaic.Tasks.Wpf;
 
 namespace Mosaic.Wpf.Tests;
 
+[Collection(UiLocalizationCollection.Name)]
 public sealed class PreviewCaptureTests
 {
     [Fact]
@@ -46,7 +47,39 @@ public sealed class PreviewCaptureTests
         await CaptureSettings(output, 1100, 720, "settings-high-contrast.png", variant: MosaicThemeVariant.HighContrast);
     });
 
-    private static async Task CaptureShell(string output, double width, double height, string fileName)
+    [Fact]
+    public Task Write_fluent_workspace_preview_matrix() => Sta.Run(async () =>
+    {
+        var output = EvidenceDirectory();
+        UiTestApplication.EnsureTheme();
+        var originalLanguage = MosaicLocalizationManager.Current;
+        try
+        {
+            foreach (var variant in new[] { MosaicThemeVariant.Light, MosaicThemeVariant.Dark, MosaicThemeVariant.HighContrast })
+            {
+                MosaicLocalizationManager.SetLanguage(variant == MosaicThemeVariant.Dark ? MosaicLanguage.English : MosaicLanguage.Chinese);
+                var suffix = variant.ToString().ToLowerInvariant();
+                await CaptureShell(output, 1280, 800, $"workspace-{suffix}.png", variant);
+                await CaptureShell(output, 760, 620, $"workspace-compact-{suffix}.png", variant);
+                await CaptureTasksOnly(output, 880, 680, $"task-editor-{suffix}.png", selectTask: true, variant);
+                await CaptureSettings(output, 760, 620, $"settings-{suffix}.png", advanced: true, variant);
+            }
+        }
+        finally
+        {
+            MosaicLocalizationManager.SetLanguage(originalLanguage);
+        }
+    });
+
+    internal static string EvidenceDirectory()
+    {
+        var output = Path.Combine(FindRepositoryRoot(), "artifacts", "desktop-fluent-ui", "sta");
+        Directory.CreateDirectory(output);
+        return output;
+    }
+
+    private static async Task CaptureShell(string output, double width, double height, string fileName,
+        MosaicThemeVariant variant = MosaicThemeVariant.Light)
     {
         var registry = new ContributionRegistry();
         var dialogs = new Dialogs();
@@ -59,11 +92,17 @@ public sealed class PreviewCaptureTests
             Height = height,
             Left = -4000,
             Top = -4000,
+            WindowStartupLocation = WindowStartupLocation.Manual,
             WindowStyle = WindowStyle.None,
             ShowInTaskbar = false,
             ShowActivated = false
         };
+        shell.Resources.MergedDictionaries.Add(LoadTheme());
+        AddLanguage(shell.Resources, "Mosaic.Shell.Wpf", "Mosaic.Tasks.Wpf", "Mosaic.Settings.Wpf");
+        MosaicThemeManager.Apply(shell.Resources, variant);
         await shell.InitializeAsync();
+        shell.MinWidth = 640;
+        shell.MinHeight = 480;
         shell.Width = width;
         shell.Height = height;
         shell.Show();
@@ -86,7 +125,7 @@ public sealed class PreviewCaptureTests
         MosaicThemeVariant variant = MosaicThemeVariant.Light)
     {
         var dialogs = new Dialogs();
-        var module = new TasksUiModule(new(new Api(), new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, new Diagnostics()));
+        await using var module = new TasksUiModule(new(new Api(), new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, new Diagnostics()));
         await module.ActivateAsync();
         var page = Assert.Single(module.Views, view => view.Id == "tasks.list").Factory.Create();
         await page.Controller.InitializeAsync();
@@ -97,6 +136,7 @@ public sealed class PreviewCaptureTests
             await select.ExecuteAsync(Api.First);
         }
         var resources = LoadTheme();
+        AddLanguage(resources, "Mosaic.Tasks.Wpf");
         resources.MergedDictionaries.Add(new ResourceDictionary
         {
             Source = new Uri($"/Mosaic.Presentation.Wpf;component/Themes/Palettes/{variant}.xaml", UriKind.Relative)
@@ -113,12 +153,12 @@ public sealed class PreviewCaptureTests
     {
         var dialogs = new Dialogs();
         var (api, tasks, module) = await CreateAssemblyAsync(dialogs);
-        await module.ActivateAsync();
         var page = Assert.Single(module.Views).Factory.Create();
         await page.Controller.InitializeAsync();
         page.View.DataContext.GetType().GetProperty("ShowAdvanced")!.SetValue(page.View.DataContext, advanced);
         var resources = new ResourceDictionary();
         resources.MergedDictionaries.Add(LoadTheme());
+        AddLanguage(resources, "Mosaic.Settings.Wpf");
         resources.MergedDictionaries.Add(new ResourceDictionary
         {
             Source = new Uri($"/Mosaic.Presentation.Wpf;component/Themes/Palettes/{variant}.xaml", UriKind.Relative)
@@ -165,6 +205,17 @@ public sealed class PreviewCaptureTests
         element.Measure(new Size(width, height));
         element.Arrange(new Rect(0, 0, width, height));
         element.UpdateLayout();
+    }
+
+    private static void AddLanguage(ResourceDictionary resources, params string[] assemblies)
+    {
+        // Capture owns its dictionaries because Application.Resources can be on a different STA.
+        var language = MosaicLocalizationManager.Current == MosaicLanguage.English ? "en" : "zh";
+        foreach (var assembly in assemblies)
+            resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri($"/{assembly};component/Localization/{language}.xaml", UriKind.Relative)
+            });
     }
 
     private static ResourceDictionary LoadTheme()

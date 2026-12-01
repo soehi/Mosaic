@@ -60,7 +60,9 @@ internal sealed class SettingRow : ObservableObject
     public bool IsAdvanced => Definition.Category == SettingCategory.Advanced;
     public bool RequiresRestart => Definition.ApplyMode == SettingApplyMode.Restart;
     public bool HasWarning => !string.IsNullOrWhiteSpace(Definition.Warning);
-    public string Warning => Definition.Warning ?? string.Empty;
+    public string Warning => Definition.Warning is { } warning
+        ? SettingsLocalization.Localize((Definition.DisplayNameKey ?? "Settings.Setting." + Id) + ".Warning", warning)
+        : string.Empty;
     public bool IsDefault => SettingValueComparer.Equivalent(Definition, CurrentValue, Definition.DefaultValue);
     public bool IsDirty => IsInteger && !long.TryParse(TextValue, out _) ||
         !SettingValueComparer.Equivalent(Definition, NormalizedProposed, NormalizedCurrent);

@@ -24,7 +24,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Border x:Name="SwitchFace" Padding="4" CornerRadius="7" Background="Transparent">
+                        <Border x:Name="SwitchFace" Padding="4" CornerRadius="4" Background="Transparent">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Border x:Name="Track" Width="36" Height="22" CornerRadius="11"
                                         Background="{DynamicResource {x:Static theme:MosaicTheme.DisabledSurfaceBrushKey}}"
@@ -100,12 +100,12 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <StackPanel Margin="0,0,0,20">
+        <StackPanel Margin="0,0,0,12">
             <TextBlock Text="{DynamicResource Settings.Title}" Style="{DynamicResource {x:Static theme:MosaicTheme.HeaderTextKey}}"/>
             <TextBlock x:Name="SubtitleText" Text="{DynamicResource Settings.Subtitle}" Margin="0,8,0,0" TextWrapping="Wrap"
                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
         </StackPanel>
-        <Border x:Name="ModeBar" Grid.Row="1" Padding="14,8" Margin="0,0,0,20" CornerRadius="10"
+        <Border x:Name="ModeBar" Grid.Row="1" Padding="12,8" Margin="0,0,0,12" CornerRadius="8"
                 Visibility="{Binding ModeBarVisibility}"
                 Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}">
             <DockPanel LastChildFill="True">
@@ -120,7 +120,7 @@
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="176"/>
-                <ColumnDefinition Width="20"/>
+                <ColumnDefinition Width="16"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <DockPanel>
@@ -130,15 +130,14 @@
                     <Button Content="{DynamicResource Settings.ResetSection}" Command="{Binding ResetSectionCommand}"
                             Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}" HorizontalContentAlignment="Left" MinHeight="40"/>
                     <Button Content="{DynamicResource Settings.ResetAll}" Command="{Binding ResetAllCommand}" MinHeight="40"
-                            Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}" HorizontalContentAlignment="Left"
-                            Foreground="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}" Margin="0,4,0,0"/>
+                            Style="{DynamicResource {x:Static theme:MosaicTheme.DangerButtonKey}}" HorizontalContentAlignment="Left" Margin="0,4,0,0"/>
                 </StackPanel>
                 <ItemsControl ItemsSource="{Binding Sections}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Button Command="{Binding DataContext.SelectSectionCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                     CommandParameter="{Binding}"
-                                    HorizontalContentAlignment="Left" Margin="0,0,0,6" Padding="14,0" MinHeight="44">
+                                    HorizontalContentAlignment="Left" Margin="0,0,0,4" Padding="12,0" MinHeight="34">
                                 <Button.Style>
                                     <Style TargetType="Button" BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
                                         <Style.Triggers>
@@ -149,38 +148,39 @@
                                                         <Binding Path="DataContext.SelectedSection" RelativeSource="{RelativeSource AncestorType=UserControl}"/>
                                                     </MultiBinding>
                                                 </DataTrigger.Binding>
-                                                <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"/>
-                                                <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                                                <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionBrushKey}}"/>
+                                                <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionTextBrushKey}}"/>
+                                                <Setter Property="theme:MosaicTheme.HoverBackground" Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionBrushKey}}"/>
+                                                <Setter Property="theme:MosaicTheme.PressedBackground" Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionBrushKey}}"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </Button.Style>
-                                <TextBlock Text="{Binding Converter={StaticResource SectionName}}" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding Converter={StaticResource SectionName}}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             </Button>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </DockPanel>
 
-            <Border Grid.Column="2" Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
-                    BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}" BorderThickness="1" CornerRadius="12">
+            <Border Grid.Column="2" Style="{DynamicResource {x:Static theme:MosaicTheme.GroupSurfaceKey}}">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <Border Padding="20,16" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">
+                    <Border Padding="16,12" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Right" Text="{Binding VisibleCountLabel}" FontSize="12" VerticalAlignment="Center"
                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"
                                        Visibility="{Binding HasSettingsSectionContent, Converter={StaticResource BoolVisibility}}"/>
-                            <TextBlock Text="{Binding SelectedSection, Converter={StaticResource SectionName}}" FontSize="17" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding SelectedSection, Converter={StaticResource SectionName}}" Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"/>
                         </DockPanel>
                     </Border>
-                    <ScrollViewer x:Name="SettingsScrollViewer" Grid.Row="1" Padding="20,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                    <ScrollViewer x:Name="SettingsScrollViewer" Grid.Row="1" Padding="16,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                   Visibility="{Binding HasSettingsSectionContent, Converter={StaticResource BoolVisibility}}">
                         <StackPanel>
                             <ItemsControl ItemsSource="{Binding VisibleRows}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Padding="0,14" BorderThickness="0,0,0,1"
+                                        <Border Padding="0,12" BorderThickness="0,0,0,1"
                                                 BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">
                                             <Grid>
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="ValueColumn" Width="250"/></Grid.ColumnDefinitions>
@@ -202,13 +202,13 @@
                                                         <Border Padding="6,2" Margin="0,0,6,0" CornerRadius="4"
                                                                 Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
                                                                 Visibility="{Binding RequiresRestart, Converter={StaticResource BoolVisibility}}">
-                                                            <TextBlock Text="{DynamicResource Settings.RequiresRestart}" FontSize="11"
+                                                            <TextBlock Text="{DynamicResource Settings.RequiresRestart}" FontSize="12"
                                                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
                                                         </Border>
                                                         <Border Padding="6,2" CornerRadius="4"
                                                                 Background="{DynamicResource {x:Static theme:MosaicTheme.DangerSoftBrushKey}}"
                                                                 Visibility="{Binding HasWarning, Converter={StaticResource BoolVisibility}}">
-                                                            <TextBlock Text="{DynamicResource Settings.Risk}" FontSize="11"
+                                                            <TextBlock Text="{DynamicResource Settings.Risk}" FontSize="12"
                                                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"/>
                                                         </Border>
                                                     </WrapPanel>
@@ -287,7 +287,7 @@
             </Border>
         </Grid>
 
-        <Border x:Name="SettingsActionBar" Grid.Row="3" Margin="0,16,0,0" Padding="16,12" CornerRadius="10"
+        <Border x:Name="SettingsActionBar" Grid.Row="3" Margin="0,16,0,0" Padding="16,12" CornerRadius="8"
                 Visibility="{Binding ShowActionBar, Converter={StaticResource BoolVisibility}}"
                 Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                 BorderThickness="1" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">

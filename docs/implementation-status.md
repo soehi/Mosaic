@@ -1,5 +1,47 @@
 # Mosaic：实施与验证记录
 
+## Windows 桌面 Fluent 2 改版（未发布）
+
+### 根因与基线
+
+- 基线 `854c2f2` 的 `src/Mosaic.Shell.Wpf/ShellWindow.xaml:329` 中，`TopBar` 的导航标题与页面自带页首叠加，挤占紧凑窗口的操作与滚动区域。`ShellWindow.xaml.cs:154` 在 `ApplySidebarLayout` 内给展开侧栏的状态卡直接赋画刷，主题切换后要等布局方法再次运行才能重新取色。
+- 基线 `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml:47` 的 `ButtonTemplate` 通过降低 `ButtonBorder.Opacity` 表示悬停和按下，透明按钮几乎无底色反馈，有底色的按钮连文字一起变淡。基线同文件 `:134`、`:283`、`:622` 的输入模板在键盘聚焦时加宽边框，导致内容位移。
+- 基线 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:163` 的 `TaskRow` 模板用同一描边表达选中和焦点。`SettingsView.xaml`、`AccountView.xaml`、`MaintenanceView.xaml` 以及速览和浮窗各自定义局部圆角、交互色和内容间距。
+- 基线 `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskSettingsSource.cs:48` 至 `:51` 给附件大小、数量和目录提供了资源键，设置词典缺少对应显示名和说明。基线 `src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs:63` 的 `SettingRow.Warning` 直接读取定义，英文设置页因此混入中文。
+
+### 改动位置与用户行为
+
+| 文件 | 改动位置与行为 |
+| --- | --- |
+| `src/Mosaic.Presentation.Wpf/MosaicTheme.cs` | `FontFamilyKey` 至 `SelectedSurfaceBrushKey`、`HoverBackgroundProperty`、`PressedBackgroundProperty` 提供字体、分组、选择及交互状态资源。 |
+| `src/Mosaic.Presentation.Wpf/Themes/Palettes/Light.xaml`、`Dark.xaml`、`HighContrast.xaml` | 画布、表面、正文、悬停、按下和选中画刷。高对比度使用 `SystemColors`。 |
+| `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml` | `GroupSurfaceKey`、`SectionTextKey`、`ButtonTemplate`、`MosaicButtonFocusVisual` 及三个 `InputFocus`。操作按钮保持短条焦点，输入框使用独立的 2 DIP 焦点描边。 |
+| `src/Mosaic.Shell.Wpf/ShellWindow.xaml`、`ShellWindow.xaml.cs` | `NavigationItems`、`NavigationIndicator`、`PageContent`、`WorkspaceStatusCard`、`StatusBar` 与 `ApplySidebarLayout`。侧栏显示导航和本机状态，页首与动作留在内容区，状态底色随主题实时更新。原生标题栏、侧栏断点、快捷键及现有窗口设置继续有效。 |
+| `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml`、`TasksView.xaml.cs` | `HeaderText`、`TaskRow`、`TaskSelectionIndicator`、`TaskKeyboardFocus`，以及 `ApplyWideLayout`、`UpdatePaneVisibility` 中的 `HeaderContentGapRow`。聚焦、选中和批量操作提示分开呈现，筛选、刷新、新建和编辑入口沿用现有绑定。 |
+| `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml`、`Internal/TaskAttachmentPanel.cs` | 编辑器外框、备注、附件区和 `TaskAttachmentPanel.Update` 内的附件行复用表面、间距和分组圆角。对象字段、附件读写、保存及快捷键沿用现有入口。 |
+| `src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs`、`Localization/en.xaml`、`Localization/zh.xaml` | `SettingRow.Warning`、附件限制与目录的设置条目和任务规则风险提示跟随界面语言。 |
+| `src/Modules/Settings/Mosaic.Settings.Wpf/Views/SettingsView.xaml` | `Sections` 导航模板、`SettingsScrollViewer` 与 `SwitchFace`。分组、当前选项和操作状态采用共享资源。C# 设置编辑器沿用现有 WPF 控件模板与预览／保存逻辑。 |
+| `src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml` | `Card`、`FieldLabel` 和登录／当前会话分组。账户、设备、备份和恢复继续遵循现有状态。 |
+| `src/Modules/Maintenance/Mosaic.Maintenance.Wpf/Views/MaintenanceView.xaml` | `Card`、`CardTitle`、存储和应用维护分组。文件夹、迁移、检查、备份关联入口与更新、卸载路径继续使用原命令。 |
+| `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml`、`Themes/Floating.xaml` | `PeekFilterButton`、`FloatingButtonTemplate` 与 `TaskFloatingNotesStyle`。速览筛选、浮窗控件和备注使用实色交互反馈与键盘焦点。 |
+| `src/Modules/FloatingWindows/Mosaic.FloatingWindows.Wpf/FloatingSurface.cs`、`Themes/Floating.xaml` | `Create` 的窗口字体与框架、`CreatePreviewWindow` 的轮廓圆角、`FloatingToolButtonStyle` 的中性色反馈。 |
+| `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresencePopupView.xaml` | `Frame` 共享字体和 8 DIP 圆角。 |
+| `tests/Mosaic.Wpf.Tests/PresentationTests.cs`、`PreviewCaptureTests.cs` | 任务选中标识、浅深主题文字与状态对比度、`Attachment_limit_text_follows_the_settings_language`、分主题工作区和紧凑窗口预览。 |
+| `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`、`MaintenanceViewModelTests.cs`、`PresenceTests.cs` | 假账户、维护及托盘弹层预览，验证紧凑布局和现有操作位置。 |
+| `tests/Mosaic.Desktop.SmokeTests/ButtonFeedbackTests.cs` | `CheckButtonFeedbackAsync` 校验实际模板画刷，继续验证指针释放、禁用、键盘焦点和触发次数。 |
+| `docs/releases/changelog.md`、`docs/implementation-status.md` | 未发布条目和本实施记录。 |
+
+Windows 现有安装沿用原数据路径、设置、模块和更新语义，无迁移要求。`UserDialogService` 使用原生 Windows `MessageBox`，动态弹层保留已有资源与平台窗口行为。
+
+### 验证、证据与回滚
+
+- WPF 回归在合并后的本分支通过 195/195（Fluent 2 原工作树为 186 项；本分支另有 9 项既存测试）。复跑命令为 `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -p:WarningsNotAsErrors=xUnit1051`，该属性用于基线已有的 xUnit1051 警告。
+- 以下原生烟测、架构检查及截图来自 Fluent 2 来源工作树。`build/publish.ps1` 首次生成本地桌面包。最终版使用 `dotnet publish src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release -r win-x64 --self-contained true -p:MosaicPublishedBuild=true -m:1 -o artifacts/local-run` 重新生成。将 `MOSAIC_SMOKE_EXE` 指向 `artifacts/local-run/Mosaic.Desktop.exe` 后运行 `dotnet test tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -p:WarningsNotAsErrors=xUnit1051`，原生烟测通过 55/55，使用隔离数据根。
+- 使用 `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -t:Rebuild -m:1` 刷新桌面构建输出后，`dotnet test tests/Mosaic.Architecture.Tests/Mosaic.Architecture.Tests.csproj` 通过 4/4，覆盖依赖和公开类型清单。
+- `artifacts/desktop-fluent-ui/sta/` 保存 21 张 STA 预览。工作区、紧凑任务列表、编辑器和设置涵盖浅色、深色和高对比度。账户、维护与托盘弹层也有预览。`artifacts/ui-preview/` 另有速览和浮窗截图，浮窗工具栏覆盖 96、144、192 DPI。
+- `artifacts/desktop-fluent-ui/native/` 保存 12 张真实窗口截图。中文浅色与英文深色各覆盖工作区、新建任务、保存后选中任务、设置、紧凑设置与紧凑任务工作区。UI Automation 核对两种语言的附件大小名称、说明和风险提示，以及窗口缩到默认最小尺寸时的新建入口。截图使用隔离数据，高对比度使用 STA 渲染验证。测试日志位于 `artifacts/desktop-fluent-ui/`。
+- 本分支合并前的桌面基线为 `14ce6a7`。对合并提交执行 `git revert -m 1 <merge-commit>` 即可恢复该桌面实现，无需操作数据或配置。`854c2f2` 是 Fluent 2 来源工作树的历史基线。合并冲突保留本分支较新的 Android 源码和共享文档历史。
+
 ## Android 0.3.13 M3 Expressive widget 与完成状态切换（2026-12-01）
 
 - 根因位置：`mobile/src/Mosaic.Mobile.App/Widgets/TaskWidgetService.cs` 的 `GetViewAt` 在任务已完成时把圆圈绑定到正文/备注点击，未完成时才绑定 Complete；`TaskAction.Complete` 是单向操作，因此无法切回未完成。`Resources/values/colors.xml` 和 `values-night/colors.xml` 仍使用旧暖色/褐色 widget 角色，`widget_task_row.xml` 与 `widget_circle_*.xml` 是 48dp 行配 22dp 圆圈，间距和 M3 触控反馈不一致。
