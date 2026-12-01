@@ -70,6 +70,10 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     private bool _includeAttachments = true;
     private bool _includeOnUpload = true;
     private bool _loadingSync;
+    private bool _optionsLoaded;
+    private AuthState? _refreshState;
+    private CancellationTokenSource? _contextRefresh;
+    private long _sessionRevision;
     private readonly SemaphoreSlim _syncPersistGate = new(1, 1);
     private string? _snapshotSummary;
     private string? _restoreSummary;
@@ -428,20 +432,11 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     public async Task InitializeAsync()
     {
         await LoadSyncOptionsAsync().ConfigureAwait(true);
+        if (_disposed) return;
+        _optionsLoaded = true;
         RefreshSummaries();
-        if (IsSignedIn && SyncEnabled)
-        {
-            var latest = await _sync.RefreshLatestAsync(_lifetime.Token).ConfigureAwait(true);
-            if (!latest.IsSuccess) SetMessage(AuthLocalization.Error(latest.Error), isError: true);
-            RefreshSummaries();
-        }
-        if (IsSignedIn)
-        {
-            var sessions = await _auth.ListSessionsAsync(_lifetime.Token).ConfigureAwait(true);
-            if (sessions.IsSuccess)
-                ReplaceSessions(sessions.Value);
-        }
         NotifyAuth();
+        RefreshAccountIfChanged();
     }
 
     public Task<bool> CanLeaveAsync() => Task.FromResult(true);
@@ -611,6 +606,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
 
     private async Task RefreshSessionsAsync()
     {
+        ++_sessionRevision;
         SessionsBusy = true;
         try
         {
@@ -634,6 +630,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
             Fail(AuthLocalization.Error(result.Error));
             return;
         }
+        ++_sessionRevision;
         ReplaceSessions(_sessions.Where(session => session.Id != sessionId).ToList());
         SetMessage(L("Auth.Sessions.Revoked", "会话已撤销。"), isError: false);
     }
@@ -1104,14 +1101,11 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     private void OnAuthChanged(object? sender, EventArgs e) => OnUi(() =>
     {
         NotifyAuth();
+        RefreshAccountIfChanged();
         if (IsSignedIn)
         {
             SetOfflineChosen(false);
             if (Mode == AccountMode.Device) SetMode(AccountMode.Login);
-            // Sign-in also happens outside this page (device approval elsewhere, token refresh),
-            // so sessions and the latest backup are refreshed from the event rather than only in
-            // InitializeAsync on first visit.
-            _ = RefreshAccountContextAsync();
             return;
         }
         if (Mode == AccountMode.Device) SetMode(AccountMode.Login);
@@ -1126,21 +1120,46 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         NotifyCommands();
     });
 
-    private async Task RefreshAccountContextAsync()
+    private void RefreshAccountIfChanged()
     {
+        var state = _auth.State;
+        if (!_optionsLoaded || state == _refreshState) return;
+        if (_refreshState?.Account?.UserId != state.Account?.UserId || _refreshState?.Server != state.Server)
+            ReplaceSessions([]);
+        _refreshState = state;
+        _contextRefresh?.Cancel();
+        if (state.Status != AuthStatus.SignedIn) return;
+
+        var refresh = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _contextRefresh = refresh;
+        _ = RefreshAccountContextAsync(refresh);
+    }
+
+    private async Task RefreshAccountContextAsync(CancellationTokenSource refresh)
+    {
+        var token = refresh.Token;
+        var sessionRevision = _sessionRevision;
         try
         {
-            var latest = await _sync.RefreshLatestAsync(_lifetime.Token).ConfigureAwait(true);
-            if (!latest.IsSuccess && !_lifetime.IsCancellationRequested)
-                SetMessage(AuthLocalization.Error(latest.Error), isError: true);
-            RefreshSummaries();
-            var sessions = await _auth.ListSessionsAsync(_lifetime.Token).ConfigureAwait(true);
-            if (sessions.IsSuccess) ReplaceSessions(sessions.Value);
+            if (SyncEnabled)
+            {
+                var latest = await _sync.RefreshLatestAsync(token).ConfigureAwait(true);
+                if (token.IsCancellationRequested) return;
+                if (latest.IsSuccess) RefreshSummaries();
+            }
+            var sessions = await _auth.ListSessionsAsync(token).ConfigureAwait(true);
+            if (!token.IsCancellationRequested && sessions.IsSuccess && sessionRevision == _sessionRevision)
+                ReplaceSessions(sessions.Value);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             _diagnostics.Report(Guid.NewGuid().ToString("N"), ex);
+        }
+        finally
+        {
+            if (_contextRefresh == refresh) _contextRefresh = null;
+            refresh.Dispose();
         }
     }
 

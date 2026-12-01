@@ -1,5 +1,34 @@
 # Mosaic：实施与验证记录
 
+## Windows 桌面 0.19.16 发布（2026-12-01）
+
+### 发布链
+
+- `Directory.Build.props:12` 由 0.19.10 升至 0.19.16。本机已安装 0.19.13，本地候选包使用过 0.19.11–0.19.15（均未发布），正式版本号取 0.19.16 以保证 `MajorUpgrade` 判定为升级而不是降级。`build/release-content.json` 追加 `mosaic-0.19.16`（`previousReleaseId` 为 `mosaic-0.19.10`，内容指纹 `C0B043CDE18AABC963F4A806B70CF51F79B7342F09CCB990F4561E52AD2134C4`），`build/published-release-index.json` 追加同指纹回执；`python -I scripts/release_content_verify.py` 校验 72 个已索引版本并生成 `build/release-manifest.json` 与 `docs/releases/v0.19.16.md`。
+- `README.md:5`、`:7`、`:65` 与版本列表同步到 0.19.16 和 `Mosaic-0.19.16-win-x64.msi`；`docs/releases/changelog.md` 的未发布桌面条目归入 0.19.16。
+
+### 验收
+
+- `build/publish.ps1`：锁定还原后发布到 `artifacts/local-run`，`Mosaic.Desktop.exe` 文件版本 0.19.16.0、产品版本 0.19.16+86a1f19；`verify-published.ps1` 返回 PASS，发布目录内 `release-manifest.json` 与 `build/release-content.json` 指纹一致。
+- `build/package.ps1 -NoPublish`：`Mosaic-0.19.16-win-x64.msi` 52,631,802 字节，SHA-256 `CE52CD16606DEFC9CD7DA946A2500C3A64CA496E30F99DB4B7F52135124295CE`，校验和写入 `artifacts/installer/0.19.16/SHA256SUMS` 与 `artifacts/SHA256SUMS-0.19.16.txt`。桌面快捷方式、维护路由、对话框、470 个载荷文件与 CAB 内容校验通过。
+- 测试：`Mosaic.Wpf.Tests` 199 项、`Mosaic.Auth.Core.Tests` 30 项、`Mosaic.Architecture.Tests` 5 项通过。本轮未执行真实安装/升级矩阵与多 DPI 实机回归。0.19.16 沿用原 `UpgradeCode` 与数据目录，覆盖安装保留设置、账户会话与任务数据，无需数据迁移。
+
+## Windows 桌面账户与备份页本地优先加载（2026-12-01）
+
+### 根因位置
+
+- 基线 `86a1f19` 的 `src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs:430` 在 `InitializeAsync` 返回前依次等待本地设置项、`RefreshLatestAsync` 快照和 `ListSessionsAsync` 会话列表。`src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs:479` 的 `SelectPageAsync` 在这段时间把整页 `IsBusy` 置为真，侧栏按钮命令同时不可执行。
+- 基线 `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml:75` 的按钮模板在 `IsEnabled` 为假时把透明边框换成主题边框。服务器往返期间所有设置分区按钮同时进入禁用态，表现为整列黑框。
+
+### 改动位置
+
+- `AccountViewModel.cs`：`InitializeAsync` 只等待本地设置项，随即渲染本机账户信息并结束忙碌状态。快照与会话列表改由 `RefreshAccountIfChanged` 在后台启动，失败不写入页面提示；手动刷新仍保留错误反馈。
+- 同一文件：后台刷新用 `CancellationTokenSource` 取消上一次请求；会话列表写入前比较 `_sessionRevision`，签出、切换账号或关闭页面后到达的旧响应被丢弃。账号或服务器变化时先清空旧会话。
+
+### 验收
+
+- `Mosaic.Wpf.Tests` 199 项通过。新增用例覆盖：服务器请求挂起时本地邮箱与名称立即可读、页面不忙碌、侧栏可切走再切回；后台返回后会话静默填充且不产生错误提示；签出或关闭页面后迟到的会话列表被忽略，诊断记录为空。
+
 ## Android 0.3.17 缩短小组件刷新动画（2026-12-01）
 
 ### 根因位置
@@ -111,7 +140,7 @@
 
 包名沿用 `app.mosaic.tasks`。投影表、配对配置及同步协议沿用既有格式，备注标志从已安装设备上的任务负载直接计算，无需补数据或重配对。验收时对同签 `0.3.13` 使用覆盖安装，确认桌面实例、已绑定账户及待同步任务均可继续使用。源码可回退本提交。已升级的设备需要用同签、且版本号至少为 19 的回滚构建，才能覆盖安装并保留本地数据。
 
-## Windows 桌面 Fluent 2 改版（未发布）
+## Windows 桌面 Fluent 2 改版（0.19.11）
 
 ### 根因与基线
 

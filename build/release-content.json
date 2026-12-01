@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.10",
+  "currentReleaseId": "mosaic-0.19.16",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1160,6 +1160,22 @@
         "手机 APK 0.3.6（versionCode 11）重新签名，服务端 0.1.7。"
       ],
       "contentSha256": "5D2C685AB9D01612F8D39EC53AAF64343755BE1EACBB14BB9B5B9FA92089EA28"
+    },
+    {
+      "releaseId": "mosaic-0.19.16",
+      "version": "0.19.16",
+      "releasedOn": "2026-12-01",
+      "previousReleaseId": "mosaic-0.19.10",
+      "added": [
+        "桌面端统一为 Fluent 2 界面：工作区、任务列表与编辑器、设置、账户与备份、维护、任务速览、悬浮窗和托盘弹层采用一致的圆角、间距与中性色，浅色、深色和系统高对比度主题同步更新；按钮悬停和按下使用实色反馈，任务选中与键盘焦点各有独立标记。"
+      ],
+      "improved": [
+        "设置中的账户与备份页先显示本机账户信息，服务器快照与会话列表在后台静默加载；进入页面时设置侧栏保持可用，可随时切换到其他分区。"
+      ],
+      "fixed": [
+        "账户页的后台同步失败不再弹出错误提示，手动刷新仍会报告错误；退出登录、切换账号或关闭页面后到达的旧会话列表会被丢弃。"
+      ],
+      "contentSha256": "C0B043CDE18AABC963F4A806B70CF51F79B7342F09CCB990F4561E52AD2134C4"
     }
   ]
 }
