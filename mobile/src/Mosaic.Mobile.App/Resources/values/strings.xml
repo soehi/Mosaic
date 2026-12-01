@@ -2,7 +2,7 @@
 <resources>
   <string name="app_name">Mosaic</string>
   <string name="widget_label">Mosaic 任务</string>
-  <string name="widget_description">显示所有未归档任务。双击有备注的任务查看详情，点行尾图标归档。</string>
+  <string name="widget_description">Mosaic M3 Expressive 任务组件。点击圆圈切换完成状态；双击有备注的任务查看详情。</string>
   <string name="widget_empty">暂无未归档任务</string>
   <string name="widget_archived_empty">暂无已归档任务</string>
   <string name="widget_task_archive">归档任务</string>
@@ -34,6 +34,7 @@
   <string name="widget_server_status_unknown">尚未检测服务器连接</string>
   <string name="widget_server_status_connected">已连接服务器</string>
   <string name="widget_server_status_disconnected">未连接服务器，显示手机已保存的数据</string>
-  <string name="widget_task_completed_details">已完成</string>
-  <string name="widget_task_pending_details">未完成，点击标记完成</string>
+  <string name="widget_task_completed_toggle">已完成；轻触圆圈标记为未完成</string>
+  <string name="widget_task_pending_toggle">未完成；轻触圆圈标记为完成</string>
+  <string name="widget_primary_action_label">未归档任务</string>
 </resources>

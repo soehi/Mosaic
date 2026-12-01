@@ -1,5 +1,18 @@
 # Mosaic：实施与验证记录
 
+## Android 0.3.13 M3 Expressive widget 与完成状态切换（2026-12-01）
+
+- 根因位置：`mobile/src/Mosaic.Mobile.App/Widgets/TaskWidgetService.cs` 的 `GetViewAt` 在任务已完成时把圆圈绑定到正文/备注点击，未完成时才绑定 Complete；`TaskAction.Complete` 是单向操作，因此无法切回未完成。`Resources/values/colors.xml` 和 `values-night/colors.xml` 仍使用旧暖色/褐色 widget 角色，`widget_task_row.xml` 与 `widget_circle_*.xml` 是 48dp 行配 22dp 圆圈，间距和 M3 触控反馈不一致。
+- 改动位置：`TaskWidgetService.GetViewAt` 的任务圆圈统一绑定 `toggle-complete`，正文保留双击详情；每次点击把目标完成状态和 generation 放入 fill-in intent。`WidgetActionReceiver.OnReceive` 解析目标状态，`WidgetTaskActionWorker.Enqueue` 按 generation 建立独立唯一工作项，`WidgetRuntime.SaveTaskActionAsync` 在操作锁内拒绝过期 generation，避免快速连点乱序覆盖；`MobileKernel.SaveTaskIntentAsync` 将目标状态传到 `TaskProjection.EnqueueIntentCoreAsync`；`TaskPayload.SetComplete(payloadJson, isCompleted, now)` 在同一 payload 更新 `isCompleted`、`completedAtUtc`、updatedAt 和 revision。
+- 实际代码位置修正：当前 `WidgetRuntime.SaveTaskActionAsync` 以 owner+task 为键保留 render generation；`WidgetTaskActionWorker.Enqueue` 以 epoch-ms 生成 unique work key，`WidgetActionReceiver.OnReceive` 将 fill-in intent 的 generation 传给 Worker；不是内存 process counter。
+- 同步兼容：新增的 toggle 命令仍序列化为现有 `complete` intent。连续反向点击将最新目标写为 in-flight 命令的 successor，保持当前服务端 v2 协议不变；普通 `Complete` 的既有幂等语义和 in-flight successor 行为保留。
+- M3 Expressive：浅色/深色资源改用 M3 紫色 primary、中性 surface/container、surfaceVariant 与 outline 色阶。卡片用 28dp 圆角和细描边；行内圆圈扩至 40dp 点击目标、24dp 图形；列表左边距降至 8dp，标题左移、同一可见列表的 row/divider 间隔收为 0dp。归档操作图标统一为 22dp，未归档页中性灰、归档页绿色。服务器状态图形为 22dp，44dp 外框与顶栏按钮同高。
+- 改动文件：`mobile/src/Mosaic.Mobile.App/Resources/{values/colors.xml,values-night/colors.xml,values/strings.xml,layout/widget_task_row.xml,layout/widget_task_empty.xml,layout/widget_tasks.xml,layout/widget_tasks_tall.xml,layout/widget_tasks_preview.xml,layout/widget_task_detail.xml,drawable/widget_background.xml,drawable/widget_background_tall.xml,drawable/widget_circle_checked.xml,drawable/widget_circle_checked_background.xml,drawable/widget_circle_outline.xml,drawable/widget_circle_ripple.xml,drawable/widget_archive_icon.xml,drawable/widget_archive_inactive_icon.xml,drawable/widget_unarchive_icon.xml,drawable/widget_network_connected.xml,drawable/widget_network_disconnected.xml,drawable/widget_archive_button_ripple.xml,drawable/widget_toolbar_button_ripple.xml}`；`mobile/src/Mosaic.Mobile.App/Widgets/{TaskWidgetService.cs,WidgetActionReceiver.cs,WidgetTaskActionWorker.cs,WidgetRenderer.cs,WidgetRuntime.cs}`；`mobile/src/Mosaic.Mobile.Core/{Cards/CardAction.cs,MobileKernel.cs,Projection/SyncedTask.cs,Projection/TaskProjection.cs}`；测试 `mobile/tests/Mosaic.Mobile.Tests/{CardTests.cs,KernelTests.cs,WidgetRowGeometryTests.cs}`。
+- 测试位置：`KernelTests.Widget_completion_circle_toggles_both_directions_before_network_sync` 验证未完成→完成→未完成、completedAtUtc 清除、最终队列 intent 和无 HTTP 往返；`PersistenceV2Tests.Unsent_intents_merge_in_place_but_inflight_successor_keeps_body_and_key` 保持原 successor 不变量；Android Core 测试 96/96 通过。Android x86_64 Debug 构建通过，0 警告、0 错误。
+- 设备验收：MuMu ADB 在本轮多次拒绝 host 端口连接；隔离配对 Worker 未显示配对码，因此 M3 视觉和圆圈点击未取得设备级通过。本轮不把模拟器 UI 记作已验收。
+- 交付包：`D:\Code\Mosaic\artifacts\widget-archive-page-delivery\Mosaic-Mobile-0.3.13-arm64-test-signed.apk`，versionCode 18、ARM64、与 0.3.12 同签；SHA-256 `a05d892021c8e7e750d89e20e7c12ec2c50b8e9d5f0bf48808d61bc94f1d2cca`。
+- 回滚：`git revert daad8342`；构建前源码快照见 `D:\Code\Mosaic\artifacts\widget-archive-page-before-8ac19bd.zip`。
+
 ## Android 0.3.12 小组件归档页面切换与顶栏控件对齐（2026-12-01）
 
 - 根因位置：`mobile/src/Mosaic.Mobile.App/Resources/layout/widget_task_row.xml` 每行绘制独立归档图标，导致归档动作分散在行内；`widget_status_control.xml` 的连接标识只有 24 dp，而右侧刷新按钮是 44 dp，控件占位不等高；`TaskProjection.ListWidgetRowsAsync` 固定过滤 `archived_at_utc IS NULL`，小组件没有已归档页。

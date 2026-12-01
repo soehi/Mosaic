@@ -15,6 +15,9 @@ public sealed class CardTests
         Assert.True(CardActionCodec.TryParse("refresh", out var refresh));
         Assert.Equal(CardAction.Refresh, refresh);
 
+        Assert.True(CardActionCodec.TryParseTaskAction("toggle-complete", out var taskToggle));
+        Assert.Equal(TaskAction.ToggleComplete, taskToggle);
+
         Assert.False(CardActionCodec.TryParse("restore", out _));
         Assert.False(CardActionCodec.TryParse("delete", out _));
         Assert.False(CardActionCodec.TryParse(null, out _));

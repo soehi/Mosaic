@@ -2,11 +2,15 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_background">
   <ListView android:id="@+id/widget_list" android:layout_width="match_parent" android:layout_height="match_parent"
-      android:layout_marginEnd="92dp" android:paddingStart="28dp" android:divider="@null" android:dividerHeight="0dp"
+      android:layout_marginEnd="92dp" android:paddingStart="8dp" android:divider="@null" android:dividerHeight="0dp"
       android:scrollbars="vertical" android:cacheColorHint="@android:color/transparent"
       android:listSelector="@android:color/transparent" />
+  <TextView android:id="@+id/widget_primary_action_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:layout_gravity="top|center_horizontal" android:layout_marginTop="4dp" android:gravity="center"
+      android:paddingStart="52dp" android:paddingEnd="92dp" android:textColor="@color/widget_on_surface_variant" android:textSize="14sp" />
+  <FrameLayout android:id="@+id/widget_right_controls_slot" android:layout_width="88dp" android:layout_height="44dp"
+      android:layout_gravity="top|end" android:layout_marginTop="2dp" android:layout_marginEnd="4dp" />
   <include layout="@layout/widget_status_control" />
-  <include layout="@layout/widget_refresh_control" />
   <ImageButton android:id="@+id/widget_detail_collapse" android:layout_width="48dp" android:layout_height="48dp"
       android:layout_gravity="bottom|end" android:background="@drawable/widget_circle_ripple"
       android:contentDescription="@string/widget_detail_collapse" android:scaleType="centerInside"

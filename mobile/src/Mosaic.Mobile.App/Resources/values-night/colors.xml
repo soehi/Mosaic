@@ -1,14 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <color name="widget_surface">#FF392925</color>
-  <color name="widget_surface_end">#FF503126</color>
-  <color name="widget_on_surface">#FFFFEDE1</color>
-  <color name="widget_secondary">#FFE9B79B</color>
-  <color name="widget_primary">#FFFFD1A5</color>
-  <color name="widget_primary_container">#FF5C3A2F</color>
-  <color name="widget_on_primary">#FF392925</color>
-  <color name="widget_outline">#5570401E</color>
+  <color name="widget_surface">#FF141218</color>
+  <color name="widget_surface_end">#FF1D1A22</color>
+  <color name="widget_surface_container_low">#FF1D1A22</color>
+  <color name="widget_surface_container_high">#FF2B2930</color>
+  <color name="widget_surface_container_highest">#FF36343B</color>
+  <color name="widget_on_surface">#FFE6E0E9</color>
+  <color name="widget_on_surface_variant">#FFCAC4D0</color>
+  <color name="widget_secondary">#FFCAC4D0</color>
+  <color name="widget_primary">#FFD0BCFF</color>
+  <color name="widget_primary_container">#FF4F378B</color>
+  <color name="widget_on_primary">#FF381E72</color>
+  <color name="widget_outline">#FF938F99</color>
+  <color name="widget_state_layer">#33E6E0E9</color>
+  <color name="widget_archive_inactive">#FFCAC4D0</color>
+  <color name="widget_archive_active">#FF75D6A1</color>
+  <color name="widget_archive_ripple">#5575D6A1</color>
   <color name="widget_network_connected">#FF75D6A1</color>
   <color name="widget_network_disconnected">#FFB8BABF</color>
-  <color name="widget_circle_ripple">#55FFD1A5</color>
+  <color name="widget_circle_ripple">#33D0BCFF</color>
 </resources>

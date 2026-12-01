@@ -10,17 +10,29 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
 {
     private const string UniqueWorkPrefix = "mosaic.widget.task.";
     private const string ExtraTaskId = "task_id";
+    private const string ExtraDesiredCompletion = "desired_completion";
 
-    internal static void Enqueue(Context context, Guid taskId, TaskAction action, string owner)
+    internal static void Enqueue(Context context, Guid taskId, TaskAction action, string owner, bool? desiredCompletion = null, long renderVersion = 0)
     {
-        var input = new Data.Builder()
+        var generation = renderVersion > 0 ? renderVersion : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var inputBuilder = new Data.Builder()
             .PutString(ExtraTaskId, taskId.ToString("D"))
-            .PutString(WidgetActionReceiver.ExtraAction, action == TaskAction.Archive ? CardActionCodec.ArchiveWire : CardActionCodec.CompleteWire)
-            .PutString(WidgetActionReceiver.ExtraOwner, owner)
-            .Build();
-        var request = new OneTimeWorkRequest.Builder(typeof(WidgetTaskActionWorker)).SetInputData(input).Build();
-        WorkManager.GetInstance(context).EnqueueUniqueWork(
-            UniqueWorkPrefix + taskId.ToString("N"), ExistingWorkPolicy.AppendOrReplace!, request);
+            .PutLong(WidgetActionReceiver.ExtraIntentGeneration, generation)
+            .PutString(WidgetActionReceiver.ExtraAction, action switch
+            {
+                TaskAction.Archive => CardActionCodec.ArchiveWire,
+                TaskAction.ToggleComplete => CardActionCodec.ToggleCompleteWire,
+                _ => CardActionCodec.CompleteWire,
+            })
+            .PutString(WidgetActionReceiver.ExtraOwner, owner);
+        if (desiredCompletion is { } desired)
+        {
+            inputBuilder.PutBoolean(ExtraDesiredCompletion, desired);
+        }
+
+        var request = new OneTimeWorkRequest.Builder(typeof(WidgetTaskActionWorker)).SetInputData(inputBuilder.Build()).Build();
+        var uniqueName = UniqueWorkPrefix + taskId.ToString("N") + "." + generation.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        WorkManager.GetInstance(context).EnqueueUniqueWork(uniqueName, ExistingWorkPolicy.AppendOrReplace!, request);
     }
 
     public override Result DoWork()
@@ -30,17 +42,18 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
             return Result.InvokeFailure();
         }
 
-        // Work scheduled by 0.3.10 only contains the task ID and always means complete.
         var action = InputData.GetString(WidgetActionReceiver.ExtraAction) ?? CardActionCodec.CompleteWire;
         var owner = InputData.GetString(WidgetActionReceiver.ExtraOwner);
-        if (!CardActionCodec.TryParse(action, out var cardAction) || !CardActionCodec.TryParseTaskAction(cardAction, out var taskAction))
-        {
-            return Result.InvokeFailure();
-        }
+        var taskAction = action == CardActionCodec.ToggleCompleteWire
+            ? TaskAction.ToggleComplete
+            : action == CardActionCodec.ArchiveWire ? TaskAction.Archive : TaskAction.Complete;
+        var desiredCompletion = taskAction == TaskAction.ToggleComplete
+            ? InputData.GetBoolean(ExtraDesiredCompletion, false) : (bool?)null;
 
         try
         {
-            var result = WidgetRuntime.SaveTaskActionAsync(ApplicationContext, taskId, taskAction, owner).GetAwaiter().GetResult();
+            var result = WidgetRuntime.SaveTaskActionAsync(ApplicationContext, taskId, taskAction, owner, desiredCompletion,
+                InputData.GetLong(WidgetActionReceiver.ExtraIntentGeneration, 0)).GetAwaiter().GetResult();
             if (result.IsSuccess)
             {
                 SyncScheduler.EnqueueAfterTaskAction(ApplicationContext);

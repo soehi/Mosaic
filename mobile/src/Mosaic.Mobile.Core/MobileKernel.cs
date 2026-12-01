@@ -58,7 +58,8 @@ public sealed class MobileKernel
     public Task<CardActionResult> SaveTaskIntentAsync(Guid taskId, TaskAction action, CancellationToken cancellationToken) =>
         SaveTaskIntentAsync(taskId, action, expectedOwner: null, cancellationToken);
 
-    public async Task<CardActionResult> SaveTaskIntentAsync(Guid taskId, TaskAction action, string? expectedOwner, CancellationToken cancellationToken)
+    public async Task<CardActionResult> SaveTaskIntentAsync(Guid taskId, TaskAction action, string? expectedOwner, CancellationToken cancellationToken,
+        bool? desiredCompletion = null)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -77,7 +78,7 @@ public sealed class MobileKernel
             }
 
             var deviceId = await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false);
-            var queued = await projection.EnqueueIntentAsync(taskId, action, deviceId, _time.GetUtcNow(), cancellationToken)
+            var queued = await projection.EnqueueIntentAsync(taskId, action, deviceId, _time.GetUtcNow(), desiredCompletion, cancellationToken)
                 .ConfigureAwait(false);
             var model = await BuildAsync(projection, configuration!, session!, cancellationToken).ConfigureAwait(false);
             return new CardActionResult(queued.Outcome, queued.Message, model with { Detail = queued.Message });

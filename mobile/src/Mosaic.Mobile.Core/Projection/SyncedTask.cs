@@ -127,6 +127,12 @@ public static class TaskPayload
         }
     }
 
+    public static bool IsCompleted(string payloadJson)
+    {
+        using var document = JsonDocument.Parse(payloadJson);
+        return ReadBool(document.RootElement, "isCompleted");
+    }
+
     public static string? ReadNotes(string payloadJson)
     {
         using var document = JsonDocument.Parse(payloadJson);
@@ -135,17 +141,19 @@ public static class TaskPayload
             || string.IsNullOrWhiteSpace(notes.GetString()) ? null : notes.GetString();
     }
 
-    public static string SetComplete(string payloadJson, DateTimeOffset now)
+    public static string SetComplete(string payloadJson, bool isCompleted, DateTimeOffset now)
     {
         var node = Parse(payloadJson);
         var revision = ReadRevision(node) + 1;
-        node["isCompleted"] = true;
-        node["completedAtUtc"] = Format(now);
+        node["isCompleted"] = isCompleted;
+        node["completedAtUtc"] = isCompleted ? Format(now) : null;
         node["restoredAtUtc"] = null;
         node["updatedAtUtc"] = Format(now);
         node["revision"] = revision;
         return node.ToJsonString(JsonWriterOptions());
     }
+
+    public static string SetComplete(string payloadJson, DateTimeOffset now) => SetComplete(payloadJson, true, now);
 
     public static string SetArchived(string payloadJson, DateTimeOffset now)
     {

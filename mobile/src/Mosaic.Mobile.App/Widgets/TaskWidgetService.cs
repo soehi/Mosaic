@@ -1,6 +1,7 @@
 using Android.App;
 using Android.Appwidget;
 using Android.Content;
+using Android.OS;
 using Android.Util;
 using Android.Widget;
 using Mosaic.Mobile.Core.Cards;
@@ -79,15 +80,13 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         views.SetImageViewResource(Resource.Id.widget_row_circle,
             row.IsCompleted ? Resource.Drawable.widget_circle_checked : Resource.Drawable.widget_circle_outline);
         views.SetContentDescription(Resource.Id.widget_row_circle, context.GetString(row.IsCompleted
-            ? Resource.String.widget_task_completed_details : Resource.String.widget_task_pending_details));
+            ? Resource.String.widget_task_completed_toggle : Resource.String.widget_task_pending_toggle));
 
         var body = RowAction(row.Id, WidgetActionReceiver.DetailAction);
         // Some launchers dispatch collection clicks to the row root.
-        views.SetOnClickFillInIntent(Resource.Id.widget_row_frame, body);
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_circle, CircleAction(row.Id, row.IsCompleted, widgetId));
         views.SetOnClickFillInIntent(Resource.Id.widget_row_root, body);
         views.SetOnClickFillInIntent(Resource.Id.widget_row_title, body);
-        views.SetOnClickFillInIntent(Resource.Id.widget_row_circle,
-            row.IsCompleted ? body : RowAction(row.Id, CardActionCodec.CompleteWire));
         return views;
     }
 
@@ -99,6 +98,17 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         Span<byte> bytes = stackalloc byte[16];
         rows[position].Id.TryWriteBytes(bytes);
         return BitConverter.ToInt64(bytes[..8]) ^ BitConverter.ToInt64(bytes[8..]);
+    }
+
+    private static long CircleGeneration(int widgetId) =>
+        (long)SystemClock.UptimeMillis() * 1024L + (uint)widgetId;
+
+    private static Intent CircleAction(Guid id, bool completed, int widgetId)
+    {
+        var intent = RowAction(id, CardActionCodec.ToggleCompleteWire);
+        intent.PutExtra(WidgetActionReceiver.ExtraDesiredCompletion, !completed);
+        intent.PutExtra(WidgetActionReceiver.ExtraIntentGeneration, CircleGeneration(widgetId));
+        return intent;
     }
 
     private static Intent RowAction(Guid id, string action)

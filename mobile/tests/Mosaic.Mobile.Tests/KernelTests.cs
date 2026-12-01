@@ -195,6 +195,34 @@ public sealed class KernelTests : IDisposable
     }
 
     [Fact]
+    public async Task Widget_completion_circle_toggles_both_directions_before_network_sync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateHarness(configured: true, withSession: true, accessTokenExpired: true);
+        harness.Api.Responder = (_, path, _) => throw new InvalidOperationException(path);
+        await using var projection = SeedProjection(harness.Configuration,
+            Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)));
+        var owner = (await harness.Kernel.ReadCachedModelAsync(ct)).OwnerKey!;
+
+        var completed = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.ToggleComplete, owner, ct, desiredCompletion: true);
+        Assert.Equal(CommandOutcome.Queued, completed.Outcome);
+        Assert.True((await projection.FindAsync(Sample.TaskId, ct))!.IsCompleted);
+        using var completedPayload = JsonDocument.Parse((await projection.FindAsync(Sample.TaskId, ct))!.PayloadJson);
+        Assert.True(completedPayload.RootElement.GetProperty("isCompleted").GetBoolean());
+        Assert.Equal(JsonValueKind.String, completedPayload.RootElement.GetProperty("completedAtUtc").ValueKind);
+
+        var reopened = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.ToggleComplete, owner, ct, desiredCompletion: false);
+        Assert.Equal(CommandOutcome.Queued, reopened.Outcome);
+        var task = (await projection.FindAsync(Sample.TaskId, ct))!;
+        Assert.False(task.IsCompleted);
+        using var reopenedPayload = JsonDocument.Parse(task.PayloadJson);
+        Assert.False(reopenedPayload.RootElement.GetProperty("isCompleted").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, reopenedPayload.RootElement.GetProperty("completedAtUtc").ValueKind);
+        Assert.Equal("complete", (await projection.GetQueueAsync(Sample.TaskId, ct))!.IntentKind);
+        Assert.Empty(harness.Api.Requests);
+    }
+
+    [Fact]
     public async Task Completion_saves_while_a_sync_is_waiting_for_the_server()
     {
         var harness = CreateHarness(configured: true, withSession: true);

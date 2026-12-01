@@ -217,19 +217,19 @@ public sealed class TaskProjection : IAsyncDisposable
     }
 
     /// <summary>Atomically records the latest user intent and its display payload.</summary>
+    public Task<CommandResult> EnqueueIntentAsync(
+        Guid taskId, TaskAction action, string deviceId, DateTimeOffset now, CancellationToken cancellationToken) =>
+        EnqueueIntentAsync(taskId, action, deviceId, now, desiredCompletion: null, cancellationToken);
+
     public async Task<CommandResult> EnqueueIntentAsync(
-        Guid taskId,
-        TaskAction action,
-        string deviceId,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
+        Guid taskId, TaskAction action, string deviceId, DateTimeOffset now, bool? desiredCompletion, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(deviceId);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await using var transaction = await BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-            var result = await EnqueueIntentCoreAsync(taskId, action, now, transaction, cancellationToken).ConfigureAwait(false);
+            var result = await EnqueueIntentCoreAsync(taskId, action, now, transaction, cancellationToken, desiredCompletion).ConfigureAwait(false);
             if (result.Outcome == CommandOutcome.Queued)
             {
                 await BumpRenderAsync(transaction, cancellationToken).ConfigureAwait(false);
@@ -266,7 +266,7 @@ public sealed class TaskProjection : IAsyncDisposable
     /// would otherwise leave optimistic wording in the queue forever.
     /// </summary>
     private async Task<CommandResult> EnqueueIntentCoreAsync(Guid taskId, TaskAction action, DateTimeOffset now,
-        System.Data.Common.DbTransaction transaction, CancellationToken cancellationToken)
+        System.Data.Common.DbTransaction transaction, CancellationToken cancellationToken, bool? desiredCompletion = null)
     {
         var task = await FindCoreAsync(taskId, transaction, cancellationToken).ConfigureAwait(false);
         if (task is null)
@@ -280,17 +280,25 @@ public sealed class TaskProjection : IAsyncDisposable
             return new CommandResult(CommandOutcome.Conflict, "任务存在同步冲突，请先处理");
         }
 
-        if (action == TaskAction.Complete && task.IsCompleted
-                && (queue is null || queue.State == "pending" || queue.IntentKind == "complete")
-            || action == TaskAction.Archive && task.IsArchived && (queue is null || queue.State == "pending"))
+        if (action == TaskAction.Complete && task.IsCompleted && desiredCompletion != false
+            && (queue is null || queue.State == "pending"))
         {
-            return new CommandResult(CommandOutcome.AlreadyApplied, action == TaskAction.Complete ? "任务已完成" : "任务已归档");
+            return new CommandResult(CommandOutcome.AlreadyApplied, "任务已完成");
+        }
+
+        if (action == TaskAction.Archive && task.IsArchived
+            && (queue is null || queue.State == "pending"))
+        {
+            return new CommandResult(CommandOutcome.AlreadyApplied, "任务已归档");
         }
 
         var source = queue?.NextIntentJson ?? queue?.IntentJson ?? task.PayloadJson;
+        var targetCompletion = action == TaskAction.Complete ? true
+            : action == TaskAction.ToggleComplete ? desiredCompletion ?? !TaskPayload.IsCompleted(source) : (bool?)null;
         var payload = action switch
         {
-            TaskAction.Complete => TaskPayload.SetComplete(source, now),
+            TaskAction.Complete => TaskPayload.SetComplete(source, true, now),
+            TaskAction.ToggleComplete => TaskPayload.SetComplete(source, targetCompletion!.Value, now),
             TaskAction.Archive => TaskPayload.SetArchived(source, now),
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         };
@@ -300,6 +308,7 @@ public sealed class TaskProjection : IAsyncDisposable
         }
 
         var generation = (queue?.IntentGeneration ?? 0) + 1;
+        var intentKind = action == TaskAction.Archive ? "archive" : "complete";
         var clientRevision = TaskPayload.ReadRevision(payload);
         if (queue is null)
         {
@@ -309,7 +318,7 @@ public sealed class TaskProjection : IAsyncDisposable
                 VALUES($owner,$key,$generation,$kind,$intent,$operation,$base,$clientRevision,$proof,'pending',$now,$now);
                 """, transaction, cancellationToken,
                 ("$key", Key(task.Id)), ("$generation", generation),
-                ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
+                ("$kind", intentKind), ("$intent", payload),
                 ("$operation", Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)),
                 ("$base", task.ServerRevision), ("$clientRevision", clientRevision),
                 ("$proof", task.BaseProofJson), ("$now", WireTime(now))).ConfigureAwait(false);
@@ -326,7 +335,7 @@ public sealed class TaskProjection : IAsyncDisposable
                 WHERE owner_key=$owner AND item_key=$key AND state='pending';
                 """, transaction, cancellationToken,
                 ("$key", Key(task.Id)), ("$generation", generation),
-                ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
+                ("$kind", intentKind), ("$intent", payload),
                 ("$clientRevision", clientRevision), ("$now", WireTime(now))).ConfigureAwait(false);
         }
         else
@@ -340,7 +349,7 @@ public sealed class TaskProjection : IAsyncDisposable
                 WHERE owner_key=$owner AND item_key=$key;
                 """, transaction, cancellationToken,
                 ("$key", Key(task.Id)), ("$generation", generation),
-                ("$kind", action.ToString().ToLowerInvariant()), ("$intent", payload),
+                ("$kind", intentKind), ("$intent", payload),
                 ("$clientRevision", clientRevision), ("$now", WireTime(now))).ConfigureAwait(false);
         }
 
