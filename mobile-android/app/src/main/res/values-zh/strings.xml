@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mosaic</string>
+
+    <!-- 通用 -->
+    <string name="action_cancel">取消</string>
+    <string name="action_confirm">确认</string>
+    <string name="action_back">返回</string>
+    <string name="action_close">关闭</string>
+    <string name="action_retry">重试</string>
+    <string name="action_clear">清除</string>
+    <string name="state_loading">加载中…</string>
+    <string name="state_offline">离线</string>
+    <string name="label_not_set">未设置</string>
+    <string name="label_unknown">未知</string>
+
+    <!-- 底部导航 -->
+    <string name="tab_tasks">任务</string>
+    <string name="tab_account">账户</string>
+    <string name="tab_settings">设置</string>
+
+    <!-- 登录 -->
+    <string name="auth_title">登录 Mosaic</string>
+    <string name="auth_subtitle">任务在桌面与手机之间同步。</string>
+    <string name="auth_mode_login">登录</string>
+    <string name="auth_mode_register">注册</string>
+    <string name="auth_mode_forgot">忘记密码</string>
+    <string name="auth_server_label">服务器地址</string>
+    <string name="auth_server_placeholder">https://mosaic.example.com</string>
+    <string name="auth_server_help">必须使用 HTTPS；仅本机开发可对 localhost 使用 HTTP。提交前不会发起任何连接。</string>
+    <string name="auth_email_label">邮箱</string>
+    <string name="auth_password_label">密码</string>
+    <string name="auth_password_confirm">确认密码</string>
+    <string name="auth_code_label">邮箱验证码</string>
+    <string name="auth_send_register_code">发送邮箱验证码</string>
+    <string name="auth_send_reset_code">发送重置码</string>
+    <string name="auth_reset_password">重置密码</string>
+    <string name="auth_sign_in">登录</string>
+    <string name="auth_create_account">创建账户</string>
+    <string name="auth_pairing_entry">扫码配对</string>
+    <string name="auth_code_sent">验证码已发送，%1$d 秒后可重发。</string>
+    <string name="auth_code_sent_no_wait">验证码已发送，请查收邮箱。</string>
+    <string name="auth_reset_sent">如果邮箱存在，重置验证码已发送。</string>
+    <string name="auth_reset_done">密码已更新，请使用新密码登录。</string>
+    <string name="auth_expired_banner">会话已失效，请重新登录。</string>
+    <string name="auth_password_hint">至少 %1$d 个字符。</string>
+
+    <!-- 配对 -->
+    <string name="pairing_title">与桌面配对</string>
+    <string name="pairing_subtitle">扫描桌面端二维码，或粘贴配对链接中的 reference。</string>
+    <string name="pairing_reference_label">配对 reference</string>
+    <string name="pairing_server_label">服务器地址</string>
+    <string name="pairing_start">开始配对</string>
+    <string name="pairing_code_caption">确认码</string>
+    <string name="pairing_code_hint">在桌面端输入这 6 位确认码完成配对。</string>
+    <string name="pairing_waiting">等待桌面端确认…</string>
+    <string name="pairing_approved">已确认，正在登录…</string>
+    <string name="pairing_denied">桌面端已拒绝本次配对。</string>
+    <string name="pairing_expired">配对请求已过期，请重新开始。</string>
+    <string name="pairing_invalid_reference">配对码必须为 43 位。</string>
+    <string name="pairing_https_required">配对需要 HTTPS 服务器地址。</string>
+    <string name="pairing_cancel">取消配对</string>
+
+    <!-- 任务 -->
+    <string name="tasks_title">任务</string>
+    <string name="tasks_search_hint">搜索标题或备注</string>
+    <string name="tasks_scope_pending">未完成</string>
+    <string name="tasks_scope_completed">已完成</string>
+    <string name="tasks_scope_archived">已归档</string>
+    <string name="tasks_empty_open">没有未完成任务。</string>
+    <string name="tasks_empty_completed">没有已完成任务。</string>
+    <string name="tasks_empty_archived">没有已归档任务。</string>
+    <string name="tasks_empty_search">没有匹配的结果。</string>
+    <string name="tasks_sync_never">尚未同步</string>
+    <string name="tasks_sync_at">同步于 %1$s</string>
+    <string name="tasks_sync_offline">显示本地缓存，当前离线。</string>
+    <string name="tasks_sync_degraded">会话尚未校验，显示本地缓存。</string>
+    <string name="tasks_sync_failed">同步失败：%1$s</string>
+    <string name="tasks_sync_running">正在同步…</string>
+    <string name="tasks_attachments_count">%1$d 个附件</string>
+    <string name="tasks_not_synced_banner">本地缓存，尚未与服务端同步。</string>
+
+    <!-- 任务详情 -->
+    <string name="task_detail_title">任务详情</string>
+    <string name="task_status_open">未完成</string>
+    <string name="task_status_completed">已完成</string>
+    <string name="task_status_archived">已归档</string>
+    <string name="task_created">创建</string>
+    <string name="task_updated">更新</string>
+    <string name="task_completed">完成于</string>
+    <string name="task_archived">归档于</string>
+    <string name="task_notes">备注</string>
+    <string name="task_notes_empty">无备注。</string>
+    <string name="task_attachments">附件</string>
+    <string name="task_attachments_empty">无附件。</string>
+    <string name="task_attachment_hash">SHA-256：%1$s</string>
+    <string name="task_revision">版本 %1$d</string>
+    <string name="task_server_revision">服务端版本 %1$d</string>
+    <string name="task_not_found">该任务已不存在。</string>
+    <string name="task_read_only">只读预览，编辑将在后续里程碑提供。</string>
+
+    <!-- 账户 -->
+    <string name="account_title">账户</string>
+    <string name="account_email">邮箱</string>
+    <string name="account_user_id">用户 ID</string>
+    <string name="account_server">服务器</string>
+    <string name="account_device">设备</string>
+    <string name="account_session_verified">已通过服务端校验</string>
+    <string name="account_session_degraded">本地会话，尚未校验</string>
+    <string name="account_verify">重新校验</string>
+    <string name="account_verified">会话校验通过。</string>
+    <string name="account_sign_out">退出登录</string>
+    <string name="account_sign_out_confirm">确认退出登录？</string>
+    <string name="account_sign_out_message">本地缓存任务会保留，可在设置中清除。</string>
+    <string name="account_created">账户创建于</string>
+    <string name="account_email_verified">邮箱已验证</string>
+    <string name="account_email_unverified">邮箱未验证</string>
+    <string name="account_sync_status">同步状态</string>
+    <string name="account_epoch">epoch</string>
+    <string name="account_migration">迁移状态</string>
+    <string name="account_last_sync">最近同步</string>
+    <string name="account_last_error">最近错误</string>
+    <string name="account_never">从未</string>
+
+    <!-- 设置 -->
+    <string name="settings_title">设置</string>
+    <string name="settings_appearance">外观</string>
+    <string name="settings_theme">主题</string>
+    <string name="settings_theme_system">跟随系统</string>
+    <string name="settings_theme_light">浅色</string>
+    <string name="settings_theme_dark">深色</string>
+    <string name="settings_dynamic_color">动态取色</string>
+    <string name="settings_dynamic_color_note">Android 12 及以上使用壁纸取色。</string>
+    <string name="settings_language">语言</string>
+    <string name="settings_language_system">跟随系统</string>
+    <string name="settings_language_zh">中文</string>
+    <string name="settings_language_en">English</string>
+    <string name="settings_data">本地数据</string>
+    <string name="settings_clear_cache">清除本地缓存</string>
+    <string name="settings_clear_cache_confirm">清除本地任务缓存？</string>
+    <string name="settings_clear_cache_message">将删除任务、附件元数据与同步游标；登录状态保留，下次同步会重新下载。</string>
+    <string name="settings_cache_cleared">缓存已清除。</string>
+    <string name="settings_about">关于</string>
+    <string name="settings_version">版本</string>
+    <string name="settings_protocol">同步协议</string>
+    <string name="settings_server">服务器</string>
+    <string name="settings_pairing_host">配对域名</string>
+    <string name="settings_m1_note">M1 只读客户端：任务展示与缓存；新建、编辑与附件下载在后续里程碑提供。</string>
+
+    <!-- 错误 -->
+    <string name="error_server_invalid">请输入有效的 HTTPS 服务器地址。</string>
+    <string name="error_email_required">请输入邮箱。</string>
+    <string name="error_code_required">请输入邮箱验证码。</string>
+    <string name="error_password_required">请输入密码。</string>
+    <string name="error_password_length">密码至少需要 %1$d 个字符。</string>
+    <string name="error_password_mismatch">两次输入的密码不一致。</string>
+    <string name="error_invalid_credentials">邮箱或密码不正确。</string>
+    <string name="error_rate_limited">尝试过于频繁，请稍后再试。</string>
+    <string name="error_registration_closed">该服务器已关闭注册。</string>
+    <string name="error_code_invalid">验证码无效或已过期。</string>
+    <string name="error_weak_password">密码不符合服务端策略。</string>
+    <string name="error_email_delivery">服务器未配置邮件发送。</string>
+    <string name="error_auth_failed">登录失败（%1$s）。</string>
+    <string name="error_server">服务端错误：%1$s</string>
+    <string name="error_offline">无法连接服务器，请检查网络。</string>
+    <string name="error_session_expired">会话已失效，请重新登录。</string>
+    <string name="error_token_store">此设备无法使用安全存储。</string>
+    <string name="error_generic">操作失败。</string>
+    <string name="error_generic_detail">操作失败：%1$s</string>
+    <string name="error_sync_failed">同步失败：%1$s</string>
+    <string name="error_invalid_session">服务端返回的会话不完整。</string>
+</resources>

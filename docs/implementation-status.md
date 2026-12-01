@@ -1,5 +1,42 @@
 # Mosaic：实施与验证记录
 
+## 原生 Android M1（2026-12-01）
+
+### 交付范围
+
+- 新增 `mobile-android/`，使用 Kotlin、Compose、Material 3 Expressive、Ktor、Android Keystore 和 Room。`:app` 负责界面、导航和依赖装配，`:core` 负责会话、协议和本地存储。
+- 提供密码登录、注册、忘记密码、桌面配对入口，以及 v2 只读同步。任务页支持未完成、已完成、已归档三个分区、搜索、详情和附件元数据。账户与设置页支持会话状态、清缓存、中英文、三种主题模式和动态取色。
+- 同步先读取能力和 epoch，必要时重建快照，再分页拉取。`RoomSyncStore` 在同一事务提交任务、附件变更和游标，每页 100 条，每轮上限 200 页，失效游标允许一次重建。
+- 当前 APK 为 Debug `0.1.0`、`versionCode 1`、`app.mosaic.tasks`，产物见 [app-debug.apk](../mobile-android/app/build/outputs/apk/debug/app-debug.apk)。Gradle 与本地联调说明见 [Android README](../mobile-android/README.md)。
+
+### 根因与改动位置
+
+| 根因位置与触发条件 | 改动位置与行为 |
+|---|---|
+| `core/data/db/MosaicDatabase.kt:MosaicDatabase.build` 原使用单一固定库名，任务与附件没有账号列。`core/sync/SyncCoordinator.kt:sync` 原从可变会话获取地址，同一服务器换账号时可能沿用旧任务和游标。 | `core/auth/SessionManager.kt` 的 `SessionAccount`、`adopt`、`restore`、`withApi`、`refreshIfNeeded`、`signOut` 绑定账号及会话代次。`core/data/db/MosaicDatabase.kt:build` 按规范化服务器地址与用户 ID 为 Room 建独立数据库。`core/sync/SyncCoordinator.kt:sync`、`core/sync/SessionSyncGateway.kt` 绑定同一账号的请求和存储，`core/sync/SyncEngine.kt:failure` 传播取消。 |
+| `app/ui/MosaicApp.kt` 的登录后界面与 `app/ui/MosaicViewModelFactory.kt` 原通过全局容器获取 repository，Activity 级 ViewModel 可跨退出登录复用已有列表状态。 | `AppContainer.kt:cacheFor` 装配账号缓存与同步。`app/ui/MosaicApp.kt:MosaicApp`、`MainShell` 让登录后界面拥有独立 ViewModelStore，离开时清理。`MosaicViewModelFactory` 向 `TasksViewModel`、`TaskDetailViewModel`、`AccountViewModel`、`SettingsViewModel` 注入该账号缓存。对应 `TasksScreen`、`TaskDetailScreen`、`AccountScreen`、`SettingsScreen` 使用该工厂。 |
+| `app/ui/pairing/PairingViewModel.kt:start` 将 claim 与 poll 拆成不同任务，返回时未取消 claim。轮询将服务端剩余有效期抬到至少 60 秒，请求本身也可越过截止时间。 | `PairingViewModel.kt:start`、`cancel`、`close`、`prefillLink` 统一管理配对任务与深链。`awaitPairing` 按服务端有效期取消轮询，处理 `pending`、`slow_down` 与限流。`PairingScreen.kt:PairingScreen` 让顶部返回、系统返回、取消按钮执行取消。回归用例见 `app/src/test/.../pairing/PairingPollingTest.kt`。 |
+| `app/ui/auth/AuthViewModel.kt:requestRegisterCode`、`validatePassword` 将秒数和最小长度转成 `String`。`auth_code_sent` 与 `error_password_length` 的 `%1$d` 需要整数。 | `AuthViewModel` 改用 `UiMessage.number`，由 `app/ui/common/UiSupport.kt:asString` 传入整数。登录与注册成功后，`AuthViewModel` 清空表单，避免退出后保留密码。 |
+| `app/ui/UiMessage.kt:ErrorMessages.ofApi`、`ofSync` 原将无业务错误信封的 `502/503/504` 显示为通用错误码。 | `ErrorMessages.ofApi`、`ofSync` 将 `http.502/503/504` 映射为无法连接服务器提示。在 `app/src/test/.../ui/ErrorMessagesTest.kt` 增加回归覆盖。 |
+
+表中 `app/ui/` 以 `mobile-android/app/src/main/java/app/mosaic/tasks/` 下的 `ui/` 为根，`core/` 以 `mobile-android/core/src/main/java/app/mosaic/tasks/core/` 为根。
+
+### 构建与设备验收
+
+- JDK 21、Gradle 9.9.2。运行 `gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest :core:testDebugUnitTest :app:testDebugUnitTest`，构建通过。`:core` 37 项和 `:app` 12 项 JVM 测试通过，共 49 项，无失败、错误或跳过。APK SHA-256 为 `f0c58678ecf5e204a1f1cd079fd66b5fac69bbf300b52e81233791fa84a5248c`。
+- MuMu Android 15 使用 `adb reverse tcp:5080 tcp:5080` 访问本机服务。临时测试库含 5 项任务样本，覆盖中文任务、`Alpha release checklist`、已完成任务、已归档任务和 `weekly-report.pdf` 附件元数据。同服务器另设一个空任务账号。仪器测试见 `app/src/androidTest/java/app/mosaic/tasks/` 下的 `LoginSyncInstrumentedTest.kt`、`SearchInstrumentedTest.kt`、`AccountCacheInstrumentedTest.kt` 和共用登录驱动 `M1TestSession.kt`。
+- 覆盖安装后执行 `adb shell am instrument -w app.mosaic.tasks.test/androidx.test.runner.AndroidJUnitRunner`，`OK (3 tests)`，耗时 9.469 秒：登录并确认三个任务分区与附件元数据、`Alpha` 搜索与清空、同服务器样本账号与空账号之间切换。`adb shell run-as app.mosaic.tasks ls databases` 显示旧 `mosaic-tasks.db` 与两个账号库同时存在；空账号看不到样本账号任务，切回样本账号后任务恢复可见。
+- 杀进程重启后任务直接来自缓存，`RESTART_TASK=1 LOGIN=0`，未回到登录页，也未出现空列表。
+- 网关 502 复验：用临时 Python 服务返回纯文本 `502 Bad Gateway`，替换 `adb reverse` 目标。首次复验界面只显示缓存任务和上次同步时间，根因是 MuMu 模拟器设置了全局 HTTP 代理 `10.0.2.2:7890`，应用的 OkHttp 请求经代理直达宿主机 5080 的联调服务，完全绕过 `adb reverse`，替身服务收不到请求；这不是界面或状态映射缺陷。执行 `adb shell settings put global http_proxy :0` 并重启应用后，替身服务依次收到 `GET /v1/auth/me` 与 `GET /v1/sync/capabilities` 并返回 502；应用保留 5 条缓存任务，顶部显示「无法连接服务器，请检查网络。」，数据库 `sync_state.lastErrorCode=http.502`、`lastSyncedAtEpochMs` 保留上次成功时间。截图见 [网关 502 离线提示](evidence/mobile-m1/offline-502.png)。验证后恢复 `http_proxy=10.0.2.2:7890` 与 `adb reverse tcp:5080 tcp:5080`，应用恢复为 `同步于 22:57`。
+- 已检视 [任务列表](evidence/mobile-m1/tasks-pending.png)、[附件详情](evidence/mobile-m1/task-detail.png) 和 [配对深链预填](evidence/mobile-m1/pairing-deeplink.png)。这些截图来自此前 M1 Debug 构建。配对截图通过向 `MainActivity` 显式发送含合成 reference 的 HTTPS 链接取得，覆盖应用内预填及提交前页面。`evidence/mobile-m1/tasks-en.png` 内容与 `settings-en.png` 重复（实际为英文设置页），已删除；英文界面仅保留设置页证据，任务页英文文案由字符串资源和切换语言后的界面人工检视覆盖。
+- 系统级 App Link 验证仍需实际 HTTPS 域名及与 APK 匹配的 `assetlinks.json`。本地服务当前为 HTTP，完整桌面确认配对及真实邮件送达未验收。任务写入、附件传输、周期同步和小组件属于后续里程碑。
+
+### 升级与回滚
+
+- 从旧 M1 Debug APK 用 `adb install -r` 覆盖，保留令牌与原 `mosaic-tasks.db`。旧库没有可信账号归属，因此新版用独立文件重新同步，不复制旧任务与游标。首次在线建立各账号快照后，重启与离线均读取对应账号的数据。
+- MuMu 上覆盖安装后确认原库仍在，切换账号后分别出现两个账号数据库。设置页只清理当前账号。旧 Debug 版本可用原签名 APK 恢复，旧库仍在私有目录。回滚后旧版本仍具有共享缓存行为。
+- 正式 .NET Android `0.3.17` 已用相同包名、`versionCode 22` 及不同证书。M1 Debug APK 不用于覆盖正式版，正式迁移与发布见 [Android 客户端实施计划](mobile-complete-client-plan.md)。本次产物未发布。
+
 ## Windows 桌面 0.19.17 发布（2026-12-01）
 
 ### 发布链

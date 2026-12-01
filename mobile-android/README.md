@@ -1,0 +1,138 @@
+# Mosaic Android 客户端（M1 只读骨架）
+
+Kotlin + Jetpack Compose（Material 3 Expressive）的完整手机客户端。本目录是新建工程，
+旧 `mobile/`（.NET 无界面宿主 + AppWidget）保持原样，只作为协议与配对语义参考。
+
+当前里程碑 M1：**账户登录/注册/忘记密码、扫码配对、v2 只读同步、任务浏览**。
+新建/编辑/删除、离线写队列、附件下载、小组件与上传不在本里程碑。
+
+## 1. 环境与构建
+
+| 项 | 本机已验证值 |
+|---|---|
+| JDK | 21（`C:\Program Files\Microsoft\jdk-21.0.13.102-hotspot`） |
+| Gradle | 9.9.2（wrapper，已在本机缓存） |
+| AGP | 9.5.2（内置 Kotlin 2.2.10） |
+| KSP | 2.2.10-2.0.2（Room codegen） |
+| compileSdk | 37.1（`compileSdkMinor = 1`），targetSdk 36，minSdk 26 |
+| Android SDK | `D:\Android\Sdk`（`local.properties`） |
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.13.102-hotspot"
+cd D:\Code\Mosaic\mobile-android
+.\gradlew.bat assembleDebug
+.\gradlew.bat :core:testDebugUnitTest :app:testDebugUnitTest
+```
+
+产物：`app/build/outputs/apk/debug/app-debug.apk`（`applicationId = app.mosaic.tasks`）。
+
+构建约定（不要随手改）：
+
+- AGP 9 内置 Kotlin，**不要**再应用 `org.jetbrains.kotlin.android`。
+- KSP 2.2.10 仍通过 `kotlin.sourceSets` 注册生成目录，因此 `gradle.properties`
+  保留了 `android.disallowKotlinSourceSets=false`；升级到支持内置 Kotlin 的 KSP 后可移除。
+- 本机 `repo.maven.apache.org` 无法解析，`settings.gradle.kts` 显式使用
+  `https://repo1.maven.org/maven2`；换网络环境可按需恢复 `mavenCentral()`。
+- 配对域名默认 `mosaic.example.com`。发布/联调时覆盖：
+
+```powershell
+.\gradlew.bat assembleDebug -Pmosaic.pairingHost=tasks.example.com
+```
+
+- 服务器地址输入框默认**留空**（仅预填上次成功地址）；`-Pmosaic.suggestedServer=https://...`
+  可给占位建议值，但不会自动连接。
+
+## 2. 模块与后续拆分点
+
+M1 合并为两个模块，边界按计划 §3.1 预留：
+
+```
+mobile-android/
+  core/   # Android library：wire DTO、地址/深链、Ktor API、Keystore 会话、Room、同步引擎
+  app/    # Compose UI、ViewModel、偏好、主题、手工依赖装配
+```
+
+计划中的拆分点（M2/M3 按需落地，不影响当前包结构）：
+
+| 计划模块 | 当前所在位置 | 拆分触发条件 |
+|---|---|---|
+| `:protocol` | `core/wire` + `core/network` | 需要独立 JVM 编译或第二个客户端复用 |
+| `:storage` | `core/data`（Room + `RoomSyncStore`） | 引入写队列/迁移工具时 |
+| `:sync` | `core/sync`（`SyncEngine`、`SyncRunner`） | 加入写命令与冲突合并时 |
+| `:auth` | `core/auth`（KeystoreTokenStore、SessionManager） | 接入生物识别/多账户时 |
+| `:design` | `app/ui/theme` + `app/ui/common` | UI 组件被多个入口复用 |
+| `:navigation` | `app/ui/MosaicApp.kt` | 页面超过 3 个 Tab + 详情层级时引入 Navigation |
+| 依赖注入 | `app/AppContainer.kt` 手工装配 | 模块拆分或后台 Worker 增多时迁移 Hilt |
+
+## 3. 目录与数据流
+
+```
+core/
+  config/     ServerAddress（HTTPS/回环规则）、PairingDeepLink（43 位 reference + server origin）
+  wire/       v2/auth DTO、WireJson（ignoreUnknownKeys）、ApiException
+  network/    MosaicApi（`/v1` 映射）、HttpClientFactory（OkHttp、无重定向）
+  auth/       TokenStore/KeystoreTokenStore、DeviceIdentity、SessionManager（刷新/401/恢复）
+  data/       Room 实体/DAO、TaskMapper、TaskRepository、RoomSyncStore
+  sync/       SyncGateway、SyncStore、SyncEngine、SyncRunner、SyncCoordinator
+app/
+  ui/auth/      登录/注册/忘记密码
+  ui/pairing/   深链与 6 位确认码轮询
+  ui/tasks/     未完成/已完成/已归档 + 搜索 + 下拉刷新 + 只读详情
+  ui/account/   会话信息、重新校验、退出
+  ui/settings/  主题/动态取色/语言/清缓存/关于
+```
+
+同步语义（与 `server/src/Mosaic.Server/Sync` 对齐）：
+
+1. `GET /v1/sync/capabilities` 取 `protocol/epoch/migrationState`；
+2. 无基线、`bootstrapped=false` 或 epoch 变化 → `POST /v1/sync/snapshots`（返回自包含体）整体替换；
+3. `GET /v1/sync/pull?deviceId&cursor&epoch&limit` 循环，直到 `hasMore=false`；
+4. 每页“应用变更 + 推进游标”在同一个 Room 事务内；游标/epoch 409 时重建快照一次；
+5. 只处理 `kind=task`；附件元数据来自任务 payload / 快照 `attachments`；`setting` 与未知 kind 跳过。
+
+安全边界：
+
+- 令牌：AES-256/GCM 密钥在 Android Keystore，密文写私有 SharedPreferences；Keystore 失效直接报错，不回退明文。
+- 会话：重启先读本地令牌（离线可用），`/v1/auth/me` 成功后解除 `degraded`；401 刷新一次，`auth.*` 失败清会话。
+- 地址：HTTPS 必须；HTTP 只允许 localhost/127.x/::1；不提供忽略证书选项。
+- 配对：只接受 HTTPS 深链与 43 位 reference；回环 HTTP 明确拒绝；6 位确认码由 `/claim` 返回、`/poll` 轮询。
+- 日志：不打印令牌、密码、验证码与完整邮箱。
+
+## 4. 配对深链
+
+Manifest 声明：
+
+- `https://<pairingHost>/device/mobile/connect#<43 位 reference>`（`autoVerify=true`）
+- `mosaic://pair?reference=<43>`（无域名部署/调试）
+
+HTTPS 深链用链接里的 scheme、host 和 port 预填服务器地址，并更新 reference。自定义 scheme 只更新 reference。点击开始后才发送 `/claim`。返回或取消会停止本机申请与轮询，轮询以服务端给出的剩余有效期为上限。
+正式发布需要服务器 `/.well-known/assetlinks.json` 与本应用签名一致，并把 `pairingHost` 指到实际域名。
+
+## 5. 本机联调
+
+```powershell
+# 终端 1：服务端（示例数据目录，勿写入仓库）
+$env:MOSAIC_DATA_DIR = "$env:TEMP\mosaic-mobile-m1"
+dotnet run --project D:\Code\Mosaic\server\src\Mosaic.Server --urls http://127.0.0.1:5080
+
+# 终端 2：模拟器/真机端口反向，让手机上的 127.0.0.1:5080 指向本机
+adb reverse tcp:5080 tcp:5080
+adb install -r D:\Code\Mosaic\mobile-android\app\build\outputs\apk\debug\app-debug.apk
+```
+
+登录页服务器地址填 `http://127.0.0.1:5080`（仅回环允许 HTTP）。配对接口要求 HTTPS；
+本机开发用登录即可，配对需反向代理出 HTTPS 地址。
+
+## 6. 缓存升级与账号切换
+
+- 每组规范化服务器地址与服务端账号 ID 有独立的 Room 数据库。任务、附件、epoch 与游标随账号隔离，离线重启读取当前账号的缓存。
+- 从旧 M1 Debug APK 覆盖安装时，旧 `mosaic-tasks.db` 留在应用私有目录。旧库没有可信的账号归属信息，新版首次在线同步从服务端重新建立快照。原令牌仍有效时可以继续使用，首次同步前离线列表为空。
+- 退出登录保留各账号缓存。设置页的清缓存仅清理当前账号。卸载应用由系统删除该应用的数据。
+- 已安装正式 .NET Android 客户端的设备需要等 M5 的同证书、更高版本号 APK，当前 Debug APK 用于独立测试设备或模拟器。
+
+## 7. M1 明确不做
+
+- 任务新建/编辑/完成/归档/删除与离线写队列；
+- 附件下载/打开/上传；
+- 桌面小组件、WorkManager 周期同步、推送；
+- 服务端、桌面端、`mobile/` .NET 工程改动。

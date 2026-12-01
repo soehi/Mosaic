@@ -1,0 +1,94 @@
+import java.util.Properties
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+// 配对 App Link 的主机名。发布时用 -Pmosaic.pairingHost=实际域名 覆盖；
+// AndroidManifest 的 autoVerify 与服务器 /.well-known/assetlinks.json 必须一致。
+val pairingHost: String = (project.findProperty("mosaic.pairingHost") as String?)
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: "mosaic.example.com"
+
+// 服务器地址建议值：默认留空，登录页只把它作为占位提示，绝不自动连接。
+val suggestedServer: String = (project.findProperty("mosaic.suggestedServer") as String?)
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: ""
+
+android {
+    namespace = "app.mosaic.tasks"
+    compileSdk = 37
+    compileSdkMinor = 1
+
+    defaultConfig {
+        applicationId = "app.mosaic.tasks"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        manifestPlaceholders["pairingHost"] = pairingHost
+        buildConfigField("String", "PAIRING_HOST", "\"$pairingHost\"")
+        buildConfigField("String", "SUGGESTED_SERVER", "\"$suggestedServer\"")
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ""
+        }
+        release {
+            isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    packaging {
+        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/INDEX.LIST")
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+dependencies {
+    implementation(project(":core"))
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.ui.graphics)
+    implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.animation)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons.extended)
+
+    debugImplementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.test.manifest)
+
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+}

@@ -1,0 +1,245 @@
+package app.mosaic.tasks.core.wire
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+
+// ---------------------------------------------------------------------------
+// 认证 / 会话（对齐 server/src/Mosaic.Server/Auth/AuthEndpoints.cs）
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class LoginRequest(
+    val email: String,
+    val password: String,
+    val deviceLabel: String,
+    val platform: String,
+)
+
+@Serializable
+data class RegisterRequest(
+    val email: String,
+    val password: String,
+    val code: String,
+    val deviceLabel: String,
+    val platform: String,
+)
+
+@Serializable
+data class EmailCodeRequest(
+    val email: String,
+    val purpose: String,
+)
+
+@Serializable
+data class ForgotPasswordRequest(val email: String)
+
+@Serializable
+data class ResetPasswordRequest(
+    val email: String,
+    val code: String,
+    val newPassword: String,
+)
+
+@Serializable
+data class RefreshRequest(val refreshToken: String)
+
+@Serializable
+data class LogoutRequest(
+    val refreshToken: String,
+    @SerialName("allDevices") val allDevices: Boolean = false,
+)
+
+@Serializable
+data class StatusResponse(
+    val status: String = "",
+    val resendAfterSeconds: Int? = null,
+)
+
+@Serializable
+data class AuthPolicyDto(
+    val requireEmailVerification: Boolean = true,
+    val emailAvailable: Boolean = false,
+    val codeLength: Int = 6,
+    val codeTtlSeconds: Int = 0,
+    val resendAfterSeconds: Int = 60,
+    val passwordMinLength: Int = 8,
+    val passwordMaxLength: Int = 200,
+)
+
+@Serializable
+data class UserDto(
+    val id: String = "",
+    val email: String = "",
+    val createdAt: String? = null,
+    val emailVerifiedAt: String? = null,
+)
+
+@Serializable
+data class AccountDto(
+    val userId: String = "",
+    val email: String = "",
+    val displayName: String? = null,
+    val createdAt: String? = null,
+    val emailVerifiedAt: String? = null,
+    val user: UserDto? = null,
+)
+
+@Serializable
+data class SessionDto(
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val accessTokenExpiresAt: String? = null,
+    val refreshTokenExpiresAt: String? = null,
+    val expiresIn: Long = 0,
+    val user: UserDto? = null,
+    val account: AccountDto? = null,
+)
+
+// ---------------------------------------------------------------------------
+// 配对（对齐 Auth/MobilePairingEndpoints.cs；reference 43 位、确认码 6 位、300 秒）
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class PairingClaimRequest(
+    val reference: String,
+    val deviceLabel: String,
+    val appVersion: String,
+)
+
+@Serializable
+data class PairingClaimDto(
+    val deviceCode: String = "",
+    val shortCode: String = "",
+    val expiresIn: Long = 0,
+    val interval: Int = 5,
+)
+
+@Serializable
+data class PairingPollRequest(val deviceCode: String)
+
+@Serializable
+data class PairingPollDto(
+    val status: String = "",
+    val interval: Int = 5,
+    val session: SessionDto? = null,
+)
+
+// ---------------------------------------------------------------------------
+// 同步 v2（对齐 server/src/Mosaic.Server/Sync/*）
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class SyncCapabilitiesDto(
+    val protocol: Int = 0,
+    val minClientProtocol: Int = 0,
+    val epoch: String = "",
+    val migrationState: String = "",
+    val migrationStateDetail: String? = null,
+    val features: List<String> = emptyList(),
+    val legacyWritesAccepted: Boolean = false,
+    val serverVersion: String = "",
+)
+
+@Serializable
+data class AttachmentRefDto(
+    val id: String = "",
+    val taskId: String? = null,
+    val fileName: String = "",
+    val sizeBytes: Long = 0,
+    val sha256: String = "",
+    val addedAtUtc: String? = null,
+    val serverRevision: Long = 0,
+    val deleted: Boolean = false,
+)
+
+/**
+ * 任务 payload。字段集合冻结自 `V2Validation.TaskPayload`：
+ * `id/title/notes/isCompleted/createdAtUtc/updatedAtUtc/revision/
+ * completedAtUtc/archivedAtUtc/restoredAtUtc/attachments`。
+ * 用宽松默认值解码，缺失字段由调用方按“跳过该条”处理。
+ */
+@Serializable
+data class TaskPayloadDto(
+    val id: String? = null,
+    val title: String = "",
+    val notes: String = "",
+    val isCompleted: Boolean = false,
+    val createdAtUtc: String? = null,
+    val updatedAtUtc: String? = null,
+    val revision: Long = 0,
+    val completedAtUtc: String? = null,
+    val archivedAtUtc: String? = null,
+    val restoredAtUtc: String? = null,
+    val attachments: List<AttachmentRefDto> = emptyList(),
+    val attachmentCount: Int? = null,
+    val hasAttachments: Boolean? = null,
+)
+
+@Serializable
+data class SnapshotRequest(val deviceId: String)
+
+@Serializable
+data class SnapshotItemDto(
+    val kind: String = "",
+    val key: String = "",
+    val serverRevision: Long = 0,
+    val revision: Long = 0,
+    val deleted: Boolean = false,
+    val payload: JsonElement? = null,
+    val attachments: List<AttachmentRefDto> = emptyList(),
+)
+
+@Serializable
+data class SnapshotDto(
+    val protocol: Int = 0,
+    val format: String = "",
+    val snapshotId: String = "",
+    val sequence: Long = 0,
+    val epoch: String = "",
+    val floor: String = "0",
+    val cursor: String = "0",
+    val startCursor: String = "0",
+    val selfContained: Boolean = false,
+    val createdAt: String? = null,
+    val contentSha256: String = "",
+    val items: List<SnapshotItemDto> = emptyList(),
+    val pendingConflictCount: Int = 0,
+)
+
+@Serializable
+data class SyncChangeDto(
+    val cursor: String = "0",
+    val serverRevision: Long = 0,
+    val kind: String = "",
+    val key: String = "",
+    val deleted: Boolean = false,
+    val payload: JsonElement? = null,
+    val deviceId: String? = null,
+    val createdAt: String? = null,
+    val originOperationId: String? = null,
+    val epoch: String? = null,
+)
+
+@Serializable
+data class SyncPageDto(
+    val protocol: Int = 0,
+    val epoch: String = "",
+    val snapshotId: String? = null,
+    val changes: List<SyncChangeDto> = emptyList(),
+    val nextCursor: String = "0",
+    val hasMore: Boolean = false,
+    val floor: String = "0",
+)
+
+// ---------------------------------------------------------------------------
+// 错误包裹（对齐 Http/ApiPipeline.WriteErrorAsync）
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class ApiErrorDto(
+    val code: String = "",
+    val message: String? = null,
+    val traceId: String? = null,
+    val details: JsonElement? = null,
+)

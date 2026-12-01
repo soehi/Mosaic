@@ -1,0 +1,22 @@
+package app.mosaic.tasks.core.sync
+
+import app.mosaic.tasks.core.auth.DeviceIdentity
+import app.mosaic.tasks.core.auth.SessionAccount
+import app.mosaic.tasks.core.auth.SessionManager
+
+/** 用相同账号绑定网络请求与本地缓存。 */
+class SyncCoordinator(
+    private val session: SessionManager,
+    private val account: SessionAccount,
+    private val store: SyncStore,
+    private val deviceIdentity: DeviceIdentity,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    suspend fun sync(): SyncOutcome = SyncEngine(
+        gateway = SessionSyncGateway(session, account),
+        store = store,
+        serverUrl = account.serverUrl,
+        deviceId = deviceIdentity.deviceId,
+        clock = clock,
+    ).sync()
+}

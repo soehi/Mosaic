@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mosaic</string>
+
+    <!-- General -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_clear">Clear</string>
+    <string name="state_loading">Loading…</string>
+    <string name="state_offline">Offline</string>
+    <string name="label_not_set">Not set</string>
+    <string name="label_unknown">Unknown</string>
+
+    <!-- Tabs -->
+    <string name="tab_tasks">Tasks</string>
+    <string name="tab_account">Account</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- Authentication -->
+    <string name="auth_title">Sign in to Mosaic</string>
+    <string name="auth_subtitle">Tasks stay in sync between desktop and phone.</string>
+    <string name="auth_mode_login">Sign in</string>
+    <string name="auth_mode_register">Create account</string>
+    <string name="auth_mode_forgot">Reset password</string>
+    <string name="auth_server_label">Server address</string>
+    <string name="auth_server_placeholder">https://mosaic.example.com</string>
+    <string name="auth_server_help">HTTPS is required. Plain HTTP is accepted only for localhost during development. Nothing connects until you submit.</string>
+    <string name="auth_email_label">Email</string>
+    <string name="auth_password_label">Password</string>
+    <string name="auth_password_confirm">Confirm password</string>
+    <string name="auth_code_label">Email code</string>
+    <string name="auth_send_register_code">Send email code</string>
+    <string name="auth_send_reset_code">Send reset code</string>
+    <string name="auth_reset_password">Reset password</string>
+    <string name="auth_sign_in">Sign in</string>
+    <string name="auth_create_account">Create account</string>
+    <string name="auth_pairing_entry">Pair with QR code</string>
+    <string name="auth_code_sent">Code requested. You can resend in %1$d s.</string>
+    <string name="auth_code_sent_no_wait">Code requested. Check your email.</string>
+    <string name="auth_reset_sent">If the address exists, a reset code has been sent.</string>
+    <string name="auth_reset_done">Password updated. Sign in with the new password.</string>
+    <string name="auth_expired_banner">Session expired. Sign in again.</string>
+    <string name="auth_password_hint">At least %1$d characters.</string>
+
+    <!-- Pairing -->
+    <string name="pairing_title">Pair with desktop</string>
+    <string name="pairing_subtitle">Scan the QR code on the desktop, or paste the reference from the pairing link.</string>
+    <string name="pairing_reference_label">Pairing reference</string>
+    <string name="pairing_server_label">Server address</string>
+    <string name="pairing_start">Start pairing</string>
+    <string name="pairing_code_caption">Confirmation code</string>
+    <string name="pairing_code_hint">Enter this 6-digit code on the desktop to approve.</string>
+    <string name="pairing_waiting">Waiting for desktop approval…</string>
+    <string name="pairing_approved">Approved. Signing in…</string>
+    <string name="pairing_denied">The desktop denied this request.</string>
+    <string name="pairing_expired">The pairing request expired. Start again.</string>
+    <string name="pairing_invalid_reference">The reference must be exactly 43 characters.</string>
+    <string name="pairing_https_required">Pairing needs an HTTPS server address.</string>
+    <string name="pairing_cancel">Cancel pairing</string>
+
+    <!-- Tasks -->
+    <string name="tasks_title">Tasks</string>
+    <string name="tasks_search_hint">Search title or notes</string>
+    <string name="tasks_scope_pending">Open</string>
+    <string name="tasks_scope_completed">Completed</string>
+    <string name="tasks_scope_archived">Archived</string>
+    <string name="tasks_empty_open">No open tasks.</string>
+    <string name="tasks_empty_completed">No completed tasks.</string>
+    <string name="tasks_empty_archived">No archived tasks.</string>
+    <string name="tasks_empty_search">Nothing matches this search.</string>
+    <string name="tasks_sync_never">Not synced yet</string>
+    <string name="tasks_sync_at">Synced %1$s</string>
+    <string name="tasks_sync_offline">Showing cached tasks. Offline.</string>
+    <string name="tasks_sync_degraded">Session not verified. Showing cached tasks.</string>
+    <string name="tasks_sync_failed">Sync failed: %1$s</string>
+    <string name="tasks_sync_running">Syncing…</string>
+    <string name="tasks_attachments_count">%1$d attachment(s)</string>
+    <string name="tasks_not_synced_banner">Cached data — not synced with the server yet.</string>
+
+    <!-- Task detail -->
+    <string name="task_detail_title">Task</string>
+    <string name="task_status_open">Open</string>
+    <string name="task_status_completed">Completed</string>
+    <string name="task_status_archived">Archived</string>
+    <string name="task_created">Created</string>
+    <string name="task_updated">Updated</string>
+    <string name="task_completed">Completed at</string>
+    <string name="task_archived">Archived at</string>
+    <string name="task_notes">Notes</string>
+    <string name="task_notes_empty">No notes.</string>
+    <string name="task_attachments">Attachments</string>
+    <string name="task_attachments_empty">No attachments.</string>
+    <string name="task_attachment_hash">SHA-256: %1$s</string>
+    <string name="task_revision">Revision %1$d</string>
+    <string name="task_server_revision">Server revision %1$d</string>
+    <string name="task_not_found">This task is no longer available.</string>
+    <string name="task_read_only">Read-only preview. Editing arrives in a later milestone.</string>
+
+    <!-- Account -->
+    <string name="account_title">Account</string>
+    <string name="account_email">Email</string>
+    <string name="account_user_id">User ID</string>
+    <string name="account_server">Server</string>
+    <string name="account_device">Device</string>
+    <string name="account_session_verified">Verified with server</string>
+    <string name="account_session_degraded">Cached session, not verified</string>
+    <string name="account_verify">Verify session</string>
+    <string name="account_verified">Session verified.</string>
+    <string name="account_sign_out">Sign out</string>
+    <string name="account_sign_out_confirm">Sign out?</string>
+    <string name="account_sign_out_message">Local cached tasks are kept; you can clear them in Settings.</string>
+    <string name="account_created">Account created</string>
+    <string name="account_email_verified">Email verified</string>
+    <string name="account_email_unverified">Email not verified</string>
+    <string name="account_sync_status">Sync status</string>
+    <string name="account_epoch">Epoch</string>
+    <string name="account_migration">Migration state</string>
+    <string name="account_last_sync">Last sync</string>
+    <string name="account_last_error">Last error</string>
+    <string name="account_never">Never</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_system">Follow system</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_dynamic_color">Dynamic color</string>
+    <string name="settings_dynamic_color_note">Uses wallpaper colors on Android 12 and newer.</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_system">Follow system</string>
+    <string name="settings_language_zh">中文</string>
+    <string name="settings_language_en">English</string>
+    <string name="settings_data">Local data</string>
+    <string name="settings_clear_cache">Clear local cache</string>
+    <string name="settings_clear_cache_confirm">Clear cached tasks?</string>
+    <string name="settings_clear_cache_message">Tasks, attachment metadata and sync cursors are removed. Your sign-in is kept; the next sync downloads everything again.</string>
+    <string name="settings_cache_cleared">Cache cleared.</string>
+    <string name="settings_about">About</string>
+    <string name="settings_version">Version</string>
+    <string name="settings_protocol">Sync protocol</string>
+    <string name="settings_server">Server</string>
+    <string name="settings_pairing_host">Pairing host</string>
+    <string name="settings_m1_note">M1 read-only client: tasks are displayed and cached. Creating, editing and attachment downloads come in later milestones.</string>
+
+    <!-- Errors -->
+    <string name="error_server_invalid">Enter a valid HTTPS server address.</string>
+    <string name="error_email_required">Enter your email.</string>
+    <string name="error_code_required">Enter the email code.</string>
+    <string name="error_password_required">Enter your password.</string>
+    <string name="error_password_length">Password must be at least %1$d characters.</string>
+    <string name="error_password_mismatch">Passwords do not match.</string>
+    <string name="error_invalid_credentials">Incorrect email or password.</string>
+    <string name="error_rate_limited">Too many attempts. Try again later.</string>
+    <string name="error_registration_closed">Registration is closed on this server.</string>
+    <string name="error_code_invalid">The email code is invalid or expired.</string>
+    <string name="error_weak_password">Password does not meet the server policy.</string>
+    <string name="error_email_delivery">Email delivery is not configured on the server.</string>
+    <string name="error_auth_failed">Sign-in failed (%1$s).</string>
+    <string name="error_server">Server error: %1$s</string>
+    <string name="error_offline">Cannot reach the server. Check your connection.</string>
+    <string name="error_session_expired">Session expired. Sign in again.</string>
+    <string name="error_token_store">Secure storage is unavailable on this device.</string>
+    <string name="error_generic">Something went wrong.</string>
+    <string name="error_generic_detail">Something went wrong: %1$s</string>
+    <string name="error_sync_failed">Sync failed: %1$s</string>
+    <string name="error_invalid_session">The server returned an incomplete session.</string>
+</resources>
