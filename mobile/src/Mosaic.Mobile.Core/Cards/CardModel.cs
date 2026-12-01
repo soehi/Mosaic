@@ -16,7 +16,7 @@ public enum CardState
 }
 
 /// <summary>One visible row. Only the title and completion flag are exposed.</summary>
-public sealed record CardTaskRow(Guid Id, string Title, bool IsCompleted);
+public sealed record CardTaskRow(Guid Id, string Title, bool IsCompleted, bool HasNotes = false);
 
 /// <summary>
 /// What a card surface renders. It never carries an email, a token, a note or a
@@ -33,6 +33,12 @@ public sealed record CardModel(
     FluidCloudStatus FluidCloud)
 {
     public bool HasTasks => Rows.Count > 0;
+    public long RenderVersion { get; init; }
+    public string? OwnerKey { get; init; }
+    public string AccountName { get; init; } = string.Empty;
+    public string ServerName { get; init; } = string.Empty;
+    /// <summary>Last authoritative server reachability result; null means no network check has completed.</summary>
+    public bool? ServerReachable { get; init; }
 }
 
 public static class CardModelBuilder
@@ -69,8 +75,8 @@ public static class CardModelBuilder
         var (headline, fallback) = state switch
         {
             CardState.NeedsConfiguration => ("未配置服务器", "请为手机端配置 Mosaic 服务器地址"),
-            CardState.NeedsSignIn => ("等待登录", "请在桌面端完成设备授权"),
-            CardState.SessionExpired => ("会话已失效", "请重新授权此设备"),
+            CardState.NeedsSignIn => ("未登录", "扫码绑定桌面账户"),
+            CardState.SessionExpired => ("会话已失效", "请重新扫码绑定此设备"),
             CardState.NeedsRestore => ("等待首次同步", "请先在桌面端上传一次备份"),
             CardState.Offline => ("离线", "显示上次同步的数据"),
             CardState.Unavailable => ("本地数据不可用", "无法校验的本地投影已隔离"),

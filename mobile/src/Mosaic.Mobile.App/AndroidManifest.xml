@@ -2,13 +2,51 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <!-- The mobile client talks to the configured server over HTTPS only. -->
   <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <!-- Only the in-app scanner uses the camera; the widget stays read-only. -->
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
 
-  <!-- No Activity and no launcher entry: the app exists for its widgets alone. -->
   <application android:allowBackup="false"
                android:fullBackupContent="false"
                android:dataExtractionRules="@xml/data_extraction_rules"
                android:networkSecurityConfig="@xml/network_security_config"
                android:label="@string/app_name"
                android:supportsRtl="true"
-               android:usesCleartextTraffic="false" />
+               android:usesCleartextTraffic="false">
+    <meta-data android:name="mosaicAppLinkHost" android:value="${mosaicAppLinkHost}" />
+    <service android:name="app.mosaic.tasks.MobileSyncWorker"
+             android:exported="false"
+             android:permission="android.permission.BIND_JOB_SERVICE" />
+    <receiver android:name="app.mosaic.tasks.SyncBootReceiver"
+              android:exported="true"
+              android:enabled="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+    <activity android:name="app.mosaic.tasks.PairingLinkActivity" android:exported="true" android:excludeFromRecents="true"
+              android:noHistory="true" android:theme="@android:style/Theme.NoDisplay">
+      <!-- App Links run headless: the widget shows the pairing code. -->
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="${mosaicAppLinkHost}" android:path="/device/mobile/connect" />
+      </intent-filter>
+      <!-- The download landing page carries the same #reference fragment. -->
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="${mosaicAppLinkHost}" android:path="/device/mobile" />
+      </intent-filter>
+    </activity>
+    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider"
+              android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+    </provider>
+  </application>
 </manifest>

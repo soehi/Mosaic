@@ -64,6 +64,10 @@ public sealed record DeviceStartDto
     public long Interval { get; init; }
 }
 
+public sealed record MobilePairingClaimRequestDto(string Reference, string? DeviceLabel, string? AppVersion);
+
+public sealed record MobilePairingClaimDto(string? DeviceCode, string? ShortCode, long ExpiresIn, int Interval);
+
 public sealed record DevicePollRequestDto(string DeviceCode);
 
 public sealed record DevicePollDto
@@ -81,6 +85,8 @@ public static class DevicePollStatus
     public const string Approved = "approved";
     public const string Denied = "denied";
     public const string Expired = "expired";
+    public const string Consumed = "consumed";
+    public const string SlowDown = "slow_down";
 }
 
 public static class AuthErrorCodes
