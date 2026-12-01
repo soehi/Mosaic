@@ -101,7 +101,7 @@ internal sealed class FloatingSurface : IFloatingWindowSurface,IDisposable
     }
     private Window CreatePreviewWindow()
     {
-        var outline=new Rectangle{StrokeThickness=1.5,StrokeDashArray=new DoubleCollection{4,2.5},RadiusX=12,RadiusY=12,Opacity=0.8};
+        var outline=new Rectangle{StrokeThickness=1.5,StrokeDashArray=new DoubleCollection{4,2.5},RadiusX=8,RadiusY=8,Opacity=0.8};
         outline.SetResourceReference(Shape.StrokeProperty,MosaicTheme.AccentBrushKey);
         outline.SetResourceReference(Shape.FillProperty,MosaicTheme.AccentSoftBrushKey);
         var window=new Window{WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,ShowInTaskbar=false,
@@ -141,7 +141,8 @@ internal sealed class FloatingSurface : IFloatingWindowSurface,IDisposable
         });
         window.SetResourceReference(Control.ForegroundProperty,MosaicTheme.TextPrimaryBrushKey);
         System.Windows.Automation.AutomationProperties.SetAutomationId(window,"FloatingWindow");
-        var frame=new Border{CornerRadius=new CornerRadius(12),BorderThickness=new Thickness(1),Padding=new Thickness(Number("floating.cardPadding",8)),Margin=new Thickness(4)};
+        window.SetResourceReference(Control.FontFamilyProperty, MosaicTheme.FontFamilyKey);
+        var frame=new Border{CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),Padding=new Thickness(Number("floating.cardPadding",8)),Margin=new Thickness(4)};
         frame.SetResourceReference(Border.BackgroundProperty,MosaicTheme.SurfaceBrushKey);frame.SetResourceReference(Border.BorderBrushProperty,MosaicTheme.BorderBrushKey);
         var grid=new Grid();grid.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});grid.RowDefinitions.Add(new(){Height=GridLength.Auto});
         var bar=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top};

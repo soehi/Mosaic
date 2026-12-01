@@ -12,18 +12,14 @@
         <internal:LocalizedFallbackConverter x:Key="LocalizedFallback"/>
         <internal:LocalizedLabelConverter x:Key="LocalizedLabel"/>
         <internal:CurrentSessionTagConverter x:Key="CurrentToTag"/>
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="22"/>
+        <Style x:Key="Card" TargetType="Border" BasedOn="{StaticResource {x:Static theme:MosaicTheme.GroupSurfaceKey}}">
+            <Setter Property="Padding" Value="16"/>
             <Setter Property="Margin" Value="0,0,0,16"/>
         </Style>
         <Style x:Key="FieldLabel" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
             <Setter Property="Margin" Value="0,0,0,6"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontSize" Value="12"/>
         </Style>
         <Style x:Key="FieldBox" TargetType="TextBox">
             <Setter Property="MinHeight" Value="40"/>
@@ -45,13 +41,13 @@
             <Setter Property="Margin" Value="0,0,14,8"/>
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="Padding" Value="6,4"/>
-            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
         </Style>
         <Style x:Key="MessageBar" TargetType="Border">
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="12,8"/>
             <Setter Property="Margin" Value="0,0,0,14"/>
-            <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"/>
+            <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentBrushKey}}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Style.Triggers>
@@ -79,13 +75,13 @@
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                   AutomationProperties.AutomationId="AccountPage">
-        <StackPanel Margin="32,28,32,40" MaxWidth="720" HorizontalAlignment="Left">
+        <StackPanel Margin="0,0,16,16" MaxWidth="760" HorizontalAlignment="Left">
             <TextBlock Text="{DynamicResource Auth.Title}"
                        Visibility="{Binding ShowStartPage, Converter={StaticResource BoolVisibility}}"
                        Style="{DynamicResource {x:Static theme:MosaicTheme.HeaderTextKey}}"/>
             <TextBlock Text="{DynamicResource Auth.Subtitle}"
                        Visibility="{Binding ShowStartPage, Converter={StaticResource BoolVisibility}}"
-                       TextWrapping="Wrap" Margin="0,6,0,20"
+                       TextWrapping="Wrap" Margin="0,8,0,16"
                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
 
             <Border Style="{StaticResource MessageBar}"
@@ -100,8 +96,7 @@
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <TextBlock Text="{Binding ModeTitle}"
-                                   Style="{DynamicResource {x:Static theme:MosaicTheme.BodyTextKey}}"
-                                   FontSize="17" FontWeight="SemiBold"/>
+                                   Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"/>
                         <TextBlock Text="{Binding ModeDescription}" TextWrapping="Wrap" Margin="0,6,0,14"
                                    Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
 
@@ -164,7 +159,7 @@
                             <TextBlock Text="{Binding DeviceUri}" TextWrapping="Wrap" Margin="0,0,0,12"
                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
                             <TextBlock Text="{Binding DeviceStatus}" TextWrapping="Wrap" Margin="0,0,0,6"
-                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
                             <TextBlock Text="{Binding DeviceExpiryText}" FontSize="12" Margin="0,0,0,14"
                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"
                                        Visibility="{Binding IsDeviceRunning, Converter={StaticResource BoolVisibility}}"/>
@@ -186,8 +181,7 @@
                     Visibility="{Binding ShowOfflineNote, Converter={StaticResource BoolVisibility}}">
                 <StackPanel>
                     <TextBlock Text="{DynamicResource Auth.Offline.Title}"
-                               Style="{DynamicResource {x:Static theme:MosaicTheme.BodyTextKey}}"
-                               FontSize="16" FontWeight="SemiBold"/>
+                               Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"/>
                     <TextBlock Text="{DynamicResource Auth.Offline.Description}" TextWrapping="Wrap" Margin="0,6,0,14"
                                Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
                     <Button Content="{DynamicResource Auth.Offline.Connect}" Command="{Binding ConnectCommand}"
@@ -202,11 +196,11 @@
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <Border DockPanel.Dock="Left" Width="48" Height="48" CornerRadius="24"
-                                Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
+                                Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
                                 Margin="0,0,14,0">
                             <TextBlock Text="{Binding AccountInitials}" FontSize="20" FontWeight="SemiBold"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
                         </Border>
                         <Button DockPanel.Dock="Right" Content="{DynamicResource Auth.Account.Logout}"
                                 Command="{Binding LogoutCommand}"
@@ -226,8 +220,7 @@
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <TextBlock Text="{DynamicResource Auth.Sync.Title}"
-                                   Style="{DynamicResource {x:Static theme:MosaicTheme.BodyTextKey}}"
-                                   FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                                   Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}" Margin="0,0,0,12"/>
 
                         <CheckBox Content="{DynamicResource Auth.Sync.Enabled}" IsChecked="{Binding SyncEnabled}"
                                   MinHeight="36" AutomationProperties.AutomationId="SyncEnabledToggle"/>
@@ -270,8 +263,7 @@
                 <Border Style="{StaticResource Card}">
                     <StackPanel AutomationProperties.AutomationId="AccountSessionsSection">
                         <TextBlock Text="{DynamicResource Auth.Sessions.Title}"
-                                   Style="{DynamicResource {x:Static theme:MosaicTheme.BodyTextKey}}"
-                                   FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                   Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}" Margin="0,0,0,8"/>
                         <TextBlock Text="{DynamicResource Auth.Sessions.Loading}" TextWrapping="Wrap"
                                    Visibility="{Binding ShowSessionsLoading, Converter={StaticResource BoolVisibility}}"
                                    Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
@@ -279,7 +271,7 @@
                         <ItemsControl ItemsSource="{Binding Sessions}" Visibility="{Binding HasSessions, Converter={StaticResource BoolVisibility}}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Padding="12,8" Margin="0,0,0,6" CornerRadius="6"
+                                    <Border Padding="12,8" Margin="0,0,0,6" CornerRadius="4"
                                             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -323,8 +315,7 @@
                 <Border Style="{StaticResource Card}">
                     <StackPanel AutomationProperties.AutomationId="AccountDeleteSection">
                         <TextBlock Text="{DynamicResource Auth.Delete.Title}"
-                                   Style="{DynamicResource {x:Static theme:MosaicTheme.BodyTextKey}}"
-                                   FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                   Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}" Margin="0,0,0,8"/>
                         <TextBlock Text="{DynamicResource Auth.Delete.Description}" TextWrapping="Wrap"
                                    Margin="0,0,0,12"
                                    Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
@@ -333,7 +324,7 @@
                                 Padding="12,7" MinHeight="36" HorizontalAlignment="Left"
                                 AutomationProperties.AutomationId="DeleteAccountButton"/>
                         <Border Visibility="{Binding DeleteDialogVisible, Converter={StaticResource BoolVisibility}}"
-                                Margin="0,12,0,0" Padding="14" CornerRadius="6"
+                                Margin="0,12,0,0" Padding="14" CornerRadius="4"
                                 Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}">
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource Auth.Delete.Verify}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,10"/>

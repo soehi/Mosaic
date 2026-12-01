@@ -224,7 +224,7 @@ public partial class TasksView : UserControl
     {
         LayoutRoot.Margin = new Thickness(32, 30, 28, 28);
         HeaderPanel.Visibility = Visibility.Visible;
-        HeaderContentGapRow.Height = new GridLength(22);
+        HeaderContentGapRow.Height = new GridLength(16);
         HeaderTextColumn.Width = new GridLength(1, GridUnitType.Star);
         HeaderActionColumn.Width = GridLength.Auto;
         HeaderActionRow.Height = new GridLength(0);
@@ -295,7 +295,7 @@ public partial class TasksView : UserControl
         HeaderPanel.Visibility = !paneOpen ? Visibility.Visible : Visibility.Collapsed;
         HeaderContentGapRow.Height = paneOpen
             ? new GridLength(0)
-            : compact ? new GridLength(16) : new GridLength(22);
+            : new GridLength(16);
         TaskListRow.Height = compact && paneOpen ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         TaskEditorRow.Height = compact && paneOpen ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         TaskEditorPane.SetCompactNavigationVisible(editorOpen);

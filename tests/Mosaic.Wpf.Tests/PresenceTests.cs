@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -933,6 +933,7 @@ public sealed class PresenceTests
             {
                 ("presence-popup-light", MosaicThemeVariant.Light, 380, 560),
                 ("presence-popup-dark", MosaicThemeVariant.Dark, 380, 560),
+                ("presence-popup-highcontrast", MosaicThemeVariant.HighContrast, 380, 560),
                 ("presence-popup-compact", MosaicThemeVariant.Light, 280, 300)
             })
             {
@@ -941,7 +942,8 @@ public sealed class PresenceTests
                 var view = (FrameworkElement)popup.Content; view.Measure(new Size(width, height)); view.Arrange(new Rect(0, 0, width, height)); view.UpdateLayout();
                 var image = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32); image.Render(view);
                 var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
-                using var stream = File.Create(Path.Combine(directory, name + ".png")); encoder.Save(stream);
+                using (var stream = File.Create(Path.Combine(directory, name + ".png"))) encoder.Save(stream);
+                File.Copy(Path.Combine(directory, name + ".png"), Path.Combine(PreviewCaptureTests.EvidenceDirectory(), name + ".png"), overwrite: true);
                 var restore = Descendants(view).OfType<Button>().Single(button => System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "PresenceRestore");
                 var point = restore.TranslatePoint(new Point(), view);
                 Assert.InRange(point.X + restore.ActualWidth, 1, width); Assert.InRange(point.Y + restore.ActualHeight, 1, height);

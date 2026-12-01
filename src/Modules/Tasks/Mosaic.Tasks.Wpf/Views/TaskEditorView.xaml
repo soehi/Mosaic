@@ -13,10 +13,7 @@
         <internal:AttachmentTypeConverter x:Key="AttachmentType"/>
     </UserControl.Resources>
 
-    <Border Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
-            BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-            BorderThickness="1"
-            CornerRadius="12"
+    <Border Style="{DynamicResource {x:Static theme:MosaicTheme.GroupSurfaceKey}}"
             ClipToBounds="True">
         <Grid>
             <Grid.RowDefinitions>
@@ -43,7 +40,7 @@
 
             <ScrollViewer x:Name="FormScrollViewer"
                           Grid.Row="1"
-                          Padding="22,20,14,12"
+                          Padding="16,16,12,12"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           ClipToBounds="True"
@@ -54,17 +51,15 @@
                         <Border DockPanel.Dock="Right"
                                 Margin="12,0,0,0"
                                 Padding="8,4"
-                                Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
-                                CornerRadius="10"
+                                Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
+                                CornerRadius="8"
                                 Visibility="{Binding Editor.IsDirty, Converter={StaticResource BoolVisibility}}">
                             <TextBlock Text="{DynamicResource Tasks.NotSaved}"
                                        FontSize="12"
-                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
                         </Border>
                         <TextBlock Text="{Binding Editor.Heading}"
-                                   FontSize="19"
-                                   FontWeight="SemiBold"
-                                   TextWrapping="Wrap"/>
+                                   Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"/>
                     </DockPanel>
                     <TextBlock Text="{Binding Editor.Metadata}"
                                Margin="0,7,0,18"
@@ -230,7 +225,7 @@
                         <ItemsControl ItemsSource="{Binding Editor.PendingAttachments}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Padding="8,5"
+                                    <Border Padding="8,4"
                                             Margin="0,0,0,4"
                                             CornerRadius="6"
                                             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
@@ -277,7 +272,7 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border x:Name="AttachmentItem"
-                                            Padding="8,5"
+                                            Padding="8,4"
                                             Margin="0,0,0,4"
                                             CornerRadius="6"
                                             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
@@ -355,13 +350,13 @@
                     </Border>
                     <Border Margin="0,10,0,0"
                             Padding="11,9"
-                            Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
+                            Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
                             CornerRadius="8"
                             Visibility="{Binding HasMessage, Converter={StaticResource BoolVisibility}}">
                         <TextBlock Text="{Binding Message}"
                                    FontSize="12"
                                    TextWrapping="Wrap"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"
                                    AutomationProperties.AutomationId="TaskMessage"/>
                     </Border>
 
@@ -382,14 +377,14 @@
                 <StackPanel>
                     <Border Margin="0,0,0,8"
                             Padding="9,6"
-                            Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
+                            Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
                             CornerRadius="7"
                             Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}"
                             AutomationProperties.AutomationId="TaskBusy">
                         <TextBlock Text="{Binding BusyFeedback}"
                                    HorizontalAlignment="Center"
                                    FontSize="12"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
                     </Border>
 
                     <TextBlock Text="{DynamicResource Tasks.Archived.ReadOnly}" Margin="0,0,0,8" TextWrapping="Wrap"

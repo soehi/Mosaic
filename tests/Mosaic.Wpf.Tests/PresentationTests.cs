@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
@@ -390,10 +390,10 @@ public sealed class PresentationTests
         var root = new ResourceDictionary();
         root.MergedDictionaries.Add(LoadTheme());
         MosaicThemeManager.Apply(root, MosaicThemeVariant.Dark);
-        Assert.Equal(Color.FromRgb(0x0B, 0x11, 0x0D), Assert.IsType<SolidColorBrush>(root[MosaicTheme.CanvasBrushKey]).Color);
-        Assert.Equal(Color.FromRgb(0xE6, 0xF0, 0xE9), Assert.IsType<SolidColorBrush>(root[MosaicTheme.TextPrimaryBrushKey]).Color);
+        Assert.Equal(Color.FromRgb(0x20, 0x25, 0x22), Assert.IsType<SolidColorBrush>(root[MosaicTheme.CanvasBrushKey]).Color);
+        Assert.Equal(Color.FromRgb(0xED, 0xF2, 0xEE), Assert.IsType<SolidColorBrush>(root[MosaicTheme.TextPrimaryBrushKey]).Color);
         MosaicThemeManager.Apply(root, MosaicThemeVariant.Light);
-        Assert.Equal(Color.FromRgb(0xF7, 0xF9, 0xF5), Assert.IsType<SolidColorBrush>(root[MosaicTheme.CanvasBrushKey]).Color);
+        Assert.Equal(Color.FromRgb(0xF3, 0xF5, 0xF4), Assert.IsType<SolidColorBrush>(root[MosaicTheme.CanvasBrushKey]).Color);
         return Task.CompletedTask;
     });
     [Fact]
@@ -909,9 +909,44 @@ public sealed class PresentationTests
         var container = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
         container.ApplyTemplate();
         var rowBorder = Assert.IsType<Border>(container.Template.FindName("TaskRow", container));
-        Assert.Equal(Color.FromRgb(0xDD, 0xEA, 0xE1), Assert.IsType<SolidColorBrush>(rowBorder.Background).Color);
+        var selection = Assert.IsType<Border>(container.Template.FindName("TaskSelectionIndicator", container));
+        Assert.Equal(Visibility.Visible, selection.Visibility);
+        Assert.Equal(3, selection.Width);
+        Assert.False(selection.IsHitTestVisible);
+        Assert.Same(page.View.FindResource(MosaicTheme.SelectedSurfaceBrushKey), rowBorder.Background);
+        Assert.Same(page.View.FindResource(MosaicTheme.SelectionIndicatorBrushKey), selection.Background);
         await page.Controller.DisposeAsync();
     });
+    [Theory]
+    [InlineData(MosaicThemeVariant.Light)]
+    [InlineData(MosaicThemeVariant.Dark)]
+    public Task Fluent_interaction_brushes_preserve_text_contrast(MosaicThemeVariant variant) => Sta.Run(() =>
+    {
+        UiTestApplication.EnsureTheme();
+        var host = new Grid { Resources = LoadTheme() };
+        MosaicThemeManager.Apply(host.Resources, variant);
+        Color ColorOf(ComponentResourceKey key) => Assert.IsType<SolidColorBrush>(host.FindResource(key)).Color;
+
+        foreach (var (foreground, background) in new[]
+        {
+            (MosaicTheme.TextPrimaryBrushKey, MosaicTheme.ControlHoverBrushKey),
+            (MosaicTheme.TextPrimaryBrushKey, MosaicTheme.ControlPressedBrushKey),
+            (MosaicTheme.TextSecondaryBrushKey, MosaicTheme.SelectedSurfaceBrushKey),
+            (MosaicTheme.AccentButtonTextBrushKey, MosaicTheme.AccentButtonBackgroundBrushKey),
+            (MosaicTheme.AccentButtonTextBrushKey, MosaicTheme.AccentHoverBrushKey),
+            (MosaicTheme.AccentButtonTextBrushKey, MosaicTheme.AccentPressedBrushKey),
+            (MosaicTheme.NavigationSelectionTextBrushKey, MosaicTheme.NavigationSelectionBrushKey),
+            (MosaicTheme.DangerBrushKey, MosaicTheme.DangerSoftBrushKey)
+        })
+        {
+            var ratio = ContrastRatio(ColorOf(foreground), ColorOf(background));
+            Assert.True(ratio >= 4.5, $"{variant}: {foreground.ResourceId} on {background.ResourceId} has contrast {ratio:F2}.");
+        }
+
+        Assert.True(ContrastRatio(ColorOf(MosaicTheme.SelectionIndicatorBrushKey), ColorOf(MosaicTheme.SelectedSurfaceBrushKey)) >= 3);
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public Task Task_list_titles_use_readable_theme_colors_in_dark_mode() => Sta.Run(async () =>
     {
@@ -950,7 +985,7 @@ public sealed class PresentationTests
                 container.IsSelected = true;
                 page.View.UpdateLayout();
                 var selectedBackground = Assert.IsType<SolidColorBrush>(row.Background).Color;
-                Assert.Equal(Assert.IsType<SolidColorBrush>(dark[MosaicTheme.AccentSoftBrushKey]).Color, selectedBackground);
+                Assert.Equal(Assert.IsType<SolidColorBrush>(dark[MosaicTheme.SelectedSurfaceBrushKey]).Color, selectedBackground);
                 Assert.Equal(foreground, Assert.IsType<SolidColorBrush>(title.Foreground).Color);
                 Assert.True(ContrastRatio(foreground, selectedBackground) >= 4.5);
                 container.IsSelected = false;
@@ -1284,6 +1319,41 @@ public sealed class PresentationTests
         {
             await page.Controller.DisposeAsync();
             await module.DisposeAsync();
+        }
+    });
+
+    [Fact]
+    public Task Attachment_limit_text_follows_the_settings_language() => Sta.Run(async () =>
+    {
+        var definition = new SettingDefinition(
+            "tasks.attachments.maxFileMegabytes", "tasks-core", "附件大小上限", "单个附件允许的最大体积（MB）",
+            SettingValueKind.Integer, 50, 1, 500, null, SettingsGroup.Tasks, SettingCategory.Normal,
+            SettingApplyMode.Immediate, SettingPersistence.UserSettings, "仅影响新添加的附件",
+            DisplayNameKey: "Settings.Setting.AttachmentMaxSize", DescriptionKey: "Settings.Setting.AttachmentMaxSize.Description");
+        var api = new SettingsApi { Definitions = [definition] };
+        await using var module = new SettingsUiModule(new(api, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics()));
+        var originalLanguage = MosaicLocalizationManager.Current;
+        await module.ActivateAsync();
+        var page = Assert.Single(module.Views).Factory.Create();
+        try
+        {
+            await page.Controller.InitializeAsync();
+            var row = Assert.Single(VisibleRows(page.View.DataContext).Cast<object>());
+
+            MosaicLocalizationManager.SetLanguage(MosaicLanguage.English);
+            Assert.Equal("Attachment size limit", Get<string>(row, "DisplayName"));
+            Assert.Equal("Maximum size of a single attachment (MB)", Get<string>(row, "Description"));
+            Assert.Equal("Applies only to newly added attachments.", Get<string>(row, "Warning"));
+
+            MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+            Assert.Equal("附件大小上限", Get<string>(row, "DisplayName"));
+            Assert.Equal("单个附件允许的最大体积（MB）", Get<string>(row, "Description"));
+            Assert.Equal("仅影响新添加的附件", Get<string>(row, "Warning"));
+        }
+        finally
+        {
+            await page.Controller.DisposeAsync();
+            MosaicLocalizationManager.SetLanguage(originalLanguage);
         }
     });
 

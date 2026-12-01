@@ -25,7 +25,7 @@
           SnapsToDevicePixels="True">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition x:Name="HeaderContentGapRow" Height="22"/>
+            <RowDefinition x:Name="HeaderContentGapRow" Height="16"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -39,12 +39,8 @@
                 <RowDefinition x:Name="HeaderActionRow" Height="0"/>
             </Grid.RowDefinitions>
             <StackPanel x:Name="HeaderText" MaxWidth="620" HorizontalAlignment="Left">
-                <TextBlock Text="{DynamicResource Tasks.Header}"
+                <TextBlock Text="{Binding ListTitle}"
                            Style="{DynamicResource {x:Static theme:MosaicTheme.HeaderTextKey}}"/>
-                <TextBlock Text="{DynamicResource Tasks.Subheader}"
-                           Margin="0,8,0,0"
-                           TextWrapping="Wrap"
-                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
             </StackPanel>
             <Button x:Name="NewTaskButton"
                     MinWidth="{Binding TaskButtonMinWidth}"
@@ -78,16 +74,13 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <Grid Margin="0,0,0,14">
+                <Grid Margin="0,0,0,8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{Binding ListTitle}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
                         <TextBlock Text="{Binding CountLabel}"
                                    Margin="0,3,0,0"
                                    FontSize="12"
@@ -126,7 +119,7 @@
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              ScrollViewer.VerticalScrollBarVisibility="Auto"
                              AutomationProperties.AutomationId="TaskList"
-                             AutomationProperties.Name="{DynamicResource Tasks.ListTitle}">
+                             AutomationProperties.Name="{Binding ListTitle}">
                         <ListBox.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <VirtualizingStackPanel/>
@@ -135,8 +128,8 @@
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
                                 <Setter Property="Padding" Value="0"/>
-                                <Setter Property="Margin" Value="0,0,6,10"/>
-                                <Setter Property="MinHeight" Value="60"/>
+                                <Setter Property="Margin" Value="0,0,4,4"/>
+                                <Setter Property="MinHeight" Value="48"/>
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                 <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"/>
                                 <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"/>
@@ -146,29 +139,35 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
-                                            <Border x:Name="TaskRow"
-                                                    Background="{TemplateBinding Background}"
-                                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                                    CornerRadius="10"
-                                                    Padding="17,15">
-                                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                                  VerticalAlignment="Center"/>
-                                            </Border>
+                                            <Grid>
+                                                <Border x:Name="TaskRow"
+                                                        Background="{TemplateBinding Background}"
+                                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                                        CornerRadius="4" Padding="12,8">
+                                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                      VerticalAlignment="Center"/>
+                                                </Border>
+                                                <Border x:Name="TaskSelectionIndicator" Width="3" Height="24" CornerRadius="1.5"
+                                                        HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                        Visibility="Collapsed" Background="{DynamicResource {x:Static theme:MosaicTheme.SelectionIndicatorBrushKey}}"/>
+                                                <Border x:Name="TaskKeyboardFocus" BorderThickness="2" CornerRadius="4"
+                                                        IsHitTestVisible="False" Visibility="Collapsed" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
+                                            </Grid>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="TaskRow" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"/>
+                                                    <Setter TargetName="TaskRow" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBrushKey}}"/>
                                                     <Setter TargetName="TaskRow" Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBorderBrushKey}}"/>
                                                 </Trigger>
                                                 <Trigger Property="IsSelected" Value="True">
-                                                    <Setter TargetName="TaskRow" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"/>
-                                                    <Setter TargetName="TaskRow" Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
+                                                    <Setter TargetName="TaskRow" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SelectedSurfaceBrushKey}}"/>
+                                                    <Setter TargetName="TaskSelectionIndicator" Property="Visibility" Value="Visible"/>
                                                 </Trigger>
                                                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                                    <Setter TargetName="TaskRow" Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
+                                                    <Setter TargetName="TaskKeyboardFocus" Property="Visibility" Value="Visible"/>
                                                 </Trigger>
                                                 <Trigger Property="IsEnabled" Value="False">
-                                                    <Setter TargetName="TaskRow" Property="Opacity" Value="0.72"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.DisabledTextBrushKey}}"/>
                                                 </Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
@@ -257,7 +256,7 @@
                             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                             BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
                             BorderThickness="1"
-                            CornerRadius="12"
+                            CornerRadius="8"
                             Panel.ZIndex="0"
                             IsHitTestVisible="False"
                             Visibility="{Binding IsListEmpty, Converter={StaticResource BoolVisibility}}">
@@ -265,17 +264,6 @@
                                     Margin="24"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center">
-                            <Border Width="52"
-                                    Height="52"
-                                    HorizontalAlignment="Center"
-                                    Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
-                                    CornerRadius="26">
-                                <TextBlock Text="✓"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           FontSize="28"
-                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
-                            </Border>
                             <TextBlock Text="{Binding EmptyTitle}"
                                        Margin="0,16,0,7"
                                        HorizontalAlignment="Center"
@@ -293,7 +281,7 @@
                             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                             BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
                             BorderThickness="1"
-                            CornerRadius="12"
+                            CornerRadius="8"
                             Panel.ZIndex="2"
                             IsHitTestVisible="False"
                             Visibility="{Binding IsLoading, Converter={StaticResource BoolVisibility}}">
@@ -307,7 +295,7 @@
                             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                             BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
                             BorderThickness="1"
-                            CornerRadius="12"
+                            CornerRadius="8"
                             Panel.ZIndex="1"
                             Visibility="{Binding HasListError, Converter={StaticResource BoolVisibility}}">
                         <StackPanel MaxWidth="340"
@@ -347,9 +335,6 @@
                             IsHitTestVisible="False"
                             Opacity="0"
                             Visibility="Collapsed">
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="12" ShadowDepth="0" Opacity="0.32"/>
-                        </Border.Effect>
                         <TextBlock x:Name="ListMessageText"
                                    TextWrapping="Wrap"
                                    HorizontalAlignment="Center"
@@ -368,7 +353,7 @@
                     Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                     BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
                     BorderThickness="1"
-                    CornerRadius="12"
+                    CornerRadius="8"
                     Padding="20"
                     Visibility="Collapsed">
                 <Grid>
