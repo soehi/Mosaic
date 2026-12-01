@@ -1,24 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_top_controls"
-    android:layout_width="88dp" android:layout_height="44dp"
-    android:layout_gravity="top|end" android:layout_marginTop="2dp" android:layout_marginEnd="4dp"
+    android:layout_width="80dp" android:layout_height="@dimen/m3_icon_40"
+    android:layout_gravity="center_vertical|end" android:layout_marginEnd="@dimen/m3_space_2"
     android:gravity="center_vertical" android:orientation="horizontal">
   <ImageButton android:id="@+id/widget_archive_page_button"
-      android:layout_width="44dp" android:layout_height="44dp"
-      android:background="@drawable/widget_toolbar_button_ripple"
-      android:src="@drawable/widget_archive_inactive_icon" android:scaleType="center"
-      android:contentDescription="@string/widget_show_archived" />
-  <FrameLayout android:layout_width="44dp" android:layout_height="44dp">
-    <ImageButton android:id="@+id/widget_refresh_button"
-        android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center"
-        android:background="@drawable/widget_toolbar_button_ripple"
-        android:src="@drawable/widget_refresh_icon" android:scaleType="center"
-        android:contentDescription="@string/widget_refresh" />
-    <ProgressBar android:id="@+id/widget_refresh_progress"
-        style="?android:attr/progressBarStyleSmall"
-        android:layout_width="22dp" android:layout_height="22dp" android:layout_gravity="center"
-        android:indeterminate="true" android:indeterminateTint="@color/widget_primary"
-        android:contentDescription="@string/widget_refreshing" android:visibility="gone" />
-  </FrameLayout>
+      android:layout_width="@dimen/m3_icon_40" android:layout_height="@dimen/m3_icon_40"
+      android:background="@android:color/transparent"
+      android:contentDescription="@string/widget_show_archived" android:padding="@dimen/m3_space_2"
+      android:scaleType="centerInside" android:src="@drawable/widget_archive_inactive_icon"
+      android:stateListAnimator="@animator/widget_button_press" />
+  <ImageButton android:id="@+id/widget_refresh_button"
+      android:layout_width="@dimen/m3_icon_40" android:layout_height="@dimen/m3_icon_40"
+      android:background="@android:color/transparent"
+      android:contentDescription="@string/widget_refresh" android:padding="@dimen/m3_space_2"
+      android:scaleType="centerInside" android:src="@drawable/widget_refresh_icon"
+      android:stateListAnimator="@animator/widget_button_press" />
 </LinearLayout>

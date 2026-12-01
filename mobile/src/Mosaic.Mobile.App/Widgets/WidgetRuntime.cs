@@ -18,7 +18,6 @@ internal static class WidgetRuntime
     private static readonly object RenderGate = new();
     private static CardModel? _lastModel;
     private static readonly Dictionary<int, (string Owner, Guid TaskId)> Expanded = new();
-    private static readonly Dictionary<(string? Owner, Guid TaskId), long> TaskRenderVersions = new();
 
     public static async Task ApplyPairingAsync(Context context, Func<CancellationToken, Task> saveSession, CancellationToken ct)
     {
@@ -99,19 +98,12 @@ internal static class WidgetRuntime
     }
 
     public static async Task<CardActionResult> SaveTaskActionAsync(Context context, Guid taskId, TaskAction action, string? owner,
-        bool? desiredCompletion = null, long renderVersion = 0)
+        bool? desiredCompletion = null)
     {
         using var budget = new CancellationTokenSource(WorkBudget);
         await Operations.WaitAsync(budget.Token).ConfigureAwait(false);
         try
         {
-            var versionKey = (owner, taskId);
-            if (renderVersion > 0 && TaskRenderVersions.TryGetValue(versionKey, out var newest) && newest > renderVersion)
-            {
-                return new CardActionResult(CommandOutcome.AlreadyApplied, "已有更新的任务操作", _lastModel ?? MobileServices.Syncing());
-            }
-            if (renderVersion > 0) TaskRenderVersions[versionKey] = renderVersion;
-            else TaskRenderVersions[versionKey] = TaskRenderVersions.GetValueOrDefault(versionKey) + 1;
             var result = await MobileServices.Kernel.SaveTaskIntentAsync(taskId, action, owner, budget.Token, desiredCompletion).ConfigureAwait(false);
             if (result.IsSuccess && action == TaskAction.Archive)
             {

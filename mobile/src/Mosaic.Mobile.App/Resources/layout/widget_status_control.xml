@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_server_status_container"
-    android:layout_width="44dp" android:layout_height="44dp"
-    android:layout_gravity="top|start" android:layout_marginStart="4dp" android:layout_marginTop="2dp">
+    android:layout_width="@dimen/m3_icon_24" android:layout_height="match_parent"
+    android:layout_gravity="center_vertical|start" android:layout_marginStart="@dimen/m3_space_2"
+    android:importantForAccessibility="no">
   <ImageView android:id="@+id/widget_server_status"
-      android:layout_width="44dp" android:layout_height="44dp" android:padding="12dp"
+      android:layout_width="@dimen/m3_space_1" android:layout_height="@dimen/m3_icon_24"
+      android:layout_gravity="center_vertical|start"
       android:contentDescription="@string/widget_server_status_unknown"
-      android:importantForAccessibility="yes" android:src="@drawable/widget_network_disconnected" />
+      android:importantForAccessibility="yes" android:src="@drawable/widget_status_bar_unknown" />
 </FrameLayout>

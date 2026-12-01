@@ -1,7 +1,5 @@
 using Android.Content;
-using System.Diagnostics;
 using AndroidX.Work;
-using Mosaic.Mobile.Core.Cards;
 
 namespace Mosaic.Mobile.App.Widgets;
 
@@ -9,7 +7,6 @@ namespace Mosaic.Mobile.App.Widgets;
 public sealed class WidgetRefreshWorker(Context context, WorkerParameters parameters) : Worker(context, parameters)
 {
     private const string UniqueWork = "mosaic.widget.refresh";
-    private const int MinimumFeedbackMilliseconds = 450;
     private static string? _activeRequest;
 
     internal static bool IsRefreshing => Volatile.Read(ref _activeRequest) is not null;
@@ -43,13 +40,9 @@ public sealed class WidgetRefreshWorker(Context context, WorkerParameters parame
 
         try
         {
-            var started = Stopwatch.GetTimestamp();
             WidgetRuntime.RenderCachedAsync(ApplicationContext).GetAwaiter().GetResult();
             var model = WidgetRuntime.RefreshAsync(ApplicationContext).GetAwaiter().GetResult();
             WidgetRuntime.RenderAll(ApplicationContext, model);
-            var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            if (elapsed < MinimumFeedbackMilliseconds)
-                Thread.Sleep(MinimumFeedbackMilliseconds - (int)elapsed);
             return Result.InvokeSuccess();
         }
         finally

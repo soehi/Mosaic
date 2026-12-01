@@ -6,6 +6,7 @@
   <string name="widget_empty">暂无未归档任务</string>
   <string name="widget_archived_empty">暂无已归档任务</string>
   <string name="widget_task_archive">归档任务</string>
+  <string name="widget_task_has_notes">含备注</string>
   <string name="widget_show_archived">显示已归档任务</string>
   <string name="widget_show_unarchived">返回未归档任务</string>
   <string name="widget_detail_collapse">收起任务详情</string>
@@ -36,5 +37,4 @@
   <string name="widget_server_status_disconnected">未连接服务器，显示手机已保存的数据</string>
   <string name="widget_task_completed_toggle">已完成；轻触圆圈标记为未完成</string>
   <string name="widget_task_pending_toggle">未完成；轻触圆圈标记为完成</string>
-  <string name="widget_primary_action_label">未归档任务</string>
 </resources>

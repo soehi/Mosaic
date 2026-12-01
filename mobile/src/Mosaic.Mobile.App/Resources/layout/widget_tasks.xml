@@ -1,34 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_background">
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background">
   <ListView android:id="@+id/widget_list" android:layout_width="match_parent"
-      android:layout_height="48dp" android:layout_gravity="center_vertical" android:layout_marginEnd="92dp"
-      android:paddingStart="8dp"
-      android:divider="@null" android:dividerHeight="0dp" android:scrollbars="none"
-      android:cacheColorHint="@android:color/transparent" android:listSelector="@android:color/transparent" />
+      android:layout_height="@dimen/m3_row_height" android:layout_gravity="center_vertical"
+      android:layout_marginStart="@dimen/m3_space_4" android:layout_marginEnd="88dp"
+      android:cacheColorHint="@android:color/transparent" android:divider="@null"
+      android:dividerHeight="0dp" android:listSelector="@android:color/transparent"
+      android:scrollbars="none" android:visibility="gone" />
   <LinearLayout android:id="@+id/widget_auth" android:layout_width="match_parent"
-      android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal"
-      android:paddingStart="32dp" android:paddingEnd="92dp" android:visibility="gone">
+      android:layout_height="match_parent" android:layout_marginStart="@dimen/m3_space_4"
+      android:layout_marginEnd="@dimen/m3_space_2" android:gravity="center_vertical"
+      android:orientation="horizontal">
     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
         android:layout_weight="1" android:orientation="vertical">
       <TextView android:id="@+id/widget_auth_text" android:layout_width="match_parent"
-          android:layout_height="wrap_content" android:fontFamily="sans-serif-medium"
-          android:maxLines="1" android:textColor="@color/widget_on_surface" android:textSize="14sp" />
+          android:layout_height="wrap_content" android:ellipsize="end" android:fontFamily="sans-serif-medium"
+          android:maxLines="1" android:text="@string/widget_signed_out"
+          android:textColor="@color/widget_on_surface" android:textSize="14sp" />
       <TextView android:id="@+id/widget_auth_detail" android:layout_width="match_parent"
-          android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1"
-          android:textColor="@color/widget_secondary" android:textSize="11sp" />
+          android:layout_height="wrap_content" android:layout_marginTop="@dimen/m3_space_1"
+          android:ellipsize="end" android:maxLines="1" android:textColor="@color/widget_on_surface_variant"
+          android:textSize="12sp" />
     </LinearLayout>
-    <Button android:id="@+id/widget_scan_button" android:layout_width="wrap_content"
-        android:layout_height="36dp" android:layout_marginStart="8dp" android:background="@drawable/widget_scan_button"
-        android:minWidth="0dp" android:minHeight="0dp" android:paddingStart="12dp" android:paddingEnd="12dp"
-        android:text="@string/widget_scan_bind" android:textAllCaps="false"
-        android:textColor="@color/widget_on_primary" android:textSize="13sp" />
+    <TextView android:id="@+id/widget_scan_button" android:layout_width="wrap_content"
+        android:layout_height="32dp" android:layout_marginStart="@dimen/m3_space_2"
+        android:background="@drawable/widget_scan_button" android:gravity="center"
+        android:paddingStart="@dimen/m3_space_3" android:paddingEnd="@dimen/m3_space_3"
+        android:text="@string/widget_scan_bind" android:textColor="@color/widget_on_primary"
+        android:textSize="12sp" android:stateListAnimator="@animator/widget_button_press" />
   </LinearLayout>
-  <TextView android:id="@+id/widget_primary_action_label" android:layout_width="match_parent" android:layout_height="wrap_content"
-      android:layout_gravity="center_vertical" android:paddingStart="8dp" android:paddingEnd="92dp"
-      android:fontFamily="sans-serif-medium" android:text="@string/widget_primary_action_label"
-      android:textColor="@color/widget_on_surface_variant" android:textSize="14sp" android:visibility="gone" />
-  <FrameLayout android:id="@+id/widget_right_controls_slot" android:layout_width="88dp" android:layout_height="44dp"
-      android:layout_gravity="top|end" android:layout_marginTop="2dp" android:layout_marginEnd="4dp" />
+  <include layout="@layout/widget_refresh_control" android:visibility="gone" />
   <include layout="@layout/widget_status_control" />
 </FrameLayout>

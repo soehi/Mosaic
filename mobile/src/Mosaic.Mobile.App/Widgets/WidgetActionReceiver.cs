@@ -19,7 +19,6 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
     public const string ExtraWidgetId = "widget_id";
     public const string ExtraOwner = "owner";
     public const string ExtraDesiredCompletion = "desired_completion";
-    public const string ExtraIntentGeneration = "intent_generation";
     public const string DetailAction = "detail";
 
     // Launcher sends two independent click broadcasts. Match them by instance,
@@ -82,8 +81,7 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
         if (CardActionCodec.TryParseTaskAction(action, out var taskAction))
         {
             if (taskAction == TaskAction.Archive) ForgetWidget(widgetId);
-            var renderVersion = intent.GetLongExtra(ExtraIntentGeneration, 0);
-            WidgetTaskActionWorker.Enqueue(appContext, taskId, taskAction, owner, desiredCompletion, renderVersion);
+            WidgetTaskActionWorker.Enqueue(appContext, taskId, taskAction, owner, desiredCompletion);
         }
     }
 

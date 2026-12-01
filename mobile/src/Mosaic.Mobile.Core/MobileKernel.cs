@@ -394,7 +394,7 @@ public sealed class MobileKernel
         var display = await projection.ReadDisplayAsync(cancellationToken).ConfigureAwait(false);
         var counts = display.Counts;
         var rows = display.Tasks.Where(task => !task.IsArchived).Take(CardModelBuilder.RowLimit)
-            .Select(task => new CardTaskRow(task.Id, ShortenTitle(task.Title), task.IsCompleted)).ToList();
+                                                .Select(task => new CardTaskRow(task.Id, ShortenTitle(task.Title), task.IsCompleted, TaskPayload.ReadNotes(task.PayloadJson) is not null)).ToList();
         var fluid = _fluidCloud.Status;
         var model = counts.Visible == 0
             ? CardModelBuilder.Empty(fluid)

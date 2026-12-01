@@ -3,7 +3,7 @@ using Android.Appwidget;
 using Android.Content;
 using Android.OS;
 using Android.Util;
-using Android.Widget;
+using Android.Views;
 using Mosaic.Mobile.Core.Cards;
 
 namespace Mosaic.Mobile.App.Widgets;
@@ -28,6 +28,7 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
 {
     private IReadOnlyList<CardTaskRow> _rows = [];
     private (string Title, string Notes)? _detail;
+    private bool _archived;
 
     public int Count => detailId is not null || _rows.Count == 0 ? 1 : _rows.Count;
     public bool HasStableIds => true;
@@ -47,7 +48,8 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
             return;
         }
 
-        _rows = MobileServices.Kernel.ReadWidgetRowsAsync(owner, WidgetPageStore.IsArchived(context, widgetId), CancellationToken.None).GetAwaiter().GetResult();
+        _archived = WidgetPageStore.IsArchived(context, widgetId);
+        _rows = MobileServices.Kernel.ReadWidgetRowsAsync(owner, _archived, CancellationToken.None).GetAwaiter().GetResult();
         WidgetDiagnostics.LogOptions(context, widgetId);
     }
 
@@ -65,7 +67,7 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         if (rows.Count == 0)
         {
             var empty = new RemoteViews(context.PackageName, Resource.Layout.widget_task_empty);
-            empty.SetTextViewText(Resource.Id.widget_empty_text, context.GetString(WidgetPageStore.IsArchived(context, widgetId)
+            empty.SetTextViewText(Resource.Id.widget_empty_text, context.GetString(_archived
                 ? Resource.String.widget_archived_empty : Resource.String.widget_empty));
             ConfigureHeight(empty, Resource.Id.widget_empty_text);
             return empty;
@@ -81,10 +83,11 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
             row.IsCompleted ? Resource.Drawable.widget_circle_checked : Resource.Drawable.widget_circle_outline);
         views.SetContentDescription(Resource.Id.widget_row_circle, context.GetString(row.IsCompleted
             ? Resource.String.widget_task_completed_toggle : Resource.String.widget_task_pending_toggle));
+        views.SetOnClickFillInIntent(Resource.Id.widget_row_circle, CircleAction(row.Id, row.IsCompleted));
+        views.SetViewVisibility(Resource.Id.widget_row_note_indicator,
+            row.HasNotes && !_archived ? ViewStates.Visible : ViewStates.Gone);
 
         var body = RowAction(row.Id, WidgetActionReceiver.DetailAction);
-        // Some launchers dispatch collection clicks to the row root.
-        views.SetOnClickFillInIntent(Resource.Id.widget_row_circle, CircleAction(row.Id, row.IsCompleted, widgetId));
         views.SetOnClickFillInIntent(Resource.Id.widget_row_root, body);
         views.SetOnClickFillInIntent(Resource.Id.widget_row_title, body);
         return views;
@@ -100,14 +103,10 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         return BitConverter.ToInt64(bytes[..8]) ^ BitConverter.ToInt64(bytes[8..]);
     }
 
-    private static long CircleGeneration(int widgetId) =>
-        (long)SystemClock.UptimeMillis() * 1024L + (uint)widgetId;
-
-    private static Intent CircleAction(Guid id, bool completed, int widgetId)
+    private static Intent CircleAction(Guid id, bool completed)
     {
         var intent = RowAction(id, CardActionCodec.ToggleCompleteWire);
         intent.PutExtra(WidgetActionReceiver.ExtraDesiredCompletion, !completed);
-        intent.PutExtra(WidgetActionReceiver.ExtraIntentGeneration, CircleGeneration(widgetId));
         return intent;
     }
 

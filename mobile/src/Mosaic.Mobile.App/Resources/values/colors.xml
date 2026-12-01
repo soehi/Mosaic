@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <color name="widget_surface">#FFF7F2FA</color>
-  <color name="widget_surface_end">#FFF0ECF4</color>
   <color name="widget_surface_container_low">#FFF1EDF5</color>
   <color name="widget_surface_container_high">#FFECE6F0</color>
   <color name="widget_surface_container_highest">#FFE6E0E9</color>
@@ -9,14 +8,16 @@
   <color name="widget_on_surface_variant">#FF49454F</color>
   <color name="widget_secondary">#FF49454F</color>
   <color name="widget_primary">#FF6750A4</color>
-  <color name="widget_primary_container">#FFEADDFF</color>
   <color name="widget_on_primary">#FFFFFFFF</color>
   <color name="widget_outline">#FF79747E</color>
+  <color name="widget_outline_variant">#FFCAC4D0</color>
   <color name="widget_state_layer">#1F49454F</color>
   <color name="widget_archive_inactive">#FF666666</color>
   <color name="widget_archive_active">#FF16834A</color>
   <color name="widget_archive_ripple">#3316834A</color>
   <color name="widget_network_connected">#FF16834A</color>
   <color name="widget_network_disconnected">#FF45474B</color>
-  <color name="widget_circle_ripple">#1F6750A4</color>
+  <color name="widget_status_bar_connected">#FF16834A</color>
+  <color name="widget_status_bar_disconnected">#FF79747E</color>
+  <color name="widget_status_bar_unknown">#FF79747E</color>
 </resources>

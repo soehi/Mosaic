@@ -1,5 +1,67 @@
 # Mosaic：实施与验证记录
 
+## Android 0.3.15 小组件按钮反馈与重绘（2026-12-01）
+
+### 根因位置
+
+- `Resources/drawable/widget_toolbar_button_ripple.xml:2` 和 `widget_circle_ripple.xml:2` 从 Launcher 主题取 `colorControlHighlight`。在提供深色高亮的 Launcher 上，按下时会覆盖图标和周围卡片。
+- 基线 `0c4d621` 的 `Widgets/WidgetRenderer.cs:53` 在每次渲染中调用 `AddView` 追加工具栏，Launcher 重用布局时会保留之前的工具栏。`:106` 在手动刷新的多个重绘阶段切换按钮与进度圈，遗留视图可和新图标同时显示。
+- 同一基线的 `Widgets/WidgetRenderer.cs:144` 至 `:145` 为归档页和未归档页分配不同的适配器身份，而 `TaskRowFactory.OnDataSetChanged` 从组件当前页面读取数据。MuMu 复测时，页面切换后偶尔复用了另一页缓存的任务行。
+
+### 改动位置
+
+以下文件相对于 `mobile/src/Mosaic.Mobile.App/`。
+
+| 文件 | 改动位置与行为 |
+| --- | --- |
+| `Resources/animator/widget_button_press.xml` | 按压时用 70ms 把控件缩到 86%，松开或取消时用 120ms 恢复原尺寸。 |
+| `Resources/layout/widget_refresh_control.xml` | 归档和刷新采用透明背景和按压缩放。刷新始终使用同一个按钮视图。 |
+| `Resources/layout/widget_tasks.xml`、`widget_tasks_tall.xml` | 用静态 `include` 声明一组工具栏。扫码按钮沿用胶囊底色并使用相同按压缩放。 |
+| `Resources/layout/widget_task_row.xml`、`widget_task_detail.xml` | 完成圆圈和收起按钮用透明背景与相同按压缩放。 |
+| `Resources/drawable/widget_toolbar_button_ripple.xml`、`widget_circle_ripple.xml`、`Resources/values/colors.xml`、`Resources/values-night/colors.xml` | 移除旧主题波纹 drawable 和圆圈波纹颜色。 |
+| `Widgets/WidgetRenderer.cs` | `BuildViews` 只控制固定工具栏的显隐。`BindRightControls` 更新同一个归档图标和刷新的无障碍描述。`BindAdapter` 对归档和未归档使用同一个列表缓存，由系统通知适配器重新读取当前页。`RenderSafe` 保留降级视图的文案。 |
+| `Widgets/WidgetRefreshWorker.cs` | `DoWork` 去掉为进度圈保留的最少停留时间，保留手动刷新请求去重。 |
+| `Mosaic.Mobile.App.csproj`、`docs/implementation-status.md`、`docs/releases/changelog.md` | 版本 `0.3.15` / `versionCode 20`，记录回归验收及覆盖安装条件。 |
+
+### 升级与回滚
+
+同一签名和包名可覆盖安装 0.3.13 或 0.3.14。布局变更由 Launcher 在包更新后重新加载，账户、任务、归档页偏好和同步队列继续沿用已有存储格式。回滚时使用同包名、同签名且版本码至少为 20 的回滚构建覆盖安装。
+
+### 验证
+
+- 移动端单测 96/96。`android-arm64` 与 `android-x64` Release 均已构建。ARM64 包名 `app.mosaic.tasks`、版本码 20、ABI `arm64-v8a`，签名证书与 0.3.13、0.3.14 试用包一致。
+- MuMu Android 15 / Lawnchair 隔离包从 0.3.14 原位升级到 0.3.15，组件 ID 5 保持绑定。以隔离测试任务运行最终代码，刷新图标在按压前、按下时、松开后分别为 23×23、19×19、23×23 像素，卡片底色均为 `#141218`。归档来回切换 4 次、刷新 8 次，每次操作后均只有一个归档按钮和一个刷新按钮，列表显示当前页任务。双击展开备注并收起后，列表仍只有一组工具栏。
+
+## Android 0.3.14 M3 Expressive 小组件改版（2026-12-01）
+
+### 根因位置
+
+- `Resources/layout/widget_tasks.xml` 和 `widget_tasks_tall.xml` 的配对区依赖宽度权重。改版过程中将父容器换成 `FrameLayout` 后，`0dp` 文字区域无法获得剩余宽度。`WidgetRenderer.BuildViews` 的归档空页分支还可能盖掉正在显示的配对提示。
+- `WidgetRenderer.BuildDetailViews` 在详情根布局设置仅存在于详情行的标题 ID。`widget_task_detail.xml` 的右侧工具栏和收起按钮会在紧凑尺寸下占用同一范围。`TaskProjection.ListWidgetRowsAsync` 只读取标题和完成状态，Launcher 行无法知道任务是否有备注。
+- `WidgetTaskActionWorker.Enqueue` 在 0.3.13 为每次渲染版本建立独立的工作项，工作项可以并行执行。`WidgetRuntime.SaveTaskActionAsync` 用进程内字典阻止旧版本写入，进程重建后字典消失。旧 `DoWork` 还会把缺失的目标状态读成 `false`。
+
+### 改动位置
+
+下表中的资源和宿主代码以 `mobile/src/Mosaic.Mobile.App/` 为根。
+
+| 文件 | 改动位置与行为 |
+| --- | --- |
+| `Resources/layout/widget_tasks.xml`、`widget_tasks_tall.xml`、`widget_tasks_preview.xml` | 对齐列表、左侧连接状态和右侧控件。水平配对容器先为扫码按钮分配空间，再将剩余宽度给配对提示。 |
+| `Resources/layout/widget_refresh_control.xml`、`widget_status_control.xml` | 两枚 40dp 操作按钮共享中线。归档位于刷新左侧，灰色表示未归档页，绿色表示归档页。状态条及屏幕阅读器提示分别绑定连接、断开和未知状态。 |
+| `Resources/layout/widget_task_row.xml`、`widget_task_empty.xml`、`widget_task_detail.xml`、`widget_task_detail_row.xml` | 任务无分隔间距，备注图标仅在可展开的行内占位。详情为可滚动正文并把右下角 48dp 区域留给收起。 |
+| `Resources/values/colors.xml`、`values-night/colors.xml`、`values/dimens.xml`、`values/strings.xml`、`xml/widget_tasks_info.xml` | 定义浅深表面、状态色、28dp 容器圆角、4dp 间距及备注提示，向 Launcher 请求 56–160dp 的可调高度。 |
+| `Resources/drawable/ic_check_small.xml`、`widget_background.xml`、`widget_background_tall.xml`、`widget_circle_checked_background.xml`、`widget_circle_outline.xml`、`widget_scan_button.xml` | 更新表面、完成圆圈及扫码按钮配色。 |
+| `Resources/drawable/widget_archive_inactive_icon.xml`、`widget_unarchive_icon.xml`、`widget_refresh_icon.xml`、`widget_note_icon.xml`、`widget_status_bar_connected.xml`、`widget_status_bar_disconnected.xml`、`widget_status_bar_unknown.xml` | 更新操作图标并新增备注标识和三态连接图形。移除 `widget_archive_button_ripple.xml`、`widget_archive_icon.xml`、`widget_network_connected.xml`、`widget_network_disconnected.xml`。 |
+| `Widgets/WidgetRenderer.cs`、`TaskWidgetService.cs` | `BuildViews`、`BuildDetailViews`、`BindServerStatus` 和 `GetViewAt` 绑定列表、配对、备注与状态。展开时，归档切换和刷新可在收起后从列表使用。 |
+| `Widgets/WidgetActionReceiver.cs`、`WidgetTaskActionWorker.cs`、`WidgetRuntime.cs` | `OnReceive`、`Enqueue`、`DoWork`、`SaveTaskActionAsync` 使用 WorkManager 按账户和任务排队，沿用显式目标状态。历史工作项缺少目标时从当前投影切换。 |
+| `mobile/src/Mosaic.Mobile.Core/Cards/CardModel.cs`、`MobileKernel.cs`、`Projection/TaskProjection.cs` | `CardTaskRow.HasNotes`、`BuildAsync`、`ListWidgetRowsAsync` 从现有任务负载派生备注标识。`ReadWidgetDetailAsync` 按需读取正文。 |
+| `mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs` | 验证 Launcher 查询中的备注标识、空白备注、归档隔离以及完成状态和时间在网络同步前双向修改。 |
+| `Mosaic.Mobile.App.csproj`、`docs/releases/changelog.md`、`docs/implementation-status.md` | 版本升至 `0.3.14` / `versionCode 19`，补齐试用说明和实施记录。 |
+
+### 升级与回滚
+
+包名沿用 `app.mosaic.tasks`。投影表、配对配置及同步协议沿用既有格式，备注标志从已安装设备上的任务负载直接计算，无需补数据或重配对。验收时对同签 `0.3.13` 使用覆盖安装，确认桌面实例、已绑定账户及待同步任务均可继续使用。源码可回退本提交。已升级的设备需要用同签、且版本号至少为 19 的回滚构建，才能覆盖安装并保留本地数据。
+
 ## Windows 桌面 Fluent 2 改版（未发布）
 
 ### 根因与基线

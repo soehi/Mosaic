@@ -997,11 +997,11 @@ public sealed class TaskProjection : IAsyncDisposable
             }
 
             await using var command = CreateCommand(archived ? """
-                SELECT id,title,is_completed FROM tasks
+                SELECT id,title,is_completed,payload_json FROM tasks
                 WHERE owner_key=$owner AND archived_at_utc IS NOT NULL
                 ORDER BY archived_at_utc DESC,updated_at_utc DESC,id ASC;
                 """ : """
-                SELECT id,title,is_completed FROM tasks
+                SELECT id,title,is_completed,payload_json FROM tasks
                 WHERE owner_key=$owner AND archived_at_utc IS NULL
                 ORDER BY updated_at_utc DESC,id ASC;
                 """, null);
@@ -1009,7 +1009,8 @@ public sealed class TaskProjection : IAsyncDisposable
             var rows = new List<CardTaskRow>();
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                rows.Add(new CardTaskRow(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetInt32(2) != 0));
+                rows.Add(new CardTaskRow(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetInt32(2) != 0,
+                    TaskPayload.ReadNotes(reader.GetString(3)) is not null));
             }
 
             return rows;

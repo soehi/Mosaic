@@ -174,7 +174,8 @@ public sealed class KernelTests : IDisposable
         var rows = await harness.Kernel.ReadWidgetRowsAsync(owner, ct);
 
         Assert.Equal(103, rows.Count);
-        Assert.Contains(rows, row => row.Id == completedId && row.IsCompleted);
+        Assert.Contains(rows, row => row.Id == completedId && row.IsCompleted && row.HasNotes);
+        Assert.Contains(rows, row => row.Id == blankId && !row.HasNotes);
         Assert.DoesNotContain(rows, row => row.Id == archivedId);
         Assert.Equal(("整理周报", "不应出现在卡片上的备注"), await harness.Kernel.ReadWidgetDetailAsync(completedId, owner, ct));
         Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(blankId, owner, ct));
@@ -188,7 +189,8 @@ public sealed class KernelTests : IDisposable
         Assert.Equal(CommandOutcome.Queued,
             (await harness.Kernel.SaveTaskIntentAsync(completedId, TaskAction.Archive, owner, ct)).Outcome);
         Assert.DoesNotContain(await harness.Kernel.ReadWidgetRowsAsync(owner, ct), row => row.Id == completedId);
-        Assert.Contains(await harness.Kernel.ReadWidgetRowsAsync(owner, archived: true, ct), row => row.Id == completedId);
+        Assert.Contains(await harness.Kernel.ReadWidgetRowsAsync(owner, archived: true, ct),
+            row => row.Id == completedId && row.HasNotes);
         Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(completedId, owner, ct));
         Assert.True((await projection.FindAsync(completedId, ct))!.IsCompleted);
         Assert.Empty(harness.Api.Requests);
@@ -200,16 +202,10 @@ public sealed class KernelTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var harness = CreateHarness(configured: true, withSession: true, accessTokenExpired: true);
         harness.Api.Responder = (_, path, _) => throw new InvalidOperationException(path);
-        await using var projection = SeedProjection(harness.Configuration,
-            Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)));
+        var now = DateTimeOffset.UtcNow;
+        var completedPayloadJson = Sample.Payload(Sample.TaskId, isCompleted: true, completedAt: now);
+        await using var projection = SeedProjection(harness.Configuration, Sample.Task(Sample.TaskId, completedPayloadJson));
         var owner = (await harness.Kernel.ReadCachedModelAsync(ct)).OwnerKey!;
-
-        var completed = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.ToggleComplete, owner, ct, desiredCompletion: true);
-        Assert.Equal(CommandOutcome.Queued, completed.Outcome);
-        Assert.True((await projection.FindAsync(Sample.TaskId, ct))!.IsCompleted);
-        using var completedPayload = JsonDocument.Parse((await projection.FindAsync(Sample.TaskId, ct))!.PayloadJson);
-        Assert.True(completedPayload.RootElement.GetProperty("isCompleted").GetBoolean());
-        Assert.Equal(JsonValueKind.String, completedPayload.RootElement.GetProperty("completedAtUtc").ValueKind);
 
         var reopened = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.ToggleComplete, owner, ct, desiredCompletion: false);
         Assert.Equal(CommandOutcome.Queued, reopened.Outcome);
@@ -218,6 +214,14 @@ public sealed class KernelTests : IDisposable
         using var reopenedPayload = JsonDocument.Parse(task.PayloadJson);
         Assert.False(reopenedPayload.RootElement.GetProperty("isCompleted").GetBoolean());
         Assert.Equal(JsonValueKind.Null, reopenedPayload.RootElement.GetProperty("completedAtUtc").ValueKind);
+
+        var completed = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.ToggleComplete, owner, ct, desiredCompletion: true);
+        Assert.Equal(CommandOutcome.Queued, completed.Outcome);
+        var completedTask = (await projection.FindAsync(Sample.TaskId, ct))!;
+        Assert.True(completedTask.IsCompleted);
+        using var completedPayload = JsonDocument.Parse(completedTask.PayloadJson);
+        Assert.True(completedPayload.RootElement.GetProperty("isCompleted").GetBoolean());
+        Assert.Equal(JsonValueKind.String, completedPayload.RootElement.GetProperty("completedAtUtc").ValueKind);
         Assert.Equal("complete", (await projection.GetQueueAsync(Sample.TaskId, ct))!.IntentKind);
         Assert.Empty(harness.Api.Requests);
     }

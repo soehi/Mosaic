@@ -16,7 +16,7 @@ public enum CardState
 }
 
 /// <summary>One visible row. Only the title and completion flag are exposed.</summary>
-public sealed record CardTaskRow(Guid Id, string Title, bool IsCompleted);
+public sealed record CardTaskRow(Guid Id, string Title, bool IsCompleted, bool HasNotes = false);
 
 /// <summary>
 /// What a card surface renders. It never carries an email, a token, a note or a
