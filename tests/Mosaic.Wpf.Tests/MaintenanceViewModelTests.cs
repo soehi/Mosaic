@@ -216,6 +216,9 @@ public sealed class MaintenanceViewModelTests
 
     private static Mosaic.Maintenance.Wpf.Views.MaintenanceView ThemedView()
     {
+        // MaintenanceView resolves {StaticResource MosaicTheme.GroupSurfaceKey} while its BAML is
+        // parsed, so Application.Resources must already hold Theme.xaml (same requirement as AccountView).
+        UiTestApplication.EnsureTheme();
         var view = new Mosaic.Maintenance.Wpf.Views.MaintenanceView
         {
             DataContext = Create(new FakeRelocation(), new FakeMaintenance())

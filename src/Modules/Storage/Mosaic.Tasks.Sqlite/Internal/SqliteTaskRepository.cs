@@ -33,7 +33,9 @@ internal sealed class SqliteTaskRepository(IDatabaseSession database) : ITaskRep
         var result = await database.TransactionAsync(session =>
         {
             var rows = session.Query(new("SELECT * FROM tasks WHERE id=$id", new Dictionary<string, object?> { ["$id"] = id.ToString("D") }));
-            if (rows.Count == 0) return OperationResult.Failure(new(ErrorCodes.NotFound, "任务不存在。"));
+            // Match the repository contract (and MemoryTaskRepository): a delete against a row that
+            // is gone is a stale-revision conflict, not a not-found, so retried deletes stay stable.
+            if (rows.Count == 0) return OperationResult.Failure(new(ErrorCodes.Conflict, "任务已更改或删除，请重新加载。"));
             var task = Map(rows[0]);
             var count = session.Execute(new("DELETE FROM tasks WHERE id=$id AND revision=$expected", new Dictionary<string, object?> { ["$id"] = id.ToString("D"), ["$expected"] = expectedRevision }));
             if (count != 1) return OperationResult.Failure(new(ErrorCodes.Conflict, "任务已更改或删除，请重新加载。"));
@@ -132,11 +134,13 @@ internal static class SyncMutation
     public static void Record(ITransactionSession session, TaskItemDto task, bool deleted)
     {
         var id = task.Id.ToString();
-        // Server requires a lowercase 128-bit hex operation id. Derive it deterministically
-        // from task id (first 12 GUID bytes) + big-endian revision (4 bytes) so retries of
-        // the same edit reuse the same id and distinct revisions stay distinct.
+        // Server requires a lowercase 128-bit hex operation id. Derive it deterministically from
+        // the GUID's last 12 bytes + big-endian revision (4 bytes) so retries of the same edit reuse
+        // the same id and distinct revisions stay distinct. The last bytes matter: GUIDs that share
+        // a prefix (sequential ids, hand-written ids differing only in the tail) would otherwise map
+        // to the same sync_outbox.operation_id primary key and fail storage with STORAGE_UNAVAILABLE.
         var operationId = Guid.TryParse(id, out var taskGuid)
-            ? Convert.ToHexString(taskGuid.ToByteArray(), 0, 12)
+            ? Convert.ToHexString(taskGuid.ToByteArray(), 4, 12)
                 .ToLowerInvariant()
                 + task.Revision.ToString("X8", CultureInfo.InvariantCulture).ToLowerInvariant()
             : throw new InvalidOperationException("Task id must be a GUID.");
