@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Mosaic.Server.Auth;
+using Mosaic.Server.Health;
 using Mosaic.Server.Http;
 
 namespace Mosaic.Server.Sync;
@@ -9,14 +10,17 @@ public static class SyncEndpoints
     public static void MapSyncEndpoints(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
-        app.MapGet("/v1/sync/capabilities", async (HttpContext http, SessionService sessions, CancellationToken token) =>
+        app.MapGet("/v1/sync/capabilities", async (HttpContext http, SessionService sessions, SyncService sync, CancellationToken token) =>
         {
-            _ = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
+            var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
+            var state = await sync.CapabilitiesAsync(user.Id, token).ConfigureAwait(false);
             return Results.Ok(new
             {
-                protocol = 2, minClientProtocol = 2, epoch = "ready", migrationState = "ready",
+                protocol = 2, minClientProtocol = 2, epoch = state.Epoch,
+                migrationState = SyncService.MigrationStateForWire(state.MigrationState),
+                migrationStateDetail = state.MigrationState,
                 features = new[] { "commands", "reconcile", "materializedSnapshots", "attachmentVersions", "legacyRead" },
-                legacyWritesAccepted = false, serverVersion = "0.19.5",
+                legacyWritesAccepted = false, serverVersion = HealthEndpoints.Version,
             });
         });
 
@@ -58,7 +62,8 @@ public static class SyncEndpoints
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
             var item = await sync.CurrentItemAsync(user.Id, kind, key, token).ConfigureAwait(false) ?? throw new ApiException(404, "sync.item_not_found", "项目从未存在。");
-            return Results.Ok(new { item, epoch = "ready" });
+            var epoch = await sync.EpochAsync(user.Id, token).ConfigureAwait(false);
+            return Results.Ok(new { item, epoch });
         });
 
         app.MapPost("/v1/sync/snapshots", async (SnapshotRequest request, HttpContext http, SessionService sessions, V2SnapshotService snapshots, CancellationToken token) =>

@@ -25,6 +25,9 @@ public sealed record SyncConflict(string Kind, string Key, long BaseServerRevisi
 public sealed record PageChange(string Cursor, long ServerRevision, string Kind, string Key, bool Deleted, JsonElement? Payload, string DeviceId, string CreatedAt, string? OriginOperationId, string Epoch);
 public sealed record SyncStateSnapshot(string Epoch, string MigrationState, long Floor, long Cursor, IReadOnlyDictionary<string, CurrentState> Items, IReadOnlyList<AttachmentRef> Attachments);
 public sealed record CurrentState(long ServerRevision, string? OriginOperationId);
+/// <summary>Real per-user epoch and migration state exposed by GET /v1/sync/capabilities.</summary>
+public sealed record SyncCapabilityState(string Epoch, string MigrationState);
+
 public sealed record V2Receipt(
     string OperationId,
     string RequestSha256,

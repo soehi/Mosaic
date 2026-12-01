@@ -168,12 +168,86 @@ public sealed class SyncV2Tests
             Assert.Equal(1, await insert.ExecuteNonQueryAsync());
         }
 
+        var capabilities = await server.GetAsync("/v1/sync/capabilities", token);
+        Assert.Equal(HttpStatusCode.OK, capabilities.StatusCode);
+        using var caps = JsonDocument.Parse(await capabilities.Content.ReadAsStringAsync());
         var snapshot = await server.PostAsync("/v1/sync/snapshots", new { deviceId = "desktop-a" }, token);
         Assert.True(snapshot.StatusCode == HttpStatusCode.OK, await snapshot.Content.ReadAsStringAsync());
         using var body = JsonDocument.Parse(await snapshot.Content.ReadAsStringAsync());
-        Assert.Equal(taskId.ToString("D"), body.RootElement.GetProperty("items").EnumerateArray().Single().GetProperty("key").GetString());
-        var attachment = Assert.Single(body.RootElement.GetProperty("items").EnumerateArray().Single()
-            .GetProperty("attachments").EnumerateArray());
+        Assert.Equal(caps.RootElement.GetProperty("epoch").GetString(), body.RootElement.GetProperty("epoch").GetString());
+        var item = body.RootElement.GetProperty("items").EnumerateArray().Single();
+        Assert.Equal(taskId.ToString("D"), item.GetProperty("key").GetString());
+        var attachment = Assert.Single(item.GetProperty("attachments").EnumerateArray());
+        Assert.Equal(attachmentId, attachment.GetProperty("id").GetString());
+        Assert.Equal(taskId.ToString("D"), attachment.GetProperty("taskId").GetString());
+        Assert.Equal("photo.bin", attachment.GetProperty("fileName").GetString());
+        Assert.Equal(10, attachment.GetProperty("sizeBytes").GetInt64());
+        Assert.Equal("abc", attachment.GetProperty("sha256").GetString());
+        Assert.Equal("1970-01-01T00:00:00.0000000Z", attachment.GetProperty("addedAtUtc").GetString());
+        Assert.Equal(1, attachment.GetProperty("serverRevision").GetInt64());
+        Assert.False(attachment.GetProperty("deleted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Capabilities_reports_the_real_epoch_matching_items_and_snapshots()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var registered = await server.RegisterAsync();
+        var token = registered.Session.GetProperty("accessToken").GetString()!;
+
+        var first = await server.GetAsync("/v1/sync/capabilities", token);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        using var firstBody = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
+        var epoch = firstBody.RootElement.GetProperty("epoch").GetString();
+        Assert.Matches("^[0-9a-f]{32}$", epoch);
+        Assert.Equal("ready", firstBody.RootElement.GetProperty("migrationState").GetString());
+        Assert.Equal("v2", firstBody.RootElement.GetProperty("migrationStateDetail").GetString());
+        Assert.Equal(Mosaic.Server.Health.HealthEndpoints.Version, firstBody.RootElement.GetProperty("serverVersion").GetString());
+
+        // Probing twice must not rotate the epoch.
+        var second = await server.GetAsync("/v1/sync/capabilities", token);
+        using var secondBody = JsonDocument.Parse(await second.Content.ReadAsStringAsync());
+        Assert.Equal(epoch, secondBody.RootElement.GetProperty("epoch").GetString());
+
+        var taskId = Guid.NewGuid();
+        var sent = await server.PostAsync("/v1/sync/changes",
+            Command("task." + taskId, "00000000000040008000000000000031", 0, TaskPayload(taskId)), token);
+        Assert.True(sent.StatusCode == HttpStatusCode.OK, await sent.Content.ReadAsStringAsync());
+
+        var item = await server.GetAsync($"/v1/sync/items/task/{taskId:D}", token);
+        Assert.Equal(HttpStatusCode.OK, item.StatusCode);
+        using var itemBody = JsonDocument.Parse(await item.Content.ReadAsStringAsync());
+        Assert.Equal(epoch, itemBody.RootElement.GetProperty("epoch").GetString());
+
+        var snapshot = await server.PostAsync("/v1/sync/snapshots", new { deviceId = "desktop-a" }, token);
+        Assert.Equal(HttpStatusCode.OK, snapshot.StatusCode);
+        using var snapshotBody = JsonDocument.Parse(await snapshot.Content.ReadAsStringAsync());
+        Assert.Equal(epoch, snapshotBody.RootElement.GetProperty("epoch").GetString());
+    }
+
+    [Fact]
+    public async Task Capabilities_keeps_a_legacy_account_readable_without_creating_an_epoch()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var token = (await server.RegisterAsync("v2-legacy-caps@example.com", "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await using (var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = $"""
+                INSERT INTO backups(id,user_id,device_id,content_sha256,created_at,size_bytes,item_count,server_revision,sync_cursor)
+                VALUES('legacy-caps',(SELECT id FROM users WHERE email='v2-legacy-caps@example.com'),'desktop-old','deadbeef',{now},10,0,0,0);
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var response = await server.GetAsync("/v1/sync/capabilities", token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("legacy", body.RootElement.GetProperty("migrationState").GetString());
+        Assert.Equal("", body.RootElement.GetProperty("epoch").GetString());
+        Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_epochs")));
     }
 
     [Fact]

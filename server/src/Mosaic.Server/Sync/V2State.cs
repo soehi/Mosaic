@@ -27,6 +27,16 @@ public static class V2State
             items.ToDictionary(i => i.Kind + "\0" + i.Key, i => i.State, StringComparer.Ordinal), attachments);
     }
 
+    /// <summary>
+    /// Reads the epoch row without creating one or throwing when migration has not
+    /// started yet. Capabilities needs this so a legacy account keeps receiving a
+    /// 200 with its real (pending) state instead of failing the capability probe.
+    /// </summary>
+    public static async Task<EpochRecord?> TryLoadAsync(SqliteConnection connection, SqliteTransaction? tx, string userId, CancellationToken token) =>
+        await connection.SingleAsync(tx,
+            "SELECT epoch, migration_state, cursor, floor FROM sync_epochs WHERE user_id=$user",
+            r => new EpochRecord(r.Str("epoch"), r.Str("migration_state"), r.Long("cursor"), r.Long("floor")), token, ("$user", userId)).ConfigureAwait(false);
+
     public static string NewId() => Guid.NewGuid().ToString("N");
 
     public static async Task EnsureEpochAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string deviceId, CancellationToken token)

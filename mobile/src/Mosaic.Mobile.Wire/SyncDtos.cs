@@ -108,7 +108,7 @@ public sealed record SyncConflictCurrentDto
     public long ServerRevision { get; init; }
     public bool Deleted { get; init; }
     public JsonElement? Payload { get; init; }
-    public List<AttachmentChangeDto>? Attachments { get; init; }
+    public List<SnapshotAttachmentDto>? Attachments { get; init; }
     public string? OriginOperationId { get; init; }
 }
 
@@ -120,7 +120,24 @@ public sealed record SnapshotItemDto
     public long Revision { get; init; }
     public bool Deleted { get; init; }
     public JsonElement? Payload { get; init; }
-    public List<AttachmentChangeDto>? Attachments { get; init; }
+    public List<SnapshotAttachmentDto>? Attachments { get; init; }
+}
+
+/// <summary>
+/// Snapshot attachment exactly as the server's <c>AttachmentRef</c> serializes it
+/// (V2SnapshotService.cs). Keep every property so the client-side snapshot digest
+/// reproduces the server's canonical hash input byte for byte.
+/// </summary>
+public sealed record SnapshotAttachmentDto
+{
+    public string? Id { get; init; }
+    public string? TaskId { get; init; }
+    public string? FileName { get; init; }
+    public long SizeBytes { get; init; }
+    public string? Sha256 { get; init; }
+    public string? AddedAtUtc { get; init; }
+    public long ServerRevision { get; init; }
+    public bool Deleted { get; init; }
 }
 
 public sealed record SnapshotV2Dto

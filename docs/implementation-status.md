@@ -1,5 +1,56 @@
 # Mosaic：实施与验证记录
 
+## 三端同步契约对齐（2026-12-01）
+
+### 根因位置
+
+| 编号 | 根因位置 | 触发条件与出错原因 |
+|---|---|---|
+| S1 | `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:17`（改动前） | `GET /v1/sync/capabilities` 固定返回 `epoch = "ready"`、`migrationState = "ready"`。真实 epoch 由 `V2State.EnsureEpochAsync`/`EstablishBaselineAsync`（`server/src/Mosaic.Server/Sync/V2State.cs:42`、`:57`）生成，并在 `V2SnapshotService.cs:47`、`:54` 写入快照响应；手机端 `SyncCoordinator.cs:33` 用能力 epoch 与投影 epoch 比对，字面量永远不相等，导致每次同步都重建自包含快照。 |
+| S2 | `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:61`（改动前） | `GET /v1/sync/items/{kind}/{key}` 同样固定返回 `epoch = "ready"`；手机端 `SyncCoordinator.cs:301` 校验 `response.Epoch != epoch` 时抛 `sync.receipt_invalid`，命令对账失败。 |
+| S3 | `mobile/src/Mosaic.Mobile.Wire/SyncDtos.cs:123`（改动前）与 `mobile/src/Mosaic.Mobile.Core/Projection/TaskProjection.cs:1275` | 服务端快照附件是 `AttachmentRef`（`server/src/Mosaic.Server/Sync/V2Contracts.cs:22`：`id`、`taskId`、`fileName`、`sizeBytes`、`sha256`、`addedAtUtc`、`serverRevision`、`deleted`），手机端按 `AttachmentChangeDto` 解析后 `payload` 恒为 null，显式附件被 `item.Payload is null` 跳过，附件归属、添加时间与服务端版本全部丢失。同时 `CanonicalJsonV2.SnapshotDigest`（`mobile/src/Mosaic.Mobile.Core/Sync/CanonicalJsonV2.cs:21`）按 DTO 重新序列化，字段集与服务端 hashInput 不一致，带附件的快照摘要无法通过校验。 |
+| S4 | `deploy/release.json:3`（改动前） | 下载清单仍指向 `mosaic-mobile-0.3.6-release.apk`，而 `mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj:12-13` 已是 0.3.17 / versionCode 22。 |
+| S5 | `docs/releases/v0.19.10.md:7` 与 `mobile/src/Mosaic.Mobile.Core/MobileKernel.cs:81`、`SyncCoordinator.cs:93` | 发布说明称手机端只读，但内核仍 `EnqueueIntentAsync`、同步器仍 `PushAsync` 上传完成/归档命令，用户可见说明与代码行为矛盾。 |
+| S6 | `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:19`（改动前） | `serverVersion = "0.19.5"` 写死为桌面版本号；服务端真实版本在 `server/Directory.Build.props:12`（0.1.8）。 |
+
+### 改动位置
+
+| 文件 | 改动 |
+|---|---|
+| `server/src/Mosaic.Server/Sync/V2State.cs:35` | 新增 `TryLoadAsync`：只读读取 epoch 行，不建立基线、不对 legacy 抛错，供能力探测使用。 |
+| `server/src/Mosaic.Server/Sync/SyncService.cs:22` | 新增 `CapabilitiesAsync`：返回真实 epoch；无 epoch 行的新账户在此建立与 `POST /v1/sync/snapshots` 相同的基线行；存在 legacy 备份的用户返回 `legacy` 而不是失败。 |
+| `server/src/Mosaic.Server/Sync/SyncService.cs:50` | 新增 `MigrationStateForWire`：把存储状态 `v2`/`read_only`/`conflict_pending` 映射为客户端契约值 `ready`，保证已安装的 0.3.6 APK 继续可用；原始状态另行暴露。 |
+| `server/src/Mosaic.Server/Sync/SyncService.cs:57` | 新增 `EpochAsync`：项目查询与回执使用同一 epoch。 |
+| `server/src/Mosaic.Server/Sync/V2Contracts.cs:29` | 新增 `SyncCapabilityState` 记录。 |
+| `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:12` | 能力端点注入 `SyncService`，返回真实 `epoch`、契约 `migrationState`、原始 `migrationStateDetail`，`serverVersion` 改用 `HealthEndpoints.Version`（`:20`）。 |
+| `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:63` | 项目端点返回 `sync.EpochAsync` 的真实 epoch。 |
+| `mobile/src/Mosaic.Mobile.Wire/SyncDtos.cs:105`、`:123`、`:131` | `SyncConflictCurrentDto` 与 `SnapshotItemDto` 的附件改为 `SnapshotAttachmentDto`，字段与服务端 `AttachmentRef` 一一对应；新增该记录。 |
+| `mobile/src/Mosaic.Mobile.Core/Sync/AuthoritativeModels.cs:26`、`:40`、`:50` | `From(...)` 统一经 `ToAttachmentChanges` 把附件引用转换成带 `payload` 的 `AttachmentChangeDto`（含 `id`、`taskId`、`fileName`、`sizeBytes`、`sha256`、`addedAtUtc`），投影合并即可写入归属、时间和版本。 |
+| `mobile/src/Mosaic.Mobile.Core/Sync/MosaicSyncTransport.cs:60` | 能力校验同时接受契约值 `ready` 与存储值 `v2`。 |
+| `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs:150`、`:192`、`:229` | 扩展快照附件字段断言；新增真实 epoch 一致性、legacy 账户能力探测两项测试。 |
+| `mobile/tests/Mosaic.Mobile.Tests/SnapshotAttachmentTests.cs:17`、`:87` | 新增服务端附件形状经快照摘要与投影往返测试；新增 `migrationState="v2"` 能力接受测试。 |
+| `deploy/release.json` | 更新为 0.3.17 APK 名称、SHA-256 与证书 SHA-256。 |
+| `docs/releases/v0.3.17-mobile.md` | 新增 0.3.17 发布说明，明确手机端写入语义，并声明取代 0.19.10 的只读说明。 |
+
+### 手机端写入语义（S5 结论）
+
+- 结论：手机端保持可写，写入范围仅限单任务的完成/归档意图（`MobileKernel.ApplyTaskActionAsync` 先落库，`SyncCoordinator` 再上传）。代码、组件交互和 `mobile/README.md` 的「唯一写路径是单任务 `POST /v1/sync/changes`」一致；应用内已无「仅查看/请在桌面端操作」文案。
+- 处理：不改内核与同步器；在 `docs/releases/v0.3.17-mobile.md` 写明 0.19.10 的只读说明自 0.3.17 起不再适用。已发布的 `docs/releases/v0.19.10.md` 属于历史发布记录，不改写，由新说明覆盖。
+
+### 影响已有安装与迁移
+
+- 服务端无数据库结构变更；已有账户的 `sync_epochs` 行与 epoch 保持不变，快照/拉取/命令接口的既有数据不变。
+- 旧版手机客户端（0.3.6）继续收到 `migrationState="ready"`，能力探测行为不变；新增的 `migrationStateDetail` 是向后兼容的附加字段，旧客户端按未知字段忽略。
+- 全新账户在首次能力探测时建立基线行；legacy 账户（`backups` 有行）能力探测返回 `migrationState="legacy"`、`epoch=""` 且不写入 epoch 行，写命令仍由迁移闸门拒绝。
+- APK 使用与 0.3.6 相同的 `CN=Mosaic Release` 证书（SHA-256 `33486efa…`）重新签名，已安装 0.3.6 的设备可直接覆盖升级。
+
+### 验证结果
+
+- 服务端 `dotnet test server/tests/Mosaic.Server.Tests`：107/107 通过。
+- 手机端 `dotnet test mobile/tests/Mosaic.Mobile.Tests`：98/98 通过（含新增快照附件与 v2 状态用例）。
+- 桌面端 `dotnet test tests/Mosaic.Sync.Core.Tests`：12/12 通过。
+- APK：`deploy/mosaic-mobile-0.3.17-release.apk`（19,521,684 字节，SHA-256 `5170e5bce88bfbc648243e9da44e2d526fb8ef27d0035c4070ef25ef0ddcd451`），versionCode 22，`apksigner verify --print-certs` 证书 SHA-256 `33486efaac7543ea5df61f958daa895fbf7489f6337adc9b39bb9fa43b3dd601` 与 0.3.6、`deploy/assetlinks.json` 一致；`deploy/release.json` 的包名、文件名、SHA-256 经脚本复核与 APK 内容一致，满足服务端 `MobileRelease.Load` 的启动校验。
+
 ## Windows 桌面 0.19.16 发布（2026-12-01）
 
 ### 发布链

@@ -57,7 +57,7 @@ public sealed class MosaicSyncTransport(IMosaicApi api, IAccessTokenSource token
         var response = await api.GetAsync<SyncCapabilitiesDto>("v1/sync/capabilities", token, cancellationToken).ConfigureAwait(false);
         var result = await ClassifyAsync(response, CommandDispatchStage.NotSent, cancellationToken).ConfigureAwait(false);
         if (result.IsSuccess && (response.Value!.Protocol != 2 || response.Value.MinClientProtocol > 2
-            || response.Value.MigrationState != "ready" || response.Value.Features is null
+            || response.Value.MigrationState is not ("ready" or "v2") || response.Value.Features is null
             || !response.Value.Features.Contains("commands") || !response.Value.Features.Contains("reconcile")))
         {
             return Failed<SyncCapabilitiesDto>(SyncTransportFailure.CapabilityUnsupported, response.StatusCode, "sync.capability_unsupported");

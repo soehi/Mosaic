@@ -11,6 +11,57 @@ namespace Mosaic.Server.Sync;
 public sealed class SyncService(Database database, TimeProvider timeProvider)
 {
     public const int MaxPageSize = 200;
+
+    /// <summary>
+    /// Returns the account's real v2 epoch and migration state. A fresh account with
+    /// no legacy backups gets its baseline here (the same row POST /v1/sync/snapshots
+    /// would create), so the capability probe never reports a placeholder epoch. A
+    /// legacy account stays readable and reports <c>legacy</c> instead of failing the
+    /// probe, which keeps the desktop migration path reachable.
+    /// </summary>
+    public async Task<SyncCapabilityState> CapabilitiesAsync(string userId, CancellationToken token) =>
+        await database.WriteAsync(async (connection, tx, ct) =>
+        {
+            var state = await V2State.TryLoadAsync(connection, tx, userId, ct).ConfigureAwait(false);
+            if (state is not null)
+            {
+                return new SyncCapabilityState(state.Epoch, state.MigrationState);
+            }
+
+            var legacy = await connection.ScalarInt64Async(tx,
+                "SELECT EXISTS(SELECT 1 FROM backups WHERE user_id=$user)", ct, ("$user", userId)).ConfigureAwait(false);
+            if (legacy != 0)
+            {
+                return new SyncCapabilityState("", "legacy");
+            }
+
+            await V2State.EstablishBaselineAsync(connection, tx, userId, "server", timeProvider.GetUtcNow().ToUnixTimeSeconds(), ct).ConfigureAwait(false);
+            state = await V2State.TryLoadAsync(connection, tx, userId, ct).ConfigureAwait(false)
+                ?? throw new ApiException(503, "sync.migration_pending", "尚未完成受控 v2 迁移。");
+            return new SyncCapabilityState(state.Epoch, state.MigrationState);
+        }, token).ConfigureAwait(false);
+
+    /// <summary>
+    /// Capability vocabulary understood by every shipped client (0.3.6 and later):
+    /// <c>ready</c> means the v2 epoch is operational and writes may proceed. The
+    /// storage value stays observable through <c>migrationStateDetail</c>; unknown
+    /// fields are ignored by older clients.
+    /// </summary>
+    public static string MigrationStateForWire(string state) => state switch
+    {
+        "v2" or "read_only" or "conflict_pending" => "ready",
+        _ => state,
+    };
+
+    /// <summary>Epoch used by item lookups and command receipts so both carry the snapshot epoch.</summary>
+    public async Task<string> EpochAsync(string userId, CancellationToken token) =>
+        await database.ReadAsync(async (connection, ct) =>
+        {
+            var epoch = await connection.ScalarAsync(null,
+                "SELECT epoch FROM sync_epochs WHERE user_id=$user", ct, ("$user", userId)).ConfigureAwait(false) as string;
+            return epoch ?? throw new ApiException(503, "sync.migration_pending", "尚未完成受控 v2 迁移。");
+        }, token).ConfigureAwait(false);
+
     public async Task<SyncPullResult> PullV2Async(string userId, string deviceId, long cursor, int limit, string? epoch, CancellationToken token)
     {
         if (cursor < 0) throw new ApiException(400, "sync.invalid_cursor", "同步游标无效。");
