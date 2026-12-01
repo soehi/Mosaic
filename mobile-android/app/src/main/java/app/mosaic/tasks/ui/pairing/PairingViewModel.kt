@@ -69,6 +69,28 @@ class PairingViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** 扫码结果：解析桌面二维码里的深链，填表并立即 claim。 */
+    fun onScanned(raw: String) {
+        if (_state.value.phase is PairingPhase.Claiming || _state.value.phase is PairingPhase.Waiting) return
+        val link = PairingDeepLink.parseLink(raw)
+        if (link == null) {
+            _state.update {
+                it.copy(phase = PairingPhase.Failed(UiMessage.code(R.string.pairing_invalid_qr)))
+            }
+            return
+        }
+        cancel()
+        appliedLink = link
+        _state.update { current ->
+            current.copy(
+                reference = link.reference,
+                serverAddress = link.serverUrl ?: current.serverAddress,
+                phase = PairingPhase.Idle,
+            )
+        }
+        start()
+    }
+
     fun start() {
         val state = _state.value
         if (state.phase is PairingPhase.Claiming || state.phase is PairingPhase.Waiting) return

@@ -60,6 +60,13 @@
     <string name="pairing_invalid_reference">配对码必须为 43 位。</string>
     <string name="pairing_https_required">配对需要 HTTPS 服务器地址。</string>
     <string name="pairing_cancel">取消配对</string>
+    <string name="pairing_scan_button">扫描二维码</string>
+    <string name="pairing_scan_title">扫描桌面二维码</string>
+    <string name="pairing_scan_hint">将桌面配对窗口中的二维码放入框内。</string>
+    <string name="pairing_scan_permission">需要相机权限才能扫描二维码。</string>
+    <string name="pairing_scan_permission_action">授予权限</string>
+    <string name="pairing_scan_unavailable">无法打开相机，请改用下方 reference 手动配对。</string>
+    <string name="pairing_invalid_qr">二维码无效，请扫描桌面配对窗口中的二维码。</string>
 
     <!-- 任务 -->
     <string name="tasks_title">任务</string>

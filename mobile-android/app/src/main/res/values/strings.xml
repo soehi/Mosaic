@@ -60,6 +60,13 @@
     <string name="pairing_invalid_reference">The reference must be exactly 43 characters.</string>
     <string name="pairing_https_required">Pairing needs an HTTPS server address.</string>
     <string name="pairing_cancel">Cancel pairing</string>
+    <string name="pairing_scan_button">Scan QR code</string>
+    <string name="pairing_scan_title">Scan the desktop QR code</string>
+    <string name="pairing_scan_hint">Place the QR code from the desktop pairing window inside the frame.</string>
+    <string name="pairing_scan_permission">Camera permission is needed to scan the QR code.</string>
+    <string name="pairing_scan_permission_action">Grant permission</string>
+    <string name="pairing_scan_unavailable">Camera unavailable. Paste the reference below instead.</string>
+    <string name="pairing_invalid_qr">Invalid QR code. Scan the pairing QR code shown on the desktop.</string>
 
     <!-- Tasks -->
     <string name="tasks_title">Tasks</string>

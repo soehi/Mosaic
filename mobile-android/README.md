@@ -110,6 +110,8 @@ Manifest 声明：
 HTTPS 深链用链接里的 scheme、host 和 port 预填服务器地址，并更新 reference。自定义 scheme 只更新 reference。点击开始后才发送 `/claim`。返回或取消会停止本机申请与轮询，轮询以服务端给出的剩余有效期为上限。
 正式发布需要服务器 `/.well-known/assetlinks.json` 与本应用签名一致，并把 `pairingHost` 指到实际域名。
 
+配对页另有「扫描二维码」入口：应用内用 CameraX 预览，ZXing 直接解码相机 Y 平面，不依赖系统相机、浏览器或 App Link 校验，因此没有 `assetlinks.json` 的调试环境也能扫码。首次打开扫描时申请 `CAMERA` 权限；拒绝权限或设备无相机时提示改用下方 reference 手动配对。扫码成功后自动填入服务器地址与 reference 并发起 `/claim`，随后仍由桌面端输入 6 位确认码确认。
+
 ## 5. 本机联调
 
 ```powershell
