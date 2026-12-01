@@ -1,5 +1,25 @@
 # Mosaic：实施与验证记录
 
+## Windows 桌面 0.19.17 发布（2026-12-01）
+
+### 发布链
+
+- 基线 `e53350c`（0.19.16）之后合并 `d055420`（三端同步契约对齐）与 `8df5319`（桌面烟测与配置迁移修复），合并提交 `e5c3f9b`。`Directory.Build.props:12` 升至 0.19.17（本机已安装 0.19.13，0.19.16 已发布，故取 0.19.17 保证升级判定）。
+- `build/release-content.json` 追加 `mosaic-0.19.17`（`previousReleaseId` 为 `mosaic-0.19.16`，内容指纹 `818705712677D7F633BC22F8B41943E4985212F83E31CCA3DFC3C8D65DEC90A5`），`build/published-release-index.json` 追加同指纹回执；`python -I scripts/release_content_verify.py` 生成 `build/release-manifest.json` 与 `docs/releases/v0.19.17.md`，共 73 个已索引版本。
+- `README.md:5`、`:7`、`:65` 与版本列表、`docs/releases/changelog.md` 同步到 0.19.17。
+
+### 发布内容
+
+- 三端同步契约对齐（真实 epoch、快照附件 `AttachmentRef` 解析、`migrationStateDetail`、`serverVersion` 修正）与手机端 0.3.17 APK，详见[三端同步契约对齐](#三端同步契约对齐2026-12-01)。
+- 桌面默认配置迁移、同步 operation id 主键冲突、SQLite 删除语义与真实指针用例修复，详见[桌面烟测回归修复与全量 Release 转绿](#桌面烟测回归修复与全量-release-转绿2026-12-01-01916-基线)。
+
+### 验收
+
+- 全量 Release：16 个测试项目 526 项，0 失败 0 跳过，`PS_EXIT=0`。真实指针烟测依赖交互式桌面会话；残留 `Mosaic.Desktop` 进程会导致 2 项假失败，清理后反复通过。
+- `Mosaic-0.19.17-win-x64.msi` 52,639,994 字节，SHA-256 `A0F83A1A973146178662A141DD5F8FC021830B7E92A3BC8C78492D76296F9576`；`mosaic-mobile-0.3.17-release.apk` 19,521,684 字节，SHA-256 `5170E5BCE88BFBC648243E9DA44E2D526FB8EF27D0035C4070EF25EF0DDCD451`。校验和写入 `artifacts/installer/0.19.17/SHA256SUMS` 与 `artifacts/SHA256SUMS-0.19.17.txt`。
+- `build/package.ps1 -NoPublish`：快捷方式、维护路由、对话框、470 个载荷文件与 CAB 内容校验通过（PASS for 0.19.17）。
+- 迁移与兼容：无数据库结构变更；配置迁移只补 `task-sync-store-v1`，`tasks-sqlite` 禁用时不写孤儿绑定；旧版 0.3.6 手机客户端继续收到 `migrationState="ready"`。本轮未执行真实安装/升级矩阵。
+
 ## 三端同步契约对齐（2026-12-01）
 
 ### 根因位置

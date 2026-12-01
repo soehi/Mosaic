@@ -358,5 +358,10 @@
     "releaseId": "mosaic-0.19.16",
     "version": "0.19.16",
     "contentSha256": "C0B043CDE18AABC963F4A806B70CF51F79B7342F09CCB990F4561E52AD2134C4"
+  },
+  {
+    "releaseId": "mosaic-0.19.17",
+    "version": "0.19.17",
+    "contentSha256": "818705712677D7F633BC22F8B41943E4985212F83E31CCA3DFC3C8D65DEC90A5"
   }
 ]

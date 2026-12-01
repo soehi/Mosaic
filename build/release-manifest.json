@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.16",
+  "currentReleaseId": "mosaic-0.19.17",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1176,6 +1176,26 @@
         "账户页的后台同步失败不再弹出错误提示，手动刷新仍会报告错误；退出登录、切换账号或关闭页面后到达的旧会话列表会被丢弃。"
       ],
       "contentSha256": "C0B043CDE18AABC963F4A806B70CF51F79B7342F09CCB990F4561E52AD2134C4"
+    },
+    {
+      "releaseId": "mosaic-0.19.17",
+      "version": "0.19.17",
+      "releasedOn": "2026-12-01",
+      "previousReleaseId": "mosaic-0.19.16",
+      "added": [
+        "手机端 0.3.17 安装包随下载页更新：同证书重签，已安装 0.3.6 可覆盖升级；下载清单的包名、文件名、SHA-256 与证书同步校验。",
+        "服务端同步接口新增 migrationStateDetail，原始迁移状态可观测，旧客户端按未知字段忽略。"
+      ],
+      "improved": [
+        "三端同步契约对齐：能力探测与项目接口返回真实 epoch，手机端不再每次全量重建快照；快照附件按服务端 AttachmentRef 解析，附件归属、添加时间与服务端版本不再丢失。",
+        "手机端写入语义明确为单任务完成与归档可写，0.19.10 的只读说明由 0.3.17 发布说明覆盖。"
+      ],
+      "fixed": [
+        "修复默认配置缺少 task-sync-store-v1 导致健康配置每次启动被重写、迁移给禁用模块添加孤儿绑定、写盘产生 settings:null 的问题。",
+        "修复同步 operation id 取 GUID 前缀导致尾部不同的任务撞主键、SQLite 删除不存在任务返回 NotFound 与仓储契约不一致的问题。",
+        "修复真实指针拖动在非 100% DPI 下的容差与前台激活问题，桌面烟测全量恢复通过。"
+      ],
+      "contentSha256": "818705712677D7F633BC22F8B41943E4985212F83E31CCA3DFC3C8D65DEC90A5"
     }
   ]
 }
