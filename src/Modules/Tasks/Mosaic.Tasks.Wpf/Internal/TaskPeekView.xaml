@@ -29,7 +29,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="RadioButton">
-                            <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                             </Border>
                             <ControlTemplate.Triggers>
@@ -38,19 +38,19 @@
                                         <Condition Property="IsMouseOver" Value="True"/>
                                         <Condition Property="IsChecked" Value="False"/>
                                     </MultiTrigger.Conditions>
-                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
+                                    <Setter TargetName="Frame" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBrushKey}}"/>
+                                    <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBorderBrushKey}}"/>
                                 </MultiTrigger>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionTextBrushKey}}"/>
                                     <Setter Property="FontWeight" Value="SemiBold"/>
-                                    <Setter TargetName="Frame" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"/>
+                                    <Setter TargetName="Frame" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionBrushKey}}"/>
                                     <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"/>
                                 </Trigger>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Frame" Property="Opacity" Value="0.72"/>
+                                    <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter TargetName="Frame" Property="Opacity" Value="1"/>
                                     <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.DisabledTextBrushKey}}"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>

@@ -7,17 +7,11 @@
              FontSize="14" ClipToBounds="True" UseLayoutRounding="True" SnapsToDevicePixels="True">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="22"/>
+        <Style x:Key="Card" TargetType="Border" BasedOn="{StaticResource {x:Static theme:MosaicTheme.GroupSurfaceKey}}">
+            <Setter Property="Padding" Value="16"/>
             <Setter Property="Margin" Value="0,0,0,16"/>
         </Style>
-        <Style x:Key="CardTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="16"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+        <Style x:Key="CardTitle" TargetType="TextBlock" BasedOn="{StaticResource {x:Static theme:MosaicTheme.SectionTextKey}}">
             <Setter Property="Margin" Value="0,0,0,12"/>
         </Style>
         <Style x:Key="FieldLabel" TargetType="TextBlock">
@@ -46,8 +40,8 @@
         </Style>
     </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="20,20,20,24">
-            <TextBlock Text="{DynamicResource Maintenance.Subtitle}" Style="{StaticResource HintText}" Margin="0,0,0,18"/>
+        <StackPanel Margin="16" MaxWidth="880" HorizontalAlignment="Left">
+            <TextBlock Text="{DynamicResource Maintenance.Subtitle}" Style="{StaticResource HintText}" Margin="0,0,0,12"/>
 
             <Border Style="{StaticResource Card}">
                 <StackPanel>
@@ -90,7 +84,7 @@
                     </Grid>
                     <WrapPanel>
                         <Button Content="{DynamicResource Maintenance.Storage.Migrate}" Command="{Binding MigrateCommand}"
-                                MinHeight="38" Padding="18,0"
+                                MinHeight="38" Padding="12,6"
                                 Style="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonKey}}"
                                 AutomationProperties.AutomationId="StorageMigrateButton"/>
                         <TextBlock Text="{DynamicResource Maintenance.Busy}" VerticalAlignment="Center" Margin="14,0,0,0"
@@ -108,7 +102,7 @@
                     <TextBlock Text="{DynamicResource Maintenance.App.DataRoot}" Style="{StaticResource FieldLabel}"/>
                     <TextBlock Text="{Binding DataRoot}" Style="{StaticResource PathText}"/>
                     <Button Content="{DynamicResource Maintenance.App.Repair}" Command="{Binding RepairCommand}"
-                            MinHeight="38" Padding="18,0" HorizontalAlignment="Left"
+                            MinHeight="38" Padding="12,6" HorizontalAlignment="Left"
                             AutomationProperties.AutomationId="RepairInstallButton"/>
                     <Border Style="{StaticResource SectionDivider}"/>
                     <TextBlock Text="{DynamicResource Maintenance.App.UninstallTitle}" FontWeight="SemiBold" Margin="0,0,0,10"/>
@@ -118,7 +112,7 @@
                         <TextBlock Text="{DynamicResource Maintenance.App.DeleteData}" TextWrapping="Wrap"/>
                     </CheckBox>
                     <Button Content="{DynamicResource Maintenance.App.Uninstall}" Command="{Binding UninstallCommand}"
-                            MinHeight="38" Padding="18,0" HorizontalAlignment="Left"
+                            MinHeight="38" Padding="12,6" HorizontalAlignment="Left"
                             Style="{DynamicResource {x:Static theme:MosaicTheme.DangerButtonKey}}"
                             AutomationProperties.AutomationId="UninstallButton"/>
                     <TextBlock Text="{DynamicResource Maintenance.App.Hint}" Style="{StaticResource HintText}"/>
@@ -127,7 +121,7 @@
 
             <Border Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
                     BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-                    BorderThickness="1" CornerRadius="8" Padding="14,10"
+                    BorderThickness="1" CornerRadius="8" Padding="12,8"
                     Visibility="{Binding HasStatus, Converter={StaticResource BoolVisibility}}">
                 <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
             </Border>

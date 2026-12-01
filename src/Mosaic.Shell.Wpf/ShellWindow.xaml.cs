@@ -134,31 +134,25 @@ public partial class ShellWindow : Window, IAsyncDisposable
         SidebarColumn.Width = new GridLength(compact ? _railWidth :
             _resizedSidebarWidth is { } resized ? ClampSidebarWidth(resized) : _fullWidth);
         var railInset = Math.Max(1, Math.Floor((_railWidth - 45) / 2));
-        SidebarContent.Margin = compact ? new Thickness(railInset, 20, railInset, 18) : new Thickness(20, 28, 16, 22);
-        BrandPanel.Margin = compact ? new Thickness(0, 0, 0, 28) : new Thickness(2, 0, 0, 42);
+        SidebarContent.Margin = compact ? new Thickness(railInset, 20, railInset, 18) : new Thickness(12, 20, 12, 16);
+        BrandPanel.Margin = compact ? new Thickness(0, 0, 0, 28) : new Thickness(4, 0, 0, 24);
         BrandLockup.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         BrandMark.Width = compact ? 40 : 30;
         BrandMark.Height = compact ? 40 : 30;
         BrandMark.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 9, 0);
         BrandText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        BrandTagline.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         StatusText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         StatusDetail.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         VersionText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         WorkspaceStatusDot.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 8, 0);
         WorkspaceStatusDot.Width = compact ? 9 : 7;
         WorkspaceStatusDot.Height = compact ? 9 : 7;
-        WorkspaceStatusCard.Width = double.NaN;
-        WorkspaceStatusCard.Height = double.NaN;
-        WorkspaceStatusCard.Padding = compact ? new Thickness(0) : new Thickness(12, 10, 12, 10);
-        WorkspaceStatusCard.Background = compact
-            ? System.Windows.Media.Brushes.Transparent
-            : (System.Windows.Media.Brush?)TryFindResource(Mosaic.Presentation.Wpf.MosaicTheme.SurfaceMutedBrushKey) ?? System.Windows.Media.Brushes.Transparent;
-        WorkspaceStatusCard.BorderBrush = compact
-            ? System.Windows.Media.Brushes.Transparent
-            : (System.Windows.Media.Brush?)TryFindResource(Mosaic.Presentation.Wpf.MosaicTheme.BorderBrushKey) ?? System.Windows.Media.Brushes.Transparent;
+        WorkspaceStatusCard.Padding = compact ? new Thickness(0) : new Thickness(8, 4, 8, 4);
         WorkspaceStatusCard.BorderThickness = compact ? new Thickness(0) : new Thickness(1);
-        TopBar.Padding = compact ? new Thickness(20, 0, 20, 0) : new Thickness(32, 0, 32, 0);
+        if (compact)
+            WorkspaceStatusCard.Background = System.Windows.Media.Brushes.Transparent;
+        else
+            WorkspaceStatusCard.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, MosaicTheme.SurfaceMutedBrushKey);
         StatusBar.Padding = compact ? new Thickness(20, 0, 20, 0) : new Thickness(32, 0, 32, 0);
         PageContent.Margin = _pageMargin;
     }

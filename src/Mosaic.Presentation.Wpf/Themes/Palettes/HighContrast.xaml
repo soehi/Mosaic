@@ -49,4 +49,12 @@
                      Color="{DynamicResource {x:Static SystemColors.WindowColorKey}}"/>
     <SolidColorBrush x:Key="{x:Static theme:MosaicTheme.DisabledTextBrushKey}"
                      Color="{DynamicResource {x:Static SystemColors.GrayTextColorKey}}"/>
+    <SolidColorBrush x:Key="{x:Static theme:MosaicTheme.ControlHoverBrushKey}" Color="{DynamicResource {x:Static SystemColors.WindowColorKey}}"/>
+    <SolidColorBrush x:Key="{x:Static theme:MosaicTheme.ControlPressedBrushKey}" Color="{DynamicResource {x:Static SystemColors.WindowColorKey}}"/>
+    <SolidColorBrush x:Key="{x:Static theme:MosaicTheme.AccentPressedBrushKey}" Color="{DynamicResource {x:Static SystemColors.HighlightColorKey}}"/>
+    <SolidColorBrush x:Key="{x:Static theme:MosaicTheme.SelectionIndicatorBrushKey}" Color="{DynamicResource {x:Static SystemColors.HighlightColorKey}}"/>
+    <SolidColorBrush x:Key="{x:Static theme:MosaicTheme.NavigationSelectionBrushKey}" Color="{DynamicResource {x:Static SystemColors.HighlightColorKey}}"/>
+    <SolidColorBrush x:Key="{x:Static theme:MosaicTheme.NavigationSelectionTextBrushKey}" Color="{DynamicResource {x:Static SystemColors.HighlightTextColorKey}}"/>
+    <SolidColorBrush x:Key="{x:Static theme:MosaicTheme.NavigationIndicatorBrushKey}" Color="{DynamicResource {x:Static SystemColors.HighlightTextColorKey}}"/>
+    <SolidColorBrush x:Key="{x:Static theme:MosaicTheme.SelectedSurfaceBrushKey}" Color="{DynamicResource {x:Static SystemColors.WindowColorKey}}"/>
 </ResourceDictionary>

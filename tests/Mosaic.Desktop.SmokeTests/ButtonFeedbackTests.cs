@@ -97,12 +97,14 @@ public sealed partial class DesktopTests
                 var button = buttons[index];
                 var face = Face(button);
                 var idleBorder = face.BorderBrush;
+                var idleBackground = face.Background;
                 MoveTo(button, button.ActualWidth / 2, button.ActualHeight / 2);
                 await UntilCondition(() => button.IsMouseOver, "Button did not receive pointer hover");
-                Assert.Equal(0.88, face.Opacity);
+                Assert.Same(MosaicTheme.GetHoverBackground(button), face.Background);
                 SendMouse(0, 0, 2);
                 await UntilCondition(() => button.IsPressed, "Button did not enter pressed state");
-                Assert.Equal(0.72, face.Opacity);
+                Assert.Same(MosaicTheme.GetPressedBackground(button), face.Background);
+                Assert.Equal(1, face.Opacity);
                 SendMouse(0, 0, 4);
                 await UntilCondition(() => clicks[index] == 1, "Pointer release did not click exactly once");
                 Assert.False(button.IsPressed);
@@ -110,14 +112,15 @@ public sealed partial class DesktopTests
                 Assert.True(button.IsKeyboardFocused);
                 Assert.False(HasFocusMark(button));
                 // 真实指针可能被外部输入移走（本机使用中跑 smoke），释放后重新定位到按钮中心，
-                // 确认仍处于悬停态再校验反馈亮度。
+                // 确认仍处于悬停态再校验背景画刷。
                 MoveTo(button, button.ActualWidth / 2, button.ActualHeight / 2);
                 await UntilCondition(() => button.IsMouseOver, "Button did not regain pointer hover");
-                Assert.Equal(0.88, face.Opacity);
+                Assert.Same(MosaicTheme.GetHoverBackground(button), face.Background);
                 MoveTo(panel, 0, panel.ActualHeight - 1);
                 await UntilCondition(() => !button.IsMouseOver, "Pointer did not leave the button");
                 Assert.Equal(1, face.Opacity);
                 Assert.Same(idleBorder, face.BorderBrush);
+                Assert.Same(idleBackground, face.Background);
             }
 
             PressKey(0x09); // Tab
@@ -128,11 +131,11 @@ public sealed partial class DesktopTests
             await UntilCondition(() => quiet.IsKeyboardFocused && HasFocusMark(quiet), "Shift+Tab did not return keyboard focus");
             SendKey(0x20, false); // Space
             await UntilCondition(() => quiet.IsPressed, "Space did not press the focused button");
-            Assert.Equal(0.72, Face(quiet).Opacity);
+            Assert.Same(MosaicTheme.GetPressedBackground(quiet), Face(quiet).Background);
             SendKey(0x20, true);
             await UntilCondition(() => clicks[3] == 2, "Space release did not click exactly once");
             Assert.False(quiet.IsPressed);
-            Assert.Equal(1, Face(quiet).Opacity);
+            Assert.Same(quiet.Background, Face(quiet).Background);
             Assert.True(HasFocusMark(quiet));
             PressKey(0x0D); // Enter
             await UntilCondition(() => clicks[3] == 3 || clicks[1] == 2, "Enter did not activate the focused or default button");
@@ -148,12 +151,11 @@ public sealed partial class DesktopTests
             await UntilCondition(() => !quiet.IsMouseCaptured, "Drag release did not release capture");
             Assert.Equal(6, clicks.Sum());
             Assert.False(HasFocusMark(quiet));
-            Assert.Equal(1, Face(quiet).Opacity);
+            Assert.Same(quiet.Background, Face(quiet).Background);
 
             quiet.IsEnabled = false;
             MoveTo(quiet, quiet.ActualWidth / 2, quiet.ActualHeight / 2);
             await Task.Delay(80);
-            Assert.Equal(1, Face(quiet).Opacity);
             Assert.Equal(window.Resources[MosaicTheme.DisabledSurfaceBrushKey], Face(quiet).Background);
         }
         finally

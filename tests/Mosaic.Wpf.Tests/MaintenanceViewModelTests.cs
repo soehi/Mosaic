@@ -1,6 +1,7 @@
 using Mosaic.Contracts;
 using Mosaic.Maintenance.Contracts;
 using Mosaic.Maintenance.Wpf.Internal;
+using Mosaic.Presentation.Wpf;
 using Mosaic.Presentation.Contracts;
 using Mosaic.Storage.Contracts;
 
@@ -188,6 +189,29 @@ public sealed class MaintenanceViewModelTests
         Assert.Equal(0, System.Windows.Controls.Grid.GetRow(button));
         Assert.Equal(1, System.Windows.Controls.Grid.GetColumn(button));
         return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData(MosaicThemeVariant.Light, false)]
+    [InlineData(MosaicThemeVariant.Dark, true)]
+    [InlineData(MosaicThemeVariant.HighContrast, true)]
+    public Task Maintenance_storage_controls_fit_compact_width(MosaicThemeVariant variant, bool english) => Sta.Run(async () =>
+    {
+        var view = ThemedView();
+        view.Resources.MergedDictionaries.Add(MaintenanceLocalizationDictionaries.Dictionary(english));
+        MosaicThemeManager.Apply(view.Resources, variant);
+        var model = Assert.IsType<MaintenanceViewModel>(view.DataContext);
+        await model.InitializeAsync();
+        const int width = 560, height = 680;
+        view.Measure(new System.Windows.Size(width, height));
+        view.Arrange(new System.Windows.Rect(0, 0, width, height));
+        view.UpdateLayout();
+        var browse = Assert.IsType<System.Windows.Controls.Button>(view.FindName("BrowseButton"));
+        Assert.NotNull(browse.Content);
+        Assert.Equal(1, System.Windows.Controls.Grid.GetRow(browse));
+        Assert.InRange(browse.TranslatePoint(new System.Windows.Point(browse.ActualWidth, 0), view).X, 1, width);
+        PreviewCaptureTests.Render(view, width, height, System.IO.Path.Combine(PreviewCaptureTests.EvidenceDirectory(),
+            $"maintenance-{variant.ToString().ToLowerInvariant()}.png"));
     });
 
     private static Mosaic.Maintenance.Wpf.Views.MaintenanceView ThemedView()

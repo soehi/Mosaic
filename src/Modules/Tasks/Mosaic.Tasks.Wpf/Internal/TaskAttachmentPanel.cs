@@ -34,9 +34,9 @@ internal sealed class TaskAttachmentPanel : StackPanel
         {
             var row = new Border
             {
-                Padding = new Thickness(6, 3, 6, 3),
-                Margin = new Thickness(0, 0, 0, 3),
-                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(8, 4, 8, 4),
+                Margin = new Thickness(0, 0, 0, 4),
+                CornerRadius = new CornerRadius(4),
                 Cursor = Cursors.SizeAll,
                 Tag = attachment,
                 ToolTip = TaskLocalization.Localize("Tasks.Attachments.DragHint", "拖出以复制导出")
@@ -55,7 +55,7 @@ internal sealed class TaskAttachmentPanel : StackPanel
             name.SetResourceReference(TextBlock.ForegroundProperty, MosaicTheme.TextPrimaryBrushKey);
             var size = new TextBlock
             {
-                FontSize = 11,
+                FontSize = 12,
                 Text = TaskAttachmentVisuals.SizeLabel(attachment.SizeBytes),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 0, 0)
