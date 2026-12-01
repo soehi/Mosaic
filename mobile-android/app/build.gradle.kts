@@ -42,8 +42,12 @@ android {
     }
 
     buildTypes {
+        // 正式 .NET Android 客户端（0.3.17）同样使用 app.mosaic.tasks 且签名不同。
+        // Debug 必须带后缀，否则安装会要求卸载正式版，连带删除桌面小组件与本地数据。
+        // Release 仍保持 app.mosaic.tasks，作为 M5 同证书升级的包名。
         debug {
-            applicationIdSuffix = ""
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
         }
         release {
             isMinifyEnabled = false

@@ -24,7 +24,9 @@ cd D:\Code\Mosaic\mobile-android
 .\gradlew.bat :core:testDebugUnitTest :app:testDebugUnitTest
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`（`applicationId = app.mosaic.tasks`）。
+产物：`app/build/outputs/apk/debug/app-debug.apk`（Debug `applicationId = app.mosaic.tasks.debug`，Release 仍为 `app.mosaic.tasks`）。
+
+Debug 包名的 `.debug` 后缀是硬性约定：正式 .NET Android 客户端（0.3.17）使用 `app.mosaic.tasks` 且签名不同。不带后缀的 Debug APK 安装时会要求先卸载正式版，正式版的小组件实例与本地数据会一并消失。带后缀后两个版本可在同一设备共存，正式版的小组件不受影响。
 
 构建约定（不要随手改）：
 
@@ -127,8 +129,10 @@ adb install -r D:\Code\Mosaic\mobile-android\app\build\outputs\apk\debug\app-deb
 
 - 每组规范化服务器地址与服务端账号 ID 有独立的 Room 数据库。任务、附件、epoch 与游标随账号隔离，离线重启读取当前账号的缓存。
 - 从旧 M1 Debug APK 覆盖安装时，旧 `mosaic-tasks.db` 留在应用私有目录。旧库没有可信的账号归属信息，新版首次在线同步从服务端重新建立快照。原令牌仍有效时可以继续使用，首次同步前离线列表为空。
+- 旧版 M1 Debug（无后缀，`app.mosaic.tasks`）与新版（`app.mosaic.tasks.debug`）是两个独立应用，升级前先卸载旧版，避免桌面上留下两份 Mosaic。
 - 退出登录保留各账号缓存。设置页的清缓存仅清理当前账号。卸载应用由系统删除该应用的数据。
-- 已安装正式 .NET Android 客户端的设备需要等 M5 的同证书、更高版本号 APK，当前 Debug APK 用于独立测试设备或模拟器。
+- 已安装正式 .NET Android 客户端的设备不需要卸载正式版：Debug 以 `.debug` 后缀共存。正式覆盖升级仍等 M5 的同证书、更高版本号 APK。
+- 如果此前误装过无后缀的 M1 Debug，正式版已被替换：先卸载 `app.mosaic.tasks`，安装 `deploy/mosaic-mobile-0.3.17-release.apk` 恢复正式版与桌面小组件，再安装新的 `app.mosaic.tasks.debug`。
 
 ## 7. M1 明确不做
 
