@@ -149,14 +149,17 @@ public sealed class MobileKernel
         }
     }
 
-    public async Task<IReadOnlyList<CardTaskRow>> ReadWidgetRowsAsync(string owner, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<CardTaskRow>> ReadWidgetRowsAsync(string owner, CancellationToken cancellationToken) =>
+        ReadWidgetRowsAsync(owner, archived: false, cancellationToken);
+
+    public async Task<IReadOnlyList<CardTaskRow>> ReadWidgetRowsAsync(string owner, bool archived, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var (_, _, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
             return projection is not null && projection.OwnerKey == owner
-                ? await projection.ListWidgetRowsAsync(cancellationToken).ConfigureAwait(false) : [];
+                ? await projection.ListWidgetRowsAsync(archived, cancellationToken).ConfigureAwait(false) : [];
         }
         finally
         {

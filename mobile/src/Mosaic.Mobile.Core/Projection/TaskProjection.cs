@@ -974,7 +974,10 @@ public sealed class TaskProjection : IAsyncDisposable
         }
     }
 
-    public async Task<IReadOnlyList<CardTaskRow>> ListWidgetRowsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<CardTaskRow>> ListWidgetRowsAsync(CancellationToken cancellationToken) =>
+        await ListWidgetRowsAsync(archived: false, cancellationToken).ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<CardTaskRow>> ListWidgetRowsAsync(bool archived, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -984,7 +987,11 @@ public sealed class TaskProjection : IAsyncDisposable
                 return [];
             }
 
-            await using var command = CreateCommand("""
+            await using var command = CreateCommand(archived ? """
+                SELECT id,title,is_completed FROM tasks
+                WHERE owner_key=$owner AND archived_at_utc IS NOT NULL
+                ORDER BY archived_at_utc DESC,updated_at_utc DESC,id ASC;
+                """ : """
                 SELECT id,title,is_completed FROM tasks
                 WHERE owner_key=$owner AND archived_at_utc IS NULL
                 ORDER BY updated_at_utc DESC,id ASC;

@@ -4,7 +4,10 @@
   <string name="widget_label">Mosaic 任务</string>
   <string name="widget_description">显示所有未归档任务。双击有备注的任务查看详情，点行尾图标归档。</string>
   <string name="widget_empty">暂无未归档任务</string>
+  <string name="widget_archived_empty">暂无已归档任务</string>
   <string name="widget_task_archive">归档任务</string>
+  <string name="widget_show_archived">显示已归档任务</string>
+  <string name="widget_show_unarchived">返回未归档任务</string>
   <string name="widget_detail_collapse">收起任务详情</string>
   <string name="widget_detail_unavailable">任务详情已不可用</string>
   <string name="widget_default_headline">正在同步</string>

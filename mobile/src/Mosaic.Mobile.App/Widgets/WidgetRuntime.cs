@@ -190,6 +190,26 @@ internal static class WidgetRuntime
         }
     }
 
+    public static void ToggleArchived(Context context, int id)
+    {
+        _ = WidgetPageStore.ToggleArchived(context, id);
+        ForgetWidget(id);
+        var manager = AppWidgetManager.GetInstance(context);
+        if (manager is null || !InstanceIds(context, manager).Contains(id)) return;
+
+        CardModel? current;
+        lock (RenderGate)
+        {
+            current = _lastModel;
+            if (current is not null)
+            {
+                WidgetRenderer.Render(context, manager, id, current, detailId: null);
+            }
+        }
+        if (current is null) _ = RenderCachedAsync(context);
+        WidgetRenderer.NotifyRowsChanged(context);
+    }
+
     public static void CollapseTask(Context context, int id)
     {
         ForgetWidget(id);

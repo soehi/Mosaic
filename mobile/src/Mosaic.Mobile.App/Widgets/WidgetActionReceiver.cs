@@ -13,6 +13,7 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
     public const string ActionTask = "app.mosaic.tasks.action.TASK";
     public const string ActionRefresh = "app.mosaic.tasks.action.REFRESH";
     public const string ActionCollapse = "app.mosaic.tasks.action.COLLAPSE";
+    public const string ActionToggleArchived = "app.mosaic.tasks.action.TOGGLE_ARCHIVED";
     public const string ExtraTaskId = "task_id";
     public const string ExtraAction = "action";
     public const string ExtraWidgetId = "widget_id";
@@ -41,6 +42,13 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
         {
             ForgetWidget(widgetId);
             WidgetRuntime.CollapseTask(appContext, widgetId);
+            return;
+        }
+
+        if (intent.Action == ActionToggleArchived)
+        {
+            ForgetWidget(widgetId);
+            WidgetRuntime.ToggleArchived(appContext, widgetId);
             return;
         }
 

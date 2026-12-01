@@ -2,13 +2,13 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_background">
   <ListView android:id="@+id/widget_list" android:layout_width="match_parent"
-      android:layout_height="48dp" android:layout_gravity="center_vertical" android:layout_marginEnd="48dp"
+      android:layout_height="48dp" android:layout_gravity="center_vertical" android:layout_marginEnd="92dp"
       android:paddingStart="28dp"
       android:divider="@null" android:dividerHeight="0dp" android:scrollbars="none"
       android:cacheColorHint="@android:color/transparent" android:listSelector="@android:color/transparent" />
   <LinearLayout android:id="@+id/widget_auth" android:layout_width="match_parent"
       android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal"
-      android:paddingStart="16dp" android:paddingEnd="84dp" android:visibility="gone">
+      android:paddingStart="32dp" android:paddingEnd="92dp" android:visibility="gone">
     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
         android:layout_weight="1" android:orientation="vertical">
       <TextView android:id="@+id/widget_auth_text" android:layout_width="match_parent"

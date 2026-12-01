@@ -43,7 +43,9 @@ internal static class WidgetRenderer
     {
         var views = new RemoteViews(context.PackageName, viewport.Rows == 2 ? Resource.Layout.widget_tasks_tall : Resource.Layout.widget_tasks);
         var signedOut = IsSignedOut(model);
-        var showList = pairing is null && model.State == CardState.Ready && model.Rows.Count > 0;
+        var showingArchived = WidgetPageStore.IsArchived(context, appWidgetId);
+        var showList = pairing is null && model.OwnerKey is not null && !signedOut
+            && (model.State == CardState.Empty || model.State == CardState.Ready && (showingArchived || model.Rows.Count > 0));
         var expired = model.State == CardState.SessionExpired;
         var refreshing = WidgetRefreshWorker.IsRefreshing;
         var headline = refreshing && pairing is null ? string.Empty : pairing?.Headline ?? (signedOut
@@ -56,6 +58,11 @@ internal static class WidgetRenderer
         views.SetViewVisibility(Resource.Id.widget_auth, showList ? ViewStates.Gone : ViewStates.Visible);
         views.SetTextViewText(Resource.Id.widget_auth_text, headline);
         views.SetTextViewText(Resource.Id.widget_auth_detail, detail);
+        if (showingArchived && model.OwnerKey is not null && model.Rows.Count == 0)
+        {
+            views.SetViewVisibility(Resource.Id.widget_list, ViewStates.Visible);
+            views.SetViewVisibility(Resource.Id.widget_auth, ViewStates.Gone);
+        }
         views.SetViewVisibility(Resource.Id.widget_scan_button, signedOut && pairing?.InProgress != true ? ViewStates.Visible : ViewStates.Gone);
 
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
@@ -70,6 +77,13 @@ internal static class WidgetRenderer
         views.SetViewVisibility(Resource.Id.widget_refresh_button, refreshing ? ViewStates.Gone : ViewStates.Visible);
         views.SetViewVisibility(Resource.Id.widget_refresh_progress, refreshing ? ViewStates.Visible : ViewStates.Gone);
         views.SetOnClickPendingIntent(Resource.Id.widget_refresh_button, RefreshPendingIntent(context, appWidgetId));
+        views.SetOnClickPendingIntent(Resource.Id.widget_archive_page_button, ArchivePagePendingIntent(context, appWidgetId));
+        views.SetViewVisibility(Resource.Id.widget_archive_page_button,
+            model.OwnerKey is not null && !signedOut && pairing is null ? ViewStates.Visible : ViewStates.Gone);
+        views.SetImageViewResource(Resource.Id.widget_archive_page_button, showingArchived
+            ? Resource.Drawable.widget_unarchive_icon : Resource.Drawable.widget_archive_icon);
+        views.SetContentDescription(Resource.Id.widget_archive_page_button, context.GetString(showingArchived
+            ? Resource.String.widget_show_unarchived : Resource.String.widget_show_archived));
         return views;
     }
 
@@ -78,6 +92,18 @@ internal static class WidgetRenderer
         var views = new RemoteViews(context.PackageName, Resource.Layout.widget_task_detail);
         BindAdapter(context, views, appWidgetId, owner, rowHeightPx: 0, taskId);
         BindServerStatus(context, views, model);
+        views.SetTextViewText(Resource.Id.widget_detail_title, model.Rows.FirstOrDefault(row => row.Id == taskId)?.Title ?? string.Empty);
+        var refreshing = WidgetRefreshWorker.IsRefreshing;
+        views.SetViewVisibility(Resource.Id.widget_refresh_button, refreshing ? ViewStates.Gone : ViewStates.Visible);
+        views.SetViewVisibility(Resource.Id.widget_refresh_progress, refreshing ? ViewStates.Visible : ViewStates.Gone);
+        views.SetOnClickPendingIntent(Resource.Id.widget_refresh_button, RefreshPendingIntent(context, appWidgetId));
+        views.SetViewVisibility(Resource.Id.widget_archive_page_button,
+            model.OwnerKey is not null && !IsSignedOut(model) ? ViewStates.Visible : ViewStates.Gone);
+        views.SetImageViewResource(Resource.Id.widget_archive_page_button,
+            WidgetPageStore.IsArchived(context, appWidgetId) ? Resource.Drawable.widget_unarchive_icon : Resource.Drawable.widget_archive_icon);
+        views.SetContentDescription(Resource.Id.widget_archive_page_button, context.GetString(WidgetPageStore.IsArchived(context, appWidgetId)
+            ? Resource.String.widget_show_unarchived : Resource.String.widget_show_archived));
+        views.SetOnClickPendingIntent(Resource.Id.widget_archive_page_button, ArchivePagePendingIntent(context, appWidgetId));
         views.SetOnClickPendingIntent(Resource.Id.widget_detail_collapse,
             ControlPendingIntent(context, appWidgetId, WidgetActionReceiver.ActionCollapse, "collapse", 0x4D4F3300));
         return views;
@@ -108,7 +134,8 @@ internal static class WidgetRenderer
         }
         // The owner can contain separators that a URI would reject; keep it in
         // the extras and use only a stable-per-process hash for adapter identity.
-        var key = $"{rowHeightPx}/{detailId?.ToString("N") ?? "list"}/{owner.GetHashCode():X8}";
+        var archivePage = WidgetPageStore.IsArchived(context, id);
+        var key = $"{rowHeightPx}/{detailId?.ToString("N") ?? (archivePage ? "archived" : "list")}/{owner.GetHashCode():X8}";
         adapter.SetData(Android.Net.Uri.Parse($"mosaic-widget://rows/{id}/{key}"));
 #pragma warning disable CA1422
         views.SetRemoteAdapter(Resource.Id.widget_list, adapter);
@@ -210,6 +237,9 @@ internal static class WidgetRenderer
 
     private static PendingIntent RefreshPendingIntent(Context context, int appWidgetId) =>
         ControlPendingIntent(context, appWidgetId, WidgetActionReceiver.ActionRefresh, "refresh", 0x4D4F3200);
+
+    private static PendingIntent ArchivePagePendingIntent(Context context, int appWidgetId) =>
+        ControlPendingIntent(context, appWidgetId, WidgetActionReceiver.ActionToggleArchived, "archive-page", 0x4D4F3400);
 
     private static PendingIntent ControlPendingIntent(Context context, int appWidgetId, string action, string path, int requestCode)
     {

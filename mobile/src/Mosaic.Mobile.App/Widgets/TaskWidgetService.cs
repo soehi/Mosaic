@@ -46,7 +46,7 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
             return;
         }
 
-        _rows = MobileServices.Kernel.ReadWidgetRowsAsync(owner, CancellationToken.None).GetAwaiter().GetResult();
+        _rows = MobileServices.Kernel.ReadWidgetRowsAsync(owner, WidgetPageStore.IsArchived(context, widgetId), CancellationToken.None).GetAwaiter().GetResult();
         WidgetDiagnostics.LogOptions(context, widgetId);
     }
 
@@ -64,7 +64,8 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         if (rows.Count == 0)
         {
             var empty = new RemoteViews(context.PackageName, Resource.Layout.widget_task_empty);
-            empty.SetTextViewText(Resource.Id.widget_empty_text, context.GetString(Resource.String.widget_empty));
+            empty.SetTextViewText(Resource.Id.widget_empty_text, context.GetString(WidgetPageStore.IsArchived(context, widgetId)
+                ? Resource.String.widget_archived_empty : Resource.String.widget_empty));
             ConfigureHeight(empty, Resource.Id.widget_empty_text);
             return empty;
         }
@@ -87,7 +88,6 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         views.SetOnClickFillInIntent(Resource.Id.widget_row_title, body);
         views.SetOnClickFillInIntent(Resource.Id.widget_row_circle,
             row.IsCompleted ? body : RowAction(row.Id, CardActionCodec.CompleteWire));
-        views.SetOnClickFillInIntent(Resource.Id.widget_row_archive, RowAction(row.Id, CardActionCodec.ArchiveWire));
         return views;
     }
 

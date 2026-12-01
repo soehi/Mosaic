@@ -188,6 +188,7 @@ public sealed class KernelTests : IDisposable
         Assert.Equal(CommandOutcome.Queued,
             (await harness.Kernel.SaveTaskIntentAsync(completedId, TaskAction.Archive, owner, ct)).Outcome);
         Assert.DoesNotContain(await harness.Kernel.ReadWidgetRowsAsync(owner, ct), row => row.Id == completedId);
+        Assert.Contains(await harness.Kernel.ReadWidgetRowsAsync(owner, archived: true, ct), row => row.Id == completedId);
         Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(completedId, owner, ct));
         Assert.True((await projection.FindAsync(completedId, ct))!.IsCompleted);
         Assert.Empty(harness.Api.Requests);

@@ -8,13 +8,8 @@
         android:background="@drawable/widget_circle_ripple" android:clickable="true" android:focusable="false"
         android:scaleType="centerInside" android:src="@drawable/widget_circle_outline" />
     <TextView android:id="@+id/widget_row_title" android:layout_width="0dp" android:layout_height="match_parent"
-        android:layout_weight="1" android:layout_marginEnd="34dp" android:gravity="center_vertical"
+        android:layout_weight="1" android:layout_marginEnd="0dp" android:gravity="center_vertical"
         android:ellipsize="end" android:fontFamily="sans-serif-medium"
         android:maxLines="1" android:textColor="@color/widget_on_surface" android:textSize="14sp" />
   </LinearLayout>
-  <ImageView android:id="@+id/widget_row_archive" android:layout_width="32dp" android:layout_height="32dp"
-      android:layout_gravity="top|end" android:layout_marginTop="2dp" android:layout_marginEnd="2dp"
-      android:background="@drawable/widget_circle_ripple" android:clickable="true" android:focusable="false"
-      android:contentDescription="@string/widget_task_archive" android:scaleType="centerInside"
-      android:src="@drawable/widget_archive_icon" />
 </FrameLayout>
