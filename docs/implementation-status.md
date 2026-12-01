@@ -21,6 +21,14 @@
 **验证**：`Mosaic.Mobile.Core`、`Mosaic.Mobile.App` 构建 0 警告 0 错误；`Mosaic.Mobile.Tests` 37 项通过。真机交互、覆盖安装、流体云与联调未验证。
 
 
+## Android 0.3.17 独立候选（2026-12-01）
+
+- **根因位置** `mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs` 的 `BindRightControls` 原先只在刷新时更新无障碍描述。0.3.16 加入旋转后，`Resources/animator/widget_refresh_rotation.xml:4` 和 `Widgets/WidgetRefreshWorker.cs:11` 又分别将单圈和最短反馈固定为 700ms。
+- **改动位置** `mobile/` 与工作分支 `86a1f19` 的同目录完全一致。`WidgetRenderer.BindRightControls` 互斥显示静止与旋转箭头。两个时长参数均缩至 450ms。`Mosaic.Mobile.App.csproj:12` 将显示版本设为 0.3.17，版本码为 22。`TaskWidgetService.TaskRowFactory` 与 `WidgetTaskActionWorker.DoWork` 分别绑定列表与处理任务完成状态。其余导入文件见本提交差异和 [移动端实施记录](../mobile/docs/implementation-status.md)。`docs/releases/changelog.md` 记录试用行为。
+- **协议测试** `mobile/tests/Mosaic.Mobile.Tests/CanonicalJsonTests.cs:13` 读取根目录下的 `docs/fixtures/sync-v2/complete-reconcile-v2.json`。仅导入 `mobile/` 时主线缺少该样本，测试以 `DirectoryNotFoundException` 失败。补入工作分支同一份共享样本后，独立候选通过 96 项 Android Core 测试。兼容工作分支另跑 `MobileCrossEndTests`、`MobilePairingTests` 和 `SyncV2Tests`，共 27 项通过；这些测试不能代替 ARM64 手机上实际扫码与桌面同步。
+- **升级与回滚** 同签 0.3.16 可覆盖安装，保留配对配置、任务投影和小组件绑定。旧版投影迁移沿用 `Platform/LegacyInstallCleanup.cs`。从 0.3.17 回滚时，用兼容基线重建同包名、同签名且版本码至少为 22 的 APK。
+- **合入条件** `PairingWorker` 调用 `/v1/mobile/pairing/*`，`MosaicSyncTransport` 使用 `/v1/sync/capabilities`、v2 命令和快照契约。基线 `854c2f2` 的 `ServerApplication.cs` 未注册移动配对路由，`SyncEndpoints.cs` 未提供所需 v2 契约，桌面端也缺少发码入口。合入前需具备兼容的桌面和服务端，使用 ARM64 手机验证覆盖升级、扫码配对和双向完成状态同步。
+
 ## 0.18.14：任务查询分页投影、主列表差量更新与整表恢复批量通知（2026-11-24）
 
 本轮落实性能评审里优先级最高的三项：任务查询收窄为投影 + `LIMIT`/`COUNT`、主列表改为按 Id 差量更新行、整份备份恢复只发一次批量变更通知。附带把发布校验的历史长度上限从 20000 放宽到 40000 字符——0.18.13 之后整条发布历史已达 19959 字符，任何新条目都会在验证阶段被拒绝。数据目录、设置键与模块装配均未变。

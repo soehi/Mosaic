@@ -15,6 +15,9 @@ public sealed class CardTests
         Assert.True(CardActionCodec.TryParse("refresh", out var refresh));
         Assert.Equal(CardAction.Refresh, refresh);
 
+        Assert.True(CardActionCodec.TryParseTaskAction("toggle-complete", out var taskToggle));
+        Assert.Equal(TaskAction.ToggleComplete, taskToggle);
+
         Assert.False(CardActionCodec.TryParse("restore", out _));
         Assert.False(CardActionCodec.TryParse("delete", out _));
         Assert.False(CardActionCodec.TryParse(null, out _));
@@ -68,5 +71,23 @@ public sealed class CardTests
         var model = CardModelBuilder.Ready(new ProjectionCounts(0, 0, 0), [], FluidCloudStatus.Available());
         Assert.Equal(CardState.Empty, model.State);
         Assert.False(model.HasTasks);
+    }
+
+    [Fact]
+    public void Signed_out_card_prompts_the_scan_binding()
+    {
+        var model = CardModelBuilder.Status(CardState.NeedsSignIn, FluidCloudStatus.Available());
+
+        Assert.Equal("未登录", model.Headline);
+        Assert.Contains("扫码", model.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Expired_session_card_prompts_a_new_scan()
+    {
+        var model = CardModelBuilder.Status(CardState.SessionExpired, FluidCloudStatus.Available());
+
+        Assert.Equal("会话已失效", model.Headline);
+        Assert.Contains("扫码", model.Detail, StringComparison.Ordinal);
     }
 }

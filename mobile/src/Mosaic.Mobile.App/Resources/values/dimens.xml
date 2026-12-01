@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- M3 Expressive widget tokens: 4dp rhythm and shared control sizes. -->
+  <dimen name="m3_space_1">4dp</dimen>
+  <dimen name="m3_space_2">8dp</dimen>
+  <dimen name="m3_space_3">12dp</dimen>
+  <dimen name="m3_space_4">16dp</dimen>
+  <dimen name="m3_icon_24">24dp</dimen>
+  <dimen name="m3_icon_40">40dp</dimen>
+  <dimen name="m3_touch_target">48dp</dimen>
+  <dimen name="m3_row_height">56dp</dimen>
+  <dimen name="m3_corner_large">16dp</dimen>
+  <dimen name="m3_corner_container">28dp</dimen>
+  <dimen name="m3_stroke_thin">1dp</dimen>
+</resources>

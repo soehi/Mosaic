@@ -69,6 +69,16 @@ public static class WireErrorCodes
     public const string SyncConflict = "sync.conflict";
     public const string SyncInvalid = "sync.invalid";
     public const string SyncSnapshotRequired = "sync.snapshot_required";
+    public const string SyncProtocolRequired = "sync.protocol_required";
+    public const string SyncIdempotencyMismatch = "sync.idempotency_mismatch";
+    public const string SyncUnverifiedBase = "sync.unverified_base";
+    public const string SyncAttachmentConflict = "sync.attachment_conflict";
+    public const string SyncAttachmentMetadataRequired = "sync.attachment_metadata_required";
+    public const string SyncCursorInvalid = "sync.cursor_invalid";
+    public const string SyncCommandNotFound = "sync.command_not_found";
+    public const string SyncItemNotFound = "sync.item_not_found";
+    public const string SyncRateLimited = "sync.rate_limited";
+    public const string LegacyWriteUnsupported = "backup.legacy_write_unsupported";
 
     public const string BackupNotFound = "backup.not_found";
     public const string BackupInvalid = "backup.invalid";

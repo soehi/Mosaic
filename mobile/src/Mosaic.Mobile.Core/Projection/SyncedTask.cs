@@ -29,6 +29,13 @@ public sealed record SyncedTask
 
     public required DateTimeOffset CreatedAtUtc { get; init; }
 
+    public DateTimeOffset UpdatedAtUtc { get; init; }
+
+    /// <summary>Untouched server payload used for provenance and conflict display.</summary>
+    public string AuthoritativePayloadJson { get; init; } = string.Empty;
+
+    public string? BaseProofJson { get; init; }
+
     public bool IsArchived => ArchivedAtUtc is not null;
 }
 
@@ -120,17 +127,33 @@ public static class TaskPayload
         }
     }
 
-    public static string SetComplete(string payloadJson, DateTimeOffset now)
+    public static bool IsCompleted(string payloadJson)
+    {
+        using var document = JsonDocument.Parse(payloadJson);
+        return ReadBool(document.RootElement, "isCompleted");
+    }
+
+    public static string? ReadNotes(string payloadJson)
+    {
+        using var document = JsonDocument.Parse(payloadJson);
+        return !document.RootElement.TryGetProperty("notes", out var notes)
+            || notes.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(notes.GetString()) ? null : notes.GetString();
+    }
+
+    public static string SetComplete(string payloadJson, bool isCompleted, DateTimeOffset now)
     {
         var node = Parse(payloadJson);
         var revision = ReadRevision(node) + 1;
-        node["isCompleted"] = true;
-        node["completedAtUtc"] = Format(now);
+        node["isCompleted"] = isCompleted;
+        node["completedAtUtc"] = isCompleted ? Format(now) : null;
         node["restoredAtUtc"] = null;
         node["updatedAtUtc"] = Format(now);
         node["revision"] = revision;
         return node.ToJsonString(JsonWriterOptions());
     }
+
+    public static string SetComplete(string payloadJson, DateTimeOffset now) => SetComplete(payloadJson, true, now);
 
     public static string SetArchived(string payloadJson, DateTimeOffset now)
     {

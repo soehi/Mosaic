@@ -1,114 +1,58 @@
 using Mosaic.Mobile.Core.Api;
 using Mosaic.Mobile.Core.Projection;
-using Mosaic.Mobile.Wire;
 
 namespace Mosaic.Mobile.Core.Sync;
 
-public enum PullOutcome
-{
-    Completed = 0,
-    SessionExpired,
-    Offline,
-    NeedsSnapshot,
-    Error,
-    Cancelled,
-
-    /// <summary>The server sent a task row this client cannot apply.</summary>
-    Protocol,
-}
-
+public enum PullOutcome { Completed, SessionExpired, Offline, NeedsSnapshot, Error, Cancelled, Protocol }
 public sealed record PullResult(PullOutcome Outcome, int Applied, string? ErrorCode)
 {
     public bool IsCompleted => Outcome == PullOutcome.Completed;
 }
 
-/// <summary>
-/// Pulls <c>/v1/sync/changes</c> pages from the projection cursor to the head.
-/// Only task entries are applied. A page is committed together with the cursor
-/// that follows it, so a crash between pages resumes exactly where it stopped.
-/// </summary>
+/// <summary>Compatibility facade; the implementation is the shared v2 coordinator.</summary>
 public sealed class IncrementalSyncService
 {
     public const int PageSize = 200;
 
-    private const int MaxPagesPerRun = 200;
-
-    public async Task<PullResult> RunAsync(
-        IMosaicApi api,
-        TaskProjection projection,
-        string? accessToken,
-        CancellationToken cancellationToken)
+    public async Task<PullResult> RunAsync(IMosaicApi api, TaskProjection projection, string? accessToken, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(api);
-        ArgumentNullException.ThrowIfNull(projection);
-
-        var cursor = projection.Cursor;
-        var applied = 0;
-        for (var page = 0; page < MaxPagesPerRun; page++)
+        if (string.IsNullOrEmpty(accessToken))
         {
-            var path = "v1/sync/changes?limit=" + PageSize.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (!string.IsNullOrWhiteSpace(cursor))
-            {
-                path += "&cursor=" + Uri.EscapeDataString(cursor);
-            }
+            return new PullResult(PullOutcome.SessionExpired, 0, "auth.required");
+        }
 
-            var response = await api.GetAsync<SyncChangePageDto>(path, accessToken, cancellationToken).ConfigureAwait(false);
-            if (response.IsCancelled)
+        var transport = new MosaicSyncTransport(api, new StaticAccessTokenSource(accessToken));
+        if (projection.Epoch is null)
+        {
+            var capabilities = await transport.CapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+            if (capabilities.IsSuccess && capabilities.Value?.Epoch is { } epoch)
             {
-                return new PullResult(PullOutcome.Cancelled, applied, null);
-            }
-
-            if (response.IsTransportFailure)
-            {
-                return new PullResult(PullOutcome.Offline, applied, null);
-            }
-
-            if (response.IsUnauthorized || response.StatusCode == 403)
-            {
-                return new PullResult(PullOutcome.SessionExpired, applied, response.Error?.Code);
-            }
-
-            if (response.StatusCode is 400 or 410 && IsSnapshotRequired(response))
-            {
-                return new PullResult(PullOutcome.NeedsSnapshot, applied, WireErrorCodes.SyncSnapshotRequired);
-            }
-
-            if (!response.IsSuccess || response.Value?.Changes is null)
-            {
-                return new PullResult(PullOutcome.Error, applied, response.Error?.Code);
-            }
-
-            var current = response.Value;
-            try
-            {
-                await projection
-                    .ApplyChangesAsync(current.Changes, current.NextCursor ?? cursor, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (InvalidOperationException)
-            {
-                // The page transaction was rolled back, so the cursor still points
-                // at the last committed page; nothing is half-applied.
-                return new PullResult(PullOutcome.Protocol, applied, "sync.protocol");
-            }
-            applied += current.Changes.Count;
-            cursor = current.NextCursor ?? cursor;
-            if (!current.HasMore)
-            {
-                return new PullResult(PullOutcome.Completed, applied, null);
+                await projection.ApplyAuthoritativeAsync(epoch, [], null, false, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
             }
         }
 
-        return new PullResult(PullOutcome.Error, applied, "sync.too_many_pages");
+        try
+        {
+            var result = await new SyncCoordinator(transport).PullAsync(projection, "legacy-mobile", cancellationToken).ConfigureAwait(false);
+            return new PullResult(result.Outcome switch
+            {
+                SyncActionOutcome.Completed => PullOutcome.Completed,
+                SyncActionOutcome.SessionExpired => PullOutcome.SessionExpired,
+                SyncActionOutcome.Offline => PullOutcome.Offline,
+                SyncActionOutcome.NeedsSnapshot => PullOutcome.NeedsSnapshot,
+                SyncActionOutcome.Cancelled => PullOutcome.Cancelled,
+                _ => PullOutcome.Protocol,
+            }, result.Applied, result.ErrorCode);
+        }
+        catch (InvalidOperationException)
+        {
+            return new PullResult(PullOutcome.Protocol, 0, "sync.protocol");
+        }
     }
 
-    private static bool IsSnapshotRequired(ApiResponse<SyncChangePageDto> response)
+    private sealed class StaticAccessTokenSource(string token) : Auth.IAccessTokenSource
     {
-        if (response.Error?.Details is not { } details)
-        {
-            return false;
-        }
-
-        return details.TryGetProperty("requiresSnapshot", out var flag) && flag.ValueKind == System.Text.Json.JsonValueKind.True;
+        public Task<string?> GetAccessTokenAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(token);
+        public Task InvalidateAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

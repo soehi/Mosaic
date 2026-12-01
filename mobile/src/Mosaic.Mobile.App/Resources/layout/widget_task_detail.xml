@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background">
+  <ListView android:id="@+id/widget_list" android:layout_width="match_parent"
+      android:layout_height="match_parent" android:layout_marginStart="@dimen/m3_space_4"
+      android:layout_marginEnd="@dimen/m3_touch_target" android:cacheColorHint="@android:color/transparent"
+      android:divider="@null" android:dividerHeight="0dp"
+      android:listSelector="@android:color/transparent" android:paddingTop="@dimen/m3_space_2"
+      android:paddingBottom="@dimen/m3_space_2" android:scrollbars="vertical" />
+  <include layout="@layout/widget_status_control" />
+  <ImageButton android:id="@+id/widget_detail_collapse" android:layout_width="@dimen/m3_touch_target"
+      android:layout_height="@dimen/m3_touch_target" android:layout_gravity="bottom|end"
+      android:background="@android:color/transparent"
+      android:contentDescription="@string/widget_detail_collapse" android:padding="@dimen/m3_space_3"
+      android:scaleType="centerInside" android:src="@drawable/widget_collapse_triangle"
+      android:stateListAnimator="@animator/widget_button_press" />
+</FrameLayout>

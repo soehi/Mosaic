@@ -18,6 +18,7 @@ public enum TaskAction
 {
     Complete = 0,
     Archive,
+    ToggleComplete,
 }
 
 public static class CardActionCodec
@@ -25,6 +26,8 @@ public static class CardActionCodec
     public const string CompleteWire = "complete";
 
     public const string ArchiveWire = "archive";
+
+    public const string ToggleCompleteWire = "toggle-complete";
 
     public const string RefreshWire = "refresh";
 
@@ -47,6 +50,25 @@ public static class CardActionCodec
                 return true;
             default:
                 action = default;
+                return false;
+        }
+    }
+
+    public static bool TryParseTaskAction(string? raw, out TaskAction taskAction)
+    {
+        switch (raw?.Trim().ToLowerInvariant())
+        {
+            case ToggleCompleteWire:
+                taskAction = TaskAction.ToggleComplete;
+                return true;
+            case CompleteWire:
+                taskAction = TaskAction.Complete;
+                return true;
+            case ArchiveWire:
+                taskAction = TaskAction.Archive;
+                return true;
+            default:
+                taskAction = default;
                 return false;
         }
     }

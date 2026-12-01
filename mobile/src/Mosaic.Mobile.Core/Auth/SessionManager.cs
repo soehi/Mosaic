@@ -41,6 +41,26 @@ public sealed class SessionManager : IAccessTokenSource
 
     public Uri? BaseUri => _configuration?.BaseUri;
 
+    public async Task<SessionRestoreResult> ReadLocalAsync(ServerConfiguration configuration, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var stored = await _tokens.LoadSessionAsync(configuration.NormalizedOrigin, cancellationToken).ConfigureAwait(false);
+            if (stored is null)
+            {
+                return SessionRestoreResult.SignedOut();
+            }
+
+            return stored.RefreshTokenExpiresAt <= _time.GetUtcNow()
+                ? SessionRestoreResult.Expired("auth.refresh_expired")
+                : SessionRestoreResult.SignedIn(stored.UserId);
+        }
+        catch (SecretStorageException)
+        {
+            return SessionRestoreResult.Unavailable("store.unavailable");
+        }
+    }
+
     public async Task<SessionRestoreResult> RestoreAsync(ServerConfiguration configuration, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -196,7 +216,9 @@ public sealed class SessionManager : IAccessTokenSource
             return RefreshOutcome.Offline;
         }
 
-        if (response.IsUnauthorized || response.StatusCode is 403 or 422 && response.Error?.Code is WireErrorCodes.AuthInvalidRefresh or WireErrorCodes.AuthRefreshReused)
+        if (response.StatusCode is 401 or 403 or 422
+            && response.Error?.Code is WireErrorCodes.AuthInvalidRefresh or WireErrorCodes.AuthRefreshReused
+                or WireErrorCodes.AuthSessionExpired or WireErrorCodes.AuthSessionRevoked or WireErrorCodes.AuthRequired)
         {
             await ClearAsync(cancellationToken).ConfigureAwait(false);
             return RefreshOutcome.SessionExpired;
@@ -204,9 +226,7 @@ public sealed class SessionManager : IAccessTokenSource
 
         if (!response.IsSuccess || response.Value is null)
         {
-            return response.StatusCode >= 400 && response.StatusCode < 500
-                ? RefreshOutcome.SessionExpired
-                : RefreshOutcome.Offline;
+            return RefreshOutcome.Offline;
         }
 
         var session = response.Value;
@@ -275,7 +295,7 @@ public sealed class SessionManager : IAccessTokenSource
                 return IdentityOutcome.Offline;
             }
 
-            if (response.IsUnauthorized)
+            if (Mosaic.Mobile.Core.Sync.MosaicSyncTransport.IsInvalidCredential(response.Error?.Code))
             {
                 await ClearAsync(cancellationToken).ConfigureAwait(false);
                 return IdentityOutcome.SessionExpired;

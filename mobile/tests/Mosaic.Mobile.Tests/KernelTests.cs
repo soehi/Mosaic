@@ -1,7 +1,8 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Mosaic.Mobile.Core;
 using Mosaic.Mobile.Core.Auth;
 using Mosaic.Mobile.Core.Cards;
+using Mosaic.Mobile.Core.Commands;
 using Mosaic.Mobile.Core.Configuration;
 using Mosaic.Mobile.Core.Projection;
 using Mosaic.Mobile.Wire;
@@ -31,6 +32,7 @@ public sealed class KernelTests : IDisposable
         var model = await harness.Kernel.RefreshAsync(CancellationToken.None);
 
         Assert.Equal(CardState.NeedsSignIn, model.State);
+        Assert.Equal("未登录", model.Headline);
     }
 
     [Fact]
@@ -46,10 +48,11 @@ public sealed class KernelTests : IDisposable
 
         var model = await harness.Kernel.RefreshAsync(CancellationToken.None);
 
-        Assert.Equal(CardState.Offline, model.State);
+        Assert.Equal(CardState.Ready, model.State);
         Assert.Single(model.Rows);
         Assert.Equal("整理周报", model.Rows[0].Title);
         Assert.StartsWith("离线", model.Detail, StringComparison.Ordinal);
+        Assert.False(model.ServerReachable);
     }
 
     [Fact]
@@ -60,8 +63,17 @@ public sealed class KernelTests : IDisposable
         harness.Api.Responder = (method, path, _) => path switch
         {
             "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
-            _ when path.StartsWith("v1/sync/changes", StringComparison.Ordinal) && method == "GET" =>
-                FakeMosaicApi.Ok(new SyncChangePageDto { Changes = [], NextCursor = "7", HasMore = false }),
+            _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) && method == "GET" =>
+                FakeMosaicApi.Ok(new SyncChangePageDto
+                {
+                    Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef",
+                    Changes = [], NextCursor = "7", HasMore = false,
+                }),
+            "v1/sync/capabilities" => FakeMosaicApi.Ok(new SyncCapabilitiesDto
+            {
+                Protocol = 2, MinClientProtocol = 2, Epoch = "0123456789abcdef0123456789abcdef",
+                MigrationState = "ready", Features = ["commands", "reconcile"],
+            }),
             _ => throw new InvalidOperationException($"{method} {path}"),
         };
 
@@ -70,6 +82,7 @@ public sealed class KernelTests : IDisposable
         Assert.Equal(CardState.Ready, model.State);
         Assert.Single(model.Rows);
         Assert.Equal("1 项待办", model.Headline);
+        Assert.True(model.ServerReachable);
     }
 
     [Fact]
@@ -87,29 +100,175 @@ public sealed class KernelTests : IDisposable
     }
 
     [Fact]
-    public async Task Archive_action_result_reflects_the_updated_card()
+    public async Task Archive_action_pushes_the_intent_and_confirms_the_receipt()
     {
         var harness = CreateHarness(configured: true, withSession: true);
+        harness.Api.Responder = (method, path, body) => path switch
+        {
+            "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
+            "v1/sync/capabilities" => FakeMosaicApi.Capabilities(),
+            "v1/sync/changes" when method == "POST" => FakeMosaicApi.Applied((ChangePushRequestDto)body!),
+            _ when method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal) =>
+                FakeMosaicApi.Ok(new SyncChangePageDto
+                {
+                    Protocol = 2,
+                    Epoch = "0123456789abcdef0123456789abcdef",
+                    Changes = [],
+                    NextCursor = "43",
+                    HasMore = false,
+                }),
+            _ => throw new InvalidOperationException(path),
+        };
         SeedProjection(
             harness.Configuration,
             Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)),
             Sample.Task(
                 Guid.Parse("22222222-2222-2222-2222-222222222222"),
                 Sample.Payload(Guid.Parse("22222222-2222-2222-2222-222222222222"), title: "第二项")));
-        harness.Api.Responder = (method, path, body) => path switch
-        {
-            "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
-            _ when method == "GET" && path.StartsWith("v1/sync/changes", StringComparison.Ordinal) =>
-                FakeMosaicApi.Ok(new SyncChangePageDto { Changes = [], NextCursor = "7", HasMore = false }),
-            "v1/sync/changes" when method == "POST" => FakeMosaicApi.Applied((ChangePushRequestDto)body!),
-            _ => throw new InvalidOperationException($"{method} {path}"),
-        };
 
         var result = await harness.Kernel.ExecuteAsync(Sample.TaskId, CardAction.Archive, CancellationToken.None);
 
-        Assert.True(result.IsSuccess);
-        Assert.Single(result.Model.Rows);
-        Assert.Equal("第二项", result.Model.Rows[0].Title);
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Equal(CommandOutcome.Applied, result.Outcome);
+        Assert.Equal("已归档并同步", result.Message);
+        Assert.Equal("第二项", Assert.Single(result.Model.Rows).Title);
+        Assert.Contains(harness.Api.Requests, request => request.Method == "POST" && request.Path == "v1/sync/changes");
+    }
+
+    [Fact]
+    public async Task Enqueue_task_intent_persists_without_a_network_round_trip()
+    {
+        var harness = CreateHarness(configured: true, withSession: true, accessTokenExpired: true);
+        harness.Api.Responder = (_, path, _) => throw new InvalidOperationException(path);
+        await using var projection = SeedProjection(harness.Configuration, Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)));
+
+        var result = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, CancellationToken.None);
+
+        Assert.Equal(CommandOutcome.Queued, result.Outcome);
+        Assert.True(Assert.Single(result.Model.Rows).IsCompleted);
+        Assert.Empty(await harness.Kernel.ReadTasksAsync(WidgetTaskGroup.Pending, 10, CancellationToken.None));
+        Assert.Equal("pending", (await projection.GetQueueAsync(Sample.TaskId, CancellationToken.None))!.State);
+        var factory = new FakeApiFactory(harness.Api);
+        var reopened = new MobileKernel(new FixedServerConfigProvider { Configuration = harness.Configuration },
+            new SessionManager(factory, harness.Tokens), factory, _directory.Path);
+        Assert.Equal(Sample.TaskId, Assert.Single(await reopened.ReadTasksAsync(WidgetTaskGroup.Completed, 10, CancellationToken.None)).Id);
+        Assert.Empty(harness.Api.Requests);
+    }
+
+    [Fact]
+    public async Task Widget_lists_every_unarchived_task_and_opens_only_current_owner_notes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateHarness(configured: true, withSession: true, accessTokenExpired: true);
+        harness.Api.Responder = (_, path, _) => throw new InvalidOperationException(path);
+        var completedId = Guid.NewGuid();
+        var archivedId = Guid.NewGuid();
+        var blankId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var remaining = Enumerable.Range(0, 101).Select(_ => Guid.NewGuid())
+            .Select(id => Sample.Task(id, Sample.Payload(id)));
+        await using var projection = SeedProjection(harness.Configuration,
+            [Sample.Task(completedId, Sample.Payload(completedId, isCompleted: true, completedAt: now)),
+             Sample.Task(archivedId, Sample.Payload(archivedId, archivedAt: now)), Sample.Task(blankId, Sample.Payload(blankId, title: "无备注任务", notes: "   ")), .. remaining]);
+        var owner = (await harness.Kernel.ReadCachedModelAsync(ct)).OwnerKey!;
+        var rows = await harness.Kernel.ReadWidgetRowsAsync(owner, ct);
+
+        Assert.Equal(103, rows.Count);
+        Assert.Contains(rows, row => row.Id == completedId && row.IsCompleted && row.HasNotes);
+        Assert.Contains(rows, row => row.Id == blankId && !row.HasNotes);
+        Assert.DoesNotContain(rows, row => row.Id == archivedId);
+        Assert.Equal(("整理周报", "不应出现在卡片上的备注"), await harness.Kernel.ReadWidgetDetailAsync(completedId, owner, ct));
+        Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(blankId, owner, ct));
+        Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(archivedId, owner, ct));
+        Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(completedId, "stale-owner", ct));
+        Assert.Empty(await harness.Kernel.ReadWidgetRowsAsync("stale-owner", ct));
+
+        Assert.Equal(CommandOutcome.NotFound,
+            (await harness.Kernel.SaveTaskIntentAsync(completedId, TaskAction.Archive, "stale-owner", ct)).Outcome);
+        Assert.Null(await projection.GetQueueAsync(completedId, ct));
+        Assert.Equal(CommandOutcome.Queued,
+            (await harness.Kernel.SaveTaskIntentAsync(completedId, TaskAction.Archive, owner, ct)).Outcome);
+        Assert.DoesNotContain(await harness.Kernel.ReadWidgetRowsAsync(owner, ct), row => row.Id == completedId);
+        Assert.Contains(await harness.Kernel.ReadWidgetRowsAsync(owner, archived: true, ct),
+            row => row.Id == completedId && row.HasNotes);
+        Assert.Null(await harness.Kernel.ReadWidgetDetailAsync(completedId, owner, ct));
+        Assert.True((await projection.FindAsync(completedId, ct))!.IsCompleted);
+        Assert.Empty(harness.Api.Requests);
+    }
+
+    [Fact]
+    public async Task Widget_completion_circle_toggles_both_directions_before_network_sync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateHarness(configured: true, withSession: true, accessTokenExpired: true);
+        harness.Api.Responder = (_, path, _) => throw new InvalidOperationException(path);
+        var now = DateTimeOffset.UtcNow;
+        var completedPayloadJson = Sample.Payload(Sample.TaskId, isCompleted: true, completedAt: now);
+        await using var projection = SeedProjection(harness.Configuration, Sample.Task(Sample.TaskId, completedPayloadJson));
+        var owner = (await harness.Kernel.ReadCachedModelAsync(ct)).OwnerKey!;
+
+        var reopened = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.ToggleComplete, owner, ct, desiredCompletion: false);
+        Assert.Equal(CommandOutcome.Queued, reopened.Outcome);
+        var task = (await projection.FindAsync(Sample.TaskId, ct))!;
+        Assert.False(task.IsCompleted);
+        using var reopenedPayload = JsonDocument.Parse(task.PayloadJson);
+        Assert.False(reopenedPayload.RootElement.GetProperty("isCompleted").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, reopenedPayload.RootElement.GetProperty("completedAtUtc").ValueKind);
+
+        var completed = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.ToggleComplete, owner, ct, desiredCompletion: true);
+        Assert.Equal(CommandOutcome.Queued, completed.Outcome);
+        var completedTask = (await projection.FindAsync(Sample.TaskId, ct))!;
+        Assert.True(completedTask.IsCompleted);
+        using var completedPayload = JsonDocument.Parse(completedTask.PayloadJson);
+        Assert.True(completedPayload.RootElement.GetProperty("isCompleted").GetBoolean());
+        Assert.Equal(JsonValueKind.String, completedPayload.RootElement.GetProperty("completedAtUtc").ValueKind);
+        Assert.Equal("complete", (await projection.GetQueueAsync(Sample.TaskId, ct))!.IntentKind);
+        Assert.Empty(harness.Api.Requests);
+    }
+
+    [Fact]
+    public async Task Completion_saves_while_a_sync_is_waiting_for_the_server()
+    {
+        var harness = CreateHarness(configured: true, withSession: true);
+        await using var projection = SeedProjection(harness.Configuration, Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)));
+        using var enterNetwork = new ManualResetEventSlim();
+        using var finishNetwork = new ManualResetEventSlim();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        harness.Api.Responder = (_, path, body) =>
+        {
+            if (path == "v1/sync/capabilities")
+            {
+                enterNetwork.Set();
+                if (!finishNetwork.Wait(TimeSpan.FromSeconds(10), cancellationToken)) throw new TimeoutException(path);
+                return FakeMosaicApi.Capabilities();
+            }
+            return path switch
+            {
+                "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
+                "v1/sync/changes" => FakeMosaicApi.Applied((ChangePushRequestDto)body!),
+                _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) => FakeMosaicApi.Capabilities(),
+                _ => throw new InvalidOperationException(path),
+            };
+        };
+
+        var sync = Task.Run(() => harness.Kernel.SynchronizeAsync(cancellationToken), cancellationToken);
+        try
+        {
+            Assert.True(enterNetwork.Wait(TimeSpan.FromSeconds(10), cancellationToken));
+            using var localBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            localBudget.CancelAfter(TimeSpan.FromSeconds(2));
+            var saved = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, localBudget.Token);
+            Assert.Equal(CommandOutcome.Queued, saved.Outcome);
+            Assert.Equal(Sample.TaskId, Assert.Single(await harness.Kernel.ReadTasksAsync(WidgetTaskGroup.Completed, 10, localBudget.Token)).Id);
+        }
+        finally
+        {
+            finishNetwork.Set();
+            await sync;
+        }
+
+        Assert.Single(harness.Api.Requests, request => request.Path == "v1/sync/changes" && request.Method == "POST");
+        Assert.Null(await projection.GetQueueAsync(Sample.TaskId, cancellationToken));
     }
 
     private Harness CreateHarness(bool configured, bool withSession = false, bool accessTokenExpired = false)
@@ -142,7 +301,7 @@ public sealed class KernelTests : IDisposable
         return new Harness(kernel, api, tokens, configuration);
     }
 
-    private void SeedProjection(ServerConfiguration configuration, params SyncedTask[] tasks) =>
+    private TaskProjection SeedProjection(ServerConfiguration configuration, params SyncedTask[] tasks) =>
         Sample.SeededProjection(_directory.Path, ProjectionIdentity.Create(configuration.NormalizedOrigin, "user-1"), tasks);
 
     private sealed record Harness(MobileKernel Kernel, FakeMosaicApi Api, TokenStore Tokens, ServerConfiguration Configuration);
