@@ -85,7 +85,10 @@ internal static class WidgetRenderer
 
     private static void BindRightControls(Context context, RemoteViews views, int id)
     {
-        views.SetContentDescription(Resource.Id.widget_refresh_button, context.GetString(WidgetRefreshWorker.IsRefreshing
+        var refreshing = WidgetRefreshWorker.IsRefreshing;
+        views.SetImageViewResource(Resource.Id.widget_refresh_button, refreshing ? 0 : Resource.Drawable.widget_refresh_icon);
+        views.SetViewVisibility(Resource.Id.widget_refresh_animation, refreshing ? ViewStates.Visible : ViewStates.Gone);
+        views.SetContentDescription(Resource.Id.widget_refresh_button, context.GetString(refreshing
             ? Resource.String.widget_refreshing : Resource.String.widget_refresh));
         views.SetOnClickPendingIntent(Resource.Id.widget_refresh_button, RefreshPendingIntent(context, id));
         var showingArchived = WidgetPageStore.IsArchived(context, id);

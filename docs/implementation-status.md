@@ -1,5 +1,34 @@
 # Mosaic：实施与验证记录
 
+## Android 0.3.16 小组件刷新动画（2026-12-01）
+
+### 根因位置
+
+- 基线 `41d226a` 的 `Widgets/WidgetRenderer.cs:86` 的 `BindRightControls` 只用刷新状态更新无障碍描述，Launcher 上的刷新箭头始终静止。`Widgets/WidgetRefreshWorker.cs:48` 在工作结束后立即清除刷新状态，快速返回时两次重绘间隔很短。
+
+### 改动位置
+
+宿主文件相对于 `mobile/src/Mosaic.Mobile.App/`。
+
+| 文件 | 改动位置与行为 |
+| --- | --- |
+| `Widgets/WidgetRenderer.cs` | `BindRightControls` 以同一刷新状态控制静止箭头、旋转箭头及无障碍描述。两种箭头互斥显示，共用一个点击入口。 |
+| `Widgets/WidgetRefreshWorker.cs` | `DoWork` 保留至少 700ms 的刷新反馈，保证快速返回时能看到旋转。网络请求照常启动，等待只占用后台工作线程。结束时清除状态并重绘。 |
+| `Resources/layout/widget_refresh_control.xml` | 在原 40dp 刷新区域内加入居中的 24dp 动画视图，通过 `ProgressBar` 启停矢量动画。刷新按钮保留透明背景及按压缩放。 |
+| `Resources/drawable/widget_refresh_icon.xml`、`Resources/drawable/widget_refresh_spinning.xml`、`Resources/animator/widget_refresh_rotation.xml` | 静止与旋转状态复用同一箭头路径。以图标中心为轴，每 700ms 匀速顺时针转一圈。 |
+| `Mosaic.Mobile.App.csproj`、`docs/implementation-status.md`、`docs/releases/changelog.md` | 试用版本为 `0.3.16` / `versionCode 21`。 |
+
+### 验收
+
+- `dotnet test --project mobile/tests/Mosaic.Mobile.Tests/Mosaic.Mobile.Tests.csproj` 通过 96 项。`android-x64` 与 `android-arm64` Release 构建成功。
+- MuMu Android 15 / Lawnchair 将隔离包从 0.3.15 覆盖安装至 0.3.16，保留小组件 ID 5。使用合成任务在未归档和归档页点击刷新。逐帧截图中每次采到 2–3 个不同的旋转画面，按钮底色始终为 `#141218`，结束后箭头像素与空闲帧一致。
+- 快速点击两次刷新，在旋转过程中切换归档页并再次刷新。等待刷新结束，两个工具栏按钮各有一个，箭头停转，来回切换时显示当前页任务。
+- ARM64 试用包核验 `app.mosaic.tasks`、`0.3.16` / 21、`arm64-v8a`、minSdk 26、targetSdk 36、内置程序集及与 0.3.15 相同的证书。隔离验收环境验证了 Launcher 行为，ARM64 包完成静态核验。
+
+### 升级与回滚
+
+沿用包名、配对和任务存储格式。Launcher 在覆盖安装后加载新的布局资源，现有组件继续绑定，应用无需迁移数据。源码可回退本次提交。已安装 0.3.16 的设备可用基线 `41d226a` 重新打包，并赋予至少 21 的版本码，再用同包名、同签名覆盖安装以保留数据。
+
 ## Android 0.3.15 小组件按钮反馈与重绘（2026-12-01）
 
 ### 根因位置
