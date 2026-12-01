@@ -473,6 +473,9 @@ public sealed class AccountViewModelTests
             Assert.Single(Descendants(view).OfType<T>(), element => AutomationProperties.GetAutomationId(element) == id);
 
         Arrange();
+        const int captureHeight = 600;
+        PreviewCaptureTests.Render(view, width, captureHeight, System.IO.Path.Combine(PreviewCaptureTests.EvidenceDirectory(),
+            $"account-{theme.ToString().ToLowerInvariant()}.png"));
         var sessions = Find<StackPanel>("AccountSessionsSection");
         var deletion = Find<StackPanel>("AccountDeleteSection");
         var empty = Assert.Single(sessions.Children.OfType<TextBlock>(), text => text.Text == (string)strings["Auth.Sessions.Empty"]);
