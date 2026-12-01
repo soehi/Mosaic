@@ -8,7 +8,7 @@ namespace Mosaic.Mobile.App.Widgets;
 public sealed class WidgetRefreshWorker(Context context, WorkerParameters parameters) : Worker(context, parameters)
 {
     private const string UniqueWork = "mosaic.widget.refresh";
-    private static readonly TimeSpan MinimumFeedbackDuration = TimeSpan.FromMilliseconds(700);
+    private static readonly TimeSpan MinimumFeedbackDuration = TimeSpan.FromMilliseconds(450);
     private static string? _activeRequest;
 
     internal static bool IsRefreshing => Volatile.Read(ref _activeRequest) is not null;

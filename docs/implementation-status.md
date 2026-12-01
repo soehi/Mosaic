@@ -1,5 +1,25 @@
 # Mosaic：实施与验证记录
 
+## Android 0.3.17 缩短小组件刷新动画（2026-12-01）
+
+### 根因位置
+
+- 基线 `35629d6` 的 `Resources/animator/widget_refresh_rotation.xml:4` 将刷新箭头的单圈时长设为 700ms。`Widgets/WidgetRefreshWorker.cs:11` 的 `MinimumFeedbackDuration` 在 `DoWork` 中也保留了 700ms 的最低反馈，快速刷新结束后仍会继续旋转。
+
+### 改动位置
+
+- `mobile/src/Mosaic.Mobile.App/Resources/animator/widget_refresh_rotation.xml:4` 将单圈缩为 450ms。`mobile/src/Mosaic.Mobile.App/Widgets/WidgetRefreshWorker.cs:11` 将最短反馈同步缩为 450ms，耗时较长时仍由刷新完成触发停转。
+- `mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj:12` 将试用版升为 `0.3.17` / `versionCode 22`。`docs/implementation-status.md` 和 `docs/releases/changelog.md` 记录本次调整。
+
+### 验收
+
+- Android Core 定向测试 96 项通过。`android-x64` 与 `android-arm64` Release 构建成功，ARM64 包的编译资源确认单圈为 450ms，签名与 0.3.16 一致。
+- MuMu Android 15 / Lawnchair 将隔离包从 0.3.16 覆盖安装为 0.3.17，保留组件 ID 5。归档与未归档页录像均捕捉到连续旋转帧，三次快速刷新中的首尾运动帧间隔为 417–500ms。结束后箭头恢复原状，连续刷新并切换归档页后，两个按钮各有一个，列表显示正确。
+
+### 升级与回滚
+
+沿用包名、配对和任务存储格式，无需数据迁移。已安装 0.3.17 的设备可用基线 `35629d6` 重建同签包，并赋予至少 22 的版本码后覆盖安装，恢复 700ms 时长并保留数据。
+
 ## Android 0.3.16 小组件刷新动画（2026-12-01）
 
 ### 根因位置
