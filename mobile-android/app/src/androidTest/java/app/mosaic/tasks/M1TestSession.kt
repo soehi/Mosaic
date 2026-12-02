@@ -29,11 +29,14 @@ internal fun ComposeTestRule.signOutIfActive() {
     onNode(hasText("退出登录") and hasAnyAncestor(isDialog())).performClick()
 }
 
-internal fun ComposeTestRule.signInM1(email: String = "m1@example.com") {
+internal fun ComposeTestRule.signInM1(
+    email: String = "m1@example.com",
+    server: String = "http://127.0.0.1:5080",
+) {
     waitUntil(timeoutMillis = 15_000) {
         onAllNodesWithTag("auth_email").fetchSemanticsNodes().isNotEmpty()
     }
-    onNodeWithTag("auth_server").performTextReplacement("http://127.0.0.1:5080")
+    onNodeWithTag("auth_server").performTextReplacement(server)
     onNodeWithTag("auth_email").performTextReplacement(email)
     onNodeWithTag("auth_password").performTextReplacement("Mosaic-M1-Password")
     onNodeWithTag("auth_submit").performClick()

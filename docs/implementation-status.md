@@ -11,11 +11,13 @@
 
 - `mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt`：只有 32 位十六进制才视为真实 epoch；能力探测给占位值时改用本地已存 epoch 或快照 epoch；快照与分页比较只在双方都是真实 epoch 时进行；`pull` 与落盘统一使用有效 epoch。快照也返回占位值时明确报 `sync.epoch_missing`。
 - `mobile-android/core/src/test/java/app/mosaic/tasks/core/sync/SyncEngineTest.kt`：epoch 固定为 32 位十六进制；新增「旧服务端能力探测 + 快照真实 epoch」「旧服务端 + 已有本地 epoch 跳过快照」「快照占位 epoch 报错」三个用例。
+- `mobile-android/app/src/androidTest/java/app/mosaic/tasks/M1TestSession.kt`：`signInM1` 支持指定服务器地址，默认仍为 5080。新增 `LegacyServerInstrumentedTest.kt`，对着旧版服务端登录并断言任务列表出现。
 
 ### 验收
 
-- `./gradlew :core:testDebugUnitTest` 通过；`:app:assembleDebug` 成功，APK 已覆盖安装到 MuMu（`app.mosaic.tasks.debug`）。
-- 未验证：没有用真实账号连生产完成端到端登录同步（缺少凭据）；旧服务端 HTTP 行为由审计结论与单元测试模拟，未单独启动旧版服务端进程。修复后需在手机「账户 → 服务器地址」填 `https://mosaic.bansonic.top` 并登录确认；服务端重新部署后能力探测会改为返回真实 epoch，客户端两种返回都兼容。
+- `./gradlew :core:testDebugUnitTest` 通过；`:app:assembleDebug` 成功。
+- 端到端：从 `e53350c` 启动旧版服务端（端口 5090，复制测试数据），实测 `capabilities.epoch="ready"`、快照与分页为真实 epoch；设备测试 `LegacyServerInstrumentedTest` 登录后同步出「Alpha release checklist」，1/1 通过（4.09 秒，MuMu `127.0.0.1:16384`）。
+- 未验证：没有用真实生产账号完成登录同步（缺少凭据）。生产服务端仍未重新部署（`/device/mobile.apk` 仍是 0.3.6，SHA-256 `5c1005a6…`），能力探测仍会返回 `"ready"`；修复后的客户端两种返回都兼容。设备上需安装本次构建的 APK 后，在「账户 → 服务器地址」填 `https://mosaic.bansonic.top` 再登录。
 
 ## 原生 Android M1（2026-12-01）
 
