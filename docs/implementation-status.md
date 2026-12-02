@@ -1,58 +1,27 @@
 # Mosaic：实施与验证记录
 
-## 原生 Android M2：任务读写与离线队列（2026-12-02）
+## Windows 桌面 0.19.18 发布（2026-12-02）
 
-### 交付范围
+### 维护修复误报「1 个文件缺失」（2026-12-02）
 
-- 任务新建（标题必填、备注可选）、编辑标题/备注、完成/取消完成、归档/取消归档、软删除（二次确认）。所有修改先落 Room，界面立即生效，再在同一次事务写入 outbox。
-- outbox 串行发送 `POST /v1/sync/changes`：`operationId` 32 位幂等键、`baseServerRevision` 取本地已知服务端版本；同一任务只保留一条 pending 命令，重复点击由本地状态比较直接短路；网络失败按 1s→2s→…→60s 指数退避，进程重启把 `sending` 恢复为 `pending`。
-- 409 `sync.conflict`：保存服务端当前版本，列表顶部显示冲突横幅，可选择「覆盖本地」（应用服务端 payload）或「保留本地重试」（以服务端 revision 为基线、换新 operationId 重发）。
-- 409 `sync.epoch_floor_mismatch`：重建快照后重排 outbox；快照与增量都不会覆盖有未发送修改的任务，本地意图在快照后重新叠加。
-- 状态条按「正在同步 → N 条离线修改待同步 → 同步失败（错误码）→ 最近同步时间」展示。桌面小组件在每次本地写入后刷新。
+#### 根因位置
 
-### 改动位置
+- `build/installer/actions/MosaicInstallerActions.cpp` 的 `ShortcutLinkPath`（修复前约 853-856 行）在 `location != "desktop"` 时先 `base = Combine(base, L"Mosaic")`，再拼清单里的 `relativeLink`。但 `scripts/generate_installer_manifest.py:29` 生成的开始菜单条目已经是 `Mosaic\Mosaic.lnk`，于是复检路径变成 `…\Start Menu\Programs\Mosaic\Mosaic\Mosaic.lnk`，`PathFileExistsW` 必然失败，`CheckShortcut` 计 `missing=1`。
+- 触发条件：任何维护扫描/修复复检（`ScanPayload`、`VerifyRepairedPayload`）。表现为对话框「已检查 470 个文件：1 个文件缺失」且修复后仍失败，MSI 返回 1603；实际快捷方式在正确位置、文件全部健康。
+- 次要加固：同一例程的目录回落从 `SHGetFolderPathW(CSIDL_PROGRAMS)` 改为 `SHGetKnownFolderPath(FOLDERID_Programs)`，避免依赖已弃用的兼容 API。
 
-新增文件（`mobile-android/`）：
+#### 改动位置
 
-- `core/.../sync/TaskCommands.kt`：`payloadJson`/`commandJson` 手工构造完整 JSON；删除命令显式 `payload:null`（`WireJson` 的 `explicitNulls=false` 会省略 null 字段）。
-- `core/.../sync/Outbox.kt`：`PendingOperation`、`OutboxStore`、`OutboxGateway`、`OutboxPusher`、`RoomOutboxPusher`（串行、退避、冲突/重建分流、`recoverSending`）。
-- `core/.../data/TaskWriter.kt`：本地优先写入 + 队列合并 + 409 冲突解决（`resolveConflict`）。
-- `core/.../data/TaskMutations.kt`：纯函数变更；状态未变化返回 null，从根上杜绝重复命令。
-- `core/.../data/RoomOutboxStore.kt`：outbox 的 Room 实现；成功回执在同一事务应用 payload/附件并把同任务后续命令重设基线。
-- `core/.../data/ConflictPlanner.kt`：409 两种选择的纯决策（`ApplyServer` / `RebuildLocal(base, serverDeleted)`）。
-- `core/.../data/TaskConflict.kt`：冲突横幅需要的服务端标题/删除状态（JSON 解析留在 core）。
+- `MosaicInstallerActions.cpp`：`ShortcutLinkPath` 去掉多余的 `Mosaic` 子目录拼接，直接 `Combine(folder, relativeLink)`；回落分支改用 `SHGetKnownFolderPath`（`#include <knownfolders.h>`，GUID 本地定义以避免额外链接依赖）。
+- `build/test-package-maintenance.ps1`：新增静态断言，要求清单 `relativeLink` 与 `Shortcut` 行所属目录链一致（桌面 `Mosaic.lnk`、开始菜单 `Mosaic\Mosaic.lnk`），把「清单相对路径」这一契约固化。
+- 重新编译 `build/installer/actions/bin/MosaicInstallerActions.dll` 并重打包 MSI。
 
-修改文件：
+#### 验收
 
-- `core/.../data/db/Entities.kt`：新增 `OutboxEntity`（表 `outbox`，状态 pending/sending/conflict/failed）。
-- `core/.../data/db/Daos.kt`：新增 `OutboxDao`（可观察队列、取队首、标记发送/重试/冲突/失败、按任务重设基线、恢复 sending）；`TaskDao.upsert`。
-- `core/.../data/db/MosaicDatabase.kt`：版本 1→2，`MIGRATION_1_2` 仅建 `outbox` 表；旧缓存与游标保留。
-- `core/.../sync/SyncEngine.kt`：bootstrap 后、pull 前发送 outbox；`NeedsRebase` 时重建快照并重排后继续；`SyncOutcome.Success.pushed`。
-- `core/.../sync/SyncCoordinator.kt`、`SessionSyncGateway.kt`：接入 `OutboxStore` 与 `push`。
-- `core/.../data/RoomSyncStore.kt`：快照前捕获待发送意图、快照后重新叠加本地 payload 并重排 outbox；分页/删除遇到有 outbox 的任务时保留本地乐观状态。
-- `core/.../data/TaskRepository.kt`：`observeOutboxCount/observeOutbox/observeConflict/task(key)`；清缓存同时清 outbox。
-- `core/.../network/MosaicApi.kt`、`core/.../wire/Dtos.kt`：`push` 与回执/冲突 DTO；`core/.../util/IsoTime.kt`：服务端秒级 UTC 格式。
-- `app/.../AppContainer.kt`：`AccountCache` 增加 `writer`、`outbox`，装配 `RoomOutboxStore`。
-- `app/.../ui/tasks/TasksScreen.kt`：新建 FAB 与对话框、冲突横幅、状态条优先级、写入后列表滚回顶部。
-- `app/.../ui/tasks/TaskDialogs.kt`（新）：新建/编辑对话框、删除二次确认。
-- `app/.../ui/tasks/TaskDetailScreen.kt`：编辑/完成/归档/删除按钮与对话框，删除后返回列表。
-- `app/.../ui/tasks/TasksViewModel.kt`、`TaskDetailViewModel.kt`、`ui/MosaicViewModelFactory.kt`：读写下发与同步触发。
-- 文案：`res/values/strings.xml`、`values-zh/strings.xml`。
+- 卸载旧 0.19.18 → 安装新包 → `msiexec REINSTALL=ALL REINSTALLMODE=amus`：退出码 0；`MOSAICSCANSTATUS=Healthy`、`MOSAICSCANMISSING=0`、`MOSAICVERIFYSTATUS=Healthy`、`MOSAICVERIFYMISSING=0`，摘要「已检查 470 个文件，未发现缺失或损坏。」
+- 快捷方式复核：`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Mosaic\Mosaic.lnk` 与桌面 `Mosaic.lnk` 均存在且指向 `Mosaic.Desktop.exe`。
+- 影响：只改安装器维护逻辑，不改产品文件、数据目录或数据库；已装旧版用户使用旧 MSI 仍会复现，需换用本次重打包的 MSI（或后续正式版本）。
 
-### 验证
-
-- JVM：`gradlew.bat :core:testDebugUnitTest :app:testDebugUnitTest`，`core` 62 项 + `app` 12 项，共 74 项全部通过。新增：`OutboxPusherTest`（顺序发送、退避重试且 operationId 不变、409 冲突暂停并保存服务端版本、epoch 重建信号、401 不重试、422 标记失败、进程重启恢复）、`TaskCommandsTest`（payload 必填字段/附件保留、删除命令显式 null）、`TaskMutationsTest`（重复完成/重复编辑去重、归档/恢复时间戳、删除幂等）、`ConflictPlannerTest`（覆盖本地/保留本地基线）、`SyncEngineTest` 新增“先推送后拉取”“推送遇到 epoch 失效时重建快照并按新游标拉取”。
-- 设备（MuMu Android 15，`app.mosaic.tasks.debug`，本机 5080 服务端）：`am instrument -e class ...` 运行 AccountCache/LoginSync/QrScanner/Search/TaskWidget/WritesQueue 共 7 项，`OK (7 tests)`，16.074 秒。其中 `WritesQueueAndSyncInstrumentedTest`：登录后本地新建并完成 → outbox 恰好 1 条（重复完成不再入队）→ 同步后 `serverRevision>0`、outbox 清空 → 清空本地缓存后快照重建，任务与完成状态仍在，证明已写入服务端；`taskListFlowEmitsLocalWrite` 验证 Room Flow 对本地写入实时发射。
-- 手工端到端（真实断网）：停止 5080 服务端后离线新建「M2 e2e offline 2」并完成，列表显示「1 条离线修改待同步」，数据库 `serverRevision=0`；重启服务端并下拉刷新后状态条变为「同步于 12:00」，outbox 为 0，任务 `revision=2`、`serverRevision=14`、已完成。截图：`docs/evidence/mobile-m1/m2-offline-pending.png`、`m2-synced.png`。
-- 升级：数据库 v1→v2 迁移仅建表，设备上覆盖安装后既有任务、账号库与游标保留。
-
-### 未验证
-
-- 真实 409 冲突的端到端：`ConflictPlanner` 与服务端 details 解析有单测，Room 冲突落库、横幅按钮与「保留本地重试」重发未在设备上用真实冲突触发。
-- `LegacyServerInstrumentedTest` 依赖 `127.0.0.1:5090` 的旧版服务端，本轮未启动该服务，未纳入 7 项结果。
-- 发送途中杀进程后的恢复有单测（`recoverSending`），未做设备级断点验证。
-- 附件字段随任务 payload 原样保留，附件上传/下载仍属 M3。
-- 服务端、桌面端与 `mobile/` .NET 工程未改动；包名与签名策略未变。
 
 ## 手机端旧服务端同步兼容（2026-12-02）
 
