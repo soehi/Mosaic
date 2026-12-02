@@ -22,7 +22,7 @@ class MosaicViewModelFactory(
         modelClass.isAssignableFrom(PairingViewModel::class.java) -> PairingViewModel(container) as T
         modelClass.isAssignableFrom(TasksViewModel::class.java) -> TasksViewModel(container, requireNotNull(cache)) as T
         modelClass.isAssignableFrom(TaskDetailViewModel::class.java) ->
-            TaskDetailViewModel(requireNotNull(cache), requireNotNull(taskKey)) as T
+            TaskDetailViewModel(container, requireNotNull(cache), requireNotNull(taskKey)) as T
 
         modelClass.isAssignableFrom(AccountViewModel::class.java) -> AccountViewModel(container, requireNotNull(cache)) as T
         modelClass.isAssignableFrom(SettingsViewModel::class.java) -> SettingsViewModel(container, requireNotNull(cache)) as T

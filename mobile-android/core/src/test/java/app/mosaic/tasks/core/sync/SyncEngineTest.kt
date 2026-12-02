@@ -30,7 +30,7 @@ class SyncEngineTest {
         )
         val store = FakeStore(null)
 
-        val outcome = SyncEngine(gateway, store, serverUrl, "device-1") { 1_000 }.sync()
+        val outcome = SyncEngine(gateway, store, serverUrl, "device-1", clock = { 1_000 }).sync()
 
         assertTrue(outcome is SyncOutcome.Success)
         outcome as SyncOutcome.Success
@@ -97,6 +97,58 @@ class SyncEngineTest {
         assertEquals(1, gateway.snapshotCalls)
         assertEquals(listOf("8", "20"), gateway.pullCursors)
         assertEquals("21", store.state?.cursor)
+    }
+
+    @Test
+    fun pushesOutboxBeforePulling() = runTest {
+        val initial = LocalSyncState(serverUrl, epoch, "5", "snap-1", true, 0, null)
+        val gateway = FakeGateway(
+            capabilities = caps(),
+            snapshot = null,
+            pulls = listOf({ page(nextCursor = "6", hasMore = false) }),
+        )
+        val store = FakeStore(initial)
+        val pusher = FakePusher(mutableListOf(PushOutcome.Done(2)))
+
+        val outcome = SyncEngine(
+            gateway = gateway,
+            store = store,
+            serverUrl = serverUrl,
+            deviceId = "device-1",
+            outbox = pusher,
+        ).sync()
+
+        assertEquals(2, (outcome as SyncOutcome.Success).pushed)
+        assertEquals(1, pusher.calls)
+        assertEquals(listOf("5"), gateway.pullCursors)
+    }
+
+    @Test
+    fun epochMismatchDuringPushRebuildsSnapshotThenRetries() = runTest {
+        val initial = LocalSyncState(serverUrl, epoch, "8", "snap-1", true, 0, null)
+        val gateway = FakeGateway(
+            capabilities = caps(),
+            snapshot = snapshot(cursor = "20"),
+            pulls = listOf({ page(nextCursor = "21", hasMore = false) }),
+        )
+        val store = FakeStore(initial)
+        val pusher = FakePusher(mutableListOf(PushOutcome.NeedsRebase, PushOutcome.Done(1)))
+
+        val outcome = SyncEngine(
+            gateway = gateway,
+            store = store,
+            serverUrl = serverUrl,
+            deviceId = "device-1",
+            outbox = pusher,
+        ).sync()
+
+        outcome as SyncOutcome.Success
+        assertTrue(outcome.usedSnapshot)
+        assertEquals(1, outcome.pushed)
+        assertEquals(1, gateway.snapshotCalls)
+        assertEquals(2, pusher.calls)
+        // 重建后用快照游标拉取，而不是旧游标。
+        assertEquals(listOf("20"), gateway.pullCursors)
     }
 
     @Test
@@ -295,6 +347,16 @@ class SyncEngineTest {
             pullEpochs += epoch
             val next = pulls.removeFirstOrNull() ?: error("unexpected pull")
             return next()
+        }
+    }
+
+    private class FakePusher(outcomes: MutableList<PushOutcome>) : OutboxPusher {
+        private val outcomes = outcomes
+        var calls = 0
+
+        override suspend fun push(): PushOutcome {
+            calls++
+            return outcomes.removeFirstOrNull() ?: PushOutcome.Done(0)
         }
     }
 

@@ -64,6 +64,9 @@ interface TaskDao {
     @Upsert
     suspend fun upsertAll(tasks: List<TaskEntity>)
 
+    @Upsert
+    suspend fun upsert(task: TaskEntity)
+
     @Query("DELETE FROM tasks WHERE key = :key")
     suspend fun deleteByKey(key: String)
 
@@ -90,6 +93,76 @@ interface AttachmentDao {
 
     @Query("DELETE FROM attachments")
     suspend fun clear()
+}
+
+@Dao
+interface OutboxDao {
+    @Query("SELECT * FROM outbox ORDER BY id ASC")
+    fun observeAll(): Flow<List<OutboxEntity>>
+
+    @Query("SELECT * FROM outbox WHERE status = 'conflict' ORDER BY id ASC")
+    fun observeConflicts(): Flow<List<OutboxEntity>>
+
+    @Query("SELECT COUNT(*) FROM outbox")
+    fun observeCount(): Flow<Int>
+
+    @Query(
+        "SELECT * FROM outbox WHERE status = 'pending' AND nextAttemptAtEpochMs <= :now ORDER BY id ASC LIMIT 1"
+    )
+    suspend fun next(now: Long): OutboxEntity?
+
+    @Query("SELECT * FROM outbox ORDER BY id ASC")
+    suspend fun all(): List<OutboxEntity>
+
+    @Query("SELECT * FROM outbox WHERE taskKey = :taskKey ORDER BY id ASC")
+    suspend fun forTask(taskKey: String): List<OutboxEntity>
+
+    @Query("SELECT * FROM outbox WHERE operationId = :operationId LIMIT 1")
+    suspend fun findByOperationId(operationId: String): OutboxEntity?
+
+    @Query("SELECT COUNT(*) FROM outbox")
+    suspend fun count(): Int
+
+    @Insert
+    suspend fun insert(op: OutboxEntity): Long
+
+    @Query("UPDATE outbox SET status = 'sending' WHERE operationId = :operationId")
+    suspend fun markSending(operationId: String)
+
+    @Query(
+        "UPDATE outbox SET attempts = :attempts, nextAttemptAtEpochMs = :next, status = 'pending', lastErrorCode = :code WHERE operationId = :operationId"
+    )
+    suspend fun retryLater(operationId: String, attempts: Int, next: Long, code: String?)
+
+    @Query(
+        "UPDATE outbox SET status = 'conflict', conflictJson = :conflictJson, lastErrorCode = :code WHERE operationId = :operationId"
+    )
+    suspend fun markConflict(operationId: String, conflictJson: String, code: String)
+
+    @Query("UPDATE outbox SET status = 'failed', lastErrorCode = :code WHERE operationId = :operationId")
+    suspend fun markFailed(operationId: String, code: String)
+
+    @Query(
+        "UPDATE outbox SET baseServerRevision = :revision, attempts = 0, nextAttemptAtEpochMs = 0, status = 'pending', lastErrorCode = NULL WHERE taskKey = :taskKey"
+    )
+    suspend fun rebaseTask(taskKey: String, revision: Long)
+
+    @Query(
+        "UPDATE outbox SET operationId = :operationId, baseServerRevision = :base, attempts = 0, nextAttemptAtEpochMs = :now, status = 'pending', conflictJson = NULL, lastErrorCode = NULL WHERE id = :id"
+    )
+    suspend fun rebaseOne(id: Long, operationId: String, base: Long, now: Long)
+
+    @Query("DELETE FROM outbox WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM outbox WHERE taskKey = :taskKey")
+    suspend fun deleteForTask(taskKey: String)
+
+    @Query("DELETE FROM outbox")
+    suspend fun clear()
+
+    @Query("UPDATE outbox SET status = 'pending', nextAttemptAtEpochMs = 0 WHERE status = 'sending'")
+    suspend fun resetSending()
 }
 
 @Dao

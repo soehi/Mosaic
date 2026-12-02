@@ -1,10 +1,10 @@
-# Mosaic Android 客户端（M1 只读骨架）
+# Mosaic Android 客户端（M2 读写与离线队列）
 
 Kotlin + Jetpack Compose（Material 3 Expressive）的完整手机客户端。本目录是新建工程，
 旧 `mobile/`（.NET 无界面宿主 + AppWidget）保持原样，只作为协议与配对语义参考。
 
-当前里程碑 M1：**账户登录/注册/忘记密码、扫码配对、v2 只读同步、任务浏览、桌面小组件**。
-新建/编辑/删除、离线写队列、附件下载、小组件与上传不在本里程碑。
+当前里程碑 M2：**账户登录/注册/忘记密码、扫码配对、v2 双向同步、任务浏览、任务新建/编辑/完成/归档/删除、离线 outbox、409 冲突处理、桌面小组件**。
+附件下载与上传、小组件动作同步与正式发布不在本里程碑。
 
 ## 1. 环境与构建
 
@@ -74,12 +74,14 @@ core/
   wire/       v2/auth DTO、WireJson（ignoreUnknownKeys）、ApiException
   network/    MosaicApi（`/v1` 映射）、HttpClientFactory（OkHttp、无重定向）
   auth/       TokenStore/KeystoreTokenStore、DeviceIdentity、SessionManager（刷新/401/恢复）
-  data/       Room 实体/DAO、TaskMapper、TaskRepository、RoomSyncStore
-  sync/       SyncGateway、SyncStore、SyncEngine、SyncRunner、SyncCoordinator
+  data/       Room 实体/DAO、TaskMapper、TaskRepository、RoomSyncStore、
+              TaskWriter（本地优先写入）、TaskMutations、RoomOutboxStore、ConflictPlanner
+  sync/       SyncGateway、SyncStore、SyncEngine、SyncRunner、SyncCoordinator、
+              TaskCommands（命令 JSON）、Outbox（PendingOperation/OutboxPusher）
 app/
   ui/auth/      登录/注册/忘记密码
   ui/pairing/   深链、应用内扫码与 6 位确认码轮询
-  ui/tasks/     未完成/已完成/已归档 + 搜索 + 下拉刷新 + 只读详情
+  ui/tasks/     未完成/已完成/已归档 + 搜索 + 下拉刷新 + 详情读写 + 新建/编辑/删除对话框 + 冲突横幅
   ui/account/   会话信息、重新校验、退出
   ui/settings/  主题/动态取色/语言/清缓存/关于
   widget/       TaskWidgetProvider（桌面小组件：未完成数量 + 最多 3 条标题）
@@ -91,9 +93,22 @@ app/
 
 1. `GET /v1/sync/capabilities` 取 `protocol/epoch/migrationState`；
 2. 无基线、`bootstrapped=false` 或 epoch 变化 → `POST /v1/sync/snapshots`（返回自包含体）整体替换；
-3. `GET /v1/sync/pull?deviceId&cursor&epoch&limit` 循环，直到 `hasMore=false`；
-4. 每页“应用变更 + 推进游标”在同一个 Room 事务内；游标/epoch 409 时重建快照一次；
-5. 只处理 `kind=task`；附件元数据来自任务 payload / 快照 `attachments`；`setting` 与未知 kind 跳过。
+3. 先发送 outbox：`POST /v1/sync/changes` 串行逐条，成功后应用回执；
+4. `GET /v1/sync/pull?deviceId&cursor&epoch&limit` 循环，直到 `hasMore=false`；
+5. 每页“应用变更 + 推进游标”在同一个 Room 事务内；游标/epoch 409 时重建快照一次，
+   流程见 `docs/mobile-complete-client-plan.md` §3；
+6. 只处理 `kind=task`；附件元数据来自任务 payload / 快照 `attachments`；`setting` 与未知 kind 跳过。
+
+写入与离线（M2）：
+
+- 所有修改先写 Room（界面立即生效），再在同一个事务里写 `outbox`；同一任务只保留一条 pending
+  命令（重复点击合并），`operationId` 为 32 位幂等键，重试沿用同一值。
+- 发送失败按 1s→2s→…→60s 指数退避；进程重启后 `sending` 自动恢复为 `pending`。
+- 409 `sync.conflict` 暂停队列并在任务列表显示冲突横幅：服务端当前版本、覆盖本地、保留本地重试
+  （以服务端 revision 为基线换新 `operationId` 重发）。
+- 409 `sync.epoch_floor_mismatch` 触发快照重建；重建时快照不会覆盖有 outbox 的任务，
+  本地意图重新叠加后 outbox 重排到新基线。
+- 状态条优先级：正在同步 → 离线修改（N 条）→ 同步失败（错误码）→ 最近同步时间。
 
 安全边界：
 
@@ -132,16 +147,16 @@ adb install -r D:\Code\Mosaic\mobile-android\app\build\outputs\apk\debug\app-deb
 
 ## 6. 缓存升级与账号切换
 
-- 每组规范化服务器地址与服务端账号 ID 有独立的 Room 数据库。任务、附件、epoch 与游标随账号隔离，离线重启读取当前账号的缓存。
+- 每组规范化服务器地址与服务端账号 ID 有独立的 Room 数据库。任务、附件、epoch、游标与 outbox 随账号隔离，离线重启读取当前账号的缓存。
+- 数据库 v1→v2 只新增 `outbox` 表（`MIGRATION_1_2`），已有任务缓存、账号库与同步游标保留；升级后待发送队列为空，已有的本地修改不受影响。
 - 从旧 M1 Debug APK 覆盖安装时，旧 `mosaic-tasks.db` 留在应用私有目录。旧库没有可信的账号归属信息，新版首次在线同步从服务端重新建立快照。原令牌仍有效时可以继续使用，首次同步前离线列表为空。
 - 旧版 M1 Debug（无后缀，`app.mosaic.tasks`）与新版（`app.mosaic.tasks.debug`）是两个独立应用，升级前先卸载旧版，避免桌面上留下两份 Mosaic。
 - 退出登录保留各账号缓存。设置页的清缓存仅清理当前账号。卸载应用由系统删除该应用的数据。
 - 已安装正式 .NET Android 客户端的设备不需要卸载正式版：Debug 以 `.debug` 后缀共存。正式覆盖升级仍等 M5 的同证书、更高版本号 APK。
 - 如果此前误装过无后缀的 M1 Debug，正式版已被替换：先卸载 `app.mosaic.tasks`，安装 `deploy/mosaic-mobile-0.3.17-release.apk` 恢复正式版与桌面小组件，再安装新的 `app.mosaic.tasks.debug`。
 
-## 7. M1 明确不做
+## 7. M2 明确不做
 
-- 任务新建/编辑/完成/归档/删除与离线写队列；
 - 附件下载/打开/上传；
-- 小组件的完成/归档动作与 Glance 重做（M1 提供只读 RemoteViews 组件）、WorkManager 周期同步、推送；
+- 小组件的完成/归档动作与 Glance 重做（当前为只读 RemoteViews 组件）、WorkManager 周期同步、推送；
 - 服务端、桌面端、`mobile/` .NET 工程改动。

@@ -12,10 +12,9 @@ import java.io.IOException
  * v2 只读同步：
  * 1. `GET /v1/sync/capabilities` 探测协议、epoch 与迁移状态；
  * 2. 无基线、`bootstrapped=false` 或 epoch 变化时，`POST /v1/sync/snapshots` 取自包含快照并整体替换；
- * 3. 按 `nextCursor` 循环 `GET /v1/sync/pull`，每页与游标在同一个 Room 事务内落盘；
- * 4. 服务端返回游标/epoch 失效（409）时重建快照一次后重试。
- *
- * 不发送任何写命令；M2/M3 的离线队列不在这里。
+ * 3. 先发送本地 outbox（写命令），再按 `nextCursor` 循环 `GET /v1/sync/pull`，
+ *    每页与游标在同一个 Room 事务内落盘；
+ * 4. 服务端返回游标/epoch 失效（409）时重建快照一次后重试，重建会把 outbox 重排到新基线。
  */
 class SyncEngine(
     private val gateway: SyncGateway,
@@ -23,6 +22,7 @@ class SyncEngine(
     private val serverUrl: String,
     private val deviceId: String,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val outbox: OutboxPusher? = null,
 ) {
     suspend fun sync(): SyncOutcome {
         val capabilities = try {
@@ -71,11 +71,57 @@ class SyncEngine(
             ?: return recordError("sync.epoch_missing", "服务端没有返回可用的同步 epoch。")
 
         var cursor = state?.cursor ?: "0"
+        var pushed = 0
+
+        // 本地写入先出队。NeedsRebase 说明基线已过期：重建快照后重排 outbox 再继续。
+        if (outbox != null) {
+            while (true) {
+                when (val result = outbox.push()) {
+                    is PushOutcome.Done -> {
+                        pushed += result.pushed
+                        break
+                    }
+
+                    PushOutcome.Blocked -> break
+
+                    PushOutcome.NeedsRebase -> {
+                        if (rebases >= MAX_REBASES) {
+                            return recordError("sync.rebase_exhausted", "本地改动基线在重建后仍然失效。")
+                        }
+                        rebases++
+                        val result2 = try {
+                            bootstrap(capabilities, declaredEpoch)
+                        } catch (e: Exception) {
+                            return failure(e)
+                        }
+                        usedSnapshot = true
+                        applied += result2.applied
+                        skipped += result2.skipped
+                        val rebased = store.load(serverUrl)
+                        effectiveEpoch = rebased?.epoch?.takeIf(::isRealEpoch) ?: effectiveEpoch
+                        cursor = rebased?.cursor ?: "0"
+                    }
+
+                    PushOutcome.AuthRequired -> return SyncOutcome.AuthRequired
+
+                    is PushOutcome.Offline -> break
+
+                    is PushOutcome.Failed -> return recordError(result.code, result.message)
+                }
+            }
+        }
 
         while (true) {
             if (pages >= MAX_PAGES) {
                 store.markSynced(serverUrl, clock())
-                return SyncOutcome.Success(applied, skipped, pages, usedSnapshot, truncated = true)
+                return SyncOutcome.Success(
+                    applied,
+                    skipped,
+                    pages,
+                    usedSnapshot,
+                    truncated = true,
+                    pushed = pushed,
+                )
             }
 
             val page = try {
@@ -145,7 +191,7 @@ class SyncEngine(
         }
 
         store.markSynced(serverUrl, clock())
-        return SyncOutcome.Success(applied, skipped, pages, usedSnapshot)
+        return SyncOutcome.Success(applied, skipped, pages, usedSnapshot, pushed = pushed)
     }
 
     private suspend fun bootstrap(capabilities: SyncCapabilitiesDto, declaredEpoch: String?): ApplyResult {

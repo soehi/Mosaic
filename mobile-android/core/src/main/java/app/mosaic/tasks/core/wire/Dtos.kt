@@ -243,3 +243,42 @@ data class ApiErrorDto(
     val traceId: String? = null,
     val details: JsonElement? = null,
 )
+
+// ---------------------------------------------------------------------------
+// v2 写命令（对齐 Sync/V2Contracts.cs、V2Validation.cs、V2CommandExecutor.cs）
+// ---------------------------------------------------------------------------
+
+/** `POST /v1/sync/changes` 的回执；`change` 是命令应用后的当前条目。 */
+@Serializable
+data class ReceiptItemDto(
+    val kind: String = "",
+    val key: String = "",
+    val serverRevision: Long = 0,
+    val revision: Long = 0,
+    val deleted: Boolean = false,
+    val payload: JsonElement? = null,
+    val attachments: List<AttachmentRefDto> = emptyList(),
+)
+
+@Serializable
+data class SyncReceiptDto(
+    val operationId: String = "",
+    val requestSha256: String = "",
+    val outcome: String = "",
+    val serverRevision: Long = 0,
+    val cursor: String = "0",
+    val ackCursor: String = "0",
+    val change: ReceiptItemDto? = null,
+    val changes: List<SyncChangeDto> = emptyList(),
+    val replayed: Boolean = false,
+)
+
+/** 409 `sync.conflict` 的 details：服务端当前版本。 */
+@Serializable
+data class SyncConflictDetailsDto(
+    val protocol: Int = 0,
+    val operationId: String = "",
+    val requestSha256: String = "",
+    val baseServerRevision: Long = 0,
+    val current: ReceiptItemDto? = null,
+)

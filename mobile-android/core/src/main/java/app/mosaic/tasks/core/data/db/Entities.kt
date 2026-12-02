@@ -42,6 +42,37 @@ data class AttachmentEntity(
     val deleted: Boolean,
 )
 
+/**
+ * 离线写入队列。每条记录就是一条完整的 v2 写命令意图；
+ * `operationId` 在入队时生成，重试沿用同一值，服务端按它做幂等回执。
+ *
+ * `status`：`pending`（等待发送）/ `sending`（正在发送，崩溃后恢复为 pending）/
+ * `conflict`（服务端 409，等待用户选择）/ `failed`（不可重试的 4xx）。
+ */
+@Entity(tableName = "outbox")
+data class OutboxEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val operationId: String,
+    val taskKey: String,
+    val payloadJson: String?,
+    val deleted: Boolean,
+    val baseServerRevision: Long,
+    val clientRevision: Long,
+    val attempts: Int = 0,
+    val nextAttemptAtEpochMs: Long = 0,
+    val status: String = PENDING,
+    val conflictJson: String? = null,
+    val lastErrorCode: String? = null,
+    val createdAtEpochMs: Long = 0,
+) {
+    companion object {
+        const val PENDING = "pending"
+        const val SENDING = "sending"
+        const val CONFLICT = "conflict"
+        const val FAILED = "failed"
+    }
+}
+
 /** 单行同步状态。origin 用于检测服务器切换后必须重建基线。 */
 @Entity(tableName = "sync_state")
 data class SyncStateEntity(

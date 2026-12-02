@@ -15,14 +15,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
@@ -32,6 +35,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,10 +45,16 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -56,6 +66,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.mosaic.tasks.R
 import app.mosaic.tasks.core.auth.SessionState
+import app.mosaic.tasks.core.data.TaskConflict
+import app.mosaic.tasks.core.data.TaskMutations
+import app.mosaic.tasks.core.data.db.OutboxEntity
 import app.mosaic.tasks.core.data.db.SyncStateEntity
 import app.mosaic.tasks.core.data.db.TaskEntity
 import app.mosaic.tasks.core.model.TaskScope
@@ -80,9 +93,32 @@ fun TasksScreen(
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val syncError by viewModel.syncError.collectAsStateWithLifecycle()
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
+    val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
+    val conflict by viewModel.conflict.collectAsStateWithLifecycle()
+    val scrollToTop by viewModel.scrollToTop.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    var creating by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(scrollToTop) {
+        if (scrollToTop > 0) listState.animateScrollToItem(0)
+    }
     val degraded = (session as? SessionState.Active)?.degraded == true
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    if (creating) {
+        TaskEditorDialog(
+            heading = stringResource(R.string.tasks_new_task),
+            initialTitle = "",
+            initialNotes = "",
+            onDismiss = { creating = false },
+            onConfirm = { title, notes ->
+                creating = false
+                viewModel.create(title, notes)
+            },
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(stringResource(R.string.tasks_title)) },
             actions = {
@@ -150,10 +186,24 @@ fun TasksScreen(
         SyncStatusBar(
             syncState = syncState,
             syncing = syncing,
+            pendingCount = pendingCount,
             error = syncError,
             degraded = degraded,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
+
+        if (conflict != null) {
+            ConflictBanner(
+                conflict = conflict!!,
+                onUseServer = {
+                    viewModel.resolveConflict(conflict!!.operationId, useServer = true)
+                },
+                onKeepLocal = {
+                    viewModel.resolveConflict(conflict!!.operationId, useServer = false)
+                },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
 
         PullToRefreshBox(
             isRefreshing = syncing,
@@ -177,13 +227,71 @@ fun TasksScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(tasks, key = { it.key }) { task ->
                         TaskRow(task = task, onClick = { onOpenTask(task.key) })
                     }
+                }
+            }
+        }
+        }
+
+        FloatingActionButton(
+            onClick = { creating = true },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(20.dp)
+                .testTag("tasks_add"),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = stringResource(R.string.tasks_new_task),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConflictBanner(
+    conflict: OutboxEntity,
+    onUseServer: () -> Unit,
+    onKeepLocal: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = remember(conflict.conflictJson) { TaskConflict.parse(conflict.conflictJson) }
+    val serverTitle = view.serverTitle
+    val deleted = view.serverDeleted
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(
+                text = stringResource(R.string.tasks_conflict_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = when {
+                    deleted -> stringResource(R.string.tasks_conflict_server_deleted)
+                    serverTitle != null -> stringResource(R.string.tasks_conflict_server_version, serverTitle)
+                    else -> stringResource(R.string.tasks_conflict_server_changed)
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = onUseServer) {
+                    Text(stringResource(R.string.tasks_conflict_use_server))
+                }
+                TextButton(onClick = onKeepLocal) {
+                    Text(stringResource(R.string.tasks_conflict_keep_local))
                 }
             }
         }
@@ -274,6 +382,7 @@ private fun TaskRow(task: TaskEntity, onClick: () -> Unit) {
 private fun SyncStatusBar(
     syncState: SyncStateEntity?,
     syncing: Boolean,
+    pendingCount: Int,
     error: UiMessage?,
     degraded: Boolean,
     modifier: Modifier = Modifier,
@@ -281,18 +390,25 @@ private fun SyncStatusBar(
     val locale = LocalConfiguration.current.locales[0]
     val lastErrorCode = syncState?.lastErrorCode
     val (icon, text, container, content) = when {
-        error != null -> SyncBarSpec(
-            Icons.Outlined.ErrorOutline,
-            error.asString(),
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer,
-        )
-
         syncing -> SyncBarSpec(
             Icons.Outlined.Sync,
             stringResource(R.string.tasks_sync_running),
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+
+        pendingCount > 0 -> SyncBarSpec(
+            Icons.Outlined.CloudUpload,
+            stringResource(R.string.tasks_offline_pending, pendingCount),
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+
+        error != null -> SyncBarSpec(
+            Icons.Outlined.ErrorOutline,
+            error.asString(),
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
         )
 
         degraded -> SyncBarSpec(

@@ -2,11 +2,13 @@ package app.mosaic.tasks.core.data
 
 import app.mosaic.tasks.core.data.db.AttachmentEntity
 import app.mosaic.tasks.core.data.db.MosaicDatabase
+import app.mosaic.tasks.core.data.db.OutboxEntity
 import app.mosaic.tasks.core.data.db.SyncStateEntity
 import app.mosaic.tasks.core.data.db.TaskEntity
 import app.mosaic.tasks.core.model.TaskScope
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 class TaskRepository(private val database: MosaicDatabase) {
     fun observeTasks(scope: TaskScope, query: String): Flow<List<TaskEntity>> {
@@ -34,11 +36,22 @@ class TaskRepository(private val database: MosaicDatabase) {
 
     suspend fun countPending(): Int = database.taskDao().countPending()
 
-    /** 清空本地缓存（任务、附件元数据、同步游标），不触碰令牌。 */
+    suspend fun task(key: String): TaskEntity? = database.taskDao().findTask(key)
+
+    /** 待发送的离线修改数量；界面状态条与设置页使用。 */
+    fun observeOutboxCount(): Flow<Int> = database.outboxDao().observeCount()
+
+    fun observeOutbox(): Flow<List<OutboxEntity>> = database.outboxDao().observeAll()
+
+    fun observeConflict(): Flow<OutboxEntity?> =
+        database.outboxDao().observeConflicts().map { it.firstOrNull() }
+
+    /** 清空本地缓存（任务、附件元数据、同步游标、outbox），不触碰令牌。 */
     suspend fun clearCache() = database.withTransaction {
         database.taskDao().clear()
         database.attachmentDao().clear()
         database.syncStateDao().clear()
+        database.outboxDao().clear()
     }
 
     companion object {

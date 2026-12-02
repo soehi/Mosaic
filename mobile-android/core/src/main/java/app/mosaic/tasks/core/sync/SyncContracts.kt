@@ -60,6 +60,7 @@ sealed interface SyncOutcome {
         val pages: Int,
         val usedSnapshot: Boolean,
         val truncated: Boolean = false,
+        val pushed: Int = 0,
     ) : SyncOutcome
 
     data object AuthRequired : SyncOutcome

@@ -10,13 +10,25 @@ class SyncCoordinator(
     private val account: SessionAccount,
     private val store: SyncStore,
     private val deviceIdentity: DeviceIdentity,
+    private val outboxStore: OutboxStore? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    suspend fun sync(): SyncOutcome = SyncEngine(
-        gateway = SessionSyncGateway(session, account),
-        store = store,
-        serverUrl = account.serverUrl,
-        deviceId = deviceIdentity.deviceId,
-        clock = clock,
-    ).sync()
+    suspend fun sync(): SyncOutcome {
+        val gateway = SessionSyncGateway(session, account)
+        return SyncEngine(
+            gateway = gateway,
+            store = store,
+            serverUrl = account.serverUrl,
+            deviceId = deviceIdentity.deviceId,
+            clock = clock,
+            outbox = outboxStore?.let { store ->
+                RoomOutboxPusher(
+                    store = store,
+                    gateway = gateway,
+                    deviceId = deviceIdentity.deviceId,
+                    clock = clock,
+                )
+            },
+        ).sync()
+    }
 }

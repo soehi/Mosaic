@@ -31,13 +31,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +65,32 @@ fun TaskDetailScreen(
     val task by viewModel.task.collectAsStateWithLifecycle()
     val loaded by viewModel.loaded.collectAsStateWithLifecycle()
     val attachments by viewModel.attachments.collectAsStateWithLifecycle()
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var confirmingDelete by rememberSaveable { mutableStateOf(false) }
+
+    val current = task
+    if (editing && current != null) {
+        TaskEditorDialog(
+            heading = stringResource(R.string.task_edit_title),
+            initialTitle = current.title,
+            initialNotes = current.notes,
+            onDismiss = { editing = false },
+            onConfirm = { title, notes ->
+                editing = false
+                viewModel.edit(title, notes)
+            },
+        )
+    }
+    if (confirmingDelete) {
+        DeleteTaskDialog(
+            onDismiss = { confirmingDelete = false },
+            onConfirm = {
+                confirmingDelete = false
+                viewModel.delete()
+                onBack()
+            },
+        )
+    }
 
     BackHandler(onBack = onBack)
 
@@ -78,7 +109,6 @@ fun TaskDetailScreen(
             )
         },
     ) { padding ->
-        val current = task
         when {
             !loaded -> Box(
                 Modifier.fillMaxSize().padding(padding),
@@ -98,6 +128,10 @@ fun TaskDetailScreen(
                 task = current,
                 attachments = attachments,
                 contentPadding = padding,
+                onEdit = { editing = true },
+                onToggleCompleted = { viewModel.setCompleted(!current.isCompleted) },
+                onToggleArchived = { viewModel.setArchived(current.archivedAtUtc == null) },
+                onDelete = { confirmingDelete = true },
             )
         }
     }
@@ -108,6 +142,10 @@ private fun TaskDetailContent(
     task: TaskEntity,
     attachments: List<AttachmentEntity>,
     contentPadding: PaddingValues,
+    onEdit: () -> Unit,
+    onToggleCompleted: () -> Unit,
+    onToggleArchived: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val context = LocalContext.current
@@ -140,6 +178,47 @@ private fun TaskDetailContent(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = onEdit, modifier = Modifier.testTag("task_action_edit")) {
+                        Text(stringResource(R.string.action_edit))
+                    }
+                    TextButton(
+                        onClick = onToggleCompleted,
+                        modifier = Modifier.testTag("task_action_complete"),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (task.isCompleted) R.string.task_mark_open else R.string.task_mark_completed,
+                            ),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = onToggleArchived,
+                        modifier = Modifier.testTag("task_action_archive"),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (task.archivedAtUtc != null) R.string.task_unarchive else R.string.task_archive,
+                            ),
+                        )
+                    }
+                    TextButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("task_action_delete"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_delete),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             }
         }

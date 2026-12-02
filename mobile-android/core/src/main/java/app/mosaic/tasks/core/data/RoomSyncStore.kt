@@ -3,21 +3,26 @@ package app.mosaic.tasks.core.data
 import androidx.room.withTransaction
 import app.mosaic.tasks.core.data.db.AttachmentEntity
 import app.mosaic.tasks.core.data.db.MosaicDatabase
+import app.mosaic.tasks.core.data.db.OutboxEntity
 import app.mosaic.tasks.core.data.db.SyncStateEntity
 import app.mosaic.tasks.core.data.db.TaskEntity
 import app.mosaic.tasks.core.data.TaskMapper.toEntity
 import app.mosaic.tasks.core.sync.ApplyResult
 import app.mosaic.tasks.core.sync.LocalSyncState
 import app.mosaic.tasks.core.sync.SyncStore
+import app.mosaic.tasks.core.sync.TaskCommands
 import app.mosaic.tasks.core.util.CursorTools
 import app.mosaic.tasks.core.wire.SnapshotDto
 import app.mosaic.tasks.core.wire.SyncChangeDto
+import app.mosaic.tasks.core.wire.WireJson
 
 /**
  * v2 同步的 Room 落盘端口。
  *
  * 不变量：
  * - 快照是自包含基线：先清空任务/附件再整体写入，游标以快照 `cursor` 为准；
+ * - 有离线写入（outbox）的任务不会被快照或分页覆盖，快照后重新叠加本地意图并把
+ *   outbox 重排到新基线，断网期间的新建/编辑不会因为重建而丢失；
  * - 每个增量页在一个事务内“应用变更 + 推进游标”，异常时整页回滚；
  * - 删除任务级联删除附件元数据；
  * - 只处理 `kind=task`，`setting`/未知 kind 计入跳过而不失败。
@@ -49,6 +54,7 @@ class RoomSyncStore(
         val now = clock()
         val tasks = LinkedHashMap<String, TaskEntity>()
         val attachments = LinkedHashMap<String, AttachmentEntity>()
+        val snapshotRevisions = HashMap<String, Long>()
         var skipped = 0
 
         for (item in snapshot.items) {
@@ -71,6 +77,7 @@ class RoomSyncStore(
                 continue
             }
             tasks[task.key] = task
+            snapshotRevisions[task.key] = item.serverRevision
 
             val refs = if (item.attachments.isNotEmpty()) item.attachments else payload.attachments
             refs.filter { !it.deleted && it.id.isNotBlank() }.forEach { ref ->
@@ -79,10 +86,56 @@ class RoomSyncStore(
             }
         }
 
+        // 本地待发送意图覆盖快照：离线期间的修改不能因重建被服务端旧值吞掉。
+        val pendingOps = database.outboxDao().all()
+            .groupBy { it.taskKey }
+            .mapValues { it.value.last() }
+        for ((taskKey, op) in pendingOps) {
+            val base = snapshotRevisions[taskKey] ?: 0L
+            if (op.deleted) {
+                tasks.remove(taskKey)
+                attachments.entries.removeAll { it.value.taskKey == taskKey }
+                continue
+            }
+            val payloadJson = op.payloadJson ?: continue
+            val payload = runCatching { WireJson.json.parseToJsonElement(payloadJson) }
+                .getOrNull()
+                ?.let(TaskMapper::decode)
+                ?: continue
+            val local = TaskMapper.toEntity(
+                payload = payload,
+                itemKey = taskKey,
+                serverRevision = base,
+                payloadJson = payloadJson,
+                syncedAtEpochMs = now,
+            ) ?: continue
+            tasks[local.key] = local
+            snapshotRevisions[local.key] = base
+        }
+
         database.taskDao().clear()
         database.attachmentDao().clear()
         if (tasks.isNotEmpty()) database.taskDao().upsertAll(tasks.values.toList())
         if (attachments.isNotEmpty()) database.attachmentDao().upsertAll(attachments.values.toList())
+
+        // 重排 outbox：每个任务只保留最后一条意图，换新 operationId（旧回执可能对应旧请求），
+        // 基线指向刚写入的服务器 revision。
+        for ((taskKey, op) in pendingOps) {
+            val base = tasks[taskKey]?.serverRevision ?: 0L
+            database.outboxDao().forTask(taskKey)
+                .filter { it.id != op.id }
+                .forEach { database.outboxDao().deleteById(it.id) }
+            if (op.deleted && tasks[taskKey] == null) {
+                database.outboxDao().deleteById(op.id)
+                continue
+            }
+            database.outboxDao().rebaseOne(
+                id = op.id,
+                operationId = TaskCommands.newOperationId(),
+                base = base,
+                now = now,
+            )
+        }
 
         database.syncStateDao().put(
             SyncStateEntity(
@@ -120,7 +173,8 @@ class RoomSyncStore(
             if (change.deleted) {
                 val key = change.key.takeIf { it.isNotBlank() }
                     ?: payload?.id?.takeIf { it.isNotBlank() }
-                if (key != null) {
+                // 本地还有未发送的修改时保留乐观数据，交给 outbox 冲突流程处理。
+                if (key != null && database.outboxDao().forTask(key).isEmpty()) {
                     database.taskDao().deleteByKey(key)
                     database.attachmentDao().deleteForTask(key)
                 }
@@ -139,6 +193,12 @@ class RoomSyncStore(
                 syncedAtEpochMs = now,
             )
             if (task == null) {
+                skipped++
+                continue
+            }
+            // 本地有未发送的修改：保留本地乐观状态，避免下拉同步把用户刚编辑的内容
+            // 覆盖成服务端旧值。等 outbox 发送成功后再以回执为准。
+            if (database.outboxDao().forTask(task.key).isNotEmpty()) {
                 skipped++
                 continue
             }

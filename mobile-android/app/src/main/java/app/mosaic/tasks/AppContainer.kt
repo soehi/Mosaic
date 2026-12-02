@@ -6,9 +6,12 @@ import app.mosaic.tasks.core.auth.KeystoreTokenStore
 import app.mosaic.tasks.core.auth.SessionAccount
 import app.mosaic.tasks.core.auth.SessionManager
 import app.mosaic.tasks.core.config.ServerConfiguration
-import app.mosaic.tasks.core.data.db.MosaicDatabase
+import app.mosaic.tasks.core.data.RoomOutboxStore
 import app.mosaic.tasks.core.data.RoomSyncStore
 import app.mosaic.tasks.core.data.TaskRepository
+import app.mosaic.tasks.core.data.TaskWriter
+import app.mosaic.tasks.core.data.db.MosaicDatabase
+import app.mosaic.tasks.core.data.db.OutboxDao
 import app.mosaic.tasks.core.network.MosaicApi
 import app.mosaic.tasks.core.network.MosaicApiFactory
 import app.mosaic.tasks.core.sync.SyncCoordinator
@@ -23,6 +26,8 @@ import kotlinx.coroutines.launch
 class AccountCache(
     val account: SessionAccount,
     val repository: TaskRepository,
+    val writer: TaskWriter,
+    val outbox: OutboxDao,
     val syncRunner: SyncRunner,
 )
 
@@ -54,8 +59,16 @@ class AppContainer(context: Context) {
         AccountCache(
             account = account,
             repository = TaskRepository(database),
+            writer = TaskWriter(database, deviceIdentity.deviceId),
+            outbox = database.outboxDao(),
             syncRunner = SyncRunner(
-                SyncCoordinator(session, account, RoomSyncStore(database), deviceIdentity),
+                SyncCoordinator(
+                    session = session,
+                    account = account,
+                    store = RoomSyncStore(database),
+                    deviceIdentity = deviceIdentity,
+                    outboxStore = RoomOutboxStore(database),
+                ),
             ),
         )
     }

@@ -22,6 +22,7 @@ import app.mosaic.tasks.core.wire.SnapshotRequest
 import app.mosaic.tasks.core.wire.StatusResponse
 import app.mosaic.tasks.core.wire.SyncCapabilitiesDto
 import app.mosaic.tasks.core.wire.SyncPageDto
+import app.mosaic.tasks.core.wire.SyncReceiptDto
 import app.mosaic.tasks.core.wire.WireJson
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -30,7 +31,9 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.takeFrom
@@ -105,6 +108,19 @@ class MosaicApi(
             "epoch" to epoch,
         ),
     )
+
+    /**
+     * `POST /v1/sync/changes`。body 由 [app.mosaic.tasks.core.sync.TaskCommands] 构造为
+     * 固定形状的 JSON：`payload` 在删除命令里必须是显式 null，不能用序列化默认值省略。
+     */
+    suspend fun push(token: String, commandJson: String): SyncReceiptDto {
+        val response = client.post(urlFor("v1/sync/changes")) {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(commandJson)
+        }
+        return read(response)
+    }
 
     // -----------------------------------------------------------------------
 

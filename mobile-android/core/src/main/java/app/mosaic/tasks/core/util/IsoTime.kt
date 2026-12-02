@@ -3,6 +3,7 @@ package app.mosaic.tasks.core.util
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
@@ -31,4 +32,10 @@ object IsoTime {
             .withZone(ZoneId.systemDefault())
         return formatter.format(Instant.ofEpochMilli(epochMillis))
     }
+
+    /** 服务端 v2 任务 payload 的固定格式：`yyyy-MM-dd'T'HH:mm:ss'Z'`（UTC，秒精度）。 */
+    fun formatUtcSeconds(epochMillis: Long): String =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+            .withZone(ZoneOffset.UTC)
+            .format(Instant.ofEpochMilli(epochMillis))
 }
