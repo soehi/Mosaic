@@ -106,8 +106,18 @@ interface OutboxDao {
     @Query("SELECT COUNT(*) FROM outbox")
     fun observeCount(): Flow<Int>
 
+    // 同任务的旧命令未完成时，新命令不能绕过它；其他任务仍可在退避或冲突期间同步。
     @Query(
-        "SELECT * FROM outbox WHERE status = 'pending' AND nextAttemptAtEpochMs <= :now ORDER BY id ASC LIMIT 1"
+        """
+        SELECT candidate.* FROM outbox AS candidate
+        WHERE candidate.status = 'pending' AND candidate.nextAttemptAtEpochMs <= :now
+          AND NOT EXISTS (
+              SELECT 1 FROM outbox AS older
+              WHERE older.taskKey = candidate.taskKey AND older.id < candidate.id
+                AND older.status IN ('pending', 'sending', 'conflict')
+          )
+        ORDER BY candidate.id ASC LIMIT 1
+        """
     )
     suspend fun next(now: Long): OutboxEntity?
 
@@ -142,8 +152,9 @@ interface OutboxDao {
     @Query("UPDATE outbox SET status = 'failed', lastErrorCode = :code WHERE operationId = :operationId")
     suspend fun markFailed(operationId: String, code: String)
 
+    // 只重排仍会发送的命令；failed（不可重试的 4xx）和 conflict（等用户选择）不能被回执复活。
     @Query(
-        "UPDATE outbox SET baseServerRevision = :revision, attempts = 0, nextAttemptAtEpochMs = 0, status = 'pending', lastErrorCode = NULL WHERE taskKey = :taskKey"
+        "UPDATE outbox SET baseServerRevision = :revision, attempts = 0, nextAttemptAtEpochMs = 0, status = 'pending', lastErrorCode = NULL WHERE taskKey = :taskKey AND status IN ('pending', 'sending')"
     )
     suspend fun rebaseTask(taskKey: String, revision: Long)
 

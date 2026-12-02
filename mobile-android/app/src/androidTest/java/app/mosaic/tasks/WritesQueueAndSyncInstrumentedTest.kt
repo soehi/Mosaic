@@ -2,9 +2,14 @@ package app.mosaic.tasks
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.mosaic.tasks.core.auth.SessionState
+import app.mosaic.tasks.core.data.RoomOutboxStore
+import app.mosaic.tasks.core.data.TaskWriter
+import app.mosaic.tasks.core.data.db.MosaicDatabase
+import app.mosaic.tasks.core.data.db.OutboxEntity
 import app.mosaic.tasks.core.model.TaskScope
 import app.mosaic.tasks.core.sync.SyncOutcome
 import kotlinx.coroutines.flow.first
@@ -12,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -107,6 +113,64 @@ class WritesQueueAndSyncInstrumentedTest {
             assertEquals(title, fromServer!!.title)
             assertEquals(true, fromServer.isCompleted)
             assertTrue(fromServer.serverRevision > 0)
+        }
+    }
+
+    @Test
+    fun roomOutboxBackoffPreventsSameTaskOvertaking() = withIsolatedRoom { database ->
+        val now = 1_000L
+        val writer = TaskWriter(database, "room-test-device", clock = { now })
+        val store = RoomOutboxStore(database)
+        val dao = database.outboxDao()
+        val task = requireNotNull(writer.create("Older edit", ""))
+        val older = requireNotNull(store.next(now))
+        store.markSending(older)
+        assertTrue(writer.edit(task, "Newer edit", ""))
+        val newer = dao.forTask(task).last()
+        assertEquals(OutboxEntity.PENDING, newer.status)
+        assertNull(store.next(now))
+
+        val retryAt = now + 2_000
+        store.retryLater(older, attempts = 1, nextAttemptAtEpochMs = retryAt, code = null)
+        assertNull(store.next(now))
+        val other = requireNotNull(writer.create("Unrelated task", ""))
+        val otherCommand = requireNotNull(store.next(now))
+        assertEquals(other, otherCommand.taskKey)
+        dao.deleteById(otherCommand.id)
+
+        assertNull(store.next(retryAt - 1))
+        assertEquals(older.operationId, store.next(retryAt)?.operationId)
+        dao.deleteById(older.id)
+        assertEquals(newer.operationId, store.next(retryAt)?.operationId)
+    }
+
+    @Test
+    fun roomOutboxConflictPreventsSameTaskOvertaking() = withIsolatedRoom { database ->
+        val now = 1_000L
+        val writer = TaskWriter(database, "room-test-device", clock = { now })
+        val store = RoomOutboxStore(database)
+        val dao = database.outboxDao()
+        val task = requireNotNull(writer.create("Conflicted edit", ""))
+        val conflict = requireNotNull(store.next(now))
+        store.markSending(conflict)
+        assertTrue(writer.edit(task, "Newer edit during conflict", ""))
+        store.markConflict(conflict, "{}", "sync.conflict")
+        assertNull(store.next(now))
+        val other = requireNotNull(writer.create("Unrelated task", ""))
+        assertEquals(other, store.next(now)?.taskKey)
+
+        // An unresolved conflict blocks successors; a terminal failure does not block them.
+        dao.markFailed(conflict.operationId, "sync.invalid")
+        assertEquals(dao.forTask(task).last().operationId, store.next(now)?.operationId)
+    }
+
+    private fun withIsolatedRoom(test: suspend (MosaicDatabase) -> Unit) = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, MosaicDatabase::class.java).build()
+        try {
+            test(database)
+        } finally {
+            database.close()
         }
     }
 }

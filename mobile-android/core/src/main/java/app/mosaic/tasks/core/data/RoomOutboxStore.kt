@@ -7,6 +7,7 @@ import app.mosaic.tasks.core.sync.OutboxStore
 import app.mosaic.tasks.core.sync.PendingOperation
 import app.mosaic.tasks.core.sync.TaskCommands
 import app.mosaic.tasks.core.wire.SyncReceiptDto
+import app.mosaic.tasks.core.wire.WireJson
 
 /** 把 outbox 状态机落到 Room；发送成功后在同一个事务里应用服务端回执。 */
 class RoomOutboxStore(
@@ -50,6 +51,27 @@ class RoomOutboxStore(
             database.attachmentDao().upsertAll(TaskMapper.attachments(dto, entity.key))
             // 同任务的后续命令基于这次回执的 revision 继续发送。
             dao.rebaseTask(entity.key, change.serverRevision)
+            // 回执可能对应旧命令，而本地还有更晚的编辑。此时投影必须停在最新意图上，
+            // 否则用户的下一次编辑会以旧值为基础入队，把中间那次修改丢掉。
+            val latest = dao.forTask(entity.key).lastOrNull() ?: return@withTransaction
+            if (latest.deleted) {
+                database.taskDao().deleteByKey(entity.key)
+                database.attachmentDao().deleteForTask(entity.key)
+                return@withTransaction
+            }
+            val latestJson = latest.payloadJson ?: return@withTransaction
+            val latestDto = runCatching { WireJson.json.parseToJsonElement(latestJson) }
+                .getOrNull()
+                ?.let(TaskMapper::decode)
+                ?: return@withTransaction
+            val projected = TaskMapper.toEntity(
+                payload = latestDto,
+                itemKey = entity.key,
+                serverRevision = change.serverRevision,
+                payloadJson = latestJson,
+                syncedAtEpochMs = clock(),
+            ) ?: return@withTransaction
+            database.taskDao().upsert(projected)
         }
     }
 

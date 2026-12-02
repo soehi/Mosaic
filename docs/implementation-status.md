@@ -42,6 +42,98 @@
 - 快捷方式复核：`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Mosaic\Mosaic.lnk` 与桌面 `Mosaic.lnk` 均存在且指向 `Mosaic.Desktop.exe`。
 - 影响：只改安装器维护逻辑，不改产品文件、数据目录或数据库；已装旧版用户使用旧 MSI 仍会复现，需换用本次重打包的 MSI（或后续正式版本）。
 
+## 原生 Android M2：任务读写与离线队列（2026-12-02）
+
+### 交付范围
+
+- 任务新建（标题必填、备注可选）、编辑标题/备注、完成/取消完成、归档/取消归档、软删除（二次确认）。所有修改先落 Room，界面立即生效，再在同一次事务写入 outbox。
+- outbox 串行发送 `POST /v1/sync/changes`：`operationId` 32 位幂等键、`baseServerRevision` 取本地已知服务端版本；同一任务只保留一条 pending 命令，重复点击由本地状态比较直接短路；网络失败按 1s→2s→…→60s 指数退避，进程重启把 `sending` 恢复为 `pending`。
+- 409 `sync.conflict`：保存服务端当前版本，列表顶部显示冲突横幅，可选择「覆盖本地」（应用服务端 payload）或「保留本地重试」（以服务端 revision 为基线、换新 operationId 重发）。
+- 409 `sync.epoch_floor_mismatch`：重建快照后重排 outbox；快照与增量都不会覆盖有未发送修改的任务，本地意图在快照后重新叠加。
+- 状态条按「正在同步 → N 条离线修改待同步 → 同步失败（错误码）→ 最近同步时间」展示。桌面小组件在每次本地写入后刷新。
+
+### 改动位置
+
+新增文件（`mobile-android/`）：
+
+- `core/.../sync/TaskCommands.kt`：`payloadJson`/`commandJson` 手工构造完整 JSON；删除命令显式 `payload:null`（`WireJson` 的 `explicitNulls=false` 会省略 null 字段）。
+- `core/.../sync/Outbox.kt`：`PendingOperation`、`OutboxStore`、`OutboxGateway`、`OutboxPusher`、`RoomOutboxPusher`（串行、退避、冲突/重建分流、`recoverSending`）。
+- `core/.../data/TaskWriter.kt`：本地优先写入 + 队列合并 + 409 冲突解决（`resolveConflict`）。
+- `core/.../data/TaskMutations.kt`：纯函数变更；状态未变化返回 null，从根上杜绝重复命令。
+- `core/.../data/RoomOutboxStore.kt`：outbox 的 Room 实现；成功回执在同一事务应用 payload/附件并把同任务后续命令重设基线。
+- `core/.../data/ConflictPlanner.kt`：409 两种选择的纯决策（`ApplyServer` / `RebuildLocal(base, serverDeleted)`）。
+- `core/.../data/TaskConflict.kt`：冲突横幅需要的服务端标题/删除状态（JSON 解析留在 core）。
+
+修改文件：
+
+- `core/.../data/db/Entities.kt`：新增 `OutboxEntity`（表 `outbox`，状态 pending/sending/conflict/failed）。
+- `core/.../data/db/Daos.kt`：新增 `OutboxDao`（可观察队列、取队首、标记发送/重试/冲突/失败、按任务重设基线、恢复 sending）；`TaskDao.upsert`。
+- `core/.../data/db/MosaicDatabase.kt`：版本 1→2，`MIGRATION_1_2` 仅建 `outbox` 表；旧缓存与游标保留。
+- `core/.../sync/SyncEngine.kt`：bootstrap 后、pull 前发送 outbox；`NeedsRebase` 时重建快照并重排后继续；`SyncOutcome.Success.pushed`。
+- `core/.../sync/SyncCoordinator.kt`、`SessionSyncGateway.kt`：接入 `OutboxStore` 与 `push`。
+- `core/.../data/RoomSyncStore.kt`：快照前捕获待发送意图、快照后重新叠加本地 payload 并重排 outbox；分页/删除遇到有 outbox 的任务时保留本地乐观状态。
+- `core/.../data/TaskRepository.kt`：`observeOutboxCount/observeOutbox/observeConflict/task(key)`；清缓存同时清 outbox。
+- `core/.../network/MosaicApi.kt`、`core/.../wire/Dtos.kt`：`push` 与回执/冲突 DTO；`core/.../util/IsoTime.kt`：服务端秒级 UTC 格式。
+- `app/.../AppContainer.kt`：`AccountCache` 增加 `writer`、`outbox`，装配 `RoomOutboxStore`。
+- `app/.../ui/tasks/TasksScreen.kt`：新建 FAB 与对话框、冲突横幅、状态条优先级、写入后列表滚回顶部。
+- `app/.../ui/tasks/TaskDialogs.kt`（新）：新建/编辑对话框、删除二次确认。
+- `app/.../ui/tasks/TaskDetailScreen.kt`：编辑/完成/归档/删除按钮与对话框，删除后返回列表。
+- `app/.../ui/tasks/TasksViewModel.kt`、`TaskDetailViewModel.kt`、`ui/MosaicViewModelFactory.kt`：读写下发与同步触发。
+- 文案：`res/values/strings.xml`、`values-zh/strings.xml`。
+
+### 验证
+
+- JVM：`gradlew.bat :core:testDebugUnitTest :app:testDebugUnitTest`，`core` 62 项 + `app` 12 项，共 74 项全部通过。新增：`OutboxPusherTest`（顺序发送、退避重试且 operationId 不变、409 冲突暂停并保存服务端版本、epoch 重建信号、401 不重试、422 标记失败、进程重启恢复）、`TaskCommandsTest`（payload 必填字段/附件保留、删除命令显式 null）、`TaskMutationsTest`（重复完成/重复编辑去重、归档/恢复时间戳、删除幂等）、`ConflictPlannerTest`（覆盖本地/保留本地基线）、`SyncEngineTest` 新增“先推送后拉取”“推送遇到 epoch 失效时重建快照并按新游标拉取”。
+- 设备（MuMu Android 15，`app.mosaic.tasks.debug`，本机 5080 服务端）：`am instrument -e class ...` 运行 AccountCache/LoginSync/QrScanner/Search/TaskWidget/WritesQueue 共 7 项，`OK (7 tests)`，16.074 秒。其中 `WritesQueueAndSyncInstrumentedTest`：登录后本地新建并完成 → outbox 恰好 1 条（重复完成不再入队）→ 同步后 `serverRevision>0`、outbox 清空 → 清空本地缓存后快照重建，任务与完成状态仍在，证明已写入服务端；`taskListFlowEmitsLocalWrite` 验证 Room Flow 对本地写入实时发射。
+- 手工端到端（真实断网）：停止 5080 服务端后离线新建「M2 e2e offline 2」并完成，列表显示「1 条离线修改待同步」，数据库 `serverRevision=0`；重启服务端并下拉刷新后状态条变为「同步于 12:00」，outbox 为 0，任务 `revision=2`、`serverRevision=14`、已完成。截图：`docs/evidence/mobile-m1/m2-offline-pending.png`、`m2-synced.png`。
+- 升级：数据库 v1→v2 迁移仅建表，设备上覆盖安装后既有任务、账号库与游标保留。
+
+### 补充审查与修复（2026-12-02）
+
+#### 根因位置
+
+- `TaskWriter.resolveConflict`（修复前 `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt:117` 一带）：保留本地重试时先 `deleteForTask`，再用**冲突命令**的 `op.payloadJson` 重建。冲突后用户继续编辑会追加新命令，旧冲突命令把最新意图覆盖回去。触发条件：收到 409 → 继续编辑 → 选择「保留本地重试」。
+- `RoomSyncStore.replaceFromSnapshot`（修复前 `RoomSyncStore.kt:120` 一带）：先用 `tasks.remove(taskKey)` 隐藏待删除任务，再用 `tasks[taskKey] == null` 判断服务端是否已无该任务，条件恒真，删除命令被丢弃；下次拉取时服务端任务复活。触发条件：本地已删除、快照仍含该任务（epoch 重建、首次登录）。
+- `TaskWriter.enqueue`（修复前只判断 `conflict`/`sending`）：旧命令已发出但回执丢失、处于退避时，新编辑会删掉它并换新 `operationId`、沿用旧 revision；服务端已受理时得到 409 或重复写入。
+- `RoomOutboxStore.complete`（修复前直接 upsert 回执 payload）：旧命令回执晚于本地新编辑时把投影改回旧值；进程在后续命令发出前被杀，用户再编辑会以旧投影入队，丢失中间修改。
+- `OutboxDao.rebaseTask`（修复前无状态过滤）：回执重设基线时把同任务的 `failed`/`conflict` 也改成 `pending`，已被拒绝的命令会被重发。
+
+#### 改动位置
+
+- `TaskWriter.kt:113-149`：保留本地时取该任务队列中**最新一条**命令的 payload/deleted/clientRevision；`:161-166`：`attempts > 0` 的 pending 视为可能已被受理，不再合并。
+- `RoomSyncStore.kt:123-133`：以快照 revision 表判断服务端是否仍有该任务；仍存在则保留删除命令并重设基线，已不存在才丢弃。
+- `RoomOutboxStore.kt:51-74`：回执应用后若同任务仍有后续命令，按其中最新一条重新投影，避免投影回退。
+- `db/Daos.kt:155-158`：`rebaseTask` 只作用于 `pending`/`sending`。
+- `app/build.gradle.kts:100-102`：`androidTestImplementation(libs.kotlinx.serialization.json)`，供测试构造 v2 payload 与 409 details。
+- 新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/M2ConflictStateInstrumentedTest.kt`：真实 Room 的 8 项回归。
+
+#### 验证
+
+- 逐项反证：在隔离副本中每次只还原一处旧逻辑、只跑对应用例，5 项全部按预期失败，报错落在对应断言上：
+
+| 回退的修复 | 目标用例 | 旧逻辑下的实际报错 | 证据 |
+| --- | --- | --- | --- |
+| 保留本地取最新命令 | `keepLocalAfterConflictUsesNewestQueuedEdit` | `expected:<local[-v2]> but was:<local[]>` | `docs/evidence/mobile-m2/mutation-keep-local-latest.log` |
+| 快照保留待删 | `snapshotKeepsDeleteIntentForTaskStillOnServer` | `待发送删除不能在快照重建时被丢掉 expected:<1> but was:<0>` | `mutation-snapshot-delete.log` |
+| attempts>0 不折叠 | `editAfterAttemptedRetryAppendsInsteadOfCollapsing` | `expected:<2> but was:<1>` | `mutation-attempted-no-collapse.log` |
+| 回执后按最新命令重投影 | `lateReceiptDoesNotRollBackNewerLocalEdit` | `expected:<local-v[2]> but was:<local-v[1]>` | `mutation-late-receipt-projection.log` |
+| `rebaseTask` 状态过滤 | `receiptDoesNotReviveFailedCommand` | `不可重试的 4xx 命令不能被回执复活 expected:<[failed]> but was:<[pending]>` | `mutation-rebase-status-filter.log` |
+
+  每轮回退后均恢复源码并 `cmp` 确认与仓库字节一致，再重跑全量通过。
+- 设备（Xiaomi 23127PN0CC / Android 15，隔离包 `app.mosaic.tasks.m2verify`）：新增 8 项 + 既有 2 项 Room 回归，`OK (10 tests)`，2.722 秒。证据：`docs/evidence/mobile-m2/m2-conflict-state-instrumented.log`。
+- JVM：仓库工程 `:app:assembleDebugAndroidTest :core:testDebugUnitTest :app:testDebugUnitTest --rerun-tasks`，core 62 + app 12 = 74 项，0 失败。
+- 真实 409：隔离 ASP.NET Core（5180）+ 本机回环代理（5181）+ 合成账号，收到真实 `sync.conflict` 并持久化为 conflict 行，横幅显示服务端标题；截图 `docs/evidence/mobile-m2/m2-real-409-banner.png`。
+- 「覆盖本地」与「保留本地重试」的落库语义、最新编辑保留、新 `operationId` 与 base 重设，均由上述设备回归覆盖。
+- 进程重启：`restartRecoversInFlightCommandWithSameOperationId` 验证 `sending → pending` 且 `operationId` 不变。
+
+### 未验证
+
+- 真机 UI 上依次点击两个按钮的完整链路仍缺最终证据：本轮两次驱动都因设备被占用、Compose 驱动进程提前退出而中断；已确认的是 409 落库、横幅渲染与两个按钮存在，以及按钮背后的状态机在设备上通过。M2 保持 `check`。
+- 「服务端已提交、客户端未收回执时杀进程再重发」只由服务端幂等单测（`Flat_v2_command_is_atomic_and_permanently_idempotent`）和客户端 `recoverSending` 设备测试分别覆盖，未做一次串联的设备级验证。
+- `LegacyServerInstrumentedTest` 依赖 `127.0.0.1:5090` 的旧版服务端，本轮未启动该服务，未纳入结果。
+- 附件字段随任务 payload 原样保留，附件上传/下载仍属 M3。
+- 本轮未改数据库 schema、包名或签名策略，已有安装无需迁移；服务端、桌面端与 `mobile/` .NET 工程未改动。
+
 ## 手机端旧服务端同步兼容（2026-12-02）
 
 ### 根因位置

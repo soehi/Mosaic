@@ -15,8 +15,9 @@ import java.util.UUID
  * “意图”放进 outbox。发送由 [app.mosaic.tasks.core.sync.OutboxPusher] 负责。
  *
  * 队列规则：
- * - 同一任务同时只有一条 pending 命令：再次修改直接替换它（最新状态优先）；
- * - 任务已有 conflict 时不再合并，新编辑追加在队尾，等用户处理冲突；
+ * - 同一任务没有在途命令时，再次修改直接替换 pending（最新状态优先）；
+ * - 任务已有 conflict、sending 或已尝试发送（attempts>0，可能已被服务端受理）时不合并，
+ *   新编辑追加在队尾，保留幂等键与先后顺序；
  * - 正在发送中的命令不合并，避免改动请求体。
  */
 class TaskWriter(
@@ -112,13 +113,15 @@ class TaskWriter(
 
             val base = (decision as ConflictDecision.RebuildLocal).baseServerRevision
             val local = database.taskDao().findTask(op.taskKey)
+            // 冲突后用户可能继续编辑，队列里最新一条才是当前意图；用冲突命令本身会把新编辑覆盖回旧值。
+            val latest = database.outboxDao().forTask(op.taskKey).lastOrNull() ?: op
             database.outboxDao().deleteForTask(op.taskKey)
             if (local == null) return@withTransaction true
 
-            val intent = if (op.deleted) {
+            val intent = if (latest.deleted) {
                 null
             } else {
-                op.payloadJson
+                latest.payloadJson
                     ?.let { runCatching { WireJson.json.parseToJsonElement(it) }.getOrNull() }
                     ?.let { TaskMapper.decode(it) }
                     ?.let { dto ->
@@ -126,7 +129,7 @@ class TaskWriter(
                             payload = dto,
                             itemKey = local.key,
                             serverRevision = base,
-                            payloadJson = requireNotNull(op.payloadJson),
+                            payloadJson = requireNotNull(latest.payloadJson),
                             syncedAtEpochMs = clock(),
                         )
                     }
@@ -139,7 +142,7 @@ class TaskWriter(
                     operationId = newOperationId(),
                     taskKey = intent.key,
                     payloadJson = rebuilt,
-                    deleted = op.deleted,
+                    deleted = latest.deleted,
                     baseServerRevision = base,
                     clientRevision = intent.revision,
                     nextAttemptAtEpochMs = clock(),
@@ -153,11 +156,14 @@ class TaskWriter(
     private suspend fun enqueue(task: TaskEntity, deleted: Boolean, baseServerRevision: Long) {
         val ops = database.outboxDao().forTask(task.key)
         val conflict = ops.any { it.status == OutboxEntity.CONFLICT }
+        // 已尝试过的 pending 可能已被服务端受理但回执丢失；不能删掉后换新 operationId，
+        // 否则会以旧 revision 重写并触发 409，或让服务端多写一条。
+        val attempted = ops.any { it.status == OutboxEntity.PENDING && it.attempts > 0 }
         val sending = ops.any { it.status == OutboxEntity.SENDING }
         val payload = if (deleted) null else TaskCommands.payloadJson(task)
         val now = clock()
 
-        if (conflict || sending) {
+        if (conflict || sending || attempted) {
             database.outboxDao().insert(
                 OutboxEntity(
                     operationId = newOperationId(),

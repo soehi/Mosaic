@@ -1,0 +1,1093 @@
+{
+  "project": "Mosaic",
+  "arch": "docs/arch.md",
+  "nodes": [
+    {
+      "id": "R0",
+      "title": "Mosaic",
+      "type": "root",
+      "status": "done",
+      "goal": "维护 Windows 桌面、Mosaic Server、两代 Android 客户端及构建发布的任务和验收记录。",
+      "contract": "",
+      "files": [],
+      "readonly": [
+        "docs/arch.md",
+        "docs/architecture-principles.md"
+      ],
+      "deps": [],
+      "accept": "",
+      "commit": "552fba5",
+      "note": "以仓库中的工程入口、架构原则和实施记录为依据。画布按责任域组织，执行依赖在节点详情核对。",
+      "parent": null
+    },
+    {
+      "id": "ANDROID",
+      "title": "原生 Android 客户端",
+      "type": "group",
+      "status": "done",
+      "goal": "用 Kotlin、Compose 和 Material 3 Expressive 交付完整手机客户端，沿用现有 v2 服务端契约。",
+      "contract": "",
+      "files": [],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md",
+        "mobile-android/README.md",
+        "mobile-android/settings.gradle.kts"
+      ],
+      "deps": [],
+      "accept": "",
+      "commit": "ffefaad",
+      "note": "分组依据已提交的 M1–M5 计划。分组状态表示范围已确认，里程碑交付状态见各任务节点。首版附件只支持查看和下载，沿用现有任务字段。",
+      "parent": "R0"
+    },
+    {
+      "id": "ANDROID-M1",
+      "title": "M1 账户、配对与只读同步",
+      "type": "task",
+      "status": "check",
+      "goal": "登录或配对后同步任务，按账号隔离缓存并支持离线查看。",
+      "contract": "1. 支持登录、注册、找回密码、桌面配对和会话恢复。\n2. 快照引导后按游标拉取增量，首次登录和切换账号只显示当前账号任务。\n3. 重启离线可读缓存。Debug 包与正式包可共存。设置页支持添加只读 RemoteViews 小组件。",
+      "files": [
+        "mobile-android/settings.gradle.kts",
+        "mobile-android/app/build.gradle.kts",
+        "mobile-android/app/src/main/AndroidManifest.xml",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/QrScanner.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/auth/SessionManager.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/MosaicDatabase.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/LoginSyncInstrumentedTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AccountCacheInstrumentedTest.kt",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md",
+        "mobile-android/README.md"
+      ],
+      "deps": [
+        "SERVER-AUTH",
+        "SERVER-PAIRING",
+        "SERVER-SYNC"
+      ],
+      "accept": "按 mobile-android/README.md 启动联调服务后，从仓库根运行 .\\mobile-android\\gradlew.bat -p mobile-android :core:testDebugUnitTest :app:testDebugUnitTest ':app:connectedDebugAndroidTest' '-Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.LoginSyncInstrumentedTest,app.mosaic.tasks.AccountCacheInstrumentedTest,app.mosaic.tasks.SearchInstrumentedTest,app.mosaic.tasks.QrScannerInstrumentedTest,app.mosaic.tasks.TaskWidgetInstrumentedTest'。在配置 App Link 的 HTTPS 环境另跑桌面确认码配对，以及注册和找回密码的邮件送达。",
+      "commit": "",
+      "note": "实现提交 ffefaad、7eab040、a615753、b7e108e。实施记录有 49 项 JVM 测试、6 项设备测试和离线重启证据。真实 HTTPS 桌面配对、系统 App Link 与邮件送达待验。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-EPOCH",
+      "title": "旧服务端 epoch 兼容",
+      "type": "task",
+      "status": "check",
+      "goal": "旧服务端返回占位 epoch 时，手机端仍可引导和增量同步。",
+      "contract": "1. 能力探测返回 ready 时使用已保存或快照中有效的 epoch。\n2. 快照仍返回占位值时报告 sync.epoch_missing，真实 epoch 不一致时继续校验。\n3. 旧版与现版服务端均可正常读取任务。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt",
+        "mobile-android/core/src/test/java/app/mosaic/tasks/core/sync/SyncEngineTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/M1TestSession.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/LegacyServerInstrumentedTest.kt",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [
+        "server/src/Mosaic.Server/Sync/SyncEndpoints.cs"
+      ],
+      "deps": [
+        "ANDROID-M1"
+      ],
+      "accept": "启动隔离的 e53350c 测试服务于 5090 并配置设备反向端口。从仓库根运行 .\\mobile-android\\gradlew.bat -p mobile-android :core:testDebugUnitTest :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.LegacyServerInstrumentedTest'，确认旧版 fixture 的任务出现在列表。",
+      "commit": "",
+      "note": "修复提交 3e97d9a，端到端用例提交 c34af46。旧服务端设备回归曾 1/1 通过。待独立核对 M2 合入后的同步链路，正式环境烟测纳入 M5。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-M2",
+      "title": "M2 任务读写、离线队列与冲突",
+      "type": "task",
+      "status": "check",
+      "goal": "离线修改立即可见，联网后按序同步，冲突可由用户处理。",
+      "contract": "1. 新建、编辑、完成、归档和软删除在同一 Room 事务写任务与 outbox，重复操作去重。\n2. 队列串行发送，退避重试沿用幂等键，进程重启恢复发送中记录。\n3. 409 可覆盖本地或保留本地重试。epoch 重建保留未发送意图。\n4. Room v1→v2 保留现有任务、账号与游标。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/RoomOutboxStore.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/RoomSyncStore.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/MosaicDatabase.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/Outbox.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt",
+        "mobile-android/core/src/test/java/app/mosaic/tasks/core/sync/OutboxPusherTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/WritesQueueAndSyncInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/M2ConflictStateInstrumentedTest.kt",
+        "mobile-android/app/build.gradle.kts"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md",
+        "docs/evidence/mobile-m1/m2-offline-pending.png",
+        "docs/evidence/mobile-m1/m2-synced.png"
+      ],
+      "deps": [
+        "ANDROID-EPOCH",
+        "SERVER-SYNC"
+      ],
+      "accept": "在本地测试服务与设备上验证旧数据库覆盖安装、断网创建和完成后恢复联网补交。用两端修改同一测试任务触发真实 409 并分别验证两个冲突选项。延迟写入响应时终止应用，重启后确认同一操作可恢复且服务端仅应用一次。",
+      "commit": "",
+      "note": "基线 31aaddf。仓库 JVM 74/74；真机 Android 15 隔离包 10/10（新增 8 项真实 Room 回归 + 既有 2 项 Room 回归）。逐项回退 5 处修复后对应用例均按预期失败，恢复后全过（证据 docs/evidence/mobile-m2/mutation-*.log）。已修：保留本地取队列最新意图、快照保留待删、attempts>0 不折叠、回执后按最新命令重投影、rebaseTask 只作用于 pending/sending。真实 409 已落库并显示横幅。仍缺：真机 UI 连续点击两按钮完整链路、服务端提交后杀进程重发的一次串联验证。M2 保持 check，未提交。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-M3-ATTACHMENTS",
+      "title": "M3 附件下载与系统打开",
+      "type": "task",
+      "status": "align",
+      "goal": "从任务详情下载附件并用系统应用打开。",
+      "contract": "1. 显示文件名和大小，通过当前账号认证请求下载到应用私有目录，并由 FileProvider 授予临时读取权限。\n2. 离线、删除或权限不足时给出明确反馈并清理失效文件。\n3. 不提供附件上传或删除入口。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/network/MosaicApi.kt",
+        "mobile-android/app/src/main/AndroidManifest.xml",
+        "mobile-android/app/src/main/res/xml/attachment_file_paths.xml",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/AttachmentDownloads.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentDownloadInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md",
+        "server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs"
+      ],
+      "deps": [
+        "ANDROID-M2",
+        "SERVER-ATTACHMENTS"
+      ],
+      "accept": "设备登录样本账号，从任务详情下载测试 PDF 并交给系统应用。断网、服务端删除及换账号后分别验证错误反馈和文件隔离。",
+      "commit": "",
+      "note": "任务详情已展示附件元数据，认证下载和系统打开尚未实现。依赖 M2 的详情与编辑流程审查。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-M3-SYNC",
+      "title": "M3 自动同步与手动模式",
+      "type": "task",
+      "status": "align",
+      "goal": "允许用户配置周期同步，并继续即时处理前台操作。",
+      "contract": "1. 自动与仅手动模式、周期、网络及省电约束在设置中可配置并重启保留。\n2. WorkManager 周期任务与前台同步通过同一账号的同步入口串行执行。\n3. 退出登录、切账号或改为手动模式后，旧的周期任务不再发送请求。",
+      "files": [
+        "mobile-android/gradle/libs.versions.toml",
+        "mobile-android/app/build.gradle.kts",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/MosaicApplication.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/prefs/AppPreferences.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/sync/PeriodicSyncWorker.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/PeriodicSyncInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncRunner.kt"
+      ],
+      "deps": [
+        "ANDROID-M2"
+      ],
+      "accept": "设备启用自动同步并预置一条离线修改，验证网络恢复后后台补交。启用仅手动、切换账号或退出后确认旧任务取消，并验证手动刷新、周期设置持久化和网络约束。",
+      "commit": "",
+      "note": "目前已有前台同步入口。实施前核对默认模式、允许的调度间隔和系统约束，待 M2 同步入口审查。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-M3-DATA",
+      "title": "M3 清理本地数据与设置验收",
+      "type": "task",
+      "status": "align",
+      "goal": "可选择清除当前账号的本地数据并保留会话，或同时退出登录。",
+      "contract": "1. 清理前二次确认，说明未同步修改的影响，操作只影响当前账号。\n2. 明确清理范围包括本地任务、游标、outbox 和已下载附件。\n3. 保留会话时可重新拉取，退出时清除令牌。复验主题、动态取色、语言和关于页。",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/AttachmentDownloads.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskRepository.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/LocalDataSettingsInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/prefs/AppPreferences.kt"
+      ],
+      "deps": [
+        "ANDROID-M3-ATTACHMENTS",
+        "ANDROID-M3-SYNC"
+      ],
+      "accept": "用含附件与离线队列的两个测试账号分别验证取消、清除并保留登录、清除并退出。确认另一账号不受影响，重启后主题、动态取色与语言符合原设置。",
+      "commit": "",
+      "note": "主题、语言、动态取色和基础清缓存已存在。实施前结合下载存储与周期同步定义清理行为。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-TASK-SORT",
+      "title": "任务列表按更新时间或标题排序",
+      "type": "task",
+      "status": "align",
+      "goal": "任务列表提供计划中约定的两种排序方式。",
+      "contract": "1. 可在更新时间与标题之间切换。\n2. 未完成、已完成、已归档均采用选定排序。搜索结果保留排序，不改变任务内容或同步顺序。",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksViewModel.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskRepository.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskSortInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md"
+      ],
+      "deps": [
+        "ANDROID-M2"
+      ],
+      "accept": "准备标题顺序与更新时间顺序不同的样本，在三个分区分别切换排序并搜索，核对结果顺序及离线缓存行为。",
+      "commit": "",
+      "note": "当前任务页已有分区与标题搜索。实施前明确默认排序、同值排序及中文标题比较规则。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-SYNC-ITEMS",
+      "title": "v2 单项对账",
+      "type": "task",
+      "status": "align",
+      "goal": "把计划中的单项对账接入需要读取服务端当前版本的同步流程。",
+      "contract": "1. 使用现有 /v1/sync/items/{kind}/{key} 契约读取当前项。\n2. 核对 revision、删除状态及 epoch。处理本地仍有待发送操作的场景，保留其意图。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/network/MosaicApi.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/wire/Dtos.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncContracts.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SessionSyncGateway.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt",
+        "mobile-android/core/src/test/java/app/mosaic/tasks/core/sync/SyncEngineTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md",
+        "server/src/Mosaic.Server/Sync/SyncEndpoints.cs"
+      ],
+      "deps": [
+        "ANDROID-M2",
+        "SERVER-SYNC"
+      ],
+      "accept": "从仓库根运行 .\\mobile-android\\gradlew.bat -p mobile-android :core:testDebugUnitTest。对账用例覆盖顶层版本、已删除和存在 outbox 的项，断言本地待发送意图保留。",
+      "commit": "",
+      "note": "计划 §1.3 有此项，当前 Android 网络和同步入口尚未调用该接口。待确定触发场景及与 M2 冲突回执的分工。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-M4-WIDGET",
+      "title": "M4 Glance 小组件与任务操作",
+      "type": "task",
+      "status": "align",
+      "goal": "从桌面小组件查看任务并完成或归档。",
+      "contract": "1. Glance 展示当前账号的待办数与任务行，保留设置页添加入口。\n2. 完成与归档走和应用相同的 outbox。未登录时不显示原账号数据。\n3. 如更换组件标识，记录已有组件实例的影响与重新添加方式。",
+      "files": [
+        "mobile-android/gradle/libs.versions.toml",
+        "mobile-android/app/build.gradle.kts",
+        "mobile-android/app/src/main/AndroidManifest.xml",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskGlanceWidget.kt",
+        "mobile-android/app/src/main/res/xml/task_widget_info.xml",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskWidgetInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt"
+      ],
+      "deps": [
+        "ANDROID-M3-DATA"
+      ],
+      "accept": "设备添加小组件，断网点击完成与归档，确认应用任务状态、队列和桌面组件一致。联网后服务器收到操作，退出登录后组件清空原账号内容。",
+      "commit": "",
+      "note": "现有 RemoteViews 小组件只读。待新同步设置和清理流程审查后，确定 Glance 组件及旧实例更换方式。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-M4-UI",
+      "title": "M4 Material 3 Expressive 与无障碍",
+      "type": "task",
+      "status": "align",
+      "goal": "完成主要手机流程的交互、无障碍和性能验收。",
+      "contract": "1. 按 Material 3 Expressive 统一主要流程的状态反馈与动效。\n2. TalkBack 可完成账户、任务、附件和设置操作，触控目标至少 48dp，放大字体后仍可操作。\n3. 记录冷启动和列表滚动基线并复测。",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/theme/Theme.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AccessibilityInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md"
+      ],
+      "deps": [
+        "ANDROID-M4-WIDGET",
+        "ANDROID-TASK-SORT"
+      ],
+      "accept": "设备开启 TalkBack 和系统大字体，走完登录、任务读写、附件打开、设置与桌面小组件流程。用同一设备和数据集比较冷启动及连续滚动的基线和复测数据。",
+      "commit": "",
+      "note": "待 M3 页面及小组件稳定后，选定参考设备、数据集和性能阈值。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-M5",
+      "title": "M5 同签名覆盖升级与正式发布",
+      "type": "task",
+      "status": "align",
+      "goal": "交付可覆盖 0.3.17 的原生 Android 正式版，并核对下载与同步。",
+      "contract": "1. 包名 app.mosaic.tasks，目标 0.4.0 / versionCode 23，使用与现有正式版一致的证书签名。\n2. 覆盖安装后重新登录并同步。发布说明记录旧本地投影与令牌的处理及小组件重新添加步骤。\n3. 下载页、发布清单、App Link 与正式 APK 元数据一致，校验在线下载的 SHA-256。",
+      "files": [
+        "mobile-android/app/build.gradle.kts",
+        "mobile-android/README.md",
+        "deploy/release.json",
+        "deploy/assetlinks.json",
+        "deploy/mosaic-mobile-0.4.0-release.apk",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/mobile-complete-client-plan.md",
+        "mobile/build/package-android.ps1",
+        "server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs"
+      ],
+      "deps": [
+        "ANDROID-SYNC-ITEMS",
+        "ANDROID-M4-UI",
+        "DELIVERY-ANDROID"
+      ],
+      "accept": "用 apksigner verify --print-certs 比对正式包与 0.3.17 的证书摘要，用 apkanalyzer 核对包名及版本。备用设备从 0.3.17 覆盖升级，验证重新登录、同步、重新添加小组件与 App Link。核对发布下载的 SHA-256，并用发布环境测试账号完成任务同步烟测。",
+      "commit": "",
+      "note": "待前置节点完成并确认签名材料可用。签名私钥和口令只从环境读取。当前无新客户端正式发行和生产环境同步验收证据。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "WINDOWS",
+      "title": "Windows 桌面",
+      "type": "group",
+      "status": "done",
+      "goal": "维护 WPF 宿主、业务模块、系统集成和桌面体验。",
+      "contract": "",
+      "files": [],
+      "readonly": [
+        "Mosaic.sln",
+        "docs/architecture-principles.md",
+        "build/project-boundaries.json"
+      ],
+      "parent": "R0",
+      "deps": [],
+      "accept": "",
+      "commit": "552fba5",
+      "note": "分组依据已提交的工程和文档，功能与交付验收见下属任务。"
+    },
+    {
+      "id": "WIN-HOST",
+      "title": "宿主装配与模块边界",
+      "type": "task",
+      "status": "check",
+      "goal": "验证模块装配、能力注册及启停顺序。",
+      "contract": "跨模块调用使用公开契约。宿主验证能力配置，并按依赖顺序启停。",
+      "files": [
+        "src/Mosaic.Desktop/Bootstrapper.cs",
+        "src/Mosaic.Desktop/BuiltInModuleCatalog.cs",
+        "build/project-boundaries.json",
+        "tests/Mosaic.Architecture.Tests/BoundaryTests.cs"
+      ],
+      "readonly": [
+        "docs/architecture-principles.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [],
+      "accept": "dotnet test tests/Mosaic.Architecture.Tests -c Release；dotnet test tests/Mosaic.Kernel.Tests -c Release。",
+      "commit": "",
+      "note": "0.19.18 全量 Release 记录覆盖架构和内核测试。待按现有装配与直接下游独立复核。"
+    },
+    {
+      "id": "WIN-SHELL",
+      "title": "WPF Shell 与 Fluent 2",
+      "type": "task",
+      "status": "check",
+      "goal": "核对导航、主题、窗口和本地化。",
+      "contract": "导航入口由模块贡献。亮暗主题和语言切换按设置生效。",
+      "files": [
+        "src/Mosaic.Shell.Wpf/Mosaic.Shell.Wpf.csproj",
+        "src/Mosaic.Presentation.Wpf/Themes/Theme.xaml",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs"
+      ],
+      "readonly": [
+        "docs/plugins/ui-spec.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-HOST"
+      ],
+      "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；在交互式桌面核对主题、缩放及键盘导航。",
+      "commit": "",
+      "note": "Fluent 2 实现见 5ef1003，随 0.19.16 发布。0.19.18 WPF 记录为 200 项通过，待多 DPI 实机复核。"
+    },
+    {
+      "id": "WIN-STORAGE",
+      "title": "SQLite 存储与迁移",
+      "type": "task",
+      "status": "check",
+      "goal": "验证本地事务、旧数据迁移和目录重定位。",
+      "contract": "迁移保留旧数据。目录重定位可恢复。禁用任务存储时避免写入孤儿同步绑定。",
+      "files": [
+        "src/Modules/Storage/Mosaic.Storage.Sqlite/Internal/MigrationRunner.cs",
+        "src/Modules/Storage/Mosaic.Storage.Sqlite/StorageRelocation.cs",
+        "src/Mosaic.Desktop/AppConfiguration.cs"
+      ],
+      "readonly": [
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-HOST"
+      ],
+      "accept": "dotnet test tests/Mosaic.Storage.Sqlite.Tests -c Release；使用旧配置和数据库副本复测重定位与启动。",
+      "commit": "",
+      "note": "配置迁移及 SQLite 删除语义的修复 8df5319 随 0.19.17 发布。待核对真实旧数据目录。"
+    },
+    {
+      "id": "WIN-TASKS",
+      "title": "任务、归档与本地附件",
+      "type": "task",
+      "status": "check",
+      "goal": "验证读写、归档、查询投影及附件归属。",
+      "contract": "任务变更持久化。列表与速览读取任务投影。附件按任务归属存取。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Core/Mosaic.Tasks.Core.csproj",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Mosaic.Tasks.Wpf.csproj",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Mosaic.Tasks.Sqlite.csproj"
+      ],
+      "readonly": [
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-STORAGE",
+        "WIN-SHELL"
+      ],
+      "accept": "dotnet test tests/Mosaic.Tasks.Core.Tests -c Release；dotnet test tests/Mosaic.Tasks.Contract.Tests -c Release；编辑并归档一条带附件的测试任务。",
+      "commit": "",
+      "note": "任务投影与附件历史交付见 0.18.14 和 0.19.0 实施记录。待复核下游速览、浮窗和同步。"
+    },
+    {
+      "id": "WIN-PRESENCE",
+      "title": "桌面驻留与恢复",
+      "type": "task",
+      "status": "check",
+      "goal": "核对主窗口关闭、恢复和退出。",
+      "contract": "启用驻留后关闭主窗口可恢复。显式退出结束驻留。",
+      "files": [
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Core/Mosaic.DesktopPresence.Core.csproj",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/Mosaic.DesktopPresence.Wpf.csproj"
+      ],
+      "readonly": [
+        "docs/desktop-presence-plan.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-SHELL"
+      ],
+      "accept": "dotnet test tests/Mosaic.DesktopPresence.Core.Tests -c Release；在桌面复测关闭、恢复及退出。",
+      "commit": "",
+      "note": "0.19.18 全量 Release 记录覆盖驻留测试。待抽验系统入口。"
+    },
+    {
+      "id": "WIN-FLOATING",
+      "title": "任务速览与浮窗",
+      "type": "task",
+      "status": "check",
+      "goal": "核对速览查询、拖出落点和重启恢复。",
+      "contract": "速览与主任务页共享任务状态。落点和浮窗位置按约定保存。未拖出时清除拖动反馈。",
+      "files": [
+        "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Wpf/Mosaic.FloatingWindows.Wpf.csproj",
+        "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Sqlite/Mosaic.FloatingWindows.Sqlite.csproj"
+      ],
+      "readonly": [
+        "docs/floating-task-windows-plan.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-PRESENCE",
+        "WIN-TASKS"
+      ],
+      "accept": "dotnet test tests/Mosaic.FloatingWindows.Tests -c Release；用真实指针复测拖出、收起和落点恢复。",
+      "commit": "",
+      "note": "实现见 0.18.8、0.19.3–0.19.4 实施记录。0.19.17 真实指针烟测记录为 55 项通过，待多 DPI 复核。"
+    },
+    {
+      "id": "WIN-SETTINGS",
+      "title": "设置贡献与持久化",
+      "type": "task",
+      "status": "check",
+      "goal": "验证设置页装配、保存及生效方式。",
+      "contract": "分区按贡献注册。保存进入对应存储。即时或重启生效方式符合各项契约。",
+      "files": [
+        "src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs",
+        "src/Modules/Settings/Mosaic.Settings.Core/Mosaic.Settings.Core.csproj",
+        "src/Modules/Settings/Mosaic.Settings.Sqlite/Mosaic.Settings.Sqlite.csproj"
+      ],
+      "readonly": [
+        "docs/settings-plan.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-SHELL",
+        "WIN-STORAGE"
+      ],
+      "accept": "dotnet test tests/Mosaic.Settings.Core.Tests -c Release；dotnet test tests/Mosaic.Settings.Sqlite.Tests -c Release。",
+      "commit": "",
+      "note": "0.19.18 全量记录覆盖设置测试。待使用历史设置数据核对启动和贡献页装配。"
+    },
+    {
+      "id": "WIN-AUTH",
+      "title": "桌面账户与备份",
+      "type": "task",
+      "status": "check",
+      "goal": "先显示本地账户，再静默更新会话和备份。",
+      "contract": "自动刷新不占用页面提示。签出或换账号后丢弃旧响应。手动刷新保留错误反馈。",
+      "files": [
+        "src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs"
+      ],
+      "readonly": [
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-SETTINGS",
+        "SERVER-AUTH",
+        "SERVER-BACKUP"
+      ],
+      "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；限制网络速度，打开账户与备份并复测账号切换。",
+      "commit": "",
+      "note": "本地优先随 e53350c 发布，WPF 记录为 199 项通过。待结合分区导航在真实界面复测。"
+    },
+    {
+      "id": "WIN-ACCOUNT-NAV",
+      "title": "账户页侧栏切换",
+      "type": "task",
+      "status": "check",
+      "goal": "进入与离开账户与备份时均保持侧栏可用。",
+      "contract": "分区加载时按钮保持可执行。切换串行执行。快速切换后选中最后请求的分区。",
+      "files": [
+        "src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs"
+      ],
+      "readonly": [
+        "src/Mosaic.Presentation.Wpf/Themes/Theme.xaml",
+        "docs/implementation-status.md",
+        "docs/releases/v0.19.18.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-AUTH"
+      ],
+      "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release --filter FullyQualifiedName~Section_navigation_stays_enabled_while_a_page_initializes；实机双向切换观察侧栏边框。",
+      "commit": "",
+      "note": "0.19.18 记录 WPF 200 项、全量 527 项通过。待实机界面复测和交付提交核验。"
+    },
+    {
+      "id": "WIN-SYNC",
+      "title": "桌面同步 v2 与恢复",
+      "type": "task",
+      "status": "check",
+      "goal": "验证快照、增量、写入、恢复和旧账户迁移。",
+      "contract": "同步保持 epoch、游标和操作幂等键一致。恢复使用经验证的回执。旧账户走受控迁移。",
+      "files": [
+        "src/Modules/Sync/Mosaic.Sync.Core/Mosaic.Sync.Core.csproj",
+        "src/Modules/Sync/Mosaic.Sync.Http/Mosaic.Sync.Http.csproj"
+      ],
+      "readonly": [
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-TASKS",
+        "WIN-AUTH",
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；以隔离旧账户核对迁移、同步和恢复。",
+      "commit": "",
+      "note": "0.19.17 三端契约实施记录为桌面同步测试 12/12，发布基线 4567f3e。待联调复核。"
+    },
+    {
+      "id": "WIN-MAINTENANCE",
+      "title": "维护、卸载与诊断",
+      "type": "task",
+      "status": "check",
+      "goal": "验证维护模式、卸载的数据保留选项和诊断结果。",
+      "contract": "维护入口可打开。卸载按选项保留数据。重定位结果可观察。",
+      "files": [
+        "src/Modules/Maintenance/Mosaic.Maintenance.Windows/Mosaic.Maintenance.Windows.csproj",
+        "src/Modules/Maintenance/Mosaic.Maintenance.Wpf/Mosaic.Maintenance.Wpf.csproj",
+        "build/test-package-maintenance.ps1"
+      ],
+      "readonly": [
+        "docs/implementation-status.md"
+      ],
+      "parent": "WINDOWS",
+      "deps": [
+        "WIN-STORAGE"
+      ],
+      "accept": "dotnet test tests/Mosaic.Maintenance.Tests -c Release；在隔离 Windows 环境验收维护模式及保留数据。",
+      "commit": "",
+      "note": "0.19.18 MSI 维护路线静态检查通过。待隔离环境实测安装维护流程。"
+    },
+    {
+      "id": "SERVER",
+      "title": "Mosaic 服务端",
+      "type": "group",
+      "status": "done",
+      "goal": "维护 ASP.NET Core API、SQLite 数据和运行环境。",
+      "contract": "",
+      "files": [],
+      "readonly": [
+        "server/Mosaic.Server.sln",
+        "server/README.md",
+        "docs/server-implementation-status.md"
+      ],
+      "parent": "R0",
+      "deps": [],
+      "accept": "",
+      "commit": "4567f3e",
+      "note": "分组依据已提交的工程和文档，功能与交付验收见下属任务。"
+    },
+    {
+      "id": "SERVER-OPS",
+      "title": "数据库迁移与健康",
+      "type": "task",
+      "status": "check",
+      "goal": "验证初始化、旧库升级和启动健康。",
+      "contract": "按版本应用 SQLite 迁移。持久卷和对应密钥可继续使用。健康端点报告状态及版本。",
+      "files": [
+        "server/src/Mosaic.Server/Data/DatabaseMigrator.cs",
+        "server/src/Mosaic.Server/Data/Schema.cs",
+        "server/src/Mosaic.Server/Health/HealthEndpoints.cs",
+        "server/tests/Mosaic.Server.Tests/LoggingAndMigrationTests.cs"
+      ],
+      "readonly": [
+        "server/README.md",
+        "docs/server-implementation-status.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "SERVER",
+      "deps": [],
+      "accept": "dotnet test server/tests/Mosaic.Server.Tests；用隔离的旧数据库与其密钥启动并比对既有数据。",
+      "commit": "",
+      "note": "服务端 README 记录 Kestrel 健康烟测，0.19.17 三端对齐记录 107 项服务端测试通过。待核对现行部署卷。"
+    },
+    {
+      "id": "SERVER-AUTH",
+      "title": "认证、邮件与会话",
+      "type": "task",
+      "status": "check",
+      "goal": "验证注册、找回密码、登录和会话撤销。",
+      "contract": "验证码和会话令牌按策略过期。撤销会话后旧令牌失效。邮件失败可诊断。",
+      "files": [
+        "server/src/Mosaic.Server/Auth/AuthEndpoints.cs",
+        "server/src/Mosaic.Server/Auth/EmailCodeService.cs",
+        "server/src/Mosaic.Server/Auth/SessionService.cs",
+        "server/tests/Mosaic.Server.Tests/AuthFlowTests.cs"
+      ],
+      "readonly": [
+        "server/README.md",
+        "docs/server-implementation-status.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "SERVER",
+      "deps": [
+        "SERVER-OPS"
+      ],
+      "accept": "dotnet test server/tests/Mosaic.Server.Tests；用测试邮箱验证邮件送达和会话撤销。",
+      "commit": "",
+      "note": "服务端 0.1.0–0.1.2 记录覆盖验证码、会话和浏览器授权。待在配置 SMTP 的环境复验。"
+    },
+    {
+      "id": "SERVER-PAIRING",
+      "title": "设备授权与手机配对",
+      "type": "task",
+      "status": "check",
+      "goal": "验证授权、桌面确认与手机凭据兑换。",
+      "contract": "授权码按有效期和状态消费。桌面审批后兑换凭据。重复消费和过期有明确反馈。",
+      "files": [
+        "server/src/Mosaic.Server/Auth/DeviceEndpoints.cs",
+        "server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs",
+        "server/src/Mosaic.Server/Auth/MobilePairingService.cs",
+        "server/tests/Mosaic.Server.Tests/MobilePairingTests.cs"
+      ],
+      "readonly": [
+        "server/README.md",
+        "docs/server-implementation-status.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "SERVER",
+      "deps": [
+        "SERVER-AUTH"
+      ],
+      "accept": "dotnet test server/tests/Mosaic.Server.Tests；通过测试桌面与手机完成 HTTPS 配对，验证过期和重复兑换结果。",
+      "commit": "",
+      "note": "阶段 2 与 2026-11-30 实施记录覆盖跨端配对。原生 Android 的实际 HTTPS 和系统 App Link 待验。"
+    },
+    {
+      "id": "SERVER-BACKUP",
+      "title": "备份归属与恢复",
+      "type": "task",
+      "status": "check",
+      "goal": "验证备份存储、历史保留与恢复读取。",
+      "contract": "备份按账户隔离并校验快照。合法备份可供客户端恢复任务。",
+      "files": [
+        "server/src/Mosaic.Server/Backups/BackupEndpoints.cs",
+        "server/src/Mosaic.Server/Backups/BackupService.cs",
+        "server/tests/Mosaic.Server.Tests/BackupTests.cs"
+      ],
+      "readonly": [
+        "server/README.md",
+        "docs/server-implementation-status.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "SERVER",
+      "deps": [
+        "SERVER-AUTH"
+      ],
+      "accept": "dotnet test server/tests/Mosaic.Server.Tests；用两组测试账号核对归属隔离，并用有效备份恢复任务。",
+      "commit": "",
+      "note": "服务端 0.1.0–0.1.1 与阶段 2 记录覆盖备份及跨端恢复。待复核现行桌面恢复链。"
+    },
+    {
+      "id": "SERVER-ATTACHMENTS",
+      "title": "附件暂存与下载",
+      "type": "task",
+      "status": "check",
+      "goal": "验证附件暂存、归属提交和受权下载。",
+      "contract": "上传先暂存。任务变更确认附件归属和提交。下载按账户鉴权。",
+      "files": [
+        "server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs",
+        "server/src/Mosaic.Server/Attachments/AttachmentService.cs",
+        "server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs"
+      ],
+      "readonly": [
+        "server/README.md",
+        "docs/server-implementation-status.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "SERVER",
+      "deps": [
+        "SERVER-AUTH"
+      ],
+      "accept": "dotnet test server/tests/Mosaic.Server.Tests；对测试文件核对暂存、任务提交、下载哈希与跨账号拒绝。",
+      "commit": "",
+      "note": "阶段 2 留有附件跨包验收，0.19.17 补充快照附件断言。原生 Android 下载联调待验。"
+    },
+    {
+      "id": "SERVER-SYNC",
+      "title": "同步 v2 与旧账户迁移",
+      "type": "task",
+      "status": "check",
+      "goal": "验证能力探测、快照、增量、写入和单项对账。",
+      "contract": "能力、快照和单项接口使用一致的 epoch。写入校验真实版本并保持幂等。旧账户按迁移契约引导。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/SyncEndpoints.cs",
+        "server/src/Mosaic.Server/Sync/SyncService.cs",
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs"
+      ],
+      "readonly": [
+        "server/README.md",
+        "docs/server-implementation-status.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "SERVER",
+      "deps": [
+        "SERVER-BACKUP",
+        "SERVER-ATTACHMENTS"
+      ],
+      "accept": "dotnet test server/tests/Mosaic.Server.Tests；以新旧测试账户核对迁移、重复写入和 409 后对账。",
+      "commit": "",
+      "note": "统一 v2 与三端对齐见 d7af0f3、d055420。0.19.17 记录服务端测试 107/107 通过，待生产环境烟测。"
+    },
+    {
+      "id": "LEGACY-ANDROID",
+      "title": "旧 .NET Android",
+      "type": "group",
+      "status": "done",
+      "goal": "维护在用小组件与同步，提供原生 Android 覆盖升级基线。",
+      "contract": "",
+      "files": [],
+      "readonly": [
+        "mobile/Mosaic.Mobile.sln",
+        "mobile/README.md",
+        "docs/releases/v0.3.17-mobile.md"
+      ],
+      "parent": "R0",
+      "deps": [],
+      "accept": "",
+      "commit": "4567f3e",
+      "note": "分组依据已提交的工程和文档，功能与交付验收见下属任务。"
+    },
+    {
+      "id": "LEGACY-PAIRING",
+      "title": "旧版配对与 App Link",
+      "type": "task",
+      "status": "check",
+      "goal": "验证已发行版扫码、六位码及配对恢复。",
+      "contract": "App Link 交给配对工作器。桌面确认后建立会话。过期及已消费凭据有恢复反馈。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.App/Platform/PairingLinkActivity.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/PairingLinkTests.cs"
+      ],
+      "readonly": [
+        "mobile/README.md",
+        "docs/releases/v0.3.17-mobile.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "LEGACY-ANDROID",
+      "deps": [
+        "SERVER-PAIRING"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests；使用 0.3.17 设备复测扫码与 App Link。",
+      "commit": "",
+      "note": "5470d9d 及 2026-11-30 实施记录包含既有配对证据。待使用现行服务复验。"
+    },
+    {
+      "id": "LEGACY-SYNC",
+      "title": "旧版投影与离线队列",
+      "type": "task",
+      "status": "check",
+      "goal": "验证账户隔离、附件快照、离线完成与归档。",
+      "contract": "快照摘要和附件字段匹配服务端。离线完成及归档可补交。缓存按账号隔离。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.Core/MobileKernel.cs",
+        "mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs",
+        "mobile/src/Mosaic.Mobile.Wire/SyncDtos.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/SnapshotAttachmentTests.cs"
+      ],
+      "readonly": [
+        "mobile/README.md",
+        "docs/releases/v0.3.17-mobile.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "LEGACY-ANDROID",
+      "deps": [
+        "LEGACY-PAIRING",
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests；断网操作后恢复网络，核对服务端状态。",
+      "commit": "",
+      "note": "d055420 三端契约变更记录移动端 98/98 通过。待现行服务的设备回归。"
+    },
+    {
+      "id": "LEGACY-WIDGET",
+      "title": "旧版小组件交互",
+      "type": "task",
+      "status": "check",
+      "goal": "核对列表、详情、完成、归档和刷新反馈。",
+      "contract": "小组件切换归档视图并反馈刷新结果。任务动作复用投影与同步入口。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.App/Widgets/TaskWidgetProvider.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetTaskActionWorker.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/WidgetRowGeometryTests.cs"
+      ],
+      "readonly": [
+        "mobile/README.md",
+        "docs/releases/v0.3.17-mobile.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "LEGACY-ANDROID",
+      "deps": [
+        "LEGACY-SYNC"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests；在 0.3.17 上复测不同尺寸小组件的任务动作和刷新。",
+      "commit": "",
+      "note": "0.3.11–0.3.17 实施记录包含组件交互和刷新改动。待现行设备组合复核。"
+    },
+    {
+      "id": "DELIVERY",
+      "title": "构建发布与部署",
+      "type": "group",
+      "status": "done",
+      "goal": "维护 Windows MSI、版本记录、服务镜像和 Android 下载。",
+      "contract": "",
+      "files": [],
+      "readonly": [
+        "build/package.ps1",
+        "scripts/release_content_verify.py",
+        "server/Dockerfile",
+        "deploy/release.json"
+      ],
+      "parent": "R0",
+      "deps": [],
+      "accept": "",
+      "commit": "4567f3e",
+      "note": "分组依据已提交的工程和文档，功能与交付验收见下属任务。"
+    },
+    {
+      "id": "DELIVERY-METADATA",
+      "title": "版本清单与应用内摘要",
+      "type": "task",
+      "status": "check",
+      "goal": "核对发布内容、说明和应用内版本摘要。",
+      "contract": "版本号、清单、索引与版本说明对应同一内容指纹。应用内摘要读取对应条目。",
+      "files": [
+        "Directory.Build.props",
+        "build/release-content.json",
+        "build/published-release-index.json",
+        "build/release-manifest.json",
+        "scripts/release_content_verify.py",
+        "src/Modules/ReleaseSummary/Mosaic.ReleaseSummary/ReleaseSummaryModule.cs"
+      ],
+      "readonly": [
+        "docs/releases/changelog.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "DELIVERY",
+      "deps": [],
+      "accept": "python -I scripts/release_content_verify.py；dotnet test tests/Mosaic.ReleaseSummary.Tests -c Release。",
+      "commit": "",
+      "note": "0.19.18 版本材料已生成。527 项全量记录覆盖版本摘要测试，待核对正式发布回执和提交。"
+    },
+    {
+      "id": "DELIVERY-MSI",
+      "title": "Windows x64 MSI 验收",
+      "type": "task",
+      "status": "check",
+      "goal": "核对 MSI 内容和覆盖安装流程。",
+      "contract": "快捷方式、安装界面、维护入口及 CAB 内容通过检查。覆盖安装保留任务、设置和账户会话。",
+      "files": [
+        "build/publish.ps1",
+        "build/package.ps1",
+        "build/installer/Package.wxs",
+        "build/test-install.ps1"
+      ],
+      "readonly": [
+        "docs/releases/v0.19.18.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "DELIVERY",
+      "deps": [
+        "DELIVERY-METADATA",
+        "WIN-ACCOUNT-NAV",
+        "WIN-MAINTENANCE"
+      ],
+      "accept": "运行 build/publish.ps1 与 build/package.ps1 -NoPublish。在隔离环境从旧版覆盖至 0.19.18，检查数据和维护入口。",
+      "commit": "",
+      "note": "0.19.18 本地 MSI 已交付，52,656,378 字节，470 个 CAB 成员静态校验通过。覆盖安装待验。"
+    },
+    {
+      "id": "DELIVERY-RELEASE",
+      "title": "0.19.18 正式发布核验",
+      "type": "task",
+      "status": "check",
+      "goal": "核对正式发布与在线 MSI。",
+      "contract": "标签指向交付提交。在线安装包和说明对应已验收版本，文件哈希一致。",
+      "files": [
+        "docs/releases/v0.19.18.md",
+        "docs/releases/changelog.md",
+        "build/published-release-index.json"
+      ],
+      "readonly": [
+        "docs/implementation-status.md"
+      ],
+      "parent": "DELIVERY",
+      "deps": [
+        "DELIVERY-MSI"
+      ],
+      "accept": "核对正式发布条目和标签提交，下载 MSI 并与实施记录比对 SHA-256。",
+      "commit": "",
+      "note": "0.19.16、0.19.17 已发行。0.19.18 现有证据为本地 MSI，待正式发布回执及在线下载核验。"
+    },
+    {
+      "id": "DELIVERY-SERVER",
+      "title": "Coolify 服务镜像部署",
+      "type": "task",
+      "status": "check",
+      "goal": "核对工作分支构建、持久卷和线上行为。",
+      "contract": "Coolify 以约定的工作分支构建并保留持久卷。上线后验证健康、同步和下载文件。",
+      "files": [
+        "server/Dockerfile",
+        "docker-compose.yaml",
+        "docker-compose.yml"
+      ],
+      "readonly": [
+        "server/README.md",
+        "docs/server-implementation-status.md",
+        "deploy/release.json"
+      ],
+      "parent": "DELIVERY",
+      "deps": [
+        "SERVER-OPS"
+      ],
+      "accept": "核对 Coolify 部署提交，以测试账号验证登录和同步，并比对下载页 APK 的 SHA-256。",
+      "commit": "",
+      "note": "服务端 0.1.2 留有 Coolify 部署记录。现行分支版本待线上行为核对。"
+    },
+    {
+      "id": "DELIVERY-ANDROID",
+      "title": "Android 签名与下载",
+      "type": "task",
+      "status": "check",
+      "goal": "核对在用 0.3.17 APK 的签名、下载清单和 App Link。",
+      "contract": "正式 APK 沿用包名与证书。文件摘要和证书摘要分别匹配发布清单及资产链接。",
+      "files": [
+        "mobile/build/package-android.ps1",
+        "deploy/release.json",
+        "deploy/assetlinks.json",
+        "server/src/Mosaic.Server/Auth/MobileRelease.cs"
+      ],
+      "readonly": [
+        "docs/releases/v0.3.17-mobile.md",
+        "docs/implementation-status.md"
+      ],
+      "parent": "DELIVERY",
+      "deps": [
+        "DELIVERY-SERVER",
+        "LEGACY-WIDGET"
+      ],
+      "accept": "用 apksigner verify --print-certs 核对 deploy/mosaic-mobile-0.3.17-release.apk，并比对线上 APK 与 deploy/release.json 的 SHA-256。",
+      "commit": "",
+      "note": "4567f3e 记录 APK 0.3.17、versionCode 22，签名与清单已校验。待线上哈希与真机 App Link 复验。"
+    }
+  ]
+}

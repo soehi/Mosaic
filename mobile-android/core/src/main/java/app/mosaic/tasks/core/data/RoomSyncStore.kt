@@ -121,11 +121,14 @@ class RoomSyncStore(
         // 重排 outbox：每个任务只保留最后一条意图，换新 operationId（旧回执可能对应旧请求），
         // 基线指向刚写入的服务器 revision。
         for ((taskKey, op) in pendingOps) {
-            val base = tasks[taskKey]?.serverRevision ?: 0L
+            // 待删意图在本地投影里已经被移除，不能用 tasks[taskKey] 判断服务端是否还有这条任务：
+            // 快照里仍存在时必须保留删除命令，基线指向快照中的 revision，否则任务会在下次拉取时复活。
+            val onServer = snapshotRevisions.containsKey(taskKey)
+            val base = tasks[taskKey]?.serverRevision ?: if (onServer) snapshotRevisions.getValue(taskKey) else 0L
             database.outboxDao().forTask(taskKey)
                 .filter { it.id != op.id }
                 .forEach { database.outboxDao().deleteById(it.id) }
-            if (op.deleted && tasks[taskKey] == null) {
+            if (op.deleted && !onServer) {
                 database.outboxDao().deleteById(op.id)
                 continue
             }
