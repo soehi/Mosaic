@@ -18,7 +18,8 @@ import java.io.IOException
 
 class SyncEngineTest {
     private val serverUrl = "https://example.com/"
-    private val epoch = "epoch-1"
+    private val epoch = "0123456789abcdef0123456789abcdef"
+    private val otherEpoch = "fedcba9876543210fedcba9876543210"
 
     @Test
     fun firstSyncBootstrapsSnapshotThenPulls() = runTest {
@@ -62,7 +63,7 @@ class SyncEngineTest {
 
     @Test
     fun epochChangeRebuildsSnapshot() = runTest {
-        val initial = LocalSyncState(serverUrl, "old-epoch", "3", "snap-old", true, 0, null)
+        val initial = LocalSyncState(serverUrl, "00000000000000000000000000000000", "3", "snap-old", true, 0, null)
         val gateway = FakeGateway(
             capabilities = caps(),
             snapshot = snapshot(cursor = "5"),
@@ -163,7 +164,7 @@ class SyncEngineTest {
     fun snapshotEpochMismatchFails() = runTest {
         val gateway = FakeGateway(
             capabilities = caps(),
-            snapshot = snapshot(epoch = "other-epoch"),
+            snapshot = snapshot(epoch = otherEpoch),
             pulls = emptyList(),
         )
         val store = FakeStore(null)
@@ -172,6 +173,55 @@ class SyncEngineTest {
 
         assertEquals("sync.epoch_mismatch", (outcome as SyncOutcome.Failed).code)
         assertEquals(0, store.snapshots.size)
+    }
+
+    @Test
+    fun legacyCapabilitiesEpochUsesSnapshotEpoch() = runTest {
+        val gateway = FakeGateway(
+            capabilities = caps().copy(epoch = "ready"),
+            snapshot = snapshot(cursor = "5"),
+            pulls = listOf({ page(nextCursor = "6", hasMore = false) }),
+        )
+        val store = FakeStore(null)
+
+        val outcome = SyncEngine(gateway, store, serverUrl, "device-1").sync()
+
+        assertTrue(outcome is SyncOutcome.Success)
+        assertEquals(1, gateway.snapshotCalls)
+        assertEquals(epoch, store.state?.epoch)
+        assertEquals(listOf(epoch), gateway.pullEpochs)
+    }
+
+    @Test
+    fun legacyCapabilitiesWithStoredEpochSkipsSnapshot() = runTest {
+        val initial = LocalSyncState(serverUrl, epoch, "8", "snap-1", true, 0, null)
+        val gateway = FakeGateway(
+            capabilities = caps().copy(epoch = "ready"),
+            snapshot = snapshot(cursor = "5"),
+            pulls = listOf({ page(nextCursor = "9", hasMore = false) }),
+        )
+        val store = FakeStore(initial)
+
+        val outcome = SyncEngine(gateway, store, serverUrl, "device-1").sync()
+
+        assertTrue(outcome is SyncOutcome.Success)
+        assertFalse((outcome as SyncOutcome.Success).usedSnapshot)
+        assertEquals(0, gateway.snapshotCalls)
+        assertEquals(listOf(epoch), gateway.pullEpochs)
+    }
+
+    @Test
+    fun placeholderSnapshotEpochFailsWithEpochMissing() = runTest {
+        val gateway = FakeGateway(
+            capabilities = caps().copy(epoch = "ready"),
+            snapshot = snapshot(epoch = "ready"),
+            pulls = emptyList(),
+        )
+        val store = FakeStore(null)
+
+        val outcome = SyncEngine(gateway, store, serverUrl, "device-1").sync()
+
+        assertEquals("sync.epoch_missing", (outcome as SyncOutcome.Failed).code)
     }
 
     // -----------------------------------------------------------------------
@@ -223,6 +273,7 @@ class SyncEngineTest {
         var capabilitiesFailure: Exception? = null
         var snapshotCalls = 0
         val pullCursors = mutableListOf<String>()
+        val pullEpochs = mutableListOf<String>()
 
         override suspend fun capabilities(): SyncCapabilitiesDto {
             capabilitiesFailure?.let { throw it }
@@ -241,6 +292,7 @@ class SyncEngineTest {
             limit: Int,
         ): SyncPageDto {
             pullCursors += cursor
+            pullEpochs += epoch
             val next = pulls.removeFirstOrNull() ?: error("unexpected pull")
             return next()
         }

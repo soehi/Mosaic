@@ -1,5 +1,22 @@
 # Mosaic：实施与验证记录
 
+## 手机端旧服务端同步兼容（2026-12-02）
+
+### 根因位置
+
+- `mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt:40-61`（修复前）把能力探测返回的 `epoch` 直接当作真实 epoch，与快照/分页的 epoch 比较。旧服务端 `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:17,61` 在能力探测和项目接口返回字面量 `"ready"`（0.19.17 合并前未修），真实 epoch 只在快照与分页里给出。手机登录后首次同步因此必然判 `sync.epoch_mismatch`，任务列表为空。
+- 生产环境尚未重新部署：`https://mosaic.bansonic.top/device/mobile.apk` 仍是 0.3.6（SHA-256 `5c1005a6…`），说明线上仍跑旧服务端代码；桌面端自行容错，未受影响。
+
+### 改动位置
+
+- `mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt`：只有 32 位十六进制才视为真实 epoch；能力探测给占位值时改用本地已存 epoch 或快照 epoch；快照与分页比较只在双方都是真实 epoch 时进行；`pull` 与落盘统一使用有效 epoch。快照也返回占位值时明确报 `sync.epoch_missing`。
+- `mobile-android/core/src/test/java/app/mosaic/tasks/core/sync/SyncEngineTest.kt`：epoch 固定为 32 位十六进制；新增「旧服务端能力探测 + 快照真实 epoch」「旧服务端 + 已有本地 epoch 跳过快照」「快照占位 epoch 报错」三个用例。
+
+### 验收
+
+- `./gradlew :core:testDebugUnitTest` 通过；`:app:assembleDebug` 成功，APK 已覆盖安装到 MuMu（`app.mosaic.tasks.debug`）。
+- 未验证：没有用真实账号连生产完成端到端登录同步（缺少凭据）；旧服务端 HTTP 行为由审计结论与单元测试模拟，未单独启动旧版服务端进程。修复后需在手机「账户 → 服务器地址」填 `https://mosaic.bansonic.top` 并登录确认；服务端重新部署后能力探测会改为返回真实 epoch，客户端两种返回都兼容。
+
 ## 原生 Android M1（2026-12-01）
 
 ### 交付范围

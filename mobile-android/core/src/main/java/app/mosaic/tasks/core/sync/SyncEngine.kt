@@ -41,6 +41,10 @@ class SyncEngine(
             return recordError("sync.epoch_missing", "服务端没有返回同步 epoch。")
         }
 
+        // 旧服务端把能力探测的 epoch 固定为 "ready"，真实 epoch 只在快照/分页里给出。
+        // 这类值不能参与比较，否则每次同步都会判成 epoch 不一致。
+        val declaredEpoch = capabilities.epoch.takeIf(::isRealEpoch)
+
         var applied = 0
         var skipped = 0
         var pages = 0
@@ -48,9 +52,12 @@ class SyncEngine(
         var rebases = 0
 
         var state = store.load(serverUrl)
-        if (state == null || !state.bootstrapped || state.epoch != capabilities.epoch) {
+        val storedEpoch = state?.epoch?.takeIf(::isRealEpoch)
+        val needsBootstrap = state == null || !state.bootstrapped || storedEpoch == null ||
+            (declaredEpoch != null && storedEpoch != declaredEpoch)
+        if (needsBootstrap) {
             val result = try {
-                bootstrap(capabilities)
+                bootstrap(capabilities, declaredEpoch)
             } catch (e: Exception) {
                 return failure(e)
             }
@@ -59,6 +66,9 @@ class SyncEngine(
             skipped += result.skipped
             state = store.load(serverUrl)
         }
+
+        var effectiveEpoch: String = state?.epoch?.takeIf(::isRealEpoch) ?: declaredEpoch
+            ?: return recordError("sync.epoch_missing", "服务端没有返回可用的同步 epoch。")
 
         var cursor = state?.cursor ?: "0"
 
@@ -69,19 +79,21 @@ class SyncEngine(
             }
 
             val page = try {
-                gateway.pull(deviceId, cursor, capabilities.epoch, PAGE_SIZE)
+                gateway.pull(deviceId, cursor, effectiveEpoch, PAGE_SIZE)
             } catch (e: Exception) {
                 if (e is ApiException && e.isCursorInvalid && rebases < MAX_REBASES) {
                     rebases++
                     val result = try {
-                        bootstrap(capabilities)
+                        bootstrap(capabilities, declaredEpoch)
                     } catch (inner: Exception) {
                         return failure(inner)
                     }
                     usedSnapshot = true
                     applied += result.applied
                     skipped += result.skipped
-                    cursor = store.load(serverUrl)?.cursor ?: "0"
+                    val rebased = store.load(serverUrl)
+                    effectiveEpoch = rebased?.epoch?.takeIf(::isRealEpoch) ?: effectiveEpoch
+                    cursor = rebased?.cursor ?: "0"
                     continue
                 }
                 return failure(e)
@@ -93,27 +105,30 @@ class SyncEngine(
                     "拉取分页协议 ${page.protocol} 不受支持。",
                 )
             }
-            if (page.epoch.isNotBlank() && page.epoch != capabilities.epoch) {
+            val pageEpoch = page.epoch.takeIf(::isRealEpoch)
+            if (pageEpoch != null && pageEpoch != effectiveEpoch) {
                 if (rebases >= MAX_REBASES) {
                     return recordError("sync.epoch_mismatch", "服务端 epoch 在同步过程中发生变化。")
                 }
                 rebases++
                 val result = try {
-                    bootstrap(capabilities)
+                    bootstrap(capabilities, declaredEpoch)
                 } catch (e: Exception) {
                     return failure(e)
                 }
                 usedSnapshot = true
                 applied += result.applied
                 skipped += result.skipped
-                cursor = store.load(serverUrl)?.cursor ?: "0"
+                val rebased = store.load(serverUrl)
+                effectiveEpoch = rebased?.epoch?.takeIf(::isRealEpoch) ?: effectiveEpoch
+                cursor = rebased?.cursor ?: "0"
                 continue
             }
 
             val result = try {
                 store.applyPage(
                     serverUrl = serverUrl,
-                    epoch = capabilities.epoch,
+                    epoch = effectiveEpoch,
                     nextCursor = page.nextCursor,
                     changes = page.changes,
                     migrationState = capabilities.migrationState,
@@ -133,12 +148,14 @@ class SyncEngine(
         return SyncOutcome.Success(applied, skipped, pages, usedSnapshot)
     }
 
-    private suspend fun bootstrap(capabilities: SyncCapabilitiesDto): ApplyResult {
+    private suspend fun bootstrap(capabilities: SyncCapabilitiesDto, declaredEpoch: String?): ApplyResult {
         val snapshot = gateway.createSnapshot(deviceId)
         if (snapshot.protocol < REQUIRED_PROTOCOL) {
             throw SyncProtocolException("sync.protocol_unsupported", "快照协议 ${snapshot.protocol} 不受支持。")
         }
-        if (snapshot.epoch.isNotBlank() && snapshot.epoch != capabilities.epoch) {
+        val snapshotEpoch = snapshot.epoch.takeIf(::isRealEpoch)
+            ?: throw SyncProtocolException("sync.epoch_missing", "快照缺少有效的同步 epoch。")
+        if (declaredEpoch != null && snapshotEpoch != declaredEpoch) {
             throw SyncProtocolException("sync.epoch_mismatch", "快照 epoch 与能力探测不一致。")
         }
         if (snapshot.snapshotId.isBlank()) {
@@ -170,10 +187,14 @@ class SyncEngine(
         return SyncOutcome.Failed(code, message)
     }
 
+    /** 真实 epoch 是 32 位十六进制；旧服务端的能力探测会返回 "ready" 等占位值。 */
+    private fun isRealEpoch(value: String): Boolean = EPOCH_PATTERN.matches(value)
+
     companion object {
         const val REQUIRED_PROTOCOL = 2
         const val PAGE_SIZE = 100
         const val MAX_PAGES = 200
         const val MAX_REBASES = 1
+        private val EPOCH_PATTERN = Regex("^[0-9a-fA-F]{32}$")
     }
 }
