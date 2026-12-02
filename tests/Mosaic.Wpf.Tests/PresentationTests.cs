@@ -1518,6 +1518,35 @@ public sealed class PresentationTests
     });
 
     [Fact]
+    public Task Section_navigation_stays_enabled_while_a_page_initializes() => Sta.Run(async () =>
+    {
+        var api = new SettingsApi { Definitions = new ShellSettingSource().Definitions.ToArray() };
+        var sectionType = typeof(SettingsUiModule).Assembly.GetType("Mosaic.Settings.Wpf.Internal.SettingsSection")!;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var controller = new GatedPageController(gate.Task);
+        var registry = new SettingsPageRegistry();
+        registry.Register(new SettingsPageContribution("AccountsAndBackup", "accounts.page",
+            new InlinePageFactory(() => new ViewPage(new UserControl(), controller))));
+        var model = Activator.CreateInstance(
+            typeof(SettingsUiModule).Assembly.GetType("Mosaic.Settings.Wpf.Internal.SettingsViewModel")!,
+            api, new Dialogs(), registry)!;
+        await Initialize(model);
+        var command = Get<IAsyncRelayCommand>(model, "SelectSectionCommand");
+        var account = Enum.Parse(sectionType, "AccountsAndBackup");
+        var appearance = Enum.Parse(sectionType, "Appearance");
+
+        var pending = command.ExecuteAsync(account);
+        await controller.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(command.CanExecute(appearance));
+        Assert.False(Get<bool>(model, "HasSelectedPage"));
+
+        gate.SetResult();
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(Get<bool>(model, "HasSelectedPage"));
+        await ((IPageController)model).DisposeAsync();
+    });
+
+    [Fact]
     public Task Settings_header_and_sections_stay_aligned_when_switching_to_contributed_pages() => Sta.Run(async () =>
     {
         var registry = new SettingsPageRegistry();
@@ -1896,6 +1925,14 @@ public sealed class PresentationTests
     {
         internal int Initialized;
         public Task InitializeAsync() { Initialized++; return Task.CompletedTask; }
+        public Task<bool> CanLeaveAsync() => Task.FromResult(true);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class GatedPageController(Task gate) : IPageController
+    {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task InitializeAsync() { Started.TrySetResult(); await gate; }
         public Task<bool> CanLeaveAsync() => Task.FromResult(true);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

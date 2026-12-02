@@ -2,6 +2,26 @@
 
 ## Windows 桌面 0.19.18 发布（2026-12-02）
 
+### 根因位置
+
+- 基线 `31aaddf` 的 `src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs:368` 中，`SelectSectionCommand` 的 `CanExecute` 依赖 `IsNotBusy`，而 `AsyncRelayCommand` 默认在自身执行期间也返回不可执行。进入账户与备份页时 `SelectPageAsync` 等待页面初始化，从该页切回其他分区时 `InitializeAsync` 重新加载行数据，这两段时间内整个侧栏共用的同一条命令不可执行。
+- 基线 `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml:75` 的按钮模板在禁用时把透明边框换成主题边框。所有侧栏标题同时进入禁用态，表现为整列出现深色边框，看起来像全部选中。
+
+### 改动位置
+
+- `SettingsViewModel.cs`：导航命令改为 `AsyncRelayCommandOptions.AllowConcurrentExecutions`，`CanExecute` 只排除已释放；新增 `_selectionGate` 串行化实际切换，新增 `_loadingCompletion` 让切换等待首次加载结束后再执行。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：新增 `Section_navigation_stays_enabled_while_a_page_initializes`，用阻塞的页面控制器验证初始化期间导航命令仍可执行，完成后正确选中页面。
+- `Directory.Build.props` 的 `Version` 与 `build/release-content.json` 的 `currentReleaseId` 更新至 0.19.18。`build/release-manifest.json` 的当前发布条目与 `build/published-release-index.json` 的版本索引同步更新。
+- `README.md` 的当前版本与安装说明、`docs/releases/changelog.md` 的 0.19.18 条目及新增的 `docs/releases/v0.19.18.md` 记录了本次修复。
+- `docs/implementation-status.md` 的 0.19.18 小节记录根因、改动位置与验收结果。
+
+### 验收
+
+- `Mosaic.Wpf.Tests` 200 项通过（含新增用例）。全量 Release 覆盖 16 个测试项目，527 项通过，0 失败、0 跳过。
+- MSI 已构建并通过 0.19.18 安装包结构、维护入口、安装界面和 470 个 CAB 成员的 SHA-256 完整性校验。
+- 本地安装包为 `artifacts/installer/Mosaic-0.19.18-win-x64.msi`，52,656,378 字节，SHA-256 为 `06D38DC5A8F6E38E3F424CA2BC97AC0604D136F824A108CF02BE0C678A371B38`（维护修复后重新打包；修复前为 `9A02F157…EF924`）。
+- 本次验收范围为自动化测试和 MSI 静态校验。覆盖安装与手工界面复测尚未执行。
+
 ### 维护修复误报「1 个文件缺失」（2026-12-02）
 
 #### 根因位置
@@ -21,7 +41,6 @@
 - 卸载旧 0.19.18 → 安装新包 → `msiexec REINSTALL=ALL REINSTALLMODE=amus`：退出码 0；`MOSAICSCANSTATUS=Healthy`、`MOSAICSCANMISSING=0`、`MOSAICVERIFYSTATUS=Healthy`、`MOSAICVERIFYMISSING=0`，摘要「已检查 470 个文件，未发现缺失或损坏。」
 - 快捷方式复核：`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Mosaic\Mosaic.lnk` 与桌面 `Mosaic.lnk` 均存在且指向 `Mosaic.Desktop.exe`。
 - 影响：只改安装器维护逻辑，不改产品文件、数据目录或数据库；已装旧版用户使用旧 MSI 仍会复现，需换用本次重打包的 MSI（或后续正式版本）。
-
 
 ## 手机端旧服务端同步兼容（2026-12-02）
 

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.17",
+  "currentReleaseId": "mosaic-0.19.18",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1196,6 +1196,20 @@
         "修复真实指针拖动在非 100% DPI 下的容差与前台激活问题，桌面烟测全量恢复通过。"
       ],
       "contentSha256": "818705712677D7F633BC22F8B41943E4985212F83E31CCA3DFC3C8D65DEC90A5"
+    },
+    {
+      "releaseId": "mosaic-0.19.18",
+      "version": "0.19.18",
+      "releasedOn": "2026-12-02",
+      "previousReleaseId": "mosaic-0.19.17",
+      "added": [],
+      "improved": [
+        "设置侧栏在账户与备份页加载期间保持可用，不再整列变成禁用样式；快速切换分区会排队执行，最终停留在最后选择的分区。"
+      ],
+      "fixed": [
+        "修复进入账户与备份页、以及从该页切回其他分区时，侧栏所有标题短暂出现选中黑框的问题。"
+      ],
+      "contentSha256": "A9B7FD50C45F320391669BC99366FCC78197917CA3DCB3983E94443739B0B7D5"
     }
   ]
 }
