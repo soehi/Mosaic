@@ -66,6 +66,7 @@ class TasksViewModel(
             _syncError.value = null
             val outcome = cache.syncRunner.run()
             _syncError.value = ErrorMessages.ofSync(outcome)
+            container.refreshTaskWidget()
         }
     }
 }

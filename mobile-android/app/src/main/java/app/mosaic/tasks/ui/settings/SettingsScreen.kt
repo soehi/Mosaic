@@ -1,6 +1,9 @@
 package app.mosaic.tasks.ui.settings
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +51,7 @@ import app.mosaic.tasks.ui.common.ConfirmDialog
 import app.mosaic.tasks.ui.common.MessageBanner
 import app.mosaic.tasks.ui.common.SectionTitle
 import app.mosaic.tasks.ui.common.findActivity
+import app.mosaic.tasks.widget.TaskWidgetProvider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -171,6 +176,42 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                         }
                     }
                 }
+            }
+
+            item { SectionTitle(stringResource(R.string.settings_widget)) }
+
+            item {
+                OutlinedButton(
+                    onClick = {
+                        val manager = AppWidgetManager.getInstance(activity ?: return@OutlinedButton)
+                        if (!manager.isRequestPinAppWidgetSupported) {
+                            Toast.makeText(
+                                activity,
+                                R.string.settings_widget_unsupported,
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        } else {
+                            manager.requestPinAppWidget(
+                                ComponentName(activity, TaskWidgetProvider::class.java),
+                                null,
+                                null,
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Outlined.Widgets, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.settings_widget_add))
+                }
+            }
+
+            item {
+                Text(
+                    text = stringResource(R.string.settings_widget_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             item { SectionTitle(stringResource(R.string.settings_data)) }

@@ -68,6 +68,19 @@
     <string name="pairing_scan_unavailable">Camera unavailable. Paste the reference below instead.</string>
     <string name="pairing_invalid_qr">Invalid QR code. Scan the pairing QR code shown on the desktop.</string>
 
+    <!-- Widget -->
+    <string name="widget_title">Mosaic tasks</string>
+    <string name="widget_description">Mosaic home-screen widget with your open tasks</string>
+    <string name="widget_pending_count">%1$d open</string>
+    <string name="widget_empty">No open tasks</string>
+    <string name="widget_open_hint">Tap to view all</string>
+    <string name="widget_signed_out">Open the app to sign in</string>
+    <string name="widget_signed_out_count">Signed out</string>
+    <string name="settings_widget">Home widget</string>
+    <string name="settings_widget_add">Add home widget</string>
+    <string name="settings_widget_note">You can also long-press the home screen and pick the Mosaic task widget from Widgets.</string>
+    <string name="settings_widget_unsupported">This launcher can\'t pin widgets from the app. Long-press the home screen and add it from Widgets.</string>
+
     <!-- Tasks -->
     <string name="tasks_title">Tasks</string>
     <string name="tasks_search_hint">Search title or notes</string>

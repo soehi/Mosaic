@@ -48,6 +48,19 @@ interface TaskDao {
     @Query("SELECT COUNT(*) FROM tasks WHERE deleted = 0")
     suspend fun countVisible(): Int
 
+    @Query(
+        """
+        SELECT * FROM tasks
+        WHERE deleted = 0 AND archivedAtUtc IS NULL AND isCompleted = 0
+        ORDER BY updatedAtUtc DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun pending(limit: Int): List<TaskEntity>
+
+    @Query("SELECT COUNT(*) FROM tasks WHERE deleted = 0 AND archivedAtUtc IS NULL AND isCompleted = 0")
+    suspend fun countPending(): Int
+
     @Upsert
     suspend fun upsertAll(tasks: List<TaskEntity>)
 

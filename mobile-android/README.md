@@ -3,7 +3,7 @@
 Kotlin + Jetpack Compose（Material 3 Expressive）的完整手机客户端。本目录是新建工程，
 旧 `mobile/`（.NET 无界面宿主 + AppWidget）保持原样，只作为协议与配对语义参考。
 
-当前里程碑 M1：**账户登录/注册/忘记密码、扫码配对、v2 只读同步、任务浏览**。
+当前里程碑 M1：**账户登录/注册/忘记密码、扫码配对、v2 只读同步、任务浏览、桌面小组件**。
 新建/编辑/删除、离线写队列、附件下载、小组件与上传不在本里程碑。
 
 ## 1. 环境与构建
@@ -78,11 +78,14 @@ core/
   sync/       SyncGateway、SyncStore、SyncEngine、SyncRunner、SyncCoordinator
 app/
   ui/auth/      登录/注册/忘记密码
-  ui/pairing/   深链与 6 位确认码轮询
+  ui/pairing/   深链、应用内扫码与 6 位确认码轮询
   ui/tasks/     未完成/已完成/已归档 + 搜索 + 下拉刷新 + 只读详情
   ui/account/   会话信息、重新校验、退出
   ui/settings/  主题/动态取色/语言/清缓存/关于
+  widget/       TaskWidgetProvider（桌面小组件：未完成数量 + 最多 3 条标题）
 ```
+
+桌面小组件：`widget/TaskWidgetProvider` 读取当前账号 Room 缓存，显示未完成数量与最多 3 条标题，同步完成与会话变化时刷新，点按打开应用。设置页「添加桌面组件」调用 `AppWidgetManager.requestPinAppWidget`；桌面不支持时回退到长按桌面的「微件」列表。
 
 同步语义（与 `server/src/Mosaic.Server/Sync` 对齐）：
 
@@ -140,5 +143,5 @@ adb install -r D:\Code\Mosaic\mobile-android\app\build\outputs\apk\debug\app-deb
 
 - 任务新建/编辑/完成/归档/删除与离线写队列；
 - 附件下载/打开/上传；
-- 桌面小组件、WorkManager 周期同步、推送；
+- 小组件的完成/归档动作与 Glance 重做（M1 提供只读 RemoteViews 组件）、WorkManager 周期同步、推送；
 - 服务端、桌面端、`mobile/` .NET 工程改动。

@@ -68,6 +68,19 @@
     <string name="pairing_scan_unavailable">无法打开相机，请改用下方 reference 手动配对。</string>
     <string name="pairing_invalid_qr">二维码无效，请扫描桌面配对窗口中的二维码。</string>
 
+    <!-- Widget -->
+    <string name="widget_title">Mosaic 任务</string>
+    <string name="widget_description">显示未完成任务的 Mosaic 桌面小组件</string>
+    <string name="widget_pending_count">%1$d 个未完成</string>
+    <string name="widget_empty">没有未完成任务</string>
+    <string name="widget_open_hint">点按查看全部</string>
+    <string name="widget_signed_out">打开应用完成登录</string>
+    <string name="widget_signed_out_count">未登录</string>
+    <string name="settings_widget">桌面组件</string>
+    <string name="settings_widget_add">添加桌面组件</string>
+    <string name="settings_widget_note">长按桌面也可以从「微件」列表添加 Mosaic 任务组件。</string>
+    <string name="settings_widget_unsupported">当前桌面不支持应用内添加，请长按桌面从「微件」列表添加。</string>
+
     <!-- 任务 -->
     <string name="tasks_title">任务</string>
     <string name="tasks_search_hint">搜索标题或备注</string>

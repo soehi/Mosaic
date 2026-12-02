@@ -29,6 +29,11 @@ class TaskRepository(private val database: MosaicDatabase) {
 
     suspend fun countVisible(): Int = database.taskDao().countVisible()
 
+    /** 桌面小组件的一次性快照读取，按更新时间倒序。 */
+    suspend fun pending(limit: Int): List<TaskEntity> = database.taskDao().pending(limit)
+
+    suspend fun countPending(): Int = database.taskDao().countPending()
+
     /** 清空本地缓存（任务、附件元数据、同步游标），不触碰令牌。 */
     suspend fun clearCache() = database.withTransaction {
         database.taskDao().clear()

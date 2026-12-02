@@ -14,6 +14,7 @@ import app.mosaic.tasks.core.network.MosaicApiFactory
 import app.mosaic.tasks.core.sync.SyncCoordinator
 import app.mosaic.tasks.core.sync.SyncRunner
 import app.mosaic.tasks.prefs.AppPreferences
+import app.mosaic.tasks.widget.TaskWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -65,6 +66,12 @@ class AppContainer(context: Context) {
     fun start() {
         applicationScope.launch {
             session.restore(preferences.lastServer)
+            refreshTaskWidget()
         }
+    }
+
+    /** 会话或任务数据变化后刷新桌面小组件；没有绑定的组件时立即返回。 */
+    fun refreshTaskWidget() {
+        TaskWidgets.refresh(appContext)
     }
 }
