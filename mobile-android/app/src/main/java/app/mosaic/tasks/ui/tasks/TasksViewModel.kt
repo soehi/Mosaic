@@ -92,6 +92,18 @@ class TasksViewModel(
         }
     }
 
+    /**
+     * 列表行圆圈：只翻转完成状态，不进入详情。本地先落库（列表立即按 scope 移入已完成/待办），
+     * 命令进 outbox 后按既有顺序同步，离线时留待恢复网络补发。
+     */
+    fun setCompleted(taskKey: String, completed: Boolean) {
+        viewModelScope.launch {
+            if (!cache.writer.setCompleted(taskKey, completed)) return@launch
+            container.refreshTaskWidget()
+            refresh()
+        }
+    }
+
     fun resolveConflict(operationId: String, useServer: Boolean) {
         viewModelScope.launch {
             cache.writer.resolveConflict(operationId, useServer)

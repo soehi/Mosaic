@@ -1,5 +1,25 @@
 # Mosaic：实施与验证记录
 
+## 原生 Android 列表圆圈切换完成状态（2026-12-03）
+
+### 根因位置
+
+`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:320` 的 `TaskRow(task: TaskEntity, onClick: () -> Unit, ...)` 整行只有卡片一个点击入口，行首状态图标是 `Icon(contentDescription = null)`，没有可点击语义。点圆圈会被 `Card(onClick)` 当作整行点击处理，直接进入任务详情，列表上无法只切换完成状态。
+
+### 改动位置
+
+- `TasksScreen.kt` 的 `TaskRow`：新增 `onToggleCompleted` 参数。未归档行把状态图标换成 48dp 的 `IconButton`（`testTag("task_toggle_completed")`，`contentDescription` 按状态取 `task_mark_completed` / `task_mark_open`），点击由按钮消费，不再冒泡到卡片；卡片正文仍由 `Card(onClick)` 打开详情。归档行保留纯展示图标，不提供完成切换。调用点 `TasksScreen.kt:246` 传入 `viewModel.setCompleted(task.key, !task.isCompleted)`。
+- `TasksViewModel.kt` 新增 `setCompleted(taskKey, completed)`：调用 `TaskWriter.setCompleted` 本地落库并写入 outbox，随后 `refreshTaskWidget()` 和 `refresh()`；后者在会话有效时触发同步，离线时命令留在队列。写入未产生状态变化（返回 `false`）时不刷新界面。
+- 新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskRowToggleInstrumentedTest.kt`：4 项，覆盖圆圈只触发完成、卡片正文打开详情、已完成圆圈仍可点、归档行无切换按钮。
+- 不涉及 Room schema、配置文件或安装数据变更，覆盖安装即可，无迁移项。
+
+### 验证
+
+- `:app:assembleDebug :app:assembleDebugAndroidTest` 成功；`:app:testDebugUnitTest` 12/12，0 失败。
+- Android 15 模拟器（MuMu `127.0.0.1:16384`，API 35）：`TaskRowToggleInstrumentedTest` 4/4 `OK`。
+- 同设备 UI 全链路（复用离线任务 `M2 e2e offline`）：圆圈点击后任务从「未完成」移到「已完成」，且未进入详情；已完成行的圆圈把任务移回「未完成」；点击卡片正文打开详情。三项判定 `circle_completes_without_opening_detail`、`circle_returns_task_to_open`、`row_body_opens_detail` 均 PASS，证据 `artifacts/android/toggle-circle-20261203/events.jsonl`，`verify_toggle.py` 可复跑。MuMu 副屏截图为黑屏，判定以 `uiautomator` 界面树的前后状态为准；点击语义另由 AOSP Android 15 模拟器上的仪器测试覆盖。
+- 交付包 `artifacts/android/Mosaic-debug-0.1.0-m3-circle-toggle.apk`，25,926,006 字节，SHA-256 `c5396c05374191f13c448da06d253518c3be93269423b3b4d2070f48bc326a6a`，与模拟器安装包哈希一致。
+
 ## 原生 Android M3 预览：附件添加/下载与 M3.5 动效（2026-12-03）
 
 ### 交付范围

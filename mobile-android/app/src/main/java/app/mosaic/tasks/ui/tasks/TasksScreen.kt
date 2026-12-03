@@ -246,6 +246,7 @@ fun TasksScreen(
                         TaskRow(
                             task = task,
                             onClick = { onOpenTask(task.key) },
+                            onToggleCompleted = { viewModel.setCompleted(task.key, !task.isCompleted) },
                             modifier = Modifier.animateItem(
                                 fadeInSpec = null,
                                 placementSpec = app.mosaic.tasks.ui.MosaicMotion.spatialSpec(),
@@ -317,17 +318,22 @@ private fun ConflictBanner(
 }
 
 @Composable
-private fun TaskRow(task: TaskEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun TaskRow(
+    task: TaskEntity,
+    onClick: () -> Unit,
+    onToggleCompleted: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val locale = LocalConfiguration.current.locales[0]
     Card(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().testTag("task_row"),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val (icon, tint) = when {
@@ -335,13 +341,31 @@ private fun TaskRow(task: TaskEntity, onClick: () -> Unit, modifier: Modifier = 
                 task.isCompleted -> Icons.Outlined.CheckCircle to MaterialTheme.colorScheme.primary
                 else -> Icons.Outlined.RadioButtonUnchecked to MaterialTheme.colorScheme.outline
             }
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(24.dp),
-            )
-            Spacer(Modifier.width(12.dp))
+            if (task.archivedAtUtc != null) {
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = onToggleCompleted,
+                    modifier = Modifier.size(48.dp).testTag("task_toggle_completed"),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = stringResource(
+                            if (task.isCompleted) R.string.task_mark_open else R.string.task_mark_completed,
+                        ),
+                        tint = tint,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(2.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = task.title.ifBlank { stringResource(R.string.label_unknown) },
