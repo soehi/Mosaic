@@ -8,15 +8,23 @@
 - 附件下载与打开：下载缓存按 `server+account` SHA-256 摘要隔离；必须存在本地附件行（缺行报 `not_found`）；命中校验大小与 SHA-256，未命中走 `.part` 临时文件、校验通过后 `renameTo` 原子发布；FileProvider（`${applicationId}.attachments`）授予系统应用临时读取权限，`ACTION_VIEW` 打开。不提供附件删除（服务端 DELETE 已禁用）。
 - 上传恢复：`AttachmentUploadJournal`（`noBackupFilesDir/attachment-uploads`，AtomicFile）在每次 PUT 前落盘意图；进程在 PUT 成功后、写库前被杀时，下次同步在推送命令前由 `SyncEngine.recoverAttachments` → `AttachmentService.recoverPending` 持同一账号锁按服务端清单核对并补写引用与 outbox。
 - 并发防护：上传与同步共用同一账号 `Mutex`（`AppContainer.syncGate`）；任务仍有已尝试、回执不明的在途 outbox 时拒绝上传（`sync_pending`），避免服务端 409 `sync.attachment_conflict`。
-- M3.5 动效：列表↔详情为 `SeekableTransitionState` + `rememberTransition` 的共享轴水平转场；`PredictiveBackHandler` 把手势 progress 实时 seek 进转场，取消按 spring 回弹、提交后翻转状态；低版本回落普通 `BackHandler` 同一转场。底部标签与根场景淡入淡出；列表行 `animateItem` 用 spatial spec；全部时长与曲线取 `MaterialTheme.motionScheme`（`MotionScheme.expressive()`，见 `Theme.kt:83`），系统动画缩放为 0 时 Compose 自动跳过。
+- M3.5 动效：列表↔详情为 `SeekableTransitionState` + `rememberTransition` 的共享轴水平转场。`PredictiveBackHandler` 实时用手势进度定位转场，取消时回弹，提交后清除详情状态。常规系统返回由同一处理器提交转场。底部标签与根场景淡入淡出。列表行 `animateItem` 使用空间动效规范，时长与曲线取 `MaterialTheme.motionScheme`（`MotionScheme.expressive()`，见 `Theme.kt:83`）。
 - 已知窗口（KDoc 注明）：`recoverPending` 把任务引用并入 outbox 前，服务端 manifest 已含该附件，但同一附件被另一设备先引用时依赖服务端按 id 幂等合并。
 
 ### 根因位置（本轮返工的修复）
 
 - `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt` 的 `isGuid`：原实现用 `UUID.fromString` 校验下载 id，而 `AttachmentHashing.newAttachmentId()` 生成 32 位 N 格式（无连字符）GUID，`UUID.fromString` 拒绝 N 格式，导致本客户端刚上传的附件点下载即报 `not_found`。真机 `AttachmentChainInstrumentedTest` 2 项失败（`download_reusesVerifiedCache` 等）由此触发。修复后 N 格式与带连字符格式均合法，真机 7/7 通过。
 - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/Motion.kt`：初版列表/详情位移与透明度方向反置（稳态列表被移出一屏外），且 `PredictiveBackHandler` 只在手势提交后才切页、无跟手预览；返工为按目标值绘制 + `drivePredictiveBack(progress)` 实时驱动。
+- `TaskDetailScreen.kt` 修复前在详情内注册普通 `BackHandler`，与 `MainShell` 的 `PredictiveBackHandler` 同时启用。标准 Android 16 对照中，旧 APK 滑动期间仅显示系统返回箭头，详情内容没有位移，抬手后能返回列表。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt` 的 `TaskEditorDialog` 使用独立窗口的 `AlertDialog`。原先由弹窗默认返回处理器在手势完成时直接关闭，任务详情的 Activity 级处理器收不到弹窗手势进度。
 
 ### 改动位置
+
+预测返回复验修复：`mobile-android/app/src/main/AndroidManifest.xml` 的 `.MainActivity` 显式启用 `enableOnBackInvokedCallback`。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt` 移除详情页普通系统返回处理器，由 `MosaicApp.kt` 中 `MainShell` 的 `PredictiveBackHandler` 接收系统事件，工具栏箭头继续调用详情返回转场。覆盖安装无需迁移本地数据。
+
+任务编辑器预测返回：`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt` 的 `TaskEditorDialog` 从弹窗视图树取得返回分发器，在弹窗窗口注册 `PredictiveBackHandler`。表单随左右边缘手势平移、缩小和淡出，取消时通过 Expressive motion scheme 回到原位并保留草稿，完成时走原有关闭逻辑。新建和编辑使用同一个表单。新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskEditorBackInstrumentedTest.kt`，验证弹窗自己的返回分发、左右边缘位移、取消保留标题和备注及完成关闭。`graph/graph.json` 更新 `ANDROID-M3-MOTION` 的契约、文件和验收项，并导出到 `graph/graph.prg`。
+
+Android 16（API 36）手势导航对照使用同包名、同签名的新旧 Debug APK。旧版在滑动期间表单基本静止。新版从左右边缘滑动可逐步露出任务列表，取消后画面恢复且标题和备注保留，完成后回到列表且没有创建任务。键盘先于表单关闭，取消和保存按钮及任务详情返回通过回归。`TaskEditorBackInstrumentedTest` 和 `AxisTransitionInstrumentedTest` 通过。交付包为 `artifacts/android/Mosaic-debug-0.1.0-m3-editor-predictive-back.apk`，可覆盖上一版 M3 Debug。系统手势截图和运行记录分别保存在隔离验收目录的 `editor-baseline-03` 和 `editor-fixed-03` 中。
 
 新增：`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt`、`AttachmentHashing.kt`、`AttachmentUploadJournal.kt`；`app/src/main/java/app/mosaic/tasks/ui/Motion.kt`；`app/src/main/res/xml/attachment_file_paths.xml`；测试 `core/src/test/.../AttachmentHashingTest.kt`、`AttachmentRefsTest.kt`，`app/src/androidTest/.../AttachmentChainInstrumentedTest.kt`、`AttachmentRecoveryInstrumentedTest.kt`、`SnapshotAttachmentProjectionInstrumentedTest.kt`、`AxisTransitionInstrumentedTest.kt`。
 修改：`AppContainer.kt`（每账号注入共享 `syncGate`、`recoverAttachments` 接线）、`MosaicApp.kt`（单一 `PredictiveBackHandler`、axis 转场）、`TaskDetailScreen.kt`/`TaskDetailViewModel.kt`（附件卡片、进度、错误码、FileProvider 打开）、`TasksScreen.kt`（animateItem、横幅动画）、`AndroidManifest.xml`（provider）、`strings.xml` 双语、`TaskWriter.kt:88`（`updateAttachments` 受控附件清单变更）、`Daos.kt`（AttachmentDao `findById`/`upsertAll`、OutboxDao `forTask`）、`MosaicApi.kt`（manifest/上传/下载，删除接口移除）、`Dtos.kt`（`AttachmentManifestDto` 等）、`TaskCommands.kt`（`attachmentRef`/`canAddAttachment`）、`SyncRunner.kt`/`SyncCoordinator.kt`/`SyncEngine.kt`（可注入锁与 `recoverAttachments` 钩子）、`RoomSyncStore.kt`（快照重建按最新 outbox payload 重投影附件行）。
@@ -25,9 +33,30 @@
 
 - 服务端现有附件回归 11/11：`dotnet test ../server/tests/Mosaic.Server.Tests -c Release --filter 'FullyQualifiedName~AttachmentTests|FullyQualifiedName~AttachmentStagingTests'`（0 失败）。
 - Android JVM 单测 89/89（core 77 + app 12，含新增 8 项哈希与引用契约）：`:core:testDebugUnitTest :app:testDebugUnitTest`，0 失败 0 错误。
-- 真机（MuMu 127.0.0.1:16384，Android 15，隔离包 `app.mosaic.tasks.m3verify`，独立临时数据目录服务 + `adb reverse`）：`AttachmentChainInstrumentedTest` 7/7、`AttachmentRecoveryInstrumentedTest` 1/1、`SnapshotAttachmentProjectionInstrumentedTest` 1/1、`AxisTransitionInstrumentedTest` 3/3 全部 `OK`。
-- 真机 UI 全链路（device-18，`app.mosaic.tasks.m3verify` + 合成账号）：登录 → 任务详情 → 系统文件选择器选中 120 字节 PNG → 上传并同步 → 独立会话从清单与任务 payload 读到引用并下载相同字节（SHA-256 `220e5a92…8739`，任务 revision 2）→ 详情页点击附件由系统看图应用打开 → 顶栏返回、系统返回键与底部标签切换。三项判定 `picker_upload_sync_and_peer_download`、`system_viewer`、`top_bar_system_back_and_tabs` 均为 PASS，卸载后包列表与安装前一致。证据目录 `C:\Users\ASUS\AppData\Local\Temp\mosaic-m3-verify-cGG5KI6m\device-18\`（`events.jsonl`、服务端 SQLite）。
-- 未验证：转场帧间流畅度与预测返回跟手预览的视觉录制。MuMu 多屏把应用投到副 display，`screencap` 与 `uiautomator` 默认落在主屏，事件截图为桌面而非应用；`AxisTransitionInstrumentedTest` 覆盖取消/提交/RTL 的状态断言，但无逐帧画面证据。系统导航为三键模式（`navigation_mode=0`），未切换手势导航验证真实预测返回手势。
+- MuMu 模拟器（127.0.0.1:16384，Android 15，隔离包 `app.mosaic.tasks.m3verify`，独立临时数据目录服务 + `adb reverse`）：`AttachmentChainInstrumentedTest` 7/7、`AttachmentRecoveryInstrumentedTest` 1/1、`SnapshotAttachmentProjectionInstrumentedTest` 1/1、`AxisTransitionInstrumentedTest` 3/3 全部 `OK`。
+- MuMu 模拟器 UI 全链路（device-18，`app.mosaic.tasks.m3verify` + 合成账号）：登录 → 任务详情 → 系统文件选择器选中 120 字节 PNG → 上传并同步 → 独立会话从清单与任务 payload 读到引用并下载相同字节（SHA-256 `220e5a92…8739`，任务 revision 2）→ 详情页点击附件由系统看图应用打开 → 顶栏返回、系统返回键与底部标签切换。三项判定 `picker_upload_sync_and_peer_download`、`system_viewer`、`top_bar_system_back_and_tabs` 均为 PASS，卸载后包列表与安装前一致。证据目录 `C:\Users\ASUS\AppData\Local\Temp\mosaic-m3-verify-cGG5KI6m\device-18\`（`events.jsonl`、服务端 SQLite）。
+- 系统边缘手势对照（标准 Android 16 模拟器，API 36，`navigation_mode=2`，隔离包 `app.mosaic.tasks.m3verify`）。在左侧边缘按下，分别滑至屏宽的 14% 和 38% 后取样，再发送 `CANCEL`。另一次从左侧边缘滑至屏宽的 75% 后抬手。旧 APK 试验退出码 1，排除系统手势箭头的内容采样区在滑动期间变化为 0%，抬手能回列表。修复版试验退出码 0，同一区域的变化像素占比分别为 7.80% 和 17.04%，取消后整帧回到基准。抬手后，界面树显示列表中的任务，详情返回按钮已移除。修复版另通过顶栏返回、系统返回键、底部标签切换、`:app:testDebugUnitTest` 12/12 和 `AxisTransitionInstrumentedTest` 3/3。
+- 对照证据保存在 `C:\Users\ASUS\AppData\Local\Temp\mosaic-m3-verify-cGG5KI6m\` 下的 `gesture-standard-baseline-03` 与 `gesture-standard-fixed-03`。各目录的 `events.jsonl`、`detail.png`、`held-early.png`、`held-later.png`、`cancelled.png` 和 `after-commit.png` 记录了判定与分阶段画面。MuMu Android 15 切换 overlay 后仍未启用 SystemUI 边缘监听器，两版 APK 在应用所在副屏均观察不到位移，验收结束后已恢复原导航模式。Android 15 实体设备、动画缩放为 0 与连续帧流畅度仍待复核。
+
+### `ANDROID-M3-MOTION` 独立复核（2026-12-03）
+
+结论：保留 `check`。按任务图逐条核对源码、系统手势记录和仪器测试。当前无直接下游，`ANDROID-M2` 仍为 `check`。
+
+| 契约 | 判定与证据 |
+| --- | --- |
+| 列表与详情的水平共享轴 | `Motion.kt:127` 用 Expressive 规范驱动位移和透明度，RTL 反转位移方向。Android 16 手势返回跟手、取消恢复和完成回列表。Android 15 默认缩放下，从列表进入详情和用顶栏返回均录到水平滑移和透明度变化，分别检出 13、18 个过渡帧。 |
+| 底部标签 | Android 15 默认缩放下，任务 → 账户、账户 → 设置、设置 → 任务均到达目标页，分别录到 3、2、3 个淡入淡出的过渡帧。`MosaicApp.kt:183–205` 使用 `AnimatedContent`。 |
+| 详情、新建、编辑的预测返回 | Android 16 详情通过系统边缘手势回归。Android 15（`emulator-5562`，API 35）上，两条表单各通过键盘优先、左边缘取消恢复草稿、右边缘取消恢复草稿、手势完成只关闭表单四项，编辑保存亦通过，见 `artifacts/android/editor-predictive-back-api35-20261203/run-04-events.jsonl`。补测确认，新建表单经边缘手势关闭后，重新打开可保存并进入新任务详情。新建、编辑表单的第一次普通系统返回均收起键盘并保留草稿，第二次关闭表单并丢弃草稿。直接进入任务详情后普通系统返回可以回列表。**编辑退出后的详情返回不过。** 编辑表单经普通返回关闭后，再按一次普通系统返回，详情仍停留在原页。第 03 和第 07 轮均复现，第 07 轮记录了按键前后的截图与界面树。 |
+| 冲突横幅、附件行、空状态 | **不过。** `TasksScreen.kt:195–215` 的 `conflict?.let` 在清除冲突时同步移除横幅内容，外层退场已无内容可播放。`TaskDetailScreen.kt:364–378` 根据附件列表直接增删行，行内 `AnimatedVisibility` 始终为 `true`，声明的进退场不会随增删触发。`TasksScreen.kt:223–239` 直接在空状态与列表间切换。 |
+| 动画缩放为 0、无障碍 | **不过。** Android 15 复测将三项系统动画缩放均设为 `0`。新建、编辑、详情在持续拖动时均出现位移和透明度变化，取消后恢复原画面，完成手势后均回到预期页面。`Motion.kt:88–92,107–115` 的详情 `seekTo` 与 `TaskDialogs.kt:54–78` 的表单 `snapTo` 仍逐次应用手势进度。三项缩放设置已恢复原值。TalkBack 在 Android 15 模拟器通过新建和取消场景：触摸探索分别聚焦新建和取消按钮，双击打开表单、关闭表单并回到列表。TalkBack 设置与通知权限均已恢复。退出码为 `0`，见 `followup/run-10-events.jsonl` 和同轮焦点截图。 |
+
+本轮用同一交付 APK 在 Android 15 复跑仪器测试，`AxisTransitionInstrumentedTest` 通过 3 项，`TaskEditorBackInstrumentedTest` 通过 1 项。复测命令退出码为 `0`。`artifacts/android/motion-review-api35-20261203/` 保存零缩放各阶段截图、`events.jsonl`、两份测试日志和 `installed-apks.txt`。其中 `followup/` 保存五段转场录屏、起止帧和中间帧对照以及采样数据。录屏证实过渡画面存在，连续帧流畅度和实体设备手势仍待独立验收。本地 `127.0.0.1:16384` 设备由 `MuMuNxDevice.exe` 提供。
+
+Android 15 安装 APK 与交付文件 `artifacts/android/Mosaic-debug-0.1.0-m3-editor-predictive-back.apk` 的 SHA-256 均为 `d284cb61c2755f88c0ee62b736283d8af4bb6b5956053d6e0320fa19e612a22f`。按当前源码指纹在隔离副本运行 `:app:assembleDebug --offline`，退出码为 `0`。重建 APK 与交付 APK 的 551 个归档条目同名，542 项内容一致，`classes15.dex` 至 `classes23.dex` 内容有差异。`followup/` 保存源码指纹、构建日志和 APK 对照结果。初版 M3 提交 `a602e61` 早于本次预测返回修复，`b6c1424` 回填的是初版节点提交标识。本次修复仍在工作树，交付 APK 的原始构建源码和对应提交尚未核实，节点 `commit` 留空。
+
+同一 APK 的任务详情仍在编辑入口下方显示“只读预览，编辑将在后续里程碑提供”。对应文案位于 `TaskDetailScreen.kt:397`，`followup/list-to-detail-frames.png` 可见编辑入口和旧提示同时出现。
+
+本轮审查位置为本节和 `graph/graph.json` 的 `ANDROID-M3-MOTION.note`，同步导出 `graph/graph.prg`。
 
 ## Windows 桌面 0.19.18 发布（2026-12-02）
 

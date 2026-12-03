@@ -3,7 +3,6 @@ package app.mosaic.tasks.ui.tasks
 import android.content.Intent
 import android.text.format.Formatter
 import android.webkit.MimeTypeMap
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -127,8 +126,6 @@ fun TaskDetailScreen(
             },
         )
     }
-    BackHandler(onBack = onBack)
-
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {

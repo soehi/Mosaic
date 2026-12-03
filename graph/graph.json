@@ -1110,23 +1110,27 @@
       "type": "task",
       "status": "check",
       "goal": "按 Material 3 Expressive（M3.5）动效规范统一导航与列表动画，返回与系统返回手势带对应转场。",
-      "contract": "1. 列表↔详情使用共享轴水平转场：进入自右滑入并淡入，返回反向滑出；时长与曲线取 MaterialTheme.motionScheme（Expressive）。\n2. 底部标签切换使用淡入淡出/共享轴转场，不出现内容瞬间跳变。\n3. 返回手势在 Android 14+ 通过 PredictiveBackHandler 提供跟手预览，未支持时回落到反向转场。\n4. 冲突横幅、附件行、空状态使用 AnimatedVisibility/animateItem 系列，不改变现有交互语义。\n5. 尊重系统动画缩放为 0（无动画时直接切换），不影响现有测试与无障碍。",
+      "contract": "1. 列表↔详情使用共享轴水平转场：进入自右滑入并淡入，返回反向滑出；时长与曲线取 MaterialTheme.motionScheme（Expressive）。\n2. 底部标签切换使用淡入淡出/共享轴转场，不出现内容瞬间跳变。\n3. Android 14+ 的任务详情和任务编辑器分别在所在窗口通过 PredictiveBackHandler 提供跟手预览；取消恢复原界面和表单，提交只关闭当前层，软键盘打开时优先关闭软键盘。未支持预测进度时回落到普通返回转场。\n4. 冲突横幅、附件行、空状态使用 AnimatedVisibility/animateItem 系列，不改变现有交互语义。\n5. 尊重系统动画缩放为 0（无动画时直接切换），不影响现有测试与无障碍。",
       "files": [
+        "mobile-android/app/src/main/AndroidManifest.xml",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/Motion.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/theme/Theme.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AxisTransitionInstrumentedTest.kt"
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AxisTransitionInstrumentedTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskEditorBackInstrumentedTest.kt"
       ],
       "readonly": [],
       "deps": [
         "ANDROID-M2"
       ],
-      "accept": "真机（Android 15）打开任务详情与返回：双向转场可见且跟手，标签切换无跳变；系统动画缩放为 0 时直接切换；现有仪器测试仍通过。",
+      "accept": "Android 14+ 手势导航验收：任务详情双向转场可见且跟手，标签切换无跳变；新建任务表单从左右屏幕边缘滑动时可预览，取消恢复标题和备注，提交返回列表且不保存，软键盘优先关闭；系统动画缩放为 0 时直接切换；AxisTransitionInstrumentedTest 和 TaskEditorBackInstrumentedTest 通过。",
       "commit": "",
-      "note": "2026-12-03 Motion 返工：按目标值绘制、单一 PredictiveBackHandler、drivePredictiveBack 组合作用域驱动；真机 AxisTransition 3/3（取消/提交/RTL），顶栏返回、系统返回键与底部标签切换 PASS。提交 a602e61。待独立复核：三键导航下未验证真实预测手势跟手预览，帧间视觉证据缺失。",
+      "note": "2026-12-03 独立复核不过。Android 15 复现编辑表单关闭后普通返回仍停留在详情，系统动画缩放为 0 时详情与两类表单仍执行手势动效。源码确认冲突横幅退场、附件行进退场和空状态转场缺失。详情双向和三段底栏转场已录到中间帧，新建与编辑的预测返回和普通返回表单行为通过，新建和编辑保存通过，仪器测试 4/4。TalkBack 新建与取消的触摸探索及双击操作通过。详情仍显示只读预览旧文案。连续帧流畅度和实体设备尚未验收。隔离离线构建成功，重建与交付 APK 的 9 个 DEX 内容不同，原始构建源码和对应提交未核实。上游 ANDROID-M2 仍为 check，无直接下游。证据见 docs/implementation-status.md 和 artifacts/android/motion-review-api35-20261203/followup/。",
       "parent": "ANDROID"
     }
   ]
