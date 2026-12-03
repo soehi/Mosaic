@@ -183,7 +183,7 @@
       ],
       "accept": "真机用合成账号通过系统选择器上传，核对独立会话从清单与任务 payload 读取到附件并下载相同字节。用详情页调用系统应用打开同一文件；仪器测试覆盖超额、损坏内容和账号隔离。",
       "commit": "",
-      "note": "2026-12-03 服务端附件回归 11/11、JVM 89/89、真机 AttachmentChain 7/7 + Recovery 1/1 + SnapshotProjection 1/1；真机全链路登录→系统选择器上传→独立会话语义核验下载字节 SHA-256 一致→系统看图打开→返回与标签切换全部 PASS（device-18 events.jsonl）。isGuid N 格式缺陷已修复。待独立复核：上传恢复窗口、配额边界、下载缓存隔离，以及提交与文档齐备性。",
+      "note": "2026-12-03 服务端附件回归 11/11、JVM 89/89、真机 AttachmentChain 7/7 + Recovery 1/1 + SnapshotProjection 1/1；真机全链路（登录→系统选择器上传→独立会话下载字节 SHA-256 一致→系统看图打开→返回与标签切换）PASS（device-18 events.jsonl）。isGuid N 格式缺陷已修复。提交 a602e61。待独立复核：上传恢复窗口、配额边界、下载缓存隔离。",
       "parent": "ANDROID"
     },
     {
@@ -1126,7 +1126,7 @@
       ],
       "accept": "真机（Android 15）打开任务详情与返回：双向转场可见且跟手，标签切换无跳变；系统动画缩放为 0 时直接切换；现有仪器测试仍通过。",
       "commit": "",
-      "note": "2026-12-03 Motion 返工：按目标值绘制、单一 PredictiveBackHandler、drivePredictiveBack 组合作用域驱动；真机 AxisTransition 3/3（取消/提交/RTL）。真机顶栏返回、系统返回键与底部标签切换 PASS。待独立复核：真实预测手势跟手预览（设备为三键导航，未切手势）与帧间视觉证据缺失。",
+      "note": "2026-12-03 Motion 返工：按目标值绘制、单一 PredictiveBackHandler、drivePredictiveBack 组合作用域驱动；真机 AxisTransition 3/3（取消/提交/RTL），顶栏返回、系统返回键与底部标签切换 PASS。提交 a602e61。待独立复核：三键导航下未验证真实预测手势跟手预览，帧间视觉证据缺失。",
       "parent": "ANDROID"
     }
   ]
