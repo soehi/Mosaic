@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.18",
+  "currentReleaseId": "mosaic-0.19.19",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1210,6 +1210,18 @@
         "修复进入账户与备份页、以及从该页切回其他分区时，侧栏所有标题短暂出现选中黑框的问题。"
       ],
       "contentSha256": "A9B7FD50C45F320391669BC99366FCC78197917CA3DCB3983E94443739B0B7D5"
+    },
+    {
+      "releaseId": "mosaic-0.19.19",
+      "version": "0.19.19",
+      "releasedOn": "2026-12-03",
+      "previousReleaseId": "mosaic-0.19.18",
+      "added": [],
+      "improved": [],
+      "fixed": [
+        "修复安装包维护入口误报「1 个文件缺失」：开始菜单快捷方式的复检路径多拼了一层 Mosaic 目录，导致扫描与修复后复检总是失败并返回 1603；现已按清单相对路径正确拼接，维护扫描/复检与静默重装均通过。"
+      ],
+      "contentSha256": "8AF669FFE8F8836C347611D0E0B7022112F31DD67A391B3877AF0B6C5414EF38"
     }
   ]
 }

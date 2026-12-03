@@ -1,5 +1,25 @@
 # Mosaic：实施与验证记录
 
+## Windows 桌面 0.19.19 发布内容（2026-12-03）
+
+### 根因位置
+
+- `build/release-content.json:1209` 的 `mosaic-0.19.18.fixed` 有侧栏修复一条。维护修复随后写进了 `docs/releases/v0.19.18.md` 和 changelog，缺少对应的内容源条目。`scripts/release_content_verify.py:134` 生成清单，`:137` 按内容源重新生成说明，导致手写维护段落被覆盖。应用内摘要由 `ReleaseSummaryModule.AttemptAsync` 从清单生成，从 0.19.18 升级时按已写入的 `release-summary` 回执计算版本范围。
+
+### 改动位置
+
+- `Directory.Build.props:12` 更新到 `0.19.19`。`build/release-content.json`、`build/published-release-index.json` 和生成的 `build/release-manifest.json` 新增 `mosaic-0.19.19`，上游条目为 `mosaic-0.19.18`，内容指纹为 `8AF669FFE8F8836C347611D0E0B7022112F31DD67A391B3877AF0B6C5414EF38`。
+- `docs/releases/v0.19.18.md` 恢复为与原指纹一致的生成结果，`docs/releases/v0.19.19.md` 收录维护修复。`docs/releases/changelog.md:3` 记录升级时可见的摘要，`README.md` 更新版本、发布说明入口与正式版下载页。
+- `tests/Mosaic.ReleaseSummary.Tests/ReleaseSummaryTests.cs:218` 核对仓库清单与打包清单源、生成的版本说明、桌面摘要和上一版回执对应的升级范围。
+- `graph/graph.json` 的 `DELIVERY-METADATA` 更新验收记录，`graph/graph.prg` 同步此节点详情。
+
+### 验收与已有安装
+
+- `python -I scripts/release_content_verify.py` 退出 0，共 75 条索引。与基线逐条核对，已有 74 条发布内容及索引相同。`dotnet test tests/Mosaic.ReleaseSummary.Tests -c Release` 退出 0，22 项通过。
+- `build/package.ps1` 退出 0，Release 载荷、快捷方式、维护路由和 470 个 CAB 成员的 SHA-256 通过。候选包 `artifacts/installer/Mosaic-0.19.19-win-x64.msi` 为 52,652,282 字节，SHA-256 `c270eb844c86e11b32d7378fbc5fa8d9b31b9aa2f27337d9ca53249ae9f7bb7c`。构建日志和校验值位于 `artifacts/metadata-0.19.19/3050be8f/`。
+- 用 `msiexec /a` 分别提取 0.19.18 和 0.19.19 的程序，依次以同一隔离 `--data-root` 启动。0.19.18 摘要及回执保留，0.19.19 新增未完成的「更新简要」，范围为 `0.19.18 → 0.19.19`，含完整维护修复。新版 MSI 中的 `release-manifest.json` 与仓库生成清单字节一致。证据见 `artifacts/metadata-0.19.19/3050be8f/upgrade-summary.log`。
+- 新版沿用现有 SQLite 和配置，摘要模块通过原 `CreateOnceAsync` 路径写一条更新简要。本次版本内容变更无需新增数据库迁移。`DELIVERY-MSI` 的覆盖安装验收仍需在隔离 Windows 环境验证任务、设置与账户会话保留。
+
 ## 原生 Android 列表圆圈切换完成状态（2026-12-03）
 
 ### 根因位置

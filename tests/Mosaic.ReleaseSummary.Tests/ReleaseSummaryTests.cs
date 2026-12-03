@@ -215,6 +215,33 @@ public sealed class ReleaseSummaryTests
     }
 
     [Fact]
+    public void Published_notes_match_the_shipped_manifest_and_previous_release_upgrade()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Mosaic.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        var version = typeof(ReleaseSummaryModule).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        var source = File.ReadAllText(Path.Combine(directory.FullName, "build/release-content.json"));
+        var shipped = File.ReadAllText(Path.Combine(directory.FullName, "build/release-manifest.json"));
+        Assert.Equal(source.ReplaceLineEndings("\n"), shipped.ReplaceLineEndings("\n"));
+
+        var manifest = ReleaseManifest.Parse(shipped, version);
+        Assert.True(manifest.IsSuccess, manifest.Error?.Message);
+        var initial = ReleaseSummaryComposer.Compose(manifest.Value, []);
+        Assert.True(initial.IsSuccess, initial.Error?.Message);
+        var current = Assert.Single(manifest.Value.Releases, item => item.ReleaseId == initial.Value.ReleaseId);
+        var notes = File.ReadAllText(Path.Combine(directory.FullName, $"docs/releases/v{current.Version}.md"));
+        Assert.Equal($"# Mosaic {current.Version}\n\n{initial.Value.Notes.ReplaceLineEndings("\n")}\n", notes.ReplaceLineEndings("\n"));
+
+        var previous = Assert.Single(manifest.Value.Releases, item => item.ReleaseId == current.PreviousReleaseId);
+        var upgrade = ReleaseSummaryComposer.Compose(manifest.Value, [previous.ReleaseId]);
+        Assert.True(upgrade.IsSuccess, upgrade.Error?.Message);
+        var expectedUpgradeNotes = initial.Value.Notes.Replace("适用范围：首次使用 →", $"适用范围：{previous.Version} →", StringComparison.Ordinal);
+        Assert.Equal(expectedUpgradeNotes, upgrade.Value.Notes);
+    }
+
+    [Fact]
     public async Task Published_start_creates_once_with_explicit_incomplete_state_and_cached_attempt()
     {
         var tasks = new Tasks();
