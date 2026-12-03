@@ -23,6 +23,7 @@ class SyncEngine(
     private val deviceId: String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val outbox: OutboxPusher? = null,
+    private val recoverAttachments: suspend () -> Unit = {},
 ) {
     suspend fun sync(): SyncOutcome {
         val capabilities = try {
@@ -76,6 +77,11 @@ class SyncEngine(
         // 本地写入先出队。NeedsRebase 说明基线已过期：重建快照后重排 outbox 再继续。
         if (outbox != null) {
             while (true) {
+                try {
+                    recoverAttachments()
+                } catch (e: Exception) {
+                    return failure(e)
+                }
                 when (val result = outbox.push()) {
                     is PushOutcome.Done -> {
                         pushed += result.pushed

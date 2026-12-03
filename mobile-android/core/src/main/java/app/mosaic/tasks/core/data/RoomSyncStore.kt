@@ -111,6 +111,13 @@ class RoomSyncStore(
             ) ?: continue
             tasks[local.key] = local
             snapshotRevisions[local.key] = base
+
+            // 附件清单同样按“最新 outbox payload”重投影：本地新增的附件引用必须继续
+            // 存在于附件表，否则重建快照后下载/打开会缺行，且界面附件区回到服务端旧值。
+            attachments.entries.removeAll { it.value.taskKey == taskKey }
+            TaskMapper.attachments(payload, taskKey)
+                .filter { !it.deleted && it.id.isNotBlank() }
+                .forEach { attachments[it.id] = it }
         }
 
         database.taskDao().clear()

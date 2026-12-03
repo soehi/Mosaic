@@ -9,6 +9,7 @@ import app.mosaic.tasks.core.util.IsoTime
 import app.mosaic.tasks.core.wire.SyncConflictDetailsDto
 import app.mosaic.tasks.core.wire.WireJson
 import java.util.UUID
+import kotlinx.serialization.json.JsonObject
 
 /**
  * 本地优先写入：先把变更落到 Room（界面立即看到），再把同一条
@@ -76,6 +77,37 @@ class TaskWriter(
         apply(taskKey, TaskAction.SetArchived(archived))
 
     suspend fun delete(taskKey: String): Boolean = apply(taskKey, TaskAction.Delete)
+
+    /**
+     * 受控的附件清单变更入口：只改写 payload 的 `attachments` 数组，随后 bump
+     * revision/updatedAtUtc，并复用 [apply] 的入队与冲突/发送中保护逻辑。
+     *
+     * [transform] 收到当前引用列表并返回新列表；结果与旧列表相同则不产生写命令。
+     * [applyLocal] 在同一事务内执行额外落库（如写 attachments 表）。
+     */
+    suspend fun updateAttachments(
+        taskKey: String,
+        transform: (List<JsonObject>) -> List<JsonObject>,
+        applyLocal: suspend (TaskEntity) -> Unit = {},
+    ): Boolean = database.withTransaction {
+        val current = database.taskDao().findTask(taskKey) ?: return@withTransaction false
+        if (current.deleted) return@withTransaction false
+        val oldRefs = TaskCommands.attachmentRefs(current.payloadJson)
+        val newRefs = transform(oldRefs)
+        if (newRefs == oldRefs) return@withTransaction false
+        val nowIso = IsoTime.formatUtcSeconds(clock())
+        val updated = current.copy(
+            payloadJson = TaskCommands.withAttachments(current.payloadJson, newRefs),
+            revision = current.revision + 1,
+            updatedAtUtc = nowIso,
+            attachmentCount = newRefs.size,
+        )
+        val entity = updated.copy(payloadJson = TaskCommands.payloadJson(updated))
+        database.taskDao().upsert(entity)
+        applyLocal(entity)
+        enqueue(entity, deleted = entity.deleted, baseServerRevision = current.serverRevision)
+        true
+    }
 
     /**
      * 409 冲突处理。`useServer=true` 用服务端当前版本覆盖本地并清空该任务队列；

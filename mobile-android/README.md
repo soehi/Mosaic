@@ -1,10 +1,8 @@
-# Mosaic Android 客户端（M2 读写与离线队列）
+# Mosaic Android 客户端（M3 附件与导航动效预览）
 
-Kotlin + Jetpack Compose（Material 3 Expressive）的完整手机客户端。本目录是新建工程，
-旧 `mobile/`（.NET 无界面宿主 + AppWidget）保持原样，只作为协议与配对语义参考。
+Kotlin + Jetpack Compose（Material 3 Expressive）的原生手机客户端。旧 `mobile/`（.NET 无界面宿主 + AppWidget）作为协议与配对语义参考。
 
-当前里程碑 M2：**账户登录/注册/忘记密码、扫码配对、v2 双向同步、任务浏览、任务新建/编辑/完成/归档/删除、离线 outbox、409 冲突处理、桌面小组件**。
-附件下载与上传、小组件动作同步与正式发布不在本里程碑。
+M2 提供账户登录、注册与找回密码、扫码配对、v2 双向同步、任务读写、离线 outbox、409 冲突处理和桌面小组件。M3 预览可从任务详情选择文件上传、下载已有附件并交给系统应用打开，也加入任务详情进退、底部标签和任务列表动效。上传文件需要联网，上传成功后任务引用交由 outbox 同步。
 
 ## 1. 环境与构建
 
@@ -109,6 +107,17 @@ app/
 - 409 `sync.epoch_floor_mismatch` 触发快照重建；重建时快照不会覆盖有 outbox 的任务，
   本地意图重新叠加后 outbox 重排到新基线。
 - 状态条优先级：正在同步 → 离线修改（N 条）→ 同步失败（错误码）→ 最近同步时间。
+
+附件（M3 预览）：
+
+- 添加：系统文件选择器选文件 → manifest（`GET /v1/attachments`）预检 `maxBytes` 与剩余配额 →
+  流式复制到 `cache/attachment-upload-tmp` 并计算 SHA-256 → `PUT /v1/attachments/{id}?taskId&fileName`
+  带 `X-Mosaic-Sha256` → 同一事务写附件行、payload 引用（revision+1）与 outbox。每任务最多 10 个。
+- 上传与同步共用同一账号锁；任务仍有已尝试但回执不明的命令时拒绝上传，避免 409 `sync.attachment_conflict`。
+- PUT 前在 `noBackupFilesDir/attachment-uploads` 落盘意图：服务端已收件但引用未落库（进程被杀）时，
+  下次同步按服务端清单核对后补写引用。
+- 下载：按 server+account 隔离缓存；必须有本地附件行；大小与 SHA-256 双校验后 `.part` 原子发布，
+  再经 FileProvider 交给系统应用打开。服务端 DELETE 已禁用，客户端不提供删除入口。
 
 安全边界：
 

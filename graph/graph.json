@@ -140,23 +140,38 @@
     },
     {
       "id": "ANDROID-M3-ATTACHMENTS",
-      "title": "M3 附件下载与系统打开",
+      "title": "M3 附件添加、下载与系统打开",
       "type": "task",
-      "status": "align",
-      "goal": "从任务详情下载附件并用系统应用打开。",
-      "contract": "1. 显示文件名和大小，通过当前账号认证请求下载到应用私有目录，并由 FileProvider 授予临时读取权限。\n2. 离线、删除或权限不足时给出明确反馈并清理失效文件。\n3. 不提供附件上传或删除入口。",
+      "status": "check",
+      "goal": "在任务详情选择文件上传，下载已有附件并交给系统应用打开。",
+      "contract": "1. 系统文件选择器读文件，以服务端单文件和配额上限约束流式读取，计算 SHA-256 后以已知长度 PUT。每任务最多 10 个附件。\n2. 上传后在同一 Room 事务写附件投影、任务 payload 与 outbox，与同账号同步串行。\n3. 显示文件名和大小，下载按账号隔离并校验长度和 SHA-256，校验完成后发布文件，由 FileProvider 授予临时读取权限。\n4. 失败时展示错误并清理本次临时文件。",
       "files": [
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/network/MosaicApi.kt",
         "mobile-android/app/src/main/AndroidManifest.xml",
         "mobile-android/app/src/main/res/xml/attachment_file_paths.xml",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailViewModel.kt",
-        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/AttachmentDownloads.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
         "mobile-android/app/src/main/res/values/strings.xml",
         "mobile-android/app/src/main/res/values-zh/strings.xml",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentDownloadInstrumentedTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentChainInstrumentedTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/SnapshotAttachmentProjectionInstrumentedTest.kt",
         "docs/implementation-status.md",
-        "docs/releases/changelog.md"
+        "docs/releases/changelog.md",
+        "mobile-android/README.md",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/RoomSyncStore.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/TaskCommands.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncRunner.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncCoordinator.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentHashing.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentUploadJournal.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/wire/Dtos.kt",
+        "mobile-android/core/src/test/java/app/mosaic/tasks/core/data/AttachmentHashingTest.kt",
+        "mobile-android/core/src/test/java/app/mosaic/tasks/core/sync/AttachmentRefsTest.kt"
       ],
       "readonly": [
         "docs/mobile-complete-client-plan.md",
@@ -166,9 +181,9 @@
         "ANDROID-M2",
         "SERVER-ATTACHMENTS"
       ],
-      "accept": "设备登录样本账号，从任务详情下载测试 PDF 并交给系统应用。断网、服务端删除及换账号后分别验证错误反馈和文件隔离。",
+      "accept": "真机用合成账号通过系统选择器上传，核对独立会话从清单与任务 payload 读取到附件并下载相同字节。用详情页调用系统应用打开同一文件；仪器测试覆盖超额、损坏内容和账号隔离。",
       "commit": "",
-      "note": "任务详情已展示附件元数据，认证下载和系统打开尚未实现。依赖 M2 的详情与编辑流程审查。",
+      "note": "2026-12-03 服务端附件回归 11/11、JVM 89/89、真机 AttachmentChain 7/7 + Recovery 1/1 + SnapshotProjection 1/1；真机全链路登录→系统选择器上传→独立会话语义核验下载字节 SHA-256 一致→系统看图打开→返回与标签切换全部 PASS（device-18 events.jsonl）。isGuid N 格式缺陷已修复。待独立复核：上传恢复窗口、配额边界、下载缓存隔离，以及提交与文档齐备性。",
       "parent": "ANDROID"
     },
     {
@@ -1088,6 +1103,31 @@
       "accept": "用 apksigner verify --print-certs 核对 deploy/mosaic-mobile-0.3.17-release.apk，并比对线上 APK 与 deploy/release.json 的 SHA-256。",
       "commit": "",
       "note": "4567f3e 记录 APK 0.3.17、versionCode 22，签名与清单已校验。待线上哈希与真机 App Link 复验。"
+    },
+    {
+      "id": "ANDROID-M3-MOTION",
+      "title": "M3.5 动效与返回转场",
+      "type": "task",
+      "status": "check",
+      "goal": "按 Material 3 Expressive（M3.5）动效规范统一导航与列表动画，返回与系统返回手势带对应转场。",
+      "contract": "1. 列表↔详情使用共享轴水平转场：进入自右滑入并淡入，返回反向滑出；时长与曲线取 MaterialTheme.motionScheme（Expressive）。\n2. 底部标签切换使用淡入淡出/共享轴转场，不出现内容瞬间跳变。\n3. 返回手势在 Android 14+ 通过 PredictiveBackHandler 提供跟手预览，未支持时回落到反向转场。\n4. 冲突横幅、附件行、空状态使用 AnimatedVisibility/animateItem 系列，不改变现有交互语义。\n5. 尊重系统动画缩放为 0（无动画时直接切换），不影响现有测试与无障碍。",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/Motion.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/theme/Theme.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AxisTransitionInstrumentedTest.kt"
+      ],
+      "readonly": [],
+      "deps": [
+        "ANDROID-M2"
+      ],
+      "accept": "真机（Android 15）打开任务详情与返回：双向转场可见且跟手，标签切换无跳变；系统动画缩放为 0 时直接切换；现有仪器测试仍通过。",
+      "commit": "",
+      "note": "2026-12-03 Motion 返工：按目标值绘制、单一 PredictiveBackHandler、drivePredictiveBack 组合作用域驱动；真机 AxisTransition 3/3（取消/提交/RTL）。真机顶栏返回、系统返回键与底部标签切换 PASS。待独立复核：真实预测手势跟手预览（设备为三键导航，未切手势）与帧间视觉证据缺失。",
+      "parent": "ANDROID"
     }
   ]
 }

@@ -81,4 +81,48 @@ object TaskCommands {
         val parsed = runCatching { WireJson.json.parseToJsonElement(payloadJson) }.getOrNull()
         return (parsed as? JsonObject)?.get("revision")?.jsonPrimitive?.content?.toLongOrNull() ?: 0
     }
+
+    // -----------------------------------------------------------------------
+    // 附件引用：payload 的 `attachments` 数组与服务端 V2Validation 对齐。
+    // 这里全部是纯函数，便于 JVM 单测覆盖增删与上限逻辑。
+    // -----------------------------------------------------------------------
+
+    /** 每任务附件上限（服务端同一约束）。 */
+    const val MAX_ATTACHMENTS_PER_TASK = 10
+
+    /** 读取 payload 中的附件引用，保留原始对象字段，供增删变换使用。 */
+    fun attachmentRefs(payloadJson: String?): List<JsonObject> {
+        if (payloadJson == null) return emptyList()
+        val parsed = runCatching { WireJson.json.parseToJsonElement(payloadJson) }.getOrNull()
+        val array = (parsed as? JsonObject)?.get("attachments") as? JsonArray ?: return emptyList()
+        return array.mapNotNull { it as? JsonObject }
+    }
+
+    /** 用新的引用数组覆盖 payload 的 attachments 字段，其余字段原样保留。 */
+    fun withAttachments(payloadJson: String?, refs: List<JsonObject>): String {
+        val base = payloadJson
+            ?.let { runCatching { WireJson.json.parseToJsonElement(it) }.getOrNull() as? JsonObject }
+            ?: JsonObject(emptyMap())
+        return JsonObject(base + ("attachments" to JsonArray(refs))).toString()
+    }
+
+    /** 构造一条符合服务端 task payload 校验的附件引用。 */
+    fun attachmentRef(
+        id: String,
+        taskId: String,
+        fileName: String,
+        sizeBytes: Long,
+        sha256: String,
+        addedAtUtc: String,
+    ): JsonObject = buildJsonObject {
+        put("id", id)
+        put("taskId", taskId)
+        put("fileName", fileName)
+        put("sizeBytes", sizeBytes)
+        put("sha256", sha256)
+        put("addedAtUtc", addedAtUtc)
+    }
+
+    /** 附件数量是否仍可新增（每任务最多 [MAX_ATTACHMENTS_PER_TASK] 个）。 */
+    fun canAddAttachment(refs: List<JsonObject>): Boolean = refs.size < MAX_ATTACHMENTS_PER_TASK
 }

@@ -1,5 +1,8 @@
 package app.mosaic.tasks.ui
 
+import android.os.Build
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +53,7 @@ import app.mosaic.tasks.ui.settings.SettingsScreen
 import app.mosaic.tasks.ui.tasks.TaskDetailScreen
 import app.mosaic.tasks.ui.tasks.TasksScreen
 import app.mosaic.tasks.ui.theme.MosaicTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private enum class MainTab { TASKS, ACCOUNT, SETTINGS }
@@ -71,32 +75,48 @@ fun MosaicApp(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
         ) {
-            when (val state = sessionState) {
-                SessionState.Initializing -> SplashScreen()
-                SessionState.SignedOut -> AuthFlow(
-                    container = container,
-                    pendingPairing = pendingPairing,
-                    expired = false,
-                )
+            // Splash/登录/主界面之间统一淡入淡出，避免硬切。
+            val rootFade = MosaicMotion.fadeTransform()
+            AnimatedContent(
+                targetState = sessionState,
+                contentKey = { state ->
+                    // 账号切换视为不同内容，确保 MainShell/转场状态整体重建。
+                    if (state is SessionState.Active) {
+                        "Active:${state.identity.account.serverUrl}|${state.identity.account.userId}"
+                    } else {
+                        state.javaClass.simpleName
+                    }
+                },
+                transitionSpec = { rootFade },
+                label = "rootFade",
+            ) { state ->
+                when (state) {
+                    SessionState.Initializing -> SplashScreen()
+                    SessionState.SignedOut -> AuthFlow(
+                        container = container,
+                        pendingPairing = pendingPairing,
+                        expired = false,
+                    )
 
-                is SessionState.Expired -> AuthFlow(
-                    container = container,
-                    pendingPairing = pendingPairing,
-                    expired = true,
-                )
+                    is SessionState.Expired -> AuthFlow(
+                        container = container,
+                        pendingPairing = pendingPairing,
+                        expired = true,
+                    )
 
-                is SessionState.Active -> key(state.identity.account) {
-                    val cache = remember { container.cacheFor(state.identity.account) }
-                    val owner = remember {
-                        object : ViewModelStoreOwner {
-                            override val viewModelStore = ViewModelStore()
+                    is SessionState.Active -> key(state.identity.account) {
+                        val cache = remember { container.cacheFor(state.identity.account) }
+                        val owner = remember {
+                            object : ViewModelStoreOwner {
+                                override val viewModelStore = ViewModelStore()
+                            }
                         }
-                    }
-                    DisposableEffect(owner) {
-                        onDispose { owner.viewModelStore.clear() }
-                    }
-                    CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-                        MainShell(container, cache)
+                        DisposableEffect(owner) {
+                            onDispose { owner.viewModelStore.clear() }
+                        }
+                        CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+                            MainShell(container, cache)
+                        }
                     }
                 }
             }
@@ -131,53 +151,84 @@ private fun MainShell(container: AppContainer, cache: AccountCache) {
     var tab by rememberSaveable { mutableStateOf(MainTab.TASKS) }
     var openTaskKey by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val taskKey = openTaskKey
-    if (taskKey != null) {
-        val detailFactory = remember(container, cache, taskKey) {
-            MosaicViewModelFactory(container, cache, taskKey)
-        }
-        TaskDetailScreen(
-            factory = detailFactory,
-            taskKey = taskKey,
-            onBack = { openTaskKey = null },
-        )
-        return
-    }
-
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = tab == MainTab.TASKS,
-                    onClick = { tab = MainTab.TASKS },
-                    icon = { Icon(Icons.Outlined.Checklist, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_tasks)) },
-                )
-                NavigationBarItem(
-                    selected = tab == MainTab.ACCOUNT,
-                    onClick = { tab = MainTab.ACCOUNT },
-                    icon = { Icon(Icons.Outlined.Person, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_account)) },
-                )
-                NavigationBarItem(
-                    selected = tab == MainTab.SETTINGS,
-                    onClick = { tab = MainTab.SETTINGS },
-                    icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_settings)) },
-                )
+            // 详情页隐藏底部导航栏。
+            if (openTaskKey == null) {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = tab == MainTab.TASKS,
+                        onClick = { tab = MainTab.TASKS },
+                        icon = { Icon(Icons.Outlined.Checklist, contentDescription = null) },
+                        label = { Text(stringResource(R.string.tab_tasks)) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == MainTab.ACCOUNT,
+                        onClick = { tab = MainTab.ACCOUNT },
+                        icon = { Icon(Icons.Outlined.Person, contentDescription = null) },
+                        label = { Text(stringResource(R.string.tab_account)) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == MainTab.SETTINGS,
+                        onClick = { tab = MainTab.SETTINGS },
+                        icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                        label = { Text(stringResource(R.string.tab_settings)) },
+                    )
+                }
             }
         },
     ) { innerPadding ->
         Box(Modifier.fillMaxSize().padding(innerPadding)) {
-            when (tab) {
-                MainTab.TASKS -> TasksScreen(
-                    factory = factory,
-                    onOpenTask = { openTaskKey = it },
-                )
+            val axis = rememberAxisTransition(detailOpen = openTaskKey != null)
+            val tabFade = MosaicMotion.fadeTransform()
+            val closeDetail = { openTaskKey = null }
 
-                MainTab.ACCOUNT -> AccountScreen(factory)
-                MainTab.SETTINGS -> SettingsScreen(factory)
-            }
+            // 列表↔详情共享轴水平转场，支持预测返回手势直接驱动 fraction。
+            AxisTransitionHost(
+                controller = axis,
+                list = {
+                    // 底部标签内容切换用淡入淡出。
+                    AnimatedContent(
+                        targetState = tab,
+                        transitionSpec = { tabFade },
+                        label = "tabFade",
+                    ) { currentTab ->
+                        when (currentTab) {
+                            MainTab.TASKS -> TasksScreen(
+                                factory = factory,
+                                onOpenTask = { openTaskKey = it },
+                            )
+
+                            MainTab.ACCOUNT -> AccountScreen(factory)
+                            MainTab.SETTINGS -> SettingsScreen(factory)
+                        }
+                    }
+                },
+                detail = {
+                    // key 只在真正提交后变化：转场/手势期间退出页 ViewModel 不被重建。
+                    openTaskKey?.let { taskKey ->
+                        val detailFactory = remember(container, cache, taskKey) {
+                            MosaicViewModelFactory(container, cache, taskKey)
+                        }
+                        // 单一 PredictiveBackHandler：普通返回（低版本）给出空 flow，
+                        // collect 正常结束即提交；高版本按 progress 驱动共享轴。
+                        // 不在详情内再叠加 BackHandler，避免后注册者盖掉本处理器。
+                        PredictiveBackHandler(enabled = true) { progress ->
+                            axis.drivePredictiveBack(
+                                progress = kotlinx.coroutines.flow.flow {
+                                    progress.collect { event -> emit(event.progress) }
+                                },
+                                onCommit = closeDetail,
+                            )
+                        }
+                        TaskDetailScreen(
+                            factory = detailFactory,
+                            taskKey = taskKey,
+                            onBack = { axis.commit(closeDetail) },
+                        )
+                    }
+                },
+            )
         }
     }
 }

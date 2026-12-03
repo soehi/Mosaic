@@ -1,7 +1,17 @@
 package app.mosaic.tasks.ui.tasks
 
+import android.content.Intent
 import android.text.format.Formatter
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,13 +40,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.mosaic.tasks.R
@@ -53,6 +69,8 @@ import app.mosaic.tasks.core.data.db.AttachmentEntity
 import app.mosaic.tasks.core.data.db.TaskEntity
 import app.mosaic.tasks.core.util.IsoTime
 import app.mosaic.tasks.ui.MosaicViewModelFactory
+import app.mosaic.tasks.ui.common.asString
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,8 +83,26 @@ fun TaskDetailScreen(
     val task by viewModel.task.collectAsStateWithLifecycle()
     val loaded by viewModel.loaded.collectAsStateWithLifecycle()
     val attachments by viewModel.attachments.collectAsStateWithLifecycle()
+    val busy by viewModel.attachmentBusy.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
     var editing by rememberSaveable { mutableStateOf(false) }
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(viewModel::addAttachment) }
+
+    // 一次性消息：上传/下载结果与失败提示。消费后即清空，避免旋转后重复弹出。
+    message?.let { current ->
+        val text = current.asString()
+        LaunchedEffect(current) {
+            snackbarHostState.showSnackbar(text)
+            viewModel.consumeMessage()
+        }
+    }
 
     val current = task
     if (editing && current != null) {
@@ -91,10 +127,10 @@ fun TaskDetailScreen(
             },
         )
     }
-
     BackHandler(onBack = onBack)
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.task_detail_title)) },
@@ -127,11 +163,28 @@ fun TaskDetailScreen(
             else -> TaskDetailContent(
                 task = current,
                 attachments = attachments,
+                busy = busy,
                 contentPadding = padding,
                 onEdit = { editing = true },
                 onToggleCompleted = { viewModel.setCompleted(!current.isCompleted) },
                 onToggleArchived = { viewModel.setArchived(current.archivedAtUtc == null) },
                 onDelete = { confirmingDelete = true },
+                onAddAttachment = {
+                    if (!busy.uploading) {
+                        if (attachments.size >= app.mosaic.tasks.core.sync.TaskCommands.MAX_ATTACHMENTS_PER_TASK) {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            // 交给 ViewModel 走统一上限提示。
+                            viewModel.notifyAttachmentLimit()
+                        } else {
+                            openDocumentLauncher.launch(arrayOf("*/*"))
+                        }
+                    }
+                },
+                onDownloadAttachment = { attachment ->
+                    viewModel.downloadAttachment(attachment) { file ->
+                        openAttachment(context, file, attachment.fileName)
+                    }
+                },
             )
         }
     }
@@ -141,11 +194,14 @@ fun TaskDetailScreen(
 private fun TaskDetailContent(
     task: TaskEntity,
     attachments: List<AttachmentEntity>,
+    busy: AttachmentBusy,
     contentPadding: PaddingValues,
     onEdit: () -> Unit,
     onToggleCompleted: () -> Unit,
     onToggleArchived: () -> Unit,
     onDelete: () -> Unit,
+    onAddAttachment: () -> Unit,
+    onDownloadAttachment: (AttachmentEntity) -> Unit,
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val context = LocalContext.current
@@ -282,10 +338,24 @@ private fun TaskDetailContent(
                 ),
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = stringResource(R.string.task_attachments),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = stringResource(R.string.task_attachments),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (busy.uploading) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        TextButton(
+                            onClick = onAddAttachment,
+                            enabled = !busy.uploading,
+                            modifier = Modifier.testTag("attachment_add"),
+                        ) {
+                            Text(stringResource(R.string.attachment_add))
+                        }
+                    }
                     if (attachments.isEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -296,7 +366,18 @@ private fun TaskDetailContent(
                     } else {
                         attachments.forEachIndexed { index, attachment ->
                             if (index == 0) Spacer(Modifier.height(8.dp)) else HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                            AttachmentRow(attachment, sizeText = Formatter.formatShortFileSize(context, attachment.sizeBytes))
+                            AnimatedVisibility(
+                                visible = true,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically(),
+                            ) {
+                                AttachmentRow(
+                                    attachment = attachment,
+                                    sizeText = Formatter.formatShortFileSize(context, attachment.sizeBytes),
+                                    downloading = attachment.id in busy.downloadingIds,
+                                    onDownload = { onDownloadAttachment(attachment) },
+                                )
+                            }
                         }
                     }
                 }
@@ -369,8 +450,18 @@ private fun InfoRow(label: String, value: String) {
 }
 
 @Composable
-private fun AttachmentRow(attachment: AttachmentEntity, sizeText: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun AttachmentRow(
+    attachment: AttachmentEntity,
+    sizeText: String,
+    downloading: Boolean,
+    onDownload: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !downloading, onClick = onDownload),
+    ) {
         Icon(
             imageVector = Icons.Outlined.AttachFile,
             contentDescription = null,
@@ -395,5 +486,35 @@ private fun AttachmentRow(attachment: AttachmentEntity, sizeText: String) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        if (downloading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp).padding(2.dp),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            IconButton(onClick = onDownload, modifier = Modifier.testTag("attachment_download_${attachment.id}")) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = stringResource(R.string.attachment_open),
+                )
+            }
+        }
     }
+}
+
+/** 用 FileProvider 共享缓存文件并交给系统处理 MIME 类型，匹配不到应用时回退通用类型。 */
+private fun openAttachment(context: android.content.Context, file: File, fileName: String) {
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".attachments", file)
+    val mime = mimeTypeOf(fileName)
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mime)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(Intent.createChooser(intent, fileName)) }
+}
+
+private fun mimeTypeOf(fileName: String): String {
+    val extension = MimeTypeMap.getFileExtensionFromUrl(fileName)
+    return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase()) ?: "*/*"
 }

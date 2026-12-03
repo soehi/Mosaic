@@ -192,17 +192,27 @@ fun TasksScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
 
-        if (conflict != null) {
-            ConflictBanner(
-                conflict = conflict!!,
-                onUseServer = {
-                    viewModel.resolveConflict(conflict!!.operationId, useServer = true)
-                },
-                onKeepLocal = {
-                    viewModel.resolveConflict(conflict!!.operationId, useServer = false)
-                },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+        androidx.compose.animation.AnimatedVisibility(
+            visible = conflict != null,
+            enter = androidx.compose.animation.expandVertically(
+                animationSpec = app.mosaic.tasks.ui.MosaicMotion.spatialSpec(),
+            ) + androidx.compose.animation.fadeIn(
+                animationSpec = app.mosaic.tasks.ui.MosaicMotion.effectsSpec(),
+            ),
+            exit = androidx.compose.animation.shrinkVertically(
+                animationSpec = app.mosaic.tasks.ui.MosaicMotion.spatialSpec(),
+            ) + androidx.compose.animation.fadeOut(
+                animationSpec = app.mosaic.tasks.ui.MosaicMotion.effectsSpec(),
+            ),
+        ) {
+            conflict?.let { current ->
+                ConflictBanner(
+                    conflict = current,
+                    onUseServer = { viewModel.resolveConflict(current.operationId, useServer = true) },
+                    onKeepLocal = { viewModel.resolveConflict(current.operationId, useServer = false) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
         }
 
         PullToRefreshBox(
@@ -233,7 +243,15 @@ fun TasksScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(tasks, key = { it.key }) { task ->
-                        TaskRow(task = task, onClick = { onOpenTask(task.key) })
+                        TaskRow(
+                            task = task,
+                            onClick = { onOpenTask(task.key) },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = null,
+                                placementSpec = app.mosaic.tasks.ui.MosaicMotion.spatialSpec(),
+                                fadeOutSpec = null,
+                            ),
+                        )
                     }
                 }
             }
@@ -299,11 +317,11 @@ private fun ConflictBanner(
 }
 
 @Composable
-private fun TaskRow(task: TaskEntity, onClick: () -> Unit) {
+private fun TaskRow(task: TaskEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val locale = LocalConfiguration.current.locales[0]
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),

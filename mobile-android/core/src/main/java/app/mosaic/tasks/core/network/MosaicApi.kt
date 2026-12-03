@@ -4,6 +4,8 @@ import app.mosaic.tasks.core.config.ServerConfiguration
 import app.mosaic.tasks.core.wire.AccountDto
 import app.mosaic.tasks.core.wire.ApiErrorDto
 import app.mosaic.tasks.core.wire.ApiException
+import app.mosaic.tasks.core.wire.AttachmentDto
+import app.mosaic.tasks.core.wire.AttachmentManifestDto
 import app.mosaic.tasks.core.wire.AuthPolicyDto
 import app.mosaic.tasks.core.wire.EmailCodeRequest
 import app.mosaic.tasks.core.wire.ForgotPasswordRequest
@@ -28,15 +30,21 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentType
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.takeFrom
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
+import java.io.File
 
 /**
  * `/v1` 客户端。所有方法只做协议映射，不持有会话状态；
@@ -120,6 +128,72 @@ class MosaicApi(
             setBody(commandJson)
         }
         return read(response)
+    }
+
+    // -----------------------------------------------------------------------
+    // 附件：清单 / 原始字节上传 / 下载。
+    // 契约见 server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs。
+    // 注意：服务端 DELETE 已禁用（409 version_required），故客户端不提供镜像删除。
+    // -----------------------------------------------------------------------
+
+    /** `GET /v1/attachments`：清单 + 用量/配额/单文件上限。 */
+    suspend fun listAttachments(token: String): AttachmentManifestDto {
+        val response = client.get(urlFor("v1/attachments")) {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        return read(response)
+    }
+
+    /**
+     * `PUT /v1/attachments/{id}?taskId=..&fileName=..`，请求体为原始字节，
+     * `X-Mosaic-Sha256` 为小写 hex。用已知长度、可重读的文件体，避免把大文件整体读进内存。
+     * 成功 201（新建）/200（已存在同一份内容）。
+     */
+    suspend fun uploadAttachment(
+        token: String,
+        id: String,
+        taskId: String,
+        fileName: String,
+        sha256: String,
+        file: File,
+    ): AttachmentDto {
+        val response = client.put(
+            urlFor("v1/attachments/$id", mapOf("taskId" to taskId, "fileName" to fileName)),
+        ) {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header("X-Mosaic-Sha256", sha256)
+            setBody(FileContent(file))
+        }
+        return read(response)
+    }
+
+    /** `GET /v1/attachments/{id}`，把响应字节写入 [destination]。 */
+    suspend fun downloadAttachment(token: String, id: String, destination: File): File {
+        val response = client.get(urlFor("v1/attachments/$id")) {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        if (response.status.value !in 200..299) throw parseError(response)
+        val bytes = response.readRawBytes()
+        destination.parentFile?.mkdirs()
+        destination.writeBytes(bytes)
+        return destination
+    }
+
+    /** 已知长度、每次写入都重新打开文件的请求体（可重读，适合重试）。 */
+    private class FileContent(private val file: File) : OutgoingContent.WriteChannelContent() {
+        override val contentType: ContentType = ContentType.Application.OctetStream
+        override val contentLength: Long = file.length()
+
+        override suspend fun writeTo(channel: ByteWriteChannel) {
+            file.inputStream().use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    channel.writeFully(buffer, 0, read)
+                }
+            }
+        }
     }
 
     // -----------------------------------------------------------------------

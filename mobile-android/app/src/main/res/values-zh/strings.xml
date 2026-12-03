@@ -134,6 +134,17 @@
     <string name="task_attachments">附件</string>
     <string name="task_attachments_empty">无附件。</string>
     <string name="task_attachment_hash">SHA-256：%1$s</string>
+    <string name="attachment_add">添加附件</string>
+    <string name="attachment_open">下载并打开</string>
+    <string name="attachment_added">附件已添加。</string>
+    <string name="attachment_limit_reached">每个任务最多添加 %1$d 个附件。</string>
+    <string name="attachment_empty">所选文件为空。</string>
+    <string name="attachment_read_failed">无法读取所选文件。</string>
+    <string name="attachment_too_large">文件超过单个附件大小上限。</string>
+    <string name="attachment_quota_exceeded">服务端附件存储配额不足。</string>
+    <string name="attachment_verify_failed">下载文件未通过完整性校验。</string>
+    <string name="attachment_not_found">此设备上没有该附件。</string>
+    <string name="attachment_sync_pending">该任务有未同步的更改，请先完成或处理同步后再添加附件。</string>
     <string name="task_revision">版本 %1$d</string>
     <string name="task_server_revision">服务端版本 %1$d</string>
     <string name="task_not_found">该任务已不存在。</string>
@@ -185,7 +196,7 @@
     <string name="settings_protocol">同步协议</string>
     <string name="settings_server">服务器</string>
     <string name="settings_pairing_host">配对域名</string>
-    <string name="settings_m1_note">M1 只读客户端：任务展示与缓存；新建、编辑与附件下载在后续里程碑提供。</string>
+    <string name="settings_m1_note">预览版客户端：任务读写、附件与离线同步已可用；小组件动作与正式签名发布在后续里程碑提供。</string>
 
     <!-- 错误 -->
     <string name="error_server_invalid">请输入有效的 HTTPS 服务器地址。</string>

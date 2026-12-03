@@ -1,5 +1,34 @@
 # Mosaic：实施与验证记录
 
+## 原生 Android M3 预览：附件添加/下载与 M3.5 动效（2026-12-03）
+
+### 交付范围
+
+- 附件添加：任务详情通过系统文件选择器（`ActivityResultContracts.OpenDocument`）选文件；`AttachmentService.add` 以服务端 manifest 的 `maxBytes` 与剩余配额（`quotaBytes - usageBytes`）预检，流式复制到 `cache/attachment-upload-tmp`（在 FileProvider 暴露根之外）同时计算 SHA-256，以已知长度和 `X-Mosaic-Sha256` 头 `PUT /v1/attachments/{id}?taskId&fileName`。成功后在同一 Room 事务写附件投影、payload `attachments` 引用（revision+1）并入 outbox。每任务最多 10 个。
+- 附件下载与打开：下载缓存按 `server+account` SHA-256 摘要隔离；必须存在本地附件行（缺行报 `not_found`）；命中校验大小与 SHA-256，未命中走 `.part` 临时文件、校验通过后 `renameTo` 原子发布；FileProvider（`${applicationId}.attachments`）授予系统应用临时读取权限，`ACTION_VIEW` 打开。不提供附件删除（服务端 DELETE 已禁用）。
+- 上传恢复：`AttachmentUploadJournal`（`noBackupFilesDir/attachment-uploads`，AtomicFile）在每次 PUT 前落盘意图；进程在 PUT 成功后、写库前被杀时，下次同步在推送命令前由 `SyncEngine.recoverAttachments` → `AttachmentService.recoverPending` 持同一账号锁按服务端清单核对并补写引用与 outbox。
+- 并发防护：上传与同步共用同一账号 `Mutex`（`AppContainer.syncGate`）；任务仍有已尝试、回执不明的在途 outbox 时拒绝上传（`sync_pending`），避免服务端 409 `sync.attachment_conflict`。
+- M3.5 动效：列表↔详情为 `SeekableTransitionState` + `rememberTransition` 的共享轴水平转场；`PredictiveBackHandler` 把手势 progress 实时 seek 进转场，取消按 spring 回弹、提交后翻转状态；低版本回落普通 `BackHandler` 同一转场。底部标签与根场景淡入淡出；列表行 `animateItem` 用 spatial spec；全部时长与曲线取 `MaterialTheme.motionScheme`（`MotionScheme.expressive()`，见 `Theme.kt:83`），系统动画缩放为 0 时 Compose 自动跳过。
+- 已知窗口（KDoc 注明）：`recoverPending` 把任务引用并入 outbox 前，服务端 manifest 已含该附件，但同一附件被另一设备先引用时依赖服务端按 id 幂等合并。
+
+### 根因位置（本轮返工的修复）
+
+- `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt` 的 `isGuid`：原实现用 `UUID.fromString` 校验下载 id，而 `AttachmentHashing.newAttachmentId()` 生成 32 位 N 格式（无连字符）GUID，`UUID.fromString` 拒绝 N 格式，导致本客户端刚上传的附件点下载即报 `not_found`。真机 `AttachmentChainInstrumentedTest` 2 项失败（`download_reusesVerifiedCache` 等）由此触发。修复后 N 格式与带连字符格式均合法，真机 7/7 通过。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/Motion.kt`：初版列表/详情位移与透明度方向反置（稳态列表被移出一屏外），且 `PredictiveBackHandler` 只在手势提交后才切页、无跟手预览；返工为按目标值绘制 + `drivePredictiveBack(progress)` 实时驱动。
+
+### 改动位置
+
+新增：`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt`、`AttachmentHashing.kt`、`AttachmentUploadJournal.kt`；`app/src/main/java/app/mosaic/tasks/ui/Motion.kt`；`app/src/main/res/xml/attachment_file_paths.xml`；测试 `core/src/test/.../AttachmentHashingTest.kt`、`AttachmentRefsTest.kt`，`app/src/androidTest/.../AttachmentChainInstrumentedTest.kt`、`AttachmentRecoveryInstrumentedTest.kt`、`SnapshotAttachmentProjectionInstrumentedTest.kt`、`AxisTransitionInstrumentedTest.kt`。
+修改：`AppContainer.kt`（每账号注入共享 `syncGate`、`recoverAttachments` 接线）、`MosaicApp.kt`（单一 `PredictiveBackHandler`、axis 转场）、`TaskDetailScreen.kt`/`TaskDetailViewModel.kt`（附件卡片、进度、错误码、FileProvider 打开）、`TasksScreen.kt`（animateItem、横幅动画）、`AndroidManifest.xml`（provider）、`strings.xml` 双语、`TaskWriter.kt:88`（`updateAttachments` 受控附件清单变更）、`Daos.kt`（AttachmentDao `findById`/`upsertAll`、OutboxDao `forTask`）、`MosaicApi.kt`（manifest/上传/下载，删除接口移除）、`Dtos.kt`（`AttachmentManifestDto` 等）、`TaskCommands.kt`（`attachmentRef`/`canAddAttachment`）、`SyncRunner.kt`/`SyncCoordinator.kt`/`SyncEngine.kt`（可注入锁与 `recoverAttachments` 钩子）、`RoomSyncStore.kt`（快照重建按最新 outbox payload 重投影附件行）。
+
+### 验证
+
+- 服务端现有附件回归 11/11：`dotnet test ../server/tests/Mosaic.Server.Tests -c Release --filter 'FullyQualifiedName~AttachmentTests|FullyQualifiedName~AttachmentStagingTests'`（0 失败）。
+- Android JVM 单测 89/89（core 77 + app 12，含新增 8 项哈希与引用契约）：`:core:testDebugUnitTest :app:testDebugUnitTest`，0 失败 0 错误。
+- 真机（MuMu 127.0.0.1:16384，Android 15，隔离包 `app.mosaic.tasks.m3verify`，独立临时数据目录服务 + `adb reverse`）：`AttachmentChainInstrumentedTest` 7/7、`AttachmentRecoveryInstrumentedTest` 1/1、`SnapshotAttachmentProjectionInstrumentedTest` 1/1、`AxisTransitionInstrumentedTest` 3/3 全部 `OK`。
+- 真机 UI 全链路（device-18，`app.mosaic.tasks.m3verify` + 合成账号）：登录 → 任务详情 → 系统文件选择器选中 120 字节 PNG → 上传并同步 → 独立会话从清单与任务 payload 读到引用并下载相同字节（SHA-256 `220e5a92…8739`，任务 revision 2）→ 详情页点击附件由系统看图应用打开 → 顶栏返回、系统返回键与底部标签切换。三项判定 `picker_upload_sync_and_peer_download`、`system_viewer`、`top_bar_system_back_and_tabs` 均为 PASS，卸载后包列表与安装前一致。证据目录 `C:\Users\ASUS\AppData\Local\Temp\mosaic-m3-verify-cGG5KI6m\device-18\`（`events.jsonl`、服务端 SQLite）。
+- 未验证：转场帧间流畅度与预测返回跟手预览的视觉录制。MuMu 多屏把应用投到副 display，`screencap` 与 `uiautomator` 默认落在主屏，事件截图为桌面而非应用；`AxisTransitionInstrumentedTest` 覆盖取消/提交/RTL 的状态断言，但无逐帧画面证据。系统导航为三键模式（`navigation_mode=0`），未切换手势导航验证真实预测返回手势。
+
 ## Windows 桌面 0.19.18 发布（2026-12-02）
 
 ### 根因位置
@@ -131,7 +160,7 @@
 - 真机 UI 上依次点击两个按钮的完整链路仍缺最终证据：本轮两次驱动都因设备被占用、Compose 驱动进程提前退出而中断；已确认的是 409 落库、横幅渲染与两个按钮存在，以及按钮背后的状态机在设备上通过。M2 保持 `check`。
 - 「服务端已提交、客户端未收回执时杀进程再重发」只由服务端幂等单测（`Flat_v2_command_is_atomic_and_permanently_idempotent`）和客户端 `recoverSending` 设备测试分别覆盖，未做一次串联的设备级验证。
 - `LegacyServerInstrumentedTest` 依赖 `127.0.0.1:5090` 的旧版服务端，本轮未启动该服务，未纳入结果。
-- 附件字段随任务 payload 原样保留，附件上传/下载仍属 M3。
+- 附件字段随任务 payload 原样保留；附件添加、下载与打开在 M3 预览实现（见文首小节）。
 - 本轮未改数据库 schema、包名或签名策略，已有安装无需迁移；服务端、桌面端与 `mobile/` .NET 工程未改动。
 
 ## 手机端旧服务端同步兼容（2026-12-02）

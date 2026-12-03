@@ -6,8 +6,10 @@ import app.mosaic.tasks.core.auth.KeystoreTokenStore
 import app.mosaic.tasks.core.auth.SessionAccount
 import app.mosaic.tasks.core.auth.SessionManager
 import app.mosaic.tasks.core.config.ServerConfiguration
+import app.mosaic.tasks.core.data.AttachmentService
 import app.mosaic.tasks.core.data.RoomOutboxStore
 import app.mosaic.tasks.core.data.RoomSyncStore
+import app.mosaic.tasks.core.data.SessionAttachmentTransport
 import app.mosaic.tasks.core.data.TaskRepository
 import app.mosaic.tasks.core.data.TaskWriter
 import app.mosaic.tasks.core.data.db.MosaicDatabase
@@ -29,6 +31,7 @@ class AccountCache(
     val writer: TaskWriter,
     val outbox: OutboxDao,
     val syncRunner: SyncRunner,
+    val attachments: AttachmentService,
 )
 
 /**
@@ -56,20 +59,35 @@ class AppContainer(context: Context) {
     @Synchronized
     fun cacheFor(account: SessionAccount): AccountCache = accountCaches.getOrPut(account) {
         val database = MosaicDatabase.build(appContext, account)
+        val writer = TaskWriter(database, deviceIdentity.deviceId)
+        // 上传与同步共用同一把锁：保证 PUT mirror 与推送 payload 互斥。
+        val syncGate = kotlinx.coroutines.sync.Mutex()
+        val attachments = AttachmentService(
+            context = appContext,
+            database = database,
+            writer = writer,
+            transport = SessionAttachmentTransport(session, account),
+            account = account,
+            gate = syncGate,
+        )
         AccountCache(
             account = account,
             repository = TaskRepository(database),
-            writer = TaskWriter(database, deviceIdentity.deviceId),
+            writer = writer,
             outbox = database.outboxDao(),
             syncRunner = SyncRunner(
-                SyncCoordinator(
+                coordinator = SyncCoordinator(
                     session = session,
                     account = account,
                     store = RoomSyncStore(database),
                     deviceIdentity = deviceIdentity,
                     outboxStore = RoomOutboxStore(database),
+                    // 在同步锁内补齐“PUT 成功但引用未落库”的附件，再推送任务命令。
+                    recoverAttachments = { attachments.recoverPending() },
                 ),
+                mutex = syncGate,
             ),
+            attachments = attachments,
         )
     }
 

@@ -154,6 +154,34 @@ data class AttachmentRefDto(
 )
 
 /**
+ * `PUT /v1/attachments/{id}` 与 `GET /v1/attachments/{id}`（JSON 侧）的响应项：
+ * `{ id, taskId, fileName, sizeBytes, sha256, createdAt, updatedAt, duplicate }`。
+ */
+@Serializable
+data class AttachmentDto(
+    val id: String = "",
+    val taskId: String? = null,
+    val fileName: String = "",
+    val sizeBytes: Long = 0,
+    val sha256: String = "",
+    val createdAt: String? = null,
+    val updatedAt: String? = null,
+    val duplicate: Boolean = false,
+)
+
+/**
+ * `GET /v1/attachments` 清单：`{ items, usageBytes, quotaBytes, maxBytes }`。
+ * `maxBytes` 是单文件上限，`quotaBytes` 是账号总配额，`usageBytes` 是当前占用。
+ */
+@Serializable
+data class AttachmentManifestDto(
+    val items: List<AttachmentDto> = emptyList(),
+    val usageBytes: Long = 0,
+    val quotaBytes: Long = 0,
+    val maxBytes: Long = 0,
+)
+
+/**
  * 任务 payload。字段集合冻结自 `V2Validation.TaskPayload`：
  * `id/title/notes/isCompleted/createdAtUtc/updatedAtUtc/revision/
  * completedAtUtc/archivedAtUtc/restoredAtUtc/attachments`。

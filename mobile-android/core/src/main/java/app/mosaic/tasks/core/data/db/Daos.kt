@@ -88,6 +88,9 @@ interface AttachmentDao {
     @Upsert
     suspend fun upsertAll(attachments: List<AttachmentEntity>)
 
+    @Query("SELECT * FROM attachments WHERE id = :id LIMIT 1")
+    suspend fun findById(id: String): AttachmentEntity?
+
     @Query("DELETE FROM attachments WHERE taskKey = :taskKey")
     suspend fun deleteForTask(taskKey: String)
 

@@ -12,6 +12,7 @@ class SyncCoordinator(
     private val deviceIdentity: DeviceIdentity,
     private val outboxStore: OutboxStore? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val recoverAttachments: suspend () -> Unit = {},
 ) {
     suspend fun sync(): SyncOutcome {
         val gateway = SessionSyncGateway(session, account)
@@ -21,6 +22,7 @@ class SyncCoordinator(
             serverUrl = account.serverUrl,
             deviceId = deviceIdentity.deviceId,
             clock = clock,
+            recoverAttachments = recoverAttachments,
             outbox = outboxStore?.let { store ->
                 RoomOutboxPusher(
                     store = store,

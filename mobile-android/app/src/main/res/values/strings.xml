@@ -134,6 +134,17 @@
     <string name="task_attachments">Attachments</string>
     <string name="task_attachments_empty">No attachments.</string>
     <string name="task_attachment_hash">SHA-256: %1$s</string>
+    <string name="attachment_add">Add attachment</string>
+    <string name="attachment_open">Download and open</string>
+    <string name="attachment_added">Attachment added.</string>
+    <string name="attachment_limit_reached">A task can have at most %1$d attachments.</string>
+    <string name="attachment_empty">The selected file is empty.</string>
+    <string name="attachment_read_failed">Could not read the selected file.</string>
+    <string name="attachment_too_large">The file exceeds the per-attachment size limit.</string>
+    <string name="attachment_quota_exceeded">Not enough attachment storage quota on the server.</string>
+    <string name="attachment_verify_failed">Downloaded file failed integrity check.</string>
+    <string name="attachment_not_found">Attachment is not available on this device.</string>
+    <string name="attachment_sync_pending">This task has unsynced changes. Sync or resolve them before adding attachments.</string>
     <string name="task_revision">Revision %1$d</string>
     <string name="task_server_revision">Server revision %1$d</string>
     <string name="task_not_found">This task is no longer available.</string>
@@ -185,7 +196,7 @@
     <string name="settings_protocol">Sync protocol</string>
     <string name="settings_server">Server</string>
     <string name="settings_pairing_host">Pairing host</string>
-    <string name="settings_m1_note">M1 read-only client: tasks are displayed and cached. Creating, editing and attachment downloads come in later milestones.</string>
+    <string name="settings_m1_note">Preview client: task reads/writes, attachments and offline sync are available. Widget actions and signed releases come in later milestones.</string>
 
     <!-- Errors -->
     <string name="error_server_invalid">Enter a valid HTTPS server address.</string>
