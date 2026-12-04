@@ -92,6 +92,18 @@
     <string name="tasks_scope_archived">Archived</string>
     <string name="tasks_new_task">New task</string>
     <string name="tasks_offline_pending">%1$d offline change(s) waiting to sync</string>
+    <string name="outbox_title">Changes to sync</string>
+    <string name="outbox_empty">All changes are synced.</string>
+    <string name="outbox_task_key">Task %1$s</string>
+    <string name="outbox_operation_save">Save task</string>
+    <string name="outbox_operation_delete">Delete task</string>
+    <string name="outbox_status_pending">Waiting</string>
+    <string name="outbox_status_sending">Sending</string>
+    <string name="outbox_status_conflict">Conflict</string>
+    <string name="outbox_status_failed">Failed</string>
+    <string name="outbox_status_unknown">Unknown status</string>
+    <string name="outbox_operation_status">%1$s · %2$s</string>
+    <string name="task_more_actions">More task actions</string>
     <string name="tasks_conflict_title">Sync conflict</string>
     <string name="tasks_conflict_server_version">Server version: “%1$s”</string>
     <string name="tasks_conflict_server_deleted">The task was deleted on the server.</string>
@@ -148,7 +160,7 @@
     <string name="task_revision">Revision %1$d</string>
     <string name="task_server_revision">Server revision %1$d</string>
     <string name="task_not_found">This task is no longer available.</string>
-    <string name="task_read_only">Read-only preview. Editing arrives in a later milestone.</string>
+    <string name="task_read_only">Edits are saved on this device and sync automatically.</string>
 
     <!-- Account -->
     <string name="account_title">Account</string>

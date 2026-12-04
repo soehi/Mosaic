@@ -1,5 +1,10 @@
 package app.mosaic.tasks.ui.tasks
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.semantics.Role
+import org.json.JSONObject
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -93,11 +98,21 @@ fun TasksScreen(
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val syncError by viewModel.syncError.collectAsStateWithLifecycle()
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
-    val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
+    val outbox by viewModel.outbox.collectAsStateWithLifecycle()
     val conflict by viewModel.conflict.collectAsStateWithLifecycle()
     val scrollToTop by viewModel.scrollToTop.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var creating by rememberSaveable { mutableStateOf(false) }
+    var showingOutbox by remember { mutableStateOf(false) }
+    val canShowOutbox = viewModel.isCurrentAccount(session)
+    val visibleOutbox = if (canShowOutbox) outbox else emptyList()
+
+    LaunchedEffect(canShowOutbox) {
+        if (!canShowOutbox) showingOutbox = false
+    }
+    if (showingOutbox && canShowOutbox) {
+        OutboxDetailsDialog(visibleOutbox, onDismiss = { showingOutbox = false })
+    }
 
     LaunchedEffect(scrollToTop) {
         if (scrollToTop > 0) listState.animateScrollToItem(0)
@@ -186,7 +201,8 @@ fun TasksScreen(
         SyncStatusBar(
             syncState = syncState,
             syncing = syncing,
-            pendingCount = pendingCount,
+            pendingCount = visibleOutbox.size,
+            onOpenOutbox = { showingOutbox = true },
             error = syncError,
             degraded = degraded,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -421,10 +437,61 @@ internal fun TaskRow(
 }
 
 @Composable
+internal fun OutboxDetailsDialog(operations: List<OutboxEntity>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.outbox_title)) },
+        text = {
+            if (operations.isEmpty()) {
+                Text(stringResource(R.string.outbox_empty))
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("outbox_operations"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(operations, key = { it.operationId }) { operation ->
+                        val title = remember(operation.payloadJson) {
+                            operation.payloadJson?.let { payload ->
+                                runCatching { JSONObject(payload).opt("title") as? String }.getOrNull()
+                            }?.takeIf { it.isNotBlank() }
+                        }
+                        val operationLabel = stringResource(
+                            if (operation.deleted) R.string.outbox_operation_delete else R.string.outbox_operation_save,
+                        )
+                        val status = stringResource(when (operation.status) {
+                            OutboxEntity.PENDING -> R.string.outbox_status_pending
+                            OutboxEntity.SENDING -> R.string.outbox_status_sending
+                            OutboxEntity.CONFLICT -> R.string.outbox_status_conflict
+                            OutboxEntity.FAILED -> R.string.outbox_status_failed
+                            else -> R.string.outbox_status_unknown
+                        })
+                        Column {
+                            if (title != null) Text(title, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                stringResource(R.string.outbox_task_key, operation.taskKey),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                stringResource(R.string.outbox_operation_status, operationLabel, status),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+        },
+    )
+}
+
+@Composable
 private fun SyncStatusBar(
     syncState: SyncStateEntity?,
     syncing: Boolean,
     pendingCount: Int,
+    onOpenOutbox: () -> Unit,
     error: UiMessage?,
     degraded: Boolean,
     modifier: Modifier = Modifier,
@@ -485,6 +552,15 @@ private fun SyncStatusBar(
         )
     }
 
+    val actionModifier = if (pendingCount > 0) {
+        Modifier.heightIn(min = 48.dp).testTag("outbox_open").clickable(
+            onClickLabel = stringResource(R.string.outbox_title),
+            role = Role.Button,
+            onClick = onOpenOutbox,
+        )
+    } else {
+        Modifier
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -492,12 +568,21 @@ private fun SyncStatusBar(
         contentColor = content,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.then(actionModifier).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
-            Text(text = text, style = MaterialTheme.typography.labelMedium)
+            Column(Modifier.weight(1f)) {
+                Text(text = text, style = MaterialTheme.typography.labelMedium)
+                if (syncing && pendingCount > 0) {
+                    Text(
+                        stringResource(R.string.tasks_offline_pending, pendingCount),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+            if (pendingCount > 0) Icon(Icons.Outlined.ChevronRight, contentDescription = null)
         }
     }
 }

@@ -1,5 +1,11 @@
 # Mosaic：实施与验证记录
 
+## 原生 Android 待同步明细与详情操作（2026-12-04）
+
+- 根因位置。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:489` 的 `SyncStatusBar` 只显示待同步计数，没有入口；`TaskDetailScreen.kt` 的 `TaskDetailActions` 把完成、归档、删除以同权重按钮并列，窄屏和 TalkBack 下难以区分主次。
+- 改动位置。`TasksScreen.kt:107` 用 `isCurrentAccount` 过滤 `observeOutbox` 并驱动 `OutboxDetailsDialog`；`:440` 按任务标题、操作和状态逐条展示，空队列显示「所有修改已同步。」；`:555` 有待同步项时给状态条 48dp 点击区和 `outbox_open` 标签。`TasksViewModel.kt:47` 以 `observeOutbox` 取代仅计数的流。`TaskDetailScreen.kt:395` 把完成或取消完成作为主按钮，`:412` 的「更多」菜单收纳归档与删除，`:431` 删除前确认。`values*/strings.xml` 的 `task_read_only` 改为「编辑会先保存在本机，联网后自动同步。」。新增 `OutboxAndDetailActionsInstrumentedTest.kt:23`，覆盖明细内容、空状态关闭、菜单归档/删除回调及已完成任务的主按钮文案。`docs/releases/changelog.md` 和两份任务图登记 `ANDROID-OUTBOX-DETAILS`、`ANDROID-TASK-DETAIL-ACTIONS`。
+- Android 15 `MosaicAcceptance35` 运行 `OutboxAndDetailActionsInstrumentedTest`，4 项通过，0 失败，0 跳过；`core`/`app` JVM 定向测试退出 0。宽屏、200% 字号、TalkBack 和真实队列端到端仍待设备复核，两个节点保持 `check`。
+
 ## 服务端附件删除与整任务墓碑（2026-12-04）
 
 - 根因位置。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:171` 的 `AttachmentsAsync` 用提交后的任务清单 `referenced` 校验附件删除，而该清单已移除被删附件，删除命令返回 409 `sync.attachment_conflict`。末尾检查使用 `expected.Keys`，把已删除附件行也当成必须出现在清单中的活跃附件，导致删除后的普通编辑同样失败。

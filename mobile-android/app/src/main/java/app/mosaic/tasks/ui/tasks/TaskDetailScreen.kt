@@ -30,7 +30,13 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -236,44 +242,14 @@ private fun TaskDetailContent(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onEdit, modifier = Modifier.testTag("task_action_edit")) {
-                        Text(stringResource(R.string.action_edit))
-                    }
-                    TextButton(
-                        onClick = onToggleCompleted,
-                        modifier = Modifier.testTag("task_action_complete"),
-                    ) {
-                        Text(
-                            stringResource(
-                                if (task.isCompleted) R.string.task_mark_open else R.string.task_mark_completed,
-                            ),
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = onToggleArchived,
-                        modifier = Modifier.testTag("task_action_archive"),
-                    ) {
-                        Text(
-                            stringResource(
-                                if (task.archivedAtUtc != null) R.string.task_unarchive else R.string.task_archive,
-                            ),
-                        )
-                    }
-                    TextButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("task_action_delete"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.action_delete),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
+            TaskDetailActions(
+                completed = task.isCompleted,
+                archived = task.archivedAtUtc != null,
+                onToggleCompleted = onToggleCompleted,
+                onEdit = onEdit,
+                onToggleArchived = onToggleArchived,
+                onDelete = onDelete,
+            )
         }
 
         item {
@@ -396,6 +372,63 @@ private fun TaskDetailContent(
                     Text(
                         text = stringResource(R.string.task_read_only),
                         style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TaskDetailActions(
+    completed: Boolean,
+    archived: Boolean,
+    onToggleCompleted: () -> Unit,
+    onEdit: () -> Unit,
+    onToggleArchived: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Button(
+            onClick = onToggleCompleted,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("task_action_complete"),
+        ) {
+            Text(stringResource(if (completed) R.string.task_mark_open else R.string.task_mark_completed))
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(
+                onClick = onEdit,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("task_action_edit"),
+            ) {
+                Text(stringResource(R.string.action_edit))
+            }
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(48.dp).testTag("task_action_more"),
+                ) {
+                    Icon(Icons.Outlined.MoreVert, stringResource(R.string.task_more_actions))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(if (archived) R.string.task_unarchive else R.string.task_archive)) },
+                        onClick = {
+                            menuOpen = false
+                            onToggleArchived()
+                        },
+                        modifier = Modifier.testTag("task_action_archive"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        },
+                        modifier = Modifier.testTag("task_action_delete"),
                     )
                 }
             }

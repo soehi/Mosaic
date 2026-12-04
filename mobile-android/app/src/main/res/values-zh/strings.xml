@@ -92,6 +92,18 @@
     <string name="tasks_scope_archived">已归档</string>
     <string name="tasks_new_task">新建任务</string>
     <string name="tasks_offline_pending">%1$d 条离线修改待同步</string>
+    <string name="outbox_title">待同步的修改</string>
+    <string name="outbox_empty">所有修改已同步。</string>
+    <string name="outbox_task_key">任务 %1$s</string>
+    <string name="outbox_operation_save">保存任务</string>
+    <string name="outbox_operation_delete">删除任务</string>
+    <string name="outbox_status_pending">等待发送</string>
+    <string name="outbox_status_sending">发送中</string>
+    <string name="outbox_status_conflict">冲突</string>
+    <string name="outbox_status_failed">失败</string>
+    <string name="outbox_status_unknown">未知状态</string>
+    <string name="outbox_operation_status">%1$s · %2$s</string>
+    <string name="task_more_actions">更多任务操作</string>
     <string name="tasks_conflict_title">同步冲突</string>
     <string name="tasks_conflict_server_version">服务端当前版本：「%1$s」</string>
     <string name="tasks_conflict_server_deleted">服务端已删除该任务。</string>
@@ -148,7 +160,7 @@
     <string name="task_revision">版本 %1$d</string>
     <string name="task_server_revision">服务端版本 %1$d</string>
     <string name="task_not_found">该任务已不存在。</string>
-    <string name="task_read_only">只读预览，编辑将在后续里程碑提供。</string>
+    <string name="task_read_only">编辑会先保存在本机，联网后自动同步。</string>
 
     <!-- 账户 -->
     <string name="account_title">账户</string>

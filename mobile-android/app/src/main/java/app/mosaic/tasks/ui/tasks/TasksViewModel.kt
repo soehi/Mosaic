@@ -44,8 +44,8 @@ class TasksViewModel(
 
     val syncing: StateFlow<Boolean> = cache.syncRunner.running
 
-    val pendingCount: StateFlow<Int> = cache.repository.observeOutboxCount()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    val outbox: StateFlow<List<OutboxEntity>> = cache.repository.observeOutbox()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val conflict: StateFlow<OutboxEntity?> = cache.repository.observeConflict()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -62,6 +62,9 @@ class TasksViewModel(
             refresh()
         }
     }
+
+    fun isCurrentAccount(session: SessionState): Boolean =
+        (session as? SessionState.Active)?.identity?.account == cache.account
 
     fun selectScope(value: TaskScope) {
         scope.value = value
