@@ -132,6 +132,69 @@ class M2ConflictStateInstrumentedTest {
     }
 
     @Test
+    fun editAfterRecoveringSendingReplaysOriginalBeforeRebasedEdit() = withRoom { database ->
+        val writer = TaskWriter(database, "device", clock = { now })
+        val store = RoomOutboxStore(database, clock = { now })
+        val taskKey = requireNotNull(writer.create("original", ""))
+        val sent = requireNotNull(store.next(now))
+        store.markSending(sent)
+        store.recoverSending()
+
+        assertTrue(writer.edit(taskKey, "new edit", ""))
+
+        val replay = requireNotNull(store.next(now))
+        assertEquals(sent.operationId, replay.operationId)
+        assertEquals(sent.payloadJson, replay.payloadJson)
+        assertEquals(sent.clientRevision, replay.clientRevision)
+        assertEquals(sent.baseServerRevision, replay.baseServerRevision)
+        store.markSending(replay)
+        store.complete(replay, SyncReceiptDto(
+            operationId = replay.operationId,
+            change = ReceiptItemDto(
+                kind = "task",
+                key = taskKey,
+                serverRevision = 7,
+                revision = replay.clientRevision,
+                payload = WireJson.json.parseToJsonElement(requireNotNull(replay.payloadJson)),
+            ),
+        ))
+
+        val next = requireNotNull(store.next(now))
+        assertNotEquals(sent.operationId, next.operationId)
+        assertEquals(7L, next.baseServerRevision)
+        assertEquals("new edit", database.outboxDao().forTask(taskKey).single().payloadTitle())
+        assertEquals("new edit", database.taskDao().findTask(taskKey)?.title)
+    }
+
+    @Test
+    fun keepLocalPreservesDeleteConflictWithTombstone() = verifyDeleteConflict(withTombstone = true)
+
+    @Test
+    fun keepLocalPreservesDeleteConflictWithoutTombstone() = verifyDeleteConflict(withTombstone = false)
+
+    private fun verifyDeleteConflict(withTombstone: Boolean) = withRoom { database ->
+        val dao = database.outboxDao()
+        val conflicted = conflictOp(database, remoteTitle = "remote", remoteRevision = 9)
+            .copy(payloadJson = null, deleted = true)
+        if (withTombstone) {
+            database.taskDao().upsert(entity("local", 1, conflicted.clientRevision, deleted = true))
+        }
+        dao.insert(conflicted)
+        val writer = TaskWriter(database, "device", clock = { now })
+
+        assertTrue(writer.resolveConflict(conflicted.operationId, useServer = false))
+
+        val queued = dao.forTask(key).single()
+        assertNotEquals(conflicted.operationId, queued.operationId)
+        assertTrue(queued.deleted)
+        assertNull(queued.payloadJson)
+        assertEquals(conflicted.clientRevision, queued.clientRevision)
+        assertEquals(5L, queued.baseServerRevision)
+        val task = database.taskDao().findTask(key)
+        assertEquals(if (withTombstone) true else null, task?.deleted)
+    }
+
+    @Test
     fun receiptDoesNotReviveFailedCommand() = withRoom { database ->
         val dao = database.outboxDao()
         val current = entity(title = "local", serverRevision = 3, revision = 4)

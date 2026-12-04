@@ -147,36 +147,37 @@ class TaskWriter(
             val local = database.taskDao().findTask(op.taskKey)
             // 冲突后用户可能继续编辑，队列里最新一条才是当前意图；用冲突命令本身会把新编辑覆盖回旧值。
             val latest = database.outboxDao().forTask(op.taskKey).lastOrNull() ?: op
-            database.outboxDao().deleteForTask(op.taskKey)
-            if (local == null) return@withTransaction true
-
-            val intent = if (latest.deleted) {
-                null
-            } else {
+            val intent = if (latest.deleted) null else {
                 latest.payloadJson
                     ?.let { runCatching { WireJson.json.parseToJsonElement(it) }.getOrNull() }
-                    ?.let { TaskMapper.decode(it) }
+                    ?.let(TaskMapper::decode)
                     ?.let { dto ->
                         TaskMapper.toEntity(
                             payload = dto,
-                            itemKey = local.key,
+                            itemKey = op.taskKey,
                             serverRevision = base,
                             payloadJson = requireNotNull(latest.payloadJson),
                             syncedAtEpochMs = clock(),
                         )
                     }
-            } ?: local
-
-            val rebuilt = TaskCommands.payloadJson(intent)
-            database.taskDao().upsert(intent.copy(payloadJson = rebuilt, serverRevision = base))
+                    ?: local
+                    ?: return@withTransaction false
+            }
+            database.outboxDao().deleteForTask(op.taskKey)
+            val rebuilt = intent?.let(TaskCommands::payloadJson)
+            if (intent == null) {
+                local?.let { database.taskDao().upsert(it.copy(deleted = true, serverRevision = base)) }
+            } else {
+                database.taskDao().upsert(intent.copy(payloadJson = requireNotNull(rebuilt), serverRevision = base))
+            }
             database.outboxDao().insert(
                 OutboxEntity(
                     operationId = newOperationId(),
-                    taskKey = intent.key,
+                    taskKey = op.taskKey,
                     payloadJson = rebuilt,
                     deleted = latest.deleted,
                     baseServerRevision = base,
-                    clientRevision = intent.revision,
+                    clientRevision = intent?.revision ?: latest.clientRevision,
                     nextAttemptAtEpochMs = clock(),
                     status = OutboxEntity.PENDING,
                     createdAtEpochMs = clock(),

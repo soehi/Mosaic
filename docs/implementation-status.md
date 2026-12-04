@@ -1,5 +1,11 @@
 # Mosaic：实施与验证记录
 
+## 原生 Android 中断重发与冲突删除（2026-12-04）
+
+- 根因位置。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt:178` 的 `OutboxDao.resetSending` 恢复首次发送时保留 `attempts=0`，重发前再次编辑会折叠尚未确认的命令。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt:116` 的 `TaskWriter.resolveConflict` 在选择保留本地时可能清掉缺少本地任务行的删除操作，或为仍有墓碑行的删除操作写入非空 payload。
+- 改动位置。`Daos.kt:178` 恢复发送状态时将尝试次数至少置为 1，保留原 `operationId` 和 payload。`TaskWriter.kt:146` 用最新队列意图重建命令，删除意图始终使用 `deleted=true`、空 payload 和服务端冲突基线。`mobile-android/app/src/androidTest/java/app/mosaic/tasks/M2ConflictStateInstrumentedTest.kt:135` 新增三项回归，覆盖重发前再次编辑、保留有墓碑及无墓碑的删除。`docs/releases/changelog.md` 记录用户可见的重试行为。`graph/graph.json` 与生成的 `graph/graph.prg` 登记 `ANDROID-OUTBOX-RECOVERY` 的设备验收。
+- Android 15 `emulator-5562` 上 `M2ConflictStateInstrumentedTest` 共 11 项通过，0 失败、0 错误、0 跳过。原始结果位于 `mobile-android/app/build/outputs/androidTest-results/connected/debug/TEST-MosaicAcceptance35(AVD) - 15.xml`。既有 Room schema 和账号数据目录继续沿用。节点保留 `check`，待独立复核。
+
 ## Windows 桌面 0.19.19 发布内容（2026-12-03）
 
 ### 根因位置

@@ -175,7 +175,7 @@ interface OutboxDao {
     @Query("DELETE FROM outbox")
     suspend fun clear()
 
-    @Query("UPDATE outbox SET status = 'pending', nextAttemptAtEpochMs = 0 WHERE status = 'sending'")
+    @Query("UPDATE outbox SET status = 'pending', attempts = MAX(attempts, 1), nextAttemptAtEpochMs = 0 WHERE status = 'sending'")
     suspend fun resetSending()
 }
 

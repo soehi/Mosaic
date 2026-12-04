@@ -131,7 +131,8 @@
       ],
       "deps": [
         "ANDROID-EPOCH",
-        "SERVER-SYNC"
+        "SERVER-SYNC",
+        "ANDROID-OUTBOX-RECOVERY"
       ],
       "accept": "在本地测试服务与设备上验证旧数据库覆盖安装、断网创建和完成后恢复联网补交。用两端修改同一测试任务触发真实 409 并分别验证两个冲突选项。延迟写入响应时终止应用，重启后确认同一操作可恢复且服务端仅应用一次。",
       "commit": "",
@@ -1134,6 +1135,27 @@
       "accept": "Android 14+ 手势导航验收：任务详情双向转场可见且跟手，标签切换无跳变；新建任务表单从左右屏幕边缘滑动时可预览，取消恢复标题和备注，提交返回列表且不保存，软键盘优先关闭；系统动画缩放为 0 时直接切换；AxisTransitionInstrumentedTest 和 TaskEditorBackInstrumentedTest 通过。",
       "commit": "",
       "note": "2026-12-03 独立复核不过。Android 15 复现编辑表单关闭后普通返回仍停留在详情，系统动画缩放为 0 时详情与两类表单仍执行手势动效。源码确认冲突横幅退场、附件行进退场和空状态转场缺失。详情双向和三段底栏转场已录到中间帧，新建与编辑的预测返回和普通返回表单行为通过，新建和编辑保存通过，仪器测试 4/4。TalkBack 新建与取消的触摸探索及双击操作通过。详情仍显示只读预览旧文案。连续帧流畅度和实体设备尚未验收。隔离离线构建成功，重建与交付 APK 的 9 个 DEX 内容不同，原始构建源码和对应提交未核实。上游 ANDROID-M2 仍为 check，无直接下游。证据见 docs/implementation-status.md 和 artifacts/android/motion-review-api35-20261203/followup/。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-OUTBOX-RECOVERY",
+      "title": "保留中断发送和冲突删除",
+      "type": "task",
+      "status": "check",
+      "goal": "保留中断发送和冲突删除",
+      "contract": "恢复 sending 时保留旧幂等键且标记已尝试。重发前编辑追加命令。选择保留本地后发送合法的删除命令，即使本地任务已不存在。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/M2ConflictStateInstrumentedTest.kt"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [],
+      "accept": "在 Android 15 运行 M2ConflictStateInstrumentedTest",
+      "commit": "",
+      "note": "2026-12-04 Android 15 emulator-5562 的 M2ConflictStateInstrumentedTest 11/11 通过，含恢复发送后继续编辑及有无本地墓碑的删除冲突三项新增回归。待独立复核，见 docs/implementation-status.md。",
       "parent": "ANDROID"
     }
   ]
