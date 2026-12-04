@@ -211,7 +211,7 @@ command_queue(
 
 - 必须字段：`id,title,notes,isCompleted,createdAtUtc,updatedAtUtc,revision,attachments`；可空时间字段必须存在或为 null。未知扩展字段保留，但服务端不把 `attachmentCount/hasAttachments` 当权威。
 - 通用上限：title ≤200、notes ≤20,000 个 Unicode scalar；revision 为正整数；附件每任务 ≤10，文件名 ≤260，sizeBytes ≥0，sha256 为小写 hex。桌面可配置更严格限制，仍由桌面自己执行，服务端不复制这些配置。
-- `key` 必须与 `payload.id` 完全一致；`taskId` 必须与所属任务一致；附件 ID 在该任务内唯一。`isCompleted=false ⇒ completedAtUtc=null`；`isCompleted=true ⇒ completedAtUtc` 必填。`archivedAtUtc=null ⇒ restoredAtUtc=null`；有 restoredAtUtc 时 archivedAtUtc 必填。
+- `key` 必须与 `payload.id` 完全一致；`taskId` 必须与所属任务一致；附件 ID 在该任务内唯一。`isCompleted=false ⇒ completedAtUtc=null`；`isCompleted=true ⇒ completedAtUtc` 必填。`archivedAtUtc` 为空表示当前未归档，`restoredAtUtc` 可以记录上次恢复时间。
 - 手机完成：设 `isCompleted=true,completedAtUtc=now,updatedAtUtc=now,revision=old+1`，保留归档及其他字段；手机归档：设 `archivedAtUtc=now,updatedAtUtc=now,revision=old+1`，不改变完成字段。**两种操作都完整预读该任务的 payload 及 attachments 元数据，原样回传完整保留清单**；顶层 `attachments=[]` 只表示无元数据变更，不表示删除附件。
 - 手机 bootstrap/pull 必须同时持久化每个引用附件的 `{id,taskId,fileName,sizeBytes,sha256,addedAtUtc,serverRevision}`。若任务有 `attachmentCount>0` 而本地元数据不完整，禁止生成完成/归档命令，状态为 `blocked=attachment_metadata_required`；先按任务查询完整 v2 项，不能上传空附件清单。
 - 服务端以任务 base 读取该版本对应的完整附件集合，并与 payload 清单逐项比对；除本命令变更集显式新增/删除的附件外，服务端重建并保留原有引用。任何未被引用的当前附件、清单缺少既有附件或错误 taskId 都返回 `409 sync.attachment_conflict`，禁止用服务端当前清单静默补全客户端未读内容。

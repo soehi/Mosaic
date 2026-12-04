@@ -1,5 +1,11 @@
 # Mosaic：实施与验证记录
 
+## 服务端取消归档同步（2026-12-04）
+
+- 根因位置。`V2Validation.ValidateTask` 在 `archivedAtUtc` 为空时拒绝非空的 `restoredAtUtc`。Android 的 `TaskMutations` 在取消归档时同时清空归档时间并写入恢复时间，合法命令因此返回 400 `sync.invalid`。见 `server/src/Mosaic.Server/Sync/V2Validation.cs:125` 与 `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskMutations.kt:62`。
+- 改动位置。`server/src/Mosaic.Server/Sync/V2Validation.cs:124` 接受上述组合，保留每个时间字段的类型校验。`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs:48` 增加 HTTP 回归，验证归档、取消归档、另一设备拉取和非法日期拒绝。`docs/sync-recovery-plan.md:214` 更新字段契约，`docs/releases/changelog.md` 登记待发布行为。`graph/graph.json` 和 `graph/graph.prg` 登记 `SERVER-TASK-RESTORE` 及 `ANDROID-M2` 的依赖。
+- 在仅含该修复的隔离目录执行 `dotnet test --project server/tests/Mosaic.Server.Tests -p:NuGetAudit=false -- --filter-class '*.SyncV2Tests'`，20 项通过，0 失败，0 跳过。已有数据库可直接使用。节点为 `check`，待独立复核和 Android 详情入口验收。
+
 ## 原生 Android 中断重发与冲突删除（2026-12-04）
 
 - 根因位置。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt:178` 的 `OutboxDao.resetSending` 恢复首次发送时保留 `attempts=0`，重发前再次编辑会折叠尚未确认的命令。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt:116` 的 `TaskWriter.resolveConflict` 在选择保留本地时可能清掉缺少本地任务行的删除操作，或为仍有墓碑行的删除操作写入非空 payload。

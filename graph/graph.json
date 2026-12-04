@@ -132,6 +132,7 @@
       "deps": [
         "ANDROID-EPOCH",
         "SERVER-SYNC",
+        "SERVER-TASK-RESTORE",
         "ANDROID-OUTBOX-RECOVERY"
       ],
       "accept": "在本地测试服务与设备上验证旧数据库覆盖安装、断网创建和完成后恢复联网补交。用两端修改同一测试任务触发真实 409 并分别验证两个冲突选项。延迟写入响应时终止应用，重启后确认同一操作可恢复且服务端仅应用一次。",
@@ -1157,6 +1158,29 @@
       "commit": "",
       "note": "2026-12-04 Android 15 emulator-5562 的 M2ConflictStateInstrumentedTest 11/11 通过，含恢复发送后继续编辑及有无本地墓碑的删除冲突三项新增回归。待独立复核，见 docs/implementation-status.md。",
       "parent": "ANDROID"
+    },
+    {
+      "id": "SERVER-TASK-RESTORE",
+      "title": "同步接受取消归档",
+      "type": "task",
+      "status": "check",
+      "goal": "同步接受取消归档",
+      "contract": "Windows 和 Android 可提交 archivedAtUtc=null、restoredAtUtc 非空的还原任务，另一会话读取相同字段。继续校验日期类型。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/V2Validation.cs",
+        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
+        "docs/sync-recovery-plan.md",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [],
+      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class *.SyncV2Tests",
+      "commit": "",
+      "note": "2026-12-04 暂存源码隔离运行 SyncV2Tests 20/20，退出 0。归档、还原与另一设备增量回读通过，非法日期返回 400。待独立复核及 Android 详情入口验收。",
+      "parent": "SERVER"
     }
   ]
 }

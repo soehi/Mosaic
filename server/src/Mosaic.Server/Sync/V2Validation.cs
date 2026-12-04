@@ -123,8 +123,6 @@ public static class V2Validation
         if (updated < created || Long(fields, "revision") < 1) throw Invalid("revision", "任务时间或版本无效。");
         NullableDate(fields, "completedAtUtc"); NullableDate(fields, "archivedAtUtc"); NullableDate(fields, "restoredAtUtc");
         if (fields["isCompleted"].GetBoolean() != (fields["completedAtUtc"].ValueKind != JsonValueKind.Null)) throw Invalid("completedAtUtc", "完成状态与时间不一致。");
-        if (fields["archivedAtUtc"].ValueKind == JsonValueKind.Null && fields["restoredAtUtc"].ValueKind != JsonValueKind.Null)
-            throw Invalid("restoredAtUtc", "恢复时间要求归档时间存在。");
         if (fields["attachments"].ValueKind != JsonValueKind.Array) throw Invalid("attachments", "附件清单必须是数组。");
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (fields["attachments"].GetArrayLength() > 10) throw Invalid("attachments", "每任务附件超过 10 个。");

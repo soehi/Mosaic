@@ -44,6 +44,39 @@ public sealed class SyncV2Tests
         Assert.Equal(HttpStatusCode.Conflict, legacy.StatusCode);
     }
 
+    [Fact]
+    public async Task Restored_task_clears_archive_timestamp_and_keeps_restore_timestamp()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var (_, _, session) = await server.RegisterAsync();
+        var token = TestServerHost.AccessToken(session);
+        var id = Guid.NewGuid();
+        var key = id.ToString("D");
+        const string archivedAt = "2026-01-01T01:00:00Z";
+        const string restoredAt = "2026-01-01T02:00:00Z";
+        var archived = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(TaskPayload(id)))!.AsObject();
+        archived["archivedAtUtc"] = archivedAt;
+        archived["updatedAtUtc"] = archivedAt;
+        Assert.Equal(HttpStatusCode.OK, (await server.PostAsync("/v1/sync/changes", Command(key, "00000000000040008000000000000071", 0, archived), token)).StatusCode);
+        var restored = (System.Text.Json.Nodes.JsonObject)archived.DeepClone();
+        restored["revision"] = 2;
+        restored["updatedAtUtc"] = restoredAt;
+        restored["archivedAtUtc"] = null;
+        restored["restoredAtUtc"] = restoredAt;
+        var response = await server.PostAsync("/v1/sync/changes", Command(key, "00000000000040008000000000000072", 1, restored, clientRevision: 2, deviceId: "android-b"), token);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var page = await TestServerHost.JsonAsync(await server.GetAsync("/v1/sync/pull?deviceId=desktop-c&cursor=1", token));
+        var payload = Assert.Single(page.GetProperty("changes").EnumerateArray()).GetProperty("payload");
+        Assert.Equal(JsonValueKind.Null, payload.GetProperty("archivedAtUtc").ValueKind);
+        Assert.Equal(restoredAt, payload.GetProperty("restoredAtUtc").GetString());
+
+        restored["revision"] = 3;
+        restored["restoredAtUtc"] = "invalid-date";
+        var invalid = await server.PostAsync("/v1/sync/changes",
+            Command(key, "00000000000040008000000000000073", 2, restored, clientRevision: 3), token);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
