@@ -257,18 +257,18 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| PUT | `/v1/backups` | `{deviceId, baseSnapshotId?, contentSha256?, items:[{kind,key,revision,payload}]}`；`201` 新建，`200` 内容去重；`413 backup.quota_exceeded` |
+| PUT | `/v1/backups` | `{deviceId, contentSha256?, items:[{kind,key,revision,payload}]}`；旧协议整包写入已隔离归档，校验通过后固定返回 `409 backup.legacy_write_unsupported`（`details.archiveId`），要求迁移到 `syncProtocol=2`；结构非法 `400 request.invalid`，超过大小/条数 `413 backup.too_large` |
 | GET | `/v1/backups/latest` | 最新快照元数据 + 清单（无 payload） |
 | GET | `/v1/backups/{snapshotId}` | 完整快照（含 payload） |
 | POST | `/v1/backups/{snapshotId}/restore` | 与下载相同，并记录恢复审计 |
 
 - `kind` 仅 `task`（任务）与 `setting`（可移植用户设置）；宿主相关设置由客户端过滤，不上传。
-- `kind: "setting"` 的 `key` 必须属于下文《可移植设置白名单（14 键）》，否则 `400 backup.invalid`；备份与同步共用同一份 `Sync.PortableSettings`。
+- `kind: "setting"` 的 `key` 必须属于下文《可移植设置白名单（14 键）》，否则整包归档校验失败并返回 `400 request.invalid`；备份与同步共用同一份 `Sync.PortableSettings`。
 - 上传、`latest`、下载与恢复的响应都带 `serverRevision` 与 `cursor`（字符串，与 `/v1/sync/changes` 的游标同一体系），表示该快照覆盖到的同步位置；恢复快照后客户端可据此决定继续增量还是重新对齐。去重命中时返回首次记录的这两个值。
-- `payload` 必须是 JSON 对象；单条 ≤ 1 MiB；每份 ≤ 20,000 条；每用户累计 ≤ `MOSAIC_BACKUP_QUOTA_BYTES`。
-- 相同内容（不受 `deviceId` 影响）返回相同快照且不新增记录。
+- `payload` 必须是 JSON 对象；单条 ≤ 1 MiB；每份 ≤ 20,000 条；单次请求体超过 `MOSAIC_BACKUP_QUOTA_BYTES` 返回 `413 backup.too_large`。
+- 同一 `deviceId` 的相同内容重复 PUT 返回同一 `archiveId`，不重复归档；不同 `deviceId` 分别归档。
 - 快照不可变；恢复由客户端显式触发。
-- `contentSha256` 可选，用于客户端自查；服务端总会自行计算并在读取时重新校验，不匹配返回 `409 backup.corrupt`（迁移导入历史备份时重算不一致则跳过该备份并记录日志，不生成 review 候选）。
+- `contentSha256` 可选，仅作客户端自查，服务端按请求体自行计算归档哈希。迁移导入历史备份时，服务端按下方算法重算 `backups.content_sha256` 并比对：不一致或 `payload_json` 无法解析时跳过该备份、记录 warning，不生成 review 候选。按读取路径重新校验哈希并返回 `409 backup.corrupt` 属于后续节点，本分支未实现。
 
 内容哈希算法（客户端如需自算）：
 
@@ -359,7 +359,7 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 | 13 | `tasks.showCharacterCount` | 显示字数统计 |
 | 14 | `tasks.autoSwitchToAllOnHidden` | 隐藏时自动切到"全部" |
 
-- 白名单外的 `setting` 键：备份上传 `400 backup.invalid`，同步推送 `400 sync.invalid`；服务端不保存、不转发。
+- 白名单外的 `setting` 键：备份上传 `400 request.invalid`，同步推送 `400 sync.invalid`；服务端不保存、不转发。
 - `kind: "task"` 不受此限制。
 - 已存在的旧快照不因白名单变化被删除或改写，仍可下载与恢复；但客户端不应再把非白名单设置写回。
 
@@ -386,12 +386,13 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 | 404 | `device.invalid_code` | 用户码不存在、已过期或已属于其他用户（`/v1/device/info`、`approve`、`deny`） |
 | 409 | `device.already_handled` | 授权码已被批准、拒绝或过期，不能再次处理 |
 | 429 | `device.rate_limited` | 设备授权启动/轮询超过窗口限制 |
-| 400 | `backup.invalid` | 结构校验失败，含非白名单 `setting` 键 |
-| 400 | `backup.hash_mismatch` | 客户端声明的 `contentSha256` 与服务端计算不一致 |
+| 400 | `request.invalid` | 旧整包 PUT 缺少 `items`、项目结构非法或 `payload` 不是 JSON 对象 |
 | 404 | `backup.not_found` | 快照不存在或不属于当前用户 |
-| 409 | `backup.conflict` | 备份写入遇到并发冲突，客户端可原样重试（内容相同会去重） |
-| 409 | `backup.corrupt` | 读取时重新校验哈希失败（迁移导入历史备份时跳过该备份并记录日志） |
-| 413 | `backup.quota_exceeded` | 超过每用户备份配额 |
+| 404 | `backup.archive_not_found` | legacy 备份归档不存在或不属于当前用户 |
+| 400/409 | `backup.archive_invalid` | 归档内容字段重复、项目键重复或解析失败，未执行迁移 |
+| 409 | `backup.conflict` | 备份归档写入遇到并发冲突，客户端可原样重试（同 `deviceId` 相同内容会去重） |
+| 409 | `backup.legacy_write_unsupported` | 旧协议整包 PUT 已隔离归档；`details` 带 `archiveId`、`requiresProtocol: 2` |
+| 413 | `backup.too_large` | 请求体超过 `MOSAIC_BACKUP_QUOTA_BYTES` 或项目数超过 20,000 |
 | 400 | `attachment.invalid` | 附件 ID/`taskId` 不是 Guid、`fileName` 非法或 `X-Mosaic-Sha256` 不是 64 位十六进制 |
 | 400 | `attachment.hash_mismatch` | 客户端声明的 `X-Mosaic-Sha256` 与实际内容不一致 |
 | 404 | `attachment.not_found` | 附件不存在、不属于当前用户，或清单中的行缺少磁盘文件 |

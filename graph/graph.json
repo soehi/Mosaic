@@ -1313,7 +1313,7 @@
       "type": "task",
       "status": "check",
       "goal": "迁移导入历史 legacy 备份前重算并比对内容摘要，防止被篡改或不完整的备份进入 review 候选。",
-      "contract": "读取最新 backups/backup_items 生成 review 候选前，按与 v1 写入相同的规范化算法重算 content_sha256 并与 backups.content_sha256 比对；不一致时跳过该备份、记录可诊断日志且不产生候选。README 错误码把读取校验失败登记为 409 backup.corrupt。",
+      "contract": "读取最新 backups/backup_items 生成 review 候选前，按与 v1 写入相同的规范化算法重算 content_sha256 并与 backups.content_sha256 比对；不一致时跳过该备份、记录可诊断日志且不产生候选。payload_json 为空或非法 JSON 时按同一路径跳过并记录含备份 ID、条目数与异常类型的 warning，导入不得返回 400/500 或留下 pending。README 只描述本分支能力：PUT 固定 409 backup.legacy_write_unsupported，读取时 409 backup.corrupt 属后续节点。",
       "files": [
         "server/src/Mosaic.Server/Sync/SyncService.cs",
         "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
@@ -1332,7 +1332,7 @@
       ],
       "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class '*.SyncV2Tests'；dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class '*.BackupTests'",
       "commit": "",
-      "note": "2026-12-04 执行·SERVER-LEGACY-IMPORT-VERIFY（sonnet）实施。根因：SyncService.ImportAsync 原历史备份查询直接读取 backups/backup_items，未重算比对 content_sha256。改动：SyncService 新增 LoadVerifiedHistoricalItemsAsync/ComputeLegacyContentHash，重算不一致时 LogWarning 并跳过、不进入候选；复用 JsonCanonicalizer payload 规范化，仅信封拼装为第二处。SyncV2Tests 新增篡改与合法历史备份两例，并把既有 base=0 用例改为合法摘要。README 与 sync-recovery-plan 同步契约。验收：SyncV2Tests 22/22、BackupTests 1/1 通过。待独立复核：摘要算法与旧 v1 writer 的字节级等价性、日志可诊断性、BackupService 侧摘要方法落地后向单一公共方法收敛。",
+      "note": "2026-12-04 执行·SERVER-LEGACY-IMPORT-VERIFY（sonnet）实施。根因：SyncService.ImportAsync 原历史备份查询直接读取 backups/backup_items，未重算比对 content_sha256；首次提交 864ab84 的摘要重算未包异常，WriteRawValue 对空串/非法 JSON 抛异常，导入返回 400/500 且 import_state 永久 pending。改动：SyncService 新增 LoadVerifiedHistoricalItemsAsync/TryComputeLegacyContentHash/公开的 ComputeLegacyContentHash，摘要不一致或 payload 不可解析时均 LogWarning（备份 ID、条目数、异常类型，不含内容）并跳过、不进入候选；payload_json 为 NULL 也走同一路径。SyncV2Tests 新增篡改、合法、非法 JSON/空串跳过与固定黄金摘要向量（7dfe938a…38513）用例，并把既有 base=0 用例改为合法摘要。README 修正 PUT 为固定 409 backup.legacy_write_unsupported、删除未实现的 backup.corrupt 等错误码；sync-recovery-plan 补充不可解析 payload 的跳过要求。验收：SyncV2Tests 25/25、BackupTests 1/1 通过。待独立复核：摘要算法与旧 v1 writer 的字节级等价性、BackupService 侧摘要方法落地后向单一公共方法收敛。",
       "parent": "SERVER"
     }
   ]
