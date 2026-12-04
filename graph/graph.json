@@ -1227,6 +1227,29 @@
       "commit": "",
       "note": "2026-12-04 Android 15 MosaicAcceptance35 仪器测试 1/1，退出 0。原始 XML 保存在临时验收目录，待独立复核和跨端实测。",
       "parent": "ANDROID"
+    },
+    {
+      "id": "SERVER-ATTACHMENT-DELETE",
+      "title": "附件删除与整任务墓碑",
+      "type": "task",
+      "status": "check",
+      "goal": "删除任务附件或整个任务后可以继续同步，不误判清单。",
+      "contract": "删除附件按删除前活跃集合校验。删除后的编辑和整任务墓碑不受已删附件影响。跨任务删除返回 409。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs",
+        "docs/sync-recovery-plan.md",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "SERVER-ATTACHMENT-PUBLISH"
+      ],
+      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -p:NuGetAudit=false -- --filter-class '*.AttachmentStagingTests'",
+      "commit": "",
+      "note": "2026-12-04 暂存源码隔离运行 AttachmentStagingTests，5/5、退出 0；工作树同组也 5/5。覆盖双附件新增、单附件删除、删除后编辑、整任务墓碑、跨任务删除拒绝。待独立复核。",
+      "parent": "SERVER"
     }
   ]
 }

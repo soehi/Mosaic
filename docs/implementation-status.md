@@ -1,5 +1,11 @@
 # Mosaic：实施与验证记录
 
+## 服务端附件删除与整任务墓碑（2026-12-04）
+
+- 根因位置。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:171` 的 `AttachmentsAsync` 用提交后的任务清单 `referenced` 校验附件删除，而该清单已移除被删附件，删除命令返回 409 `sync.attachment_conflict`。末尾检查使用 `expected.Keys`，把已删除附件行也当成必须出现在清单中的活跃附件，导致删除后的普通编辑同样失败。
+- 改动位置。`V2CommandExecutor.cs:175` 读取附件行时保留 `deleted`，以删除前的活跃集合 `live` 校验删除；`:192` 删除分支改用该集合；`:196` 记录本命令删除的 ID；`:216` 清单比对只检查未删除行并排除本命令删除项。`server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs:129` 用真实公开 PUT 和 HTTP 命令覆盖双附件新增、单附件删除、删除后编辑、整任务墓碑和跨任务删除拒绝。`docs/sync-recovery-plan.md:217` 更新契约。`docs/releases/changelog.md` 和两份任务图登记 `SERVER-ATTACHMENT-DELETE`。
+- 工作树定向运行 `dotnet test --project server/tests/Mosaic.Server.Tests -p:NuGetAudit=false -- --filter-class '*.AttachmentStagingTests'`，5 项通过。既有数据库和附件行可直接使用；整任务墓碑保留附件行，任务复活时清单仍须与未删除附件一致。节点为 `check`，待独立复核。
+
 ## 原生 Android 上传回执丢失后恢复附件（2026-12-04）
 
 - 根因位置。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt:173` 的 `recoverPending` 按原始字符串查找附件。`AttachmentHashing.newAttachmentId` 生成 N 格式，服务端清单返回带连字符的 D 格式。公开 PUT 已成功但回执丢失时，恢复入口会错过对应条目并清掉上传记录。

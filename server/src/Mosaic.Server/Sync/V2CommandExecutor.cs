@@ -151,10 +151,13 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
         var changes = new List<PageChange>();
         var taskId = V2Validation.TaskId(command.Payload, command.Key!, command.Deleted);
         var current = await connection.QueryAsync(tx, "SELECT id,server_revision,deleted FROM attachments WHERE user_id=$user AND task_id=$task", r => (r.Str("id"), r.Long("server_revision"), r.Flag("deleted")), token, ("$user", userId), ("$task", taskId)).ConfigureAwait(false);
-        var expected = current.ToDictionary(x => x.Item1, x => x.Item2, StringComparer.OrdinalIgnoreCase);
+        // A deletion is checked against the attachments that were live before this command; the
+        // submitted list already omits the deleted entry, so it cannot be the source for that check.
+        var live = current.Where(x => !x.Item3).Select(x => x.Item1).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!command.Deleted && command.Payload.ValueKind == JsonValueKind.Object && command.Payload.TryGetProperty("attachments", out var list))
             foreach (var item in list.EnumerateArray()) referenced.Add(AttachmentId(item.GetProperty("id").GetString()));
+        var deleting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var change in command.Attachments ?? [])
         {
             var id = AttachmentId(change.Id);
@@ -164,10 +167,11 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                 throw new ApiException(409, "sync.attachment_conflict", "附件基准版本不匹配。");
             if (change.Payload.ValueKind == JsonValueKind.Null)
             {
-                if (!change.Deleted.HasValue || !change.Deleted.Value || !referenced.Contains(id) || existing.Deleted)
+                if (!change.Deleted.HasValue || !change.Deleted.Value || !live.Contains(id) || existing.Deleted)
                     throw new ApiException(409, "sync.attachment_conflict", "附件删除清单不一致。");
                 await connection.ExecuteAsync(tx, "UPDATE attachments SET deleted=1,server_revision=$revision,deleted_at=$now WHERE user_id=$user AND id=$id AND server_revision=$base AND deleted=0", token,
                     ("$revision", mainRevision), ("$now", clock.GetUtcNow().ToUnixTimeSeconds()), ("$user", userId), ("$id", id), ("$base", change.BaseServerRevision)).ConfigureAwait(false);
+                deleting.Add(id);
                 changes.Add(AttachmentChange(new AttachmentItem(existing.Id, existing.TaskId ?? taskId, existing.FileName, existing.SizeBytes, existing.Sha256, 0, clock.GetUtcNow().ToUnixTimeSeconds()), command, mainRevision, true));
             }
             else
@@ -187,7 +191,7 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                 changes.Add(AttachmentChange(new AttachmentItem(existing.Id, taskId, fileName, size, sha, 0, clock.GetUtcNow().ToUnixTimeSeconds()), command, mainRevision, false));
             }
         }
-        if (!command.Deleted && expected.Keys.Any(k => !referenced.Contains(k) && !(command.Attachments ?? []).Any(a => a.Deleted == true && AttachmentId(a.Id) == k)))
+        if (!command.Deleted && current.Any(row => !row.Item3 && !referenced.Contains(row.Item1) && !deleting.Contains(row.Item1)))
             throw new ApiException(409, "sync.attachment_conflict", "任务清单缺少既有附件。");
         return changes;
     }
