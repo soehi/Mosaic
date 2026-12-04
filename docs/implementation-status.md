@@ -1,5 +1,11 @@
 # Mosaic：实施与验证记录
 
+## 原生 Android 上传回执丢失后恢复附件（2026-12-04）
+
+- 根因位置。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt:173` 的 `recoverPending` 按原始字符串查找附件。`AttachmentHashing.newAttachmentId` 生成 N 格式，服务端清单返回带连字符的 D 格式。公开 PUT 已成功但回执丢失时，恢复入口会错过对应条目并清掉上传记录。
+- 改动位置。`AttachmentService.kt:173` 统一比较附件及任务 ID，验证归属、大小和 SHA-256，使用服务端 ID 写入 Room 附件行及任务清单，并按统一格式防止重复引用。`mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentRecoveryInstrumentedTest.kt:78` 模拟 N 格式上传后收到 D 格式清单，验收引用只补一次。`docs/releases/changelog.md` 和两份任务图记录用户行为及 `ANDROID-ATTACHMENT-RECOVERY` 状态。
+- Android 15 `MosaicAcceptance35` 上运行 `gradlew.bat --offline :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AttachmentRecoveryInstrumentedTest`，1 项通过，0 失败，0 跳过。Room schema、账号缓存和已有上传记录可直接沿用。任务图为 `check`，待独立复核和跨端实际文件验收。
+
 ## 服务端公开附件上传后的同步提交（2026-12-04）
 
 - 根因位置。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:183` 的 `AttachmentsAsync` 要求公开 PUT 后还能找到暂存令牌。`server/src/Mosaic.Server/Attachments/AttachmentService.cs:33` 的 `SaveAsync` 已提交附件字节，并消耗该暂存令牌。随后提交任务引用时会返回 `sync.attachment_not_staged`。

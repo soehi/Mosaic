@@ -181,7 +181,8 @@
       ],
       "deps": [
         "ANDROID-M2",
-        "SERVER-ATTACHMENTS"
+        "SERVER-ATTACHMENTS",
+        "ANDROID-ATTACHMENT-RECOVERY"
       ],
       "accept": "真机用合成账号通过系统选择器上传，核对独立会话从清单与任务 payload 读取到附件并下载相同字节。用详情页调用系统应用打开同一文件；仪器测试覆盖超额、损坏内容和账号隔离。",
       "commit": "",
@@ -1157,7 +1158,7 @@
       "deps": [],
       "accept": "在 Android 15 运行 M2ConflictStateInstrumentedTest",
       "commit": "",
-      "note": "2026-12-04 Android 15 emulator-5562 的 M2ConflictStateInstrumentedTest 11/11 通过，含恢复发送后继续编辑及有无本地墓碑的删除冲突三项新增回归。待独立复核，见 docs/implementation-status.md。",
+      "note": "2026-12-04 Android 15 emulator-5562 的 M2ConflictStateInstrumentedTest 11/11 通过，含恢复发送后继续编辑及有无本地墓碑的删除冲突三项新增回归。待独立复核，见 docs/implementation-status.md。 2026-12-04 独立复核 249d2db 契约通过，设备入口及直接下游端到端验收待补，保留 check。",
       "parent": "ANDROID"
     },
     {
@@ -1180,7 +1181,7 @@
       "deps": [],
       "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class *.SyncV2Tests",
       "commit": "",
-      "note": "2026-12-04 暂存源码隔离运行 SyncV2Tests 20/20，退出 0。归档、还原与另一设备增量回读通过，非法日期返回 400。待独立复核及 Android 详情入口验收。",
+      "note": "2026-12-04 暂存源码隔离运行 SyncV2Tests 20/20，退出 0。归档、还原与另一设备增量回读通过，非法日期返回 400。待独立复核及 Android 详情入口验收。 2026-12-04 独立复核 108a8c5 契约通过，设备入口及直接下游端到端验收待补，保留 check。",
       "parent": "SERVER"
     },
     {
@@ -1206,6 +1207,26 @@
       "commit": "",
       "note": "2026-12-04 暂存源码隔离运行 AttachmentStagingTests 和 AttachmentTests，13/13、退出 0。公开 PUT 后提交、缺失和损坏文件拒绝、修复字节后重试及原回执重放已验。待独立复核。",
       "parent": "SERVER"
+    },
+    {
+      "id": "ANDROID-ATTACHMENT-RECOVERY",
+      "title": "上传回执丢失后恢复附件",
+      "type": "task",
+      "status": "check",
+      "goal": "服务端已收件时，重开 Android 并同步可补回任务附件。",
+      "contract": "N 格式上传 ID 对应 D 格式清单项。验证任务归属、长度及 SHA-256，保留服务端 ID，只补一次。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentRecoveryInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [],
+      "deps": [],
+      "accept": "gradlew.bat --offline :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AttachmentRecoveryInstrumentedTest",
+      "commit": "",
+      "note": "2026-12-04 Android 15 MosaicAcceptance35 仪器测试 1/1，退出 0。原始 XML 保存在临时验收目录，待独立复核和跨端实测。",
+      "parent": "ANDROID"
     }
   ]
 }

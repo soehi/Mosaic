@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 
 /** 附件操作的可预期失败，UI 按 [code] 展示对应文案。 */
 class AttachmentException(val code: String) : Exception(code) {
@@ -174,13 +175,16 @@ class AttachmentService(
         val entries = journal.pending()
         if (entries.isEmpty()) return
         val manifest = transport.manifest()
-        val remote = manifest.items.associateBy { it.id }
+        val remote = manifest.items.associateBy { comparableId(it.id) }
         for (entry in entries) {
-            val item = remote[entry.id]
-            if (item != null && item.sizeBytes == entry.size && item.sha256.equals(entry.sha256, ignoreCase = true)) {
+            val id = comparableId(entry.id)
+            val item = remote[id]
+            if (item != null && item.taskId?.let(::comparableId) == comparableId(entry.taskKey) &&
+                item.sizeBytes == entry.size && item.sha256.equals(entry.sha256, ignoreCase = true)
+            ) {
                 val addedAtUtc = item.createdAt ?: IsoTime.formatUtcSeconds(clock())
                 val entity = AttachmentEntity(
-                    id = entry.id,
+                    id = item.id,
                     taskKey = entry.taskKey,
                     fileName = item.fileName,
                     sizeBytes = item.sizeBytes,
@@ -190,12 +194,15 @@ class AttachmentService(
                     deleted = false,
                 )
                 val ref = TaskCommands.attachmentRef(
-                    entry.id, entry.taskKey, item.fileName, item.sizeBytes, item.sha256, addedAtUtc,
+                    item.id, entry.taskKey, item.fileName, item.sizeBytes, item.sha256, addedAtUtc,
                 )
                 writer.updateAttachments(
                     taskKey = entry.taskKey,
                     transform = { refs ->
-                        if (refs.any { it["id"]?.toString()?.trim('"') == entry.id }) refs else refs + ref
+                        val alreadyReferenced = refs.any {
+                            (it["id"] as? JsonPrimitive)?.content?.let(::comparableId) == id
+                        }
+                        if (alreadyReferenced) refs else refs + ref
                     },
                     applyLocal = { database.attachmentDao().upsertAll(listOf(entity)) },
                 )
@@ -250,6 +257,8 @@ class AttachmentService(
             throw error
         }
     }
+
+    private fun comparableId(value: String): String = value.replace("-", "").lowercase()
 
     /** N 格式（32 位 hex）或带连字符的 UUID 均合法；`newAttachmentId()` 生成 N 格式。 */
     private fun isGuid(value: String): Boolean =

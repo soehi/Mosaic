@@ -75,7 +75,7 @@ class AttachmentRecoveryInstrumentedTest {
     fun tearDown() = database.close()
 
     @Test
-    fun lostUploadResponseIsRecoveredFromManifestOnce() = runBlocking {
+    fun lostUploadResponseIsRecoveredFromDashedManifestIdOnce() = runBlocking {
         val bytes = "recovery-fixture".toByteArray()
         val transport = object : AttachmentTransport {
             var manifest = AttachmentManifestDto(
@@ -88,11 +88,13 @@ class AttachmentRecoveryInstrumentedTest {
             override suspend fun manifest(): AttachmentManifestDto = manifest
 
             override suspend fun upload(id: String, taskId: String, fileName: String, sha256: String, file: File): AttachmentDto {
-                // 服务端已落库，但响应在途丢失。
+                // 服务端将上传的 N 格式 ID 存为 D 格式，但上传响应在途丢失。
+                assertEquals(32, id.length)
+                val storedId = "${id.take(8)}-${id.substring(8, 12)}-${id.substring(12, 16)}-${id.substring(16, 20)}-${id.substring(20)}"
                 manifest = AttachmentManifestDto(
                     items = listOf(
                         AttachmentDto(
-                            id = id,
+                            id = storedId,
                             taskId = taskId,
                             fileName = fileName,
                             sizeBytes = bytes.size.toLong(),
