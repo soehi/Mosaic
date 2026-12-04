@@ -1069,13 +1069,15 @@
       "contract": "Coolify 以约定的工作分支构建并保留持久卷。上线后验证健康、同步和下载文件。",
       "files": [
         "server/Dockerfile",
+        "Dockerfile",
         "docker-compose.yaml",
         "docker-compose.yml"
       ],
       "readonly": [
         "server/README.md",
         "docs/server-implementation-status.md",
-        "deploy/release.json"
+        "deploy/release.json",
+        "deploy/assetlinks.json"
       ],
       "parent": "DELIVERY",
       "deps": [
@@ -1083,7 +1085,7 @@
       ],
       "accept": "核对 Coolify 部署提交，以测试账号验证登录和同步，并比对下载页 APK 的 SHA-256。",
       "commit": "",
-      "note": "服务端 0.1.2 留有 Coolify 部署记录。现行分支版本待线上行为核对。"
+      "note": "2026-12-04 修复两处阻断：appsettings 的 Urls(5080) 压过 ASPNETCORE_URLS，容器与 --healthcheck 的 8080 无监听；Dockerfile 只复制 0.3.6 APK 而清单指向 0.3.17，导致 /device/mobile.apk 404、配对 503。两份 compose 与两个 Dockerfile 已统一非前缀 URLS=8080 并同批复制清单/资产链接/APK。验收：server 项目 Release 构建通过；LoggingAndMigrationTests+AdminHealthTests 13 项通过；本地以 URLS=127.0.0.1:18080 启动 /health 200 且 5080 无监听；按镜像目录模拟，下载 200 且 SHA-256 5170e5bc…0ddcd451 与清单一致，配对 start 由 503 转为 401。待复核：本机无 docker 未构建镜像；未在 Coolify 重新部署，线上 healthy、下载页 APK 版本与配对需部署后核对。"
     },
     {
       "id": "DELIVERY-ANDROID",

@@ -7,8 +7,12 @@ services:
     ports:
       - "8080"
     environment:
+      # appsettings.json 的 "Urls"（5080）会压过 ASPNETCORE_URLS，必须用非前缀 URLS 覆盖，
+      # 否则容器监听 5080，而端口映射与 --healthcheck 都盯 8080，容器恒为 unhealthy。
+      URLS: http://0.0.0.0:8080
       ASPNETCORE_URLS: http://0.0.0.0:8080
       MOSAIC_DATA_DIR: /data
+      MOSAIC_MOBILE_RELEASE_MANIFEST: /opt/mosaic-mobile/release.json
     # 可选：服务器上的 deploy/coolify.env（不提交仓库）可追加/覆盖环境变量；
     # 缺失时跳过，Coolify 面板 compose 编辑器里直接配置的 environment 同样生效。
     env_file:
