@@ -293,36 +293,39 @@ public sealed class AttachmentService(
         if (!IsHash(expectedSha256) || expectedSizeBytes <= 0)
             throw new ApiException(400, "attachment.invalid", "附件 hash/size 无效。");
         var attachmentId = NormalizeAttachmentId(id);
-        var existing = await connection.SingleAsync(transaction, "SELECT id,user_id,task_id,file_name,size_bytes,sha256,created_at,updated_at,server_revision FROM attachments WHERE id=$id",
-            reader => new Existing(reader.Str("id"), reader.Str("user_id"), reader.Str("task_id"), reader.Str("file_name"), reader.Long("size_bytes"), reader.Str("sha256"), reader.Long("created_at"), reader.Long("updated_at"), reader.Long("server_revision")), ct, ("$id", attachmentId)).ConfigureAwait(false);
+        var existing = await connection.SingleAsync(transaction, "SELECT id,user_id,task_id,file_name,size_bytes,sha256,created_at,updated_at,server_revision FROM attachments WHERE id=$id AND user_id=$user AND deleted=0",
+            reader => new Existing(reader.Str("id"), reader.Str("user_id"), reader.Str("task_id"), reader.Str("file_name"), reader.Long("size_bytes"), reader.Str("sha256"), reader.Long("created_at"), reader.Long("updated_at"), reader.Long("server_revision")), ct, ("$id", attachmentId), ("$user", userId)).ConfigureAwait(false);
         if (existing is null || existing.UserId != userId || existing.Revision != expectedAttachmentRevision)
             throw new ApiException(409, "attachment.revision_conflict", "附件不存在或版本已变化。");
         if (existing.Task != taskId || existing.Hash != expectedSha256.ToLowerInvariant() || existing.Size != expectedSizeBytes)
             throw new ApiException(409, "attachment.metadata_conflict", "附件元数据与同步命令不一致。");
-        var file = await OpenVerifiedAsync(userId, attachmentId, ct).ConfigureAwait(false);
-        if (file.Item.Sha256 != expectedSha256.ToLowerInvariant() || file.Item.SizeBytes != expectedSizeBytes)
-            throw new ApiException(409, "attachment.blob_corrupt", "附件字节与同步命令不一致。");
+        var item = new AttachmentItem(attachmentId, taskId, existing.Name, existing.Size, existing.Hash, existing.Created, clock.GetUtcNow().ToUnixTimeSeconds());
+        await VerifyFileAsync(userId, item, ct).ConfigureAwait(false);
         await connection.ExecuteAsync(transaction, "UPDATE attachments SET server_revision=$revision,updated_at=$now WHERE id=$id AND user_id=$user AND server_revision=$expected",
-            ct, ("$revision", serverRevision), ("$now", clock.GetUtcNow().ToUnixTimeSeconds()), ("$id", attachmentId), ("$user", userId), ("$expected", expectedAttachmentRevision)).ConfigureAwait(false);
-        return new(attachmentId, taskId, existing.Name, existing.Size, existing.Hash, existing.Created, clock.GetUtcNow().ToUnixTimeSeconds());
+            ct, ("$revision", serverRevision), ("$now", item.UpdatedAt), ("$id", attachmentId), ("$user", userId), ("$expected", expectedAttachmentRevision)).ConfigureAwait(false);
+        return item;
     }
 
     public async Task<AttachmentFile> OpenVerifiedAsync(string userId, string attachmentId, CancellationToken ct)
     {
         var metadata = await FindMetadataAsync(userId, NormalizeAttachmentId(attachmentId), ct).ConfigureAwait(false);
         if (metadata is null) throw new ApiException(404, "attachment.not_found", "附件不存在。");
-        var path = Path.Combine(AttachmentPaths.UserDirectory(options, userId), "blobs", metadata.Value.Item.Id + "-" + metadata.Value.Item.Sha256 + ".bin");
+        var item = metadata.Value.Item;
+        return new(item, await VerifyFileAsync(userId, item, ct).ConfigureAwait(false));
+    }
+
+    private async Task<string> VerifyFileAsync(string userId, AttachmentItem item, CancellationToken ct)
+    {
+        var path = Path.Combine(AttachmentPaths.UserDirectory(options, userId), "blobs", item.Id + "-" + item.Sha256 + ".bin");
         if (!File.Exists(path))
-            path = AttachmentPaths.FileFor(options, userId, metadata.Value.Item.Id, metadata.Value.Item.FileName);
-        if (!File.Exists(path) || new FileInfo(path).Length != metadata.Value.Item.SizeBytes)
+            path = AttachmentPaths.FileFor(options, userId, item.Id, item.FileName);
+        if (!File.Exists(path) || new FileInfo(path).Length != item.SizeBytes)
             throw new ApiException(409, "attachment.blob_missing", "附件元数据存在但字节不可用，请重新上传。");
-        await using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
-        {
-            var actual = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream, ct).ConfigureAwait(false)).ToLowerInvariant();
-            if (actual != metadata.Value.Item.Sha256)
-                throw new ApiException(409, "attachment.blob_corrupt", "附件字节哈希与元数据不一致，请重新上传。");
-        }
-        return new(metadata.Value.Item, path);
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        var actual = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream, ct).ConfigureAwait(false)).ToLowerInvariant();
+        if (actual != item.Sha256)
+            throw new ApiException(409, "attachment.blob_corrupt", "附件字节哈希与元数据不一致，请重新上传。");
+        return path;
     }
 
     public async Task DeleteAsync(string userId, string attachmentId, CancellationToken ct) =>

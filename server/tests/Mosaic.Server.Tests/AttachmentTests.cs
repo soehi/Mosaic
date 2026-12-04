@@ -20,7 +20,7 @@ public sealed class AttachmentTests
     private static string Sha256Of(byte[] bytes) =>
         Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private static Task<HttpResponseMessage> PutAttachmentAsync(
+    internal static Task<HttpResponseMessage> PutAttachmentAsync(
         TestServerHost host,
         string token,
         Guid attachmentId,

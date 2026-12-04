@@ -1,5 +1,11 @@
 # Mosaic：实施与验证记录
 
+## 服务端公开附件上传后的同步提交（2026-12-04）
+
+- 根因位置。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:183` 的 `AttachmentsAsync` 要求公开 PUT 后还能找到暂存令牌。`server/src/Mosaic.Server/Attachments/AttachmentService.cs:33` 的 `SaveAsync` 已提交附件字节，并消耗该暂存令牌。随后提交任务引用时会返回 `sync.attachment_not_staged`。
+- 改动位置。`V2CommandExecutor.cs:184` 调用 `PublishForSyncAsync`，由 `AttachmentService.cs:279` 在任务写事务内验证账号、任务、版本、文件大小和 SHA-256，再推进附件版本。`AttachmentService.cs:309` 的下载共用文件验证。`server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs:48` 用真实 PUT 覆盖提交、缺失与损坏字节、修复后重试及回执重放。`server/tests/Mosaic.Server.Tests/AttachmentTests.cs:23` 共享 HTTP 上传辅助方法。`docs/releases/changelog.md` 和两份任务图记录相应行为及 `SERVER-ATTACHMENT-PUBLISH` 状态。
+- 从暂存源码隔离运行 `dotnet test --project server/tests/Mosaic.Server.Tests --no-build -- --filter-class '*.AttachmentStagingTests' --filter-class '*.AttachmentTests'`，13 项通过，0 失败，0 跳过。既有上传接口、下载接口、数据库和文件目录可继续使用。任务图为 `check`，等待独立复核及跨端同步实测。
+
 ## 服务端取消归档同步（2026-12-04）
 
 - 根因位置。`V2Validation.ValidateTask` 在 `archivedAtUtc` 为空时拒绝非空的 `restoredAtUtc`。Android 的 `TaskMutations` 在取消归档时同时清空归档时间并写入恢复时间，合法命令因此返回 400 `sync.invalid`。见 `server/src/Mosaic.Server/Sync/V2Validation.cs:125` 与 `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskMutations.kt:62`。

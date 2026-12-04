@@ -830,7 +830,8 @@
       ],
       "parent": "SERVER",
       "deps": [
-        "SERVER-AUTH"
+        "SERVER-AUTH",
+        "SERVER-ATTACHMENT-PUBLISH"
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests；对测试文件核对暂存、任务提交、下载哈希与跨账号拒绝。",
       "commit": "",
@@ -1180,6 +1181,30 @@
       "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class *.SyncV2Tests",
       "commit": "",
       "note": "2026-12-04 暂存源码隔离运行 SyncV2Tests 20/20，退出 0。归档、还原与另一设备增量回读通过，非法日期返回 400。待独立复核及 Android 详情入口验收。",
+      "parent": "SERVER"
+    },
+    {
+      "id": "SERVER-ATTACHMENT-PUBLISH",
+      "title": "公开上传后提交任务附件",
+      "type": "task",
+      "status": "check",
+      "goal": "公开上传后提交任务附件",
+      "contract": "公开 PUT 保留旧客户端回执、清单与下载行为。引用提交在同一事务验证账户、任务、版本、长度和 SHA-256。失败回滚，原请求重试不重复创建。",
+      "files": [
+        "server/src/Mosaic.Server/Attachments/AttachmentService.cs",
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs",
+        "server/tests/Mosaic.Server.Tests/AttachmentTests.cs",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [],
+      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class *.AttachmentStagingTests",
+      "commit": "",
+      "note": "2026-12-04 暂存源码隔离运行 AttachmentStagingTests 和 AttachmentTests，13/13、退出 0。公开 PUT 后提交、缺失和损坏文件拒绝、修复字节后重试及原回执重放已验。待独立复核。",
       "parent": "SERVER"
     }
   ]

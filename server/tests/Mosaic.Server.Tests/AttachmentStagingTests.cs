@@ -45,18 +45,17 @@ public sealed class AttachmentStagingTests
         Assert.Equal(HttpStatusCode.Conflict, (await host.SendAsync(HttpMethod.Delete, $"/v1/attachments/{id}", token: token)).StatusCode);
     }
 
-    [Fact]
-    public async Task V2_command_with_attachment_change_commits_inside_the_sync_transaction()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("attachment.blob_missing")]
+    [InlineData("attachment.blob_corrupt")]
+    public async Task V2_command_publishes_a_public_upload_in_the_sync_transaction(string? fileError)
     {
-        // Regression: AttachmentsAsync used to call a staging lookup that opened its own
-        // database session while the sync write transaction was pending, so every command
-        // carrying an attachment change failed with "命令没有绑定到连接的待处理事务".
         await using var host = await TestServerHost.StartAsync();
         var (_, _, session) = await host.RegisterAsync();
         var token = TestServerHost.AccessToken(session);
         var userId = session.GetProperty("user").GetProperty("id").GetString()!;
         var service = host.App.Services.GetRequiredService<AttachmentService>();
-        var database = host.App.Services.GetRequiredService<Database>();
         var attachmentGuid = Guid.NewGuid();
         var attachmentId = attachmentGuid.ToString("N");
         var attachmentRef = attachmentGuid.ToString("D");
@@ -64,15 +63,9 @@ public sealed class AttachmentStagingTests
         var bytes = Enumerable.Range(0, 2048).Select(index => (byte)(index % 97)).ToArray();
         var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-        var initial = await service.PrepareAsync(userId, attachmentId, taskId.ToString("D"), "photo.bin", bytes.Length, hash, new MemoryStream(bytes));
-        await database.WriteAsync<int>(async (connection, transaction, ct) =>
-        {
-            await service.CommitForSyncAsync(connection, transaction, initial.StagingId, 0, 0, taskId.ToString("D"), ct);
-            return 1;
-        }, CancellationToken.None);
-
-        // The desktop re-uploads the same bytes as a staging token before referencing them.
-        await service.PrepareAsync(userId, attachmentId, taskId.ToString("D"), "photo.bin", bytes.Length, hash, new MemoryStream(bytes));
+        using var upload = await AttachmentTests.PutAttachmentAsync(host, token, attachmentGuid, taskId, "photo.bin", bytes, hash);
+        Assert.Equal(HttpStatusCode.Created, upload.StatusCode);
+        var uploaded = await service.OpenVerifiedAsync(userId, attachmentId, TestContext.Current.CancellationToken);
 
         var payload = new
         {
@@ -101,25 +94,35 @@ public sealed class AttachmentStagingTests
             },
         };
 
-        var response = await host.PostAsync("/v1/sync/changes", command, token);
-        if (response.StatusCode != HttpStatusCode.OK)
-            foreach (var line in host.Logs.Messages.Where(l => l.Contains("Exception") || l.Contains("fail")))
-                Console.WriteLine("DIAG " + line);
-        var raw = await response.Content.ReadAsStringAsync();
+        if (fileError is not null)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            if (fileError == "attachment.blob_missing")
+                File.Delete(uploaded.Path);
+            else
+                await File.WriteAllBytesAsync(uploaded.Path, new byte[bytes.Length], ct);
+
+            using var failed = await host.PostAsync("/v1/sync/changes", command, token);
+            Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
+            Assert.Equal(fileError, TestServerHost.ErrorCode(await TestServerHost.JsonAsync(failed)));
+            await File.WriteAllBytesAsync(uploaded.Path, bytes, ct);
+        }
+
+        using var response = await host.PostAsync("/v1/sync/changes", command, token);
+        var raw = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.True(response.StatusCode == HttpStatusCode.OK, raw);
-        Console.WriteLine("RESPONSE " + raw);
         using var body = JsonDocument.Parse(raw);
         Assert.Equal("applied", body.RootElement.GetProperty("outcome").GetString());
-        Assert.Contains(body.RootElement.GetProperty("changes").EnumerateArray(),
+        Assert.Equal(1L, body.RootElement.GetProperty("receipt").GetProperty("serverRevision").GetInt64());
+        var attachmentChange = Assert.Single(body.RootElement.GetProperty("changes").EnumerateArray(),
             change => change.GetProperty("kind").GetString() == "attachment");
-
-        // The command returned an attachment change with serverRevision=1 — that is the
-        // observable proof the staging lookup ran inside the caller's transaction without
-        // opening a second session (the bug under test produced HTTP 500 here).
-        Assert.Equal("1", body.RootElement.GetProperty("receipt").GetProperty("serverRevision").GetRawText());
-        var attachmentChange = body.RootElement.GetProperty("changes").EnumerateArray()
-            .Single(c => c.GetProperty("kind").GetString() == "attachment");
         Assert.Equal(attachmentGuid, Guid.Parse(attachmentChange.GetProperty("key").GetString()!));
         Assert.Equal(1L, attachmentChange.GetProperty("serverRevision").GetInt64());
+
+        using var retry = await host.PostAsync("/v1/sync/changes", command, token);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        var replay = await TestServerHost.JsonAsync(retry);
+        Assert.True(replay.GetProperty("replayed").GetBoolean());
+        Assert.Equal(1L, replay.GetProperty("receipt").GetProperty("serverRevision").GetInt64());
     }
 }

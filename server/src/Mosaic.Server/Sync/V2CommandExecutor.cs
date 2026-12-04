@@ -181,12 +181,7 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                 if (size != existing.SizeBytes || sha != existing.Sha256 || existing.TaskId is not null && existing.TaskId != taskId)
                     throw new ApiException(409, "sync.attachment_conflict", "附件元数据与已上传字节不一致。");
                 if (staging is not null)
-                {
-                    var tokenEntry = await staging.FindCommittedInTransactionAsync(connection, tx, userId, id, sha, size, token).ConfigureAwait(false);
-                    if (tokenEntry is null)
-                        throw new ApiException(409, "sync.attachment_not_staged", "找不到已上传附件的 staging token。");
-                    await staging.CommitForSyncAsync(connection, tx, tokenEntry.Value.StagingId, existing.Revision, mainRevision, taskId, token).ConfigureAwait(false);
-                }
+                    await staging.PublishForSyncAsync(connection, tx, userId, id, sha, size, taskId, existing.Revision, mainRevision, token).ConfigureAwait(false);
                 await connection.ExecuteAsync(tx, "UPDATE attachments SET task_id=$task,file_name=$name,server_revision=$revision,deleted=0,deleted_at=NULL,added_at_utc=$added WHERE user_id=$user AND id=$id", token,
                     ("$task", taskId), ("$name", fileName), ("$revision", mainRevision), ("$added", fields["addedAtUtc"].GetString()), ("$user", userId), ("$id", id)).ConfigureAwait(false);
                 changes.Add(AttachmentChange(new AttachmentItem(existing.Id, taskId, fileName, size, sha, 0, clock.GetUtcNow().ToUnixTimeSeconds()), command, mainRevision, false));
