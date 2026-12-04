@@ -516,6 +516,7 @@ Resolve(conflictId, choice, expectedConflictVersion):
 1. 复制 `sync_items/sync_changes/backups/backup_items/attachments` 到迁移审计表或导出文件；把 `migration_state=legacy`，legacy 写入已切换为隔离归档。所有后续 `PUT /v1/backups` 仅写 `legacy_backup_archives`，绝不写权威当前项。
 2. 若已有增量项：保留每一项、版本、origin operationId 和 tombstone，不重置 `sync_counters`，不删增量。以它们为**已接受候选**。
 3. 逐 key 比较最新 legacy 快照：
+   - 读取前必须按 v1 规范化算法重算备份内容摘要（`backup_items.payload_json` 按 kind/key 序折叠为 `{"items":[...]}` 后 SHA-256），与 `backups.content_sha256` 比对；不一致的备份跳过并记录可诊断日志，不产生任何候选。
    - 快照有、增量无：生成 pending `legacy_snapshot` 候选；只有用户显式接管或全新账户可导入，不自动视为最新。
    - 快照与增量规范化 payload 相同：合并 provenance，不产生冲突。
    - 快照与增量不同：增量保持权威，快照差异生成 `legacy_ambiguous` pending conflict，绝不以 createdAt/local revision 覆盖。

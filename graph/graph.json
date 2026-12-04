@@ -1306,6 +1306,34 @@
       "commit": "",
       "note": "2026-12-03 登记用户反馈。TaskDetailScreen.TaskDetailContent 当前用两行同权重的 TextButton 显示四项操作。主操作与菜单布局为登记时的设计方案，待随详情实测复核。依赖 ANDROID-M2 处于 check。 2026-12-03 依赖 ANDROID-M2 保持 check。详情还原入口生成 archivedAtUtc=null、restoredAtUtc 非空，接口验收返回 400 sync.invalid。上游须通过还原同步和回读后推进现有按钮布局契约。 实施直接复用现有本地动作，跨端还原验收依赖 SERVER-TASK-RESTORE。 2026-12-04 完成主按钮、更多菜单归档/删除、删除确认和本机自动同步提示已实现；Android 15 Compose 回归 4/4。取消归档的真实设备入口、宽屏/大字/TalkBack 待复核。",
       "parent": "ANDROID"
+    },
+    {
+      "id": "SERVER-LEGACY-IMPORT-VERIFY",
+      "title": "迁移导入历史备份摘要校验",
+      "type": "task",
+      "status": "check",
+      "goal": "迁移导入历史 legacy 备份前重算并比对内容摘要，防止被篡改或不完整的备份进入 review 候选。",
+      "contract": "读取最新 backups/backup_items 生成 review 候选前，按与 v1 写入相同的规范化算法重算 content_sha256 并与 backups.content_sha256 比对；不一致时跳过该备份、记录可诊断日志且不产生候选。README 错误码把读取校验失败登记为 409 backup.corrupt。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/SyncService.cs",
+        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
+        "server/README.md",
+        "docs/sync-recovery-plan.md",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/arch.md",
+        "docs/server-implementation-status.md"
+      ],
+      "deps": [
+        "SERVER-SYNC",
+        "SERVER-BACKUP"
+      ],
+      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class '*.SyncV2Tests'；dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class '*.BackupTests'",
+      "commit": "",
+      "note": "2026-12-04 执行·SERVER-LEGACY-IMPORT-VERIFY（sonnet）实施。根因：SyncService.ImportAsync 原历史备份查询直接读取 backups/backup_items，未重算比对 content_sha256。改动：SyncService 新增 LoadVerifiedHistoricalItemsAsync/ComputeLegacyContentHash，重算不一致时 LogWarning 并跳过、不进入候选；复用 JsonCanonicalizer payload 规范化，仅信封拼装为第二处。SyncV2Tests 新增篡改与合法历史备份两例，并把既有 base=0 用例改为合法摘要。README 与 sync-recovery-plan 同步契约。验收：SyncV2Tests 22/22、BackupTests 1/1 通过。待独立复核：摘要算法与旧 v1 writer 的字节级等价性、日志可诊断性、BackupService 侧摘要方法落地后向单一公共方法收敛。",
+      "parent": "SERVER"
     }
   ]
 }

@@ -1,5 +1,13 @@
 # Mosaic：实施与验证记录
 
+## 服务端迁移导入前校验历史备份摘要（2026-12-04）
+
+- 根因位置。`server/src/Mosaic.Server/Sync/SyncService.cs:142`（旧实现）在 `ImportAsync` 生成 review 候选时，直接读取最新 `backups`/`backup_items` 行，未重算也未比对 `backups.content_sha256`。任何绕过写入路径篡改、或半写坏的 `backup_items.payload_json` 都会原样成为 `legacy_snapshot`/`legacy_ambiguous` 候选，违反 `docs/sync-recovery-plan.md` 第 6.2 节「每次 legacy 读取都必须重算」。
+- 改动位置。`server/src/Mosaic.Server/Sync/SyncService.cs`：构造函数新增 `ILogger<SyncService>`；新增 `LoadVerifiedHistoricalItemsAsync` 在读取最新历史备份前，先按 v1 规范化算法重算内容摘要（`backup_items.payload_json` 按 kind/key 序折叠为 `{"items":[{"kind","key","revision","payload"}]}` 后 SHA-256 小写十六进制），与 `backups.content_sha256` 比对，不一致时 `LogWarning` 并返回空集、跳过该备份，不进入候选；新增 `ComputeLegacyContentHash` 复用 `JsonCanonicalizer` 的 payload 规范化语义。`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs`：新增 `InsertHistoricalBackupAsync`/`LegacyContentHash` 辅助与 `Tampered_historical_backup_is_skipped_before_review`、`Verified_historical_backup_still_enters_review` 两例，并把既有 `Base_zero_command_on_pending_candidate_key_is_rejected` 的合成历史备份改为带合法摘要。`server/README.md:271`、错误码表把 `backup.corrupt` 由 500 改为 409，并说明迁移导入跳过行为。`docs/sync-recovery-plan.md` 第 6.2 节第 3 步补充读取前重算要求。
+- 上游契约冲突。任务说明称 `BackupService.cs` 已有 `ComputeLegacyContentHash` 与 `409 backup.corrupt`，但基线 `67e87be` 的 `BackupService`/`JsonCanonicalizer` 并无该公共方法，legacy 读取也不校验；因此本节点在 `SyncService` 内实现等价的摘要重算，payload 规范化仍走共享的 `JsonCanonicalizer`，仅信封拼装为第二处，待 `BackupService` 侧方法落地后再收敛为单一公共方法。
+- 对已有安装的影响与迁移验收。无 schema 变更，已有数据库与历史 `backups`/`backup_items` 可直接读取。验收项：1）摘要相符的历史备份在导入时仍生成与原来一致的 `legacy_snapshot`/`legacy_ambiguous` 候选；2）被篡改的 `backup_items` 不再产生任何候选，`sync_migration_conflicts` 不增加，日志含 `content hash mismatch` 与备份 ID；3）既有迁移回执幂等语义不变。
+- 定向运行 `dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class "*.SyncV2Tests"`，22 项通过、0 失败；`--filter-class "*.BackupTests"` 1 项通过。节点 `SERVER-LEGACY-IMPORT-VERIFY` 为 `check`，待独立复核。
+
 ## 原生 Android 待同步明细与详情操作（2026-12-04）
 
 - 根因位置。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:489` 的 `SyncStatusBar` 只显示待同步计数，没有入口；`TaskDetailScreen.kt` 的 `TaskDetailActions` 把完成、归档、删除以同权重按钮并列，窄屏和 TalkBack 下难以区分主次。

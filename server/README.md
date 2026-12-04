@@ -268,7 +268,7 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 - `payload` 必须是 JSON 对象；单条 ≤ 1 MiB；每份 ≤ 20,000 条；每用户累计 ≤ `MOSAIC_BACKUP_QUOTA_BYTES`。
 - 相同内容（不受 `deviceId` 影响）返回相同快照且不新增记录。
 - 快照不可变；恢复由客户端显式触发。
-- `contentSha256` 可选，用于客户端自查；服务端总会自行计算并在读取时重新校验，不匹配返回 `500 backup.corrupt`。
+- `contentSha256` 可选，用于客户端自查；服务端总会自行计算并在读取时重新校验，不匹配返回 `409 backup.corrupt`（迁移导入历史备份时重算不一致则跳过该备份并记录日志，不生成 review 候选）。
 
 内容哈希算法（客户端如需自算）：
 
@@ -390,8 +390,8 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 | 400 | `backup.hash_mismatch` | 客户端声明的 `contentSha256` 与服务端计算不一致 |
 | 404 | `backup.not_found` | 快照不存在或不属于当前用户 |
 | 409 | `backup.conflict` | 备份写入遇到并发冲突，客户端可原样重试（内容相同会去重） |
+| 409 | `backup.corrupt` | 读取时重新校验哈希失败（迁移导入历史备份时跳过该备份并记录日志） |
 | 413 | `backup.quota_exceeded` | 超过每用户备份配额 |
-| 500 | `backup.corrupt` | 读取时重新校验哈希失败 |
 | 400 | `attachment.invalid` | 附件 ID/`taskId` 不是 Guid、`fileName` 非法或 `X-Mosaic-Sha256` 不是 64 位十六进制 |
 | 400 | `attachment.hash_mismatch` | 客户端声明的 `X-Mosaic-Sha256` 与实际内容不一致 |
 | 404 | `attachment.not_found` | 附件不存在、不属于当前用户，或清单中的行缺少磁盘文件 |
