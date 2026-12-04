@@ -810,7 +810,7 @@
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests；用两组测试账号核对归属隔离，并用有效备份恢复任务。",
       "commit": "",
-      "note": "服务端 0.1.0–0.1.1 与阶段 2 记录覆盖备份及跨端恢复。待复核现行桌面恢复链。"
+      "note": "2026-12-04 返工：重建账号隔离、legacy 读取校验与恢复、latest 不含 v2、UTF-8 配额与保留共 6 个 BackupTests；BackupTests 6/6、SyncV2Tests 20/20、Mosaic.Auth.Http.Tests 37/37 通过。选择按冻结契约对齐 v2 读取入口（/v1/sync/snapshots/{id}）并保留传输能力；registry 登记 409 backup.corrupt。待独立复核读取校验、配额清理与传输路径对齐。"
     },
     {
       "id": "SERVER-ATTACHMENTS",

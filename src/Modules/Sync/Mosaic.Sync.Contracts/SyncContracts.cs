@@ -45,6 +45,7 @@ public interface ISyncTransport
     Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint endpoint, string accessToken, string archiveId, CancellationToken cancellationToken = default);
     /// <summary>Uploads the local task list as a legacy full snapshot (the server isolates and archives it verbatim for migration).</summary>
     Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, object[] items, CancellationToken cancellationToken = default);
+    /// <summary>Reads a v2 snapshot from GET /v1/sync/snapshots/{id}; /v1/backups/{id} is legacy-only.</summary>
     Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken cancellationToken = default);
 }
 public sealed record ServerEndpoint(Uri BaseAddress);
