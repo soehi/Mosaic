@@ -203,6 +203,8 @@ Mosaic.Sync.Contracts.SyncDefaults
 Mosaic.Sync.Contracts.SyncErrorCodeCompatibility
 Mosaic.Sync.Contracts.SyncErrorCodes
 Mosaic.Sync.Contracts.SyncItemKinds
+Mosaic.Sync.Contracts.SyncItemResponse
+Mosaic.Sync.Contracts.SyncMigrationConflict
 Mosaic.Sync.Contracts.SyncMigrationResult
 Mosaic.Sync.Contracts.SyncPage
 Mosaic.Sync.Contracts.SyncReceipt
@@ -224,6 +226,7 @@ Mosaic.Tasks.Contracts.ITaskChangeSource
 Mosaic.Tasks.Contracts.ITaskCreateOnceApi
 Mosaic.Tasks.Contracts.ITaskSyncApi
 Mosaic.Tasks.Contracts.ITaskTransferApi
+Mosaic.Tasks.Contracts.ITaskVersionApi
 Mosaic.Tasks.Contracts.ITasksApi
 Mosaic.Tasks.Contracts.RemoveTaskAttachmentRequest
 Mosaic.Tasks.Contracts.SetTaskArchivedRequest
@@ -252,6 +255,8 @@ Mosaic.Tasks.Contracts.UpdateTaskRequest
 Mosaic.Tasks.Core.TasksDependencies
 Mosaic.Tasks.Core.TasksModule
 Mosaic.Tasks.Persistence.Contracts.ILocalSyncStore
+Mosaic.Tasks.Persistence.Contracts.ISyncOutboxQuarantine
+Mosaic.Tasks.Persistence.Contracts.ISyncOutboxRetry
 Mosaic.Tasks.Persistence.Contracts.ITaskAttachmentBlobStore
 Mosaic.Tasks.Persistence.Contracts.ITaskAttachmentRepository
 Mosaic.Tasks.Persistence.Contracts.ITaskRepository

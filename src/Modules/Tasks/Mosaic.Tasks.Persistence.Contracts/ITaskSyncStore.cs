@@ -38,3 +38,14 @@ public interface ISyncOutboxQuarantine
 {
     Task<OperationResult> QuarantinePendingAsync(TaskSyncPending pending, string reason, CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Optional <see cref="ILocalSyncStore"/> capability: persist a retryable failed command's attempt
+/// count to <c>sync_outbox.attempts</c> so the exponential backoff survives a process restart. When
+/// the store does not implement it the sync engine falls back to in-process accounting and never
+/// drops the local queue item. The desktop SQLite storage implements this interface.
+/// </summary>
+public interface ISyncOutboxRetry
+{
+    Task<OperationResult> IncrementAttemptsAsync(string operationId, int attempts, CancellationToken cancellationToken = default);
+}

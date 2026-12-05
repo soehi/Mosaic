@@ -8,7 +8,7 @@ using Mosaic.Tasks.Persistence.Contracts;
 namespace Mosaic.Tasks.Sqlite.Internal;
 
 /// <summary>Adapter over the task transaction store, exposed through Tasks.Contracts only.</summary>
-internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITaskSyncApi, ILocalSyncStore, ISyncOutboxQuarantine
+internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITaskSyncApi, ILocalSyncStore, ISyncOutboxQuarantine, ISyncOutboxRetry
 {
     Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ITaskSyncApi.ExportAsync(CancellationToken cancellationToken) => ListItemsAsync(cancellationToken);
     Task<OperationResult<IReadOnlyList<TaskSyncPending>>> ITaskSyncApi.PendingAsync(CancellationToken cancellationToken) => ListPendingAsync(cancellationToken);
@@ -115,24 +115,48 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         return result.Map();
     }
     /// <summary>
-    /// 历史恢复/重建可能只留下 outbox 项而没有对应任务行。该项无法从本地重建命令，
-    /// 将其转成终止冲突：sync_conflicts 保留可诊断的原始载荷与原因，sync_outbox 删除，
+    /// 历史恢复/重建可能只留下 outbox 项而没有对应任务行；服务端也可能确定性拒绝一条本可重建的命令。
+    /// 两种来源都转成终止冲突：sync_conflicts 保留可诊断的原始载荷与明确原因，sync_outbox 删除，
     /// 后续同步轮次不再为它反复失败。冲突记录保持可见直到用户处理。
+    /// <para>
+    /// 不再一律写 orphan=true：仅当本地任务投影确实不存在（item_key 对应的 task_sync_state 缺失）
+    /// 才标记为孤儿；服务端拒绝类冲突写 orphan=false，并在 reason 中保留服务端错误码与消息。
+    /// </para>
     /// </summary>
     public async Task<OperationResult> QuarantinePendingAsync(TaskSyncPending pending, string reason, CancellationToken cancellationToken = default)
     {
         var result = await database.TransactionAsync(session =>
         {
+            // 孤儿判定：任务类 outbox 项在本地投影里已无对应行；非任务类无法用任务投影判断，按非孤儿记录。
+            var orphan = pending.Kind == "task" && session.Query(new(
+                "SELECT 1 FROM task_sync_state WHERE task_id=substr($key,6) LIMIT 1",
+                new Dictionary<string, object?> { ["$key"] = pending.Key })).Count == 0;
             session.Execute(new("INSERT OR REPLACE INTO sync_conflicts(operation_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,created_at) VALUES($operation,$kind,$key,0,$authoritative,$local,$now)", new Dictionary<string, object?>
             {
                 ["$operation"] = pending.OperationId,
                 ["$kind"] = pending.Kind,
                 ["$key"] = pending.Key,
-                ["$authoritative"] = JsonSerializer.Serialize(new { orphan = true, reason, attempts = pending.Attempts, operationId = pending.OperationId }, SyncJson.Options),
+                ["$authoritative"] = JsonSerializer.Serialize(new { orphan, reason, attempts = pending.Attempts, operationId = pending.OperationId }, SyncJson.Options),
                 ["$local"] = pending.PayloadJson,
                 ["$now"] = DateTimeOffset.UtcNow.ToString("O")
             }));
             session.Execute(new("DELETE FROM sync_outbox WHERE operation_id=$operation", new Dictionary<string, object?> { ["$operation"] = pending.OperationId }));
+            return OperationResult.Success();
+        }, cancellationToken).ConfigureAwait(false);
+        return result.Map();
+    }
+
+    /// <summary>
+    /// 持久化可重试失败命令的尝试次数：同一事务内只更新 sync_outbox.attempts，command_json 与其
+    /// 冻结载荷保持不变，避免把已渲染的命令体重新洗掉。行不存在（该项已在成功推送后删除）按幂等
+    /// 成功处理，返回成功而不是 NotFound——调用方无法据此判断竞态，重试记账不该因此阻断同步。
+    /// </summary>
+    public async Task<OperationResult> IncrementAttemptsAsync(string operationId, int attempts, CancellationToken cancellationToken = default)
+    {
+        var result = await database.TransactionAsync(session =>
+        {
+            session.Execute(new("UPDATE sync_outbox SET attempts=$attempts WHERE operation_id=$id",
+                new Dictionary<string, object?> { ["$attempts"] = attempts, ["$id"] = operationId }));
             return OperationResult.Success();
         }, cancellationToken).ConfigureAwait(false);
         return result.Map();

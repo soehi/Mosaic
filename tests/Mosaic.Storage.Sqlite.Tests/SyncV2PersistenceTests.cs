@@ -205,4 +205,49 @@ public sealed class SyncV2PersistenceTests
         }
         finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
     }
+
+    [Fact]
+    public async Task Retry_attempts_persist_across_repository_instances_and_clear_after_push()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var localId = Guid.NewGuid();
+        string operationId;
+        try
+        {
+            // 第一个仓储实例：插入任务产生 outbox 项，写入 attempts=3。
+            await using (var database = new SqliteModule(new(path), new Diagnostics()))
+            {
+                await database.ActivateAsync();
+                await using var tasks = new TasksSqliteModule(database.Session);
+                await tasks.ActivateAsync();
+                await tasks.Repository.InsertAsync(new(localId, "retry-task", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1));
+                var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+                operationId = pending.OperationId;
+                Assert.Equal(0, pending.Attempts);
+                var retry = (ISyncOutboxRetry)tasks.SyncStore;
+                Assert.True((await retry.IncrementAttemptsAsync(operationId, 3)).IsSuccess);
+            }
+            SqliteConnection.ClearAllPools();
+
+            // 重建仓储实例：attempts 已落库，跨实例仍可见；成功推送后该行删除。
+            await using (var database = new SqliteModule(new(path), new Diagnostics()))
+            {
+                await database.ActivateAsync();
+                await using var tasks = new TasksSqliteModule(database.Session);
+                await tasks.ActivateAsync();
+                var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+                Assert.Equal(operationId, pending.OperationId);
+                Assert.Equal(3, pending.Attempts);
+
+                Assert.True((await tasks.SyncStore.MarkPushedAsync(operationId, 2, 1)).IsSuccess);
+                Assert.Empty((await tasks.SyncStore.ListPendingAsync()).Value);
+
+                // 行已删除后再递增按幂等成功处理（不抛 NotFound，不阻断同步）。
+                var retry = (ISyncOutboxRetry)tasks.SyncStore;
+                Assert.True((await retry.IncrementAttemptsAsync(operationId, 4)).IsSuccess);
+            }
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
 }

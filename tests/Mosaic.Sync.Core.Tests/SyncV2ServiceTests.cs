@@ -4,6 +4,7 @@ using Mosaic.Auth.Contracts;
 using Mosaic.Contracts;
 using Mosaic.Sync.Contracts;
 using Mosaic.Sync.Core;
+using Mosaic.Sync.Core.Internal;
 using Mosaic.Tasks.Contracts;
 using Mosaic.Tasks.Persistence.Contracts;
 
@@ -541,6 +542,114 @@ public sealed class SyncV2ServiceTests
         Assert.Empty((await store.Pending()).Value);
     }
 
+    // ── N12 契约2：不可重试的服务端拒绝转为终止冲突并继续后续队列项 ──────────────
+    [Fact]
+    public async Task Terminal_server_rejection_is_quarantined_and_later_commands_are_still_pushed()
+    {
+        var otherId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+        var store = new Store();
+        await store.AddAsync(Id, "第一条", 1);
+        await store.AddAsync(otherId, "第二条", 2);
+        // 第一条命令被服务端以 4xx 校验类错误拒绝（复现：restoredAt 非空而 archivedAt 为空）。
+        var transport = new Transport
+        {
+            CommandErrors = new(new[] { new OperationError("sync.invalid", "恢复时间要求归档时间存在。") }),
+        };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        // 不再整轮 Failed：被拒命令隔离为终止冲突，后续命令继续推送。
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(2, transport.Commands.Count);
+        var quarantined = Assert.Single(store.Quarantined);
+        Assert.Equal("task." + Id, quarantined.Key);
+        Assert.Contains("sync.invalid", Assert.Single(store.QuarantineReasons));
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal(1, result.Value.Pushed);
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+    }
+
+    // ── N12 契约1：终止拒绝集合覆盖 sync.invalid*/validation*/payload_invalid/forbidden/
+    //    idempotency_conflict/attachment_not_staged/item_not_found ──────────────────
+    [Theory]
+    [InlineData("sync.invalid")]
+    [InlineData("sync.invalid_task_version")]
+    [InlineData("sync.validation_failed")]
+    [InlineData("sync.payload_invalid")]
+    [InlineData("sync.forbidden")]
+    [InlineData("sync.idempotency_conflict")]
+    [InlineData("sync.attachment_not_staged")]
+    [InlineData("sync.item_not_found")]
+    public async Task Terminal_rejection_codes_are_quarantined_and_later_commands_still_push(string code)
+    {
+        var otherId = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
+        var store = new Store();
+        await store.AddAsync(Id, "第一条", 1);
+        await store.AddAsync(otherId, "第二条", 2);
+        var transport = new Transport { CommandErrors = new(new[] { new OperationError(code, "服务端确定性拒绝。") }) };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(2, transport.Commands.Count);
+        var quarantined = Assert.Single(store.Quarantined);
+        Assert.Equal("task." + Id, quarantined.Key);
+        Assert.Contains(code, Assert.Single(store.QuarantineReasons));
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal(1, result.Value.Pushed);
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+    }
+
+    // ── N12 契约1：SYNC_INVALID_RESPONSE 显式分流为终止冲突而非整轮 Failed ─────────
+    [Fact]
+    public async Task Inconsistent_applied_response_is_quarantined_instead_of_failing_the_round()
+    {
+        var store = new Store();
+        await store.AddAsync(Id, "第一条", 1);
+        // 回执 outcome 非 applied：命中 SYNC_INVALID_RESPONSE 分支。
+        var transport = new Transport { Outcome = "rejected" };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        // 关键：不再整轮 Failed，而是把这条不一致回执隔离为终止冲突。
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Single(transport.Commands);
+        var quarantined = Assert.Single(store.Quarantined);
+        Assert.Equal("task." + Id, quarantined.Key);
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal(0, result.Value.Pushed);
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+    }
+
+    // ── N12 契约3：可重试失败递增 attempts 并退避，不删除队列项 ─────────────────
+    [Fact]
+    public async Task Retryable_failure_increments_attempts_and_backs_off_without_dropping_the_outbox()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            CommandErrors = new(new[] { new OperationError("sync.rate_limited", "请求过于频繁，请稍后再试。") }),
+        };
+        var service = Create(store, transport);
+
+        var first = await service.SynchronizeAsync();
+
+        Assert.False(first.IsSuccess);
+        Assert.Equal("sync.rate_limited", first.Error!.Code);
+        var pending = Assert.Single((await store.Pending()).Value);
+        Assert.Equal(1, pending.Attempts);
+        Assert.Contains(store.RetryAttempts, entry => entry.OperationId == pending.OperationId && entry.Attempts == 1);
+        var sentOnce = Assert.Single(transport.Commands);
+
+        // 退避窗口内不再重发同一命令，但队列项保留等待下一轮。
+        await service.SynchronizeAsync();
+        Assert.Same(sentOnce, Assert.Single(transport.Commands));
+        Assert.Single((await store.Pending()).Value);
+    }
+
     private static SyncService Create(Store store, Transport transport)
     {
         var auth = new Auth();
@@ -578,6 +687,8 @@ public sealed class SyncV2ServiceTests
         public bool Offline; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public int Snapshots; public OperationError? PullError; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId; public int MinClientProtocol = 2;
         /// <summary>前 N 次命令发送以“结果未知”失败（网络/超时/5xx）。</summary>
         public int UnknownFailures;
+        /// <summary>按顺序为前几次命令发送返回指定错误（用于构造服务端确定性拒绝或限流）。</summary>
+        public Queue<OperationError> CommandErrors = new();
         public OperationError UnknownError = new(SyncErrorCodes.NetworkUnavailable, "offline");
         /// <summary>null=传输不支持回执查询；false=回执不存在（404）；true=回执存在。</summary>
         public bool? ReceiptPresent;
@@ -595,6 +706,7 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
         {
             Calls.Add("push"); Commands.Add(command);
+            if (CommandErrors.Count > 0) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(CommandErrors.Dequeue()));
             if (UnknownFailures > 0) { UnknownFailures--; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(UnknownError)); }
             if (Offline) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("SYNC_NETWORK", "offline")));
             if (MigrationRequiredOnce) { MigrationRequiredOnce = false; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("sync.migration_required", "migrate"))); }
@@ -630,10 +742,12 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint e, string t, string d, object[] items, CancellationToken c = default) { Calls.Add("archive"); ArchiveId = "archive-1"; Assert.NotEmpty(items); return Result("archive-1"); }
         private static Task<OperationResult<T>> Result<T>(T value) => Task.FromResult(OperationResult<T>.Success(value));
     }
-    private sealed class Store : ILocalSyncStore, ISyncOutboxQuarantine
+    private sealed class Store : ILocalSyncStore, ISyncOutboxQuarantine, ISyncOutboxRetry
     {
         private readonly List<TaskSyncRecord> _records = []; private readonly List<TaskSyncPending> _pending = [];
         public bool ProtectPending; public int ConflictCount; public long Revision; public List<TaskSyncPending> Quarantined { get; } = [];
+        public List<string> QuarantineReasons { get; } = [];
+        public List<(string OperationId, int Attempts)> RetryAttempts { get; } = [];
         public Task AddAsync(long revision = 1)
         {
             var task = MakeTask(revision); _records.Add(new(task, false, 0, null, []));
@@ -701,8 +815,15 @@ public sealed class SyncV2ServiceTests
         }
         public Task<OperationResult> QuarantinePendingAsync(TaskSyncPending pending, string reason, CancellationToken t = default)
         {
-            Quarantined.Add(pending); ConflictCount++;
+            Quarantined.Add(pending); QuarantineReasons.Add(reason); ConflictCount++;
             _pending.RemoveAll(p => p.OperationId == pending.OperationId);
+            return Task.FromResult(OperationResult.Success());
+        }
+        public Task<OperationResult> IncrementAttemptsAsync(string operationId, int attempts, CancellationToken t = default)
+        {
+            RetryAttempts.Add((operationId, attempts));
+            var index = _pending.FindIndex(p => p.OperationId == operationId);
+            if (index >= 0) _pending[index] = _pending[index] with { Attempts = attempts };
             return Task.FromResult(OperationResult.Success());
         }
         public List<TaskSyncRecord> Replaced = [];

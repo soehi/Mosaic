@@ -115,6 +115,43 @@ public sealed class TaskTests
         Assert.Equal(restored, Assert.Single((await module.Api.ListAsync(new())).Value));
     }
     [Fact]
+    public async Task Repeated_archive_and_restore_are_idempotent_noops()
+    {
+        // 契约1（回归）：既有守卫已保证未归档任务的恢复、已归档任务的再次归档都是无操作。
+        // 本用例只锁定「重复归档→重复恢复」不产生额外版本、不写出 restoredAt 非空而 archivedAt 为空的非法状态。
+        await using var module = await Start(new());
+        var created = (await module.Api.CreateAsync(new("重复归档任务", "备注"))).Value;
+        Assert.False(created.IsArchived);
+
+        var archived = (await module.Api.SetArchivedAsync(new(created.Id, true, created.Revision))).Value;
+        Assert.True(archived.IsArchived);
+        Assert.NotNull(archived.ArchivedAtUtc);
+        Assert.Null(archived.RestoredAtUtc);
+
+        // 重复归档：已归档任务再次归档为无操作，不推进 revision，也不改写归档时间。
+        var archivedAgain = (await module.Api.SetArchivedAsync(new(created.Id, true, archived.Revision))).Value;
+        Assert.True(archivedAgain.IsArchived);
+        Assert.Equal(archived.Revision, archivedAgain.Revision);
+        Assert.Equal(archived.ArchivedAtUtc, archivedAgain.ArchivedAtUtc);
+
+        var restored = (await module.Api.SetArchivedAsync(new(created.Id, false, archivedAgain.Revision))).Value;
+        Assert.False(restored.IsArchived);
+        Assert.Null(restored.ArchivedAtUtc);
+        Assert.NotNull(restored.RestoredAtUtc);
+
+        // 重复恢复：未归档任务再次恢复为无操作，不推进 revision，也不留下非法 restoredAt 状态。
+        var restoredAgain = (await module.Api.SetArchivedAsync(new(created.Id, false, restored.Revision))).Value;
+        Assert.False(restoredAgain.IsArchived);
+        Assert.Equal(restored.Revision, restoredAgain.Revision);
+        Assert.Equal(restored.RestoredAtUtc, restoredAgain.RestoredAtUtc);
+
+        var reloaded = (await module.Api.GetAsync(created.Id)).Value;
+        Assert.False(reloaded.IsArchived);
+        Assert.Null(reloaded.ArchivedAtUtc);
+        Assert.Equal(restored.RestoredAtUtc, reloaded.RestoredAtUtc);
+        Assert.Equal(restored.Revision, reloaded.Revision);
+    }
+    [Fact]
     public async Task Completing_records_time_and_reopening_clears_it()
     {
         await using var module = await Start(new());

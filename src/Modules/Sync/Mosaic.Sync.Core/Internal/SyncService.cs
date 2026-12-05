@@ -23,7 +23,14 @@ internal sealed class SyncService(
     ITaskTransferApi? tasks = null) : ISyncApi
 {
     private const string OrphanPendingCode = "sync.orphan_pending";
+    private static readonly TimeSpan MaxRetryBackoff = TimeSpan.FromSeconds(300);
     private readonly SemaphoreSlim _mutex = new(1, 1);
+    /// <summary>
+    /// 可重试失败（网络/超时/5xx/限流）的退避状态，以队列项 Key 索引：记录已尝试次数与下一次可重试时间。
+    /// store 实现可选能力 <see cref="ISyncOutboxRetry"/>（桌面 SQLite 已实现）时同时把 attempts 写回 outbox，
+    /// 退避在进程重启后仍然有效；未实现时此字典退化为进程内记账，outbox 行本身原样保留、绝不删除。
+    /// </summary>
+    private readonly Dictionary<string, RetryState> _retry = new(StringComparer.Ordinal);
     private SyncStatus _status = new(false, 0, 0, 0, null, null, null, null);
     public SyncState State { get; private set; } = new(false, null, null);
     public event EventHandler? StateChanged;
@@ -120,6 +127,10 @@ internal sealed class SyncService(
             foreach (var item in pending.Value.ToArray())
             {
                 if (conflicted.Contains(item.Key)) continue;
+                // 退避窗口内跳过该项：保持重试、不删除本地数据；不同 key 的后续项仍可继续推进。
+                // 载荷已变化（用户再次编辑了同一任务）说明这是新命令而不是同一条命令的重试，不受退避限制。
+                if (_retry.TryGetValue(item.Key, out var retryState) && retryState.Payload == item.PayloadJson
+                    && clock.GetUtcNow() < retryState.NextAttemptAtUtc) continue;
                 if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                 var command = await BuildCommandAsync(item, account, token).ConfigureAwait(false);
                 if (!command.IsSuccess)
@@ -134,7 +145,21 @@ internal sealed class SyncService(
                         if (!quarantined.IsSuccess) return Failed<SyncRunSummary>(quarantined.Error!);
                         continue;
                     }
-                    return Failed<SyncRunSummary>(command.Error!);
+                    // 账号切换属于整轮条件（待上传操作保留）：显式停止本轮而不是把它们计入重试。
+                    if (command.Error!.Code == SyncErrorCodes.Conflict) return Failed<SyncRunSummary>(command.Error!);
+                    // 非孤儿本地重建失败：显式分流，不能整轮 Failed 堵住后续队列项。
+                    if (IsTerminalRejection(command.Error!) && store is ISyncOutboxQuarantine terminalStore)
+                    {
+                        var stopped = await terminalStore.QuarantinePendingAsync(item,
+                            $"本地重建命令被拒绝（{command.Error!.Code}）：{command.Error!.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                        if (!stopped.IsSuccess) return Failed<SyncRunSummary>(stopped.Error!);
+                        _retry.Remove(item.Key);
+                        continue;
+                    }
+                    // 其余为存储瞬时错误：记一次尝试并按退避策略延后，保留队列项，继续后续项。
+                    var buildBumped = await RecordRetryableFailureAsync(item, item.OperationId, token).ConfigureAwait(false);
+                    if (!buildBumped.IsSuccess) return Failed<SyncRunSummary>(buildBumped.Error!);
+                    continue;
                 }
                 if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                 var result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
@@ -178,7 +203,18 @@ internal sealed class SyncService(
                         if (string.Equals(receipt.Value.RequestSha256, SyncCanonicalJson.Hash(command.Value), StringComparison.OrdinalIgnoreCase))
                         {
                             var committed = await MarkCommittedAsync(command.Value, receipt.Value, token).ConfigureAwait(false);
-                            if (!committed.IsSuccess) return Failed<SyncRunSummary>(committed.Error!);
+                            if (!committed.IsSuccess)
+                            {
+                                if (committed.Error!.Code != SyncErrorCodes.InvalidResponse)
+                                    return Failed<SyncRunSummary>(committed.Error!);
+                                // 已提交回执校验失败（SYNC_INVALID_RESPONSE）：隔离为终止冲突并继续后续项，不整轮堵住队列。
+                                var invalidCommitted = await StopConflictedKeyAsync(item with { OperationId = command.Value.ClientOperationId },
+                                    $"已提交回执校验失败（SYNC_INVALID_RESPONSE），队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                                if (!invalidCommitted.IsSuccess) return Failed<SyncRunSummary>(invalidCommitted.Error!);
+                                if (!invalidCommitted.Value) return Failed<SyncRunSummary>(committed.Error!);
+                                _retry.Remove(item.Key);
+                                continue;
+                            }
                             pushed++;
                             continue;
                         }
@@ -195,8 +231,13 @@ internal sealed class SyncService(
                         continue;
                     }
                     if (receipt.Error!.Code != SyncErrorCodes.CommandNotFound)
-                        // 回执仍无法确认（网络/不支持）：保持“结果未知”失败，outbox 项原样保留。
+                    {
+                        // 回执仍无法确认（网络/不支持）：保持“结果未知”失败，outbox 项原样保留，
+                        // 并记录一次可重试尝试（递增 attempts、按退避策略延后下一轮）。
+                        var bumped = await RecordRetryableFailureAsync(item, command.Value.ClientOperationId, token).ConfigureAwait(false);
+                        if (!bumped.IsSuccess) return Failed<SyncRunSummary>(bumped.Error!);
                         return Failed<SyncRunSummary>(result.Error!);
+                    }
                     // 回执确实不存在（404）：服务端未接受过该 operationId，保留同一 operationId 重发一次。
                     result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
                 }
@@ -206,15 +247,47 @@ internal sealed class SyncService(
                 {
                     conflicts++;
                     conflicted.Add(item.Key);
+                    _retry.Remove(item.Key);
                     continue;
                 }
-                if (!result.IsSuccess) return Failed<SyncRunSummary>(result.Error!);
+                if (!result.IsSuccess)
+                {
+                    // 服务端确定性拒绝（4xx 校验类，如 sync.invalid「恢复时间要求归档时间存在」）：
+                    // 同一命令重发只会得到同一错误，整轮 Failed 会让该命令每轮重试并堵住后面所有命令。
+                    // 因此用 ISyncOutboxQuarantine 转为终止冲突（记录服务端错误码与消息，用户可见），
+                    // 然后继续推送后续队列项。冲突/幂等/迁移协商类错误不在此列，仍走原有分支。
+                    if (IsTerminalRejection(result.Error!))
+                    {
+                        var quarantined = await StopConflictedKeyAsync(item with { OperationId = command.Value.ClientOperationId },
+                            $"服务端拒绝命令 {command.Value.ClientOperationId}（{result.Error!.Code}）：{result.Error!.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                        if (!quarantined.IsSuccess) return Failed<SyncRunSummary>(quarantined.Error!);
+                        // store 不支持隔离时不能静默吞掉错误：保留失败由下一轮重试，本地数据不删除。
+                        if (!quarantined.Value) return Failed<SyncRunSummary>(result.Error!);
+                        _retry.Remove(item.Key);
+                        continue;
+                    }
+                    // 可重试失败（网络/超时/5xx/限流）：递增 attempts 并按既有指数退避策略延后，outbox 原样保留。
+                    var bumped = await RecordRetryableFailureAsync(item, command.Value.ClientOperationId, token).ConfigureAwait(false);
+                    if (!bumped.IsSuccess) return Failed<SyncRunSummary>(bumped.Error!);
+                    return Failed<SyncRunSummary>(result.Error!);
+                }
                 if (result.Value.Outcome != "applied" || result.Value.Receipt.OperationId != command.Value.ClientOperationId ||
                     result.Value.Receipt.ServerRevision < command.Value.BaseServerRevision)
-                    return Failed<SyncRunSummary>(new("SYNC_INVALID_RESPONSE", "同步回执与待上传操作不一致。"));
+                {
+                    // 服务端回执与命令不一致（SYNC_INVALID_RESPONSE）：确定性损坏响应，重发只会重复失败。
+                    // 隔离为终止冲突并继续后续项，避免整轮 Failed 堵住队列。
+                    var invalid = await StopConflictedKeyAsync(item with { OperationId = command.Value.ClientOperationId },
+                        $"同步回执与命令 {command.Value.ClientOperationId} 不一致（SYNC_INVALID_RESPONSE），队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                    if (!invalid.IsSuccess) return Failed<SyncRunSummary>(invalid.Error!);
+                    // store 不支持隔离：保留失败由下一轮重试，本地数据不删除。
+                    if (!invalid.Value) return Failed<SyncRunSummary>(new(SyncErrorCodes.InvalidResponse, "同步回执与待上传操作不一致。"));
+                    _retry.Remove(item.Key);
+                    continue;
+                }
                 var authoritative = result.Value.Change ?? result.Value.Receipt.Change;
                 var marked = await store.MarkPushedAsync(command.Value.ClientOperationId, result.Value.Receipt.ServerRevision, TaskVersionOf(authoritative), token).ConfigureAwait(false);
                 if (!marked.IsSuccess) return Failed<SyncRunSummary>(marked.Error!);
+                _retry.Remove(item.Key);
                 pushed++;
             }
             var pulled = 0;
@@ -278,6 +351,48 @@ internal sealed class SyncService(
     /// <summary>网络/超时/5xx：请求可能已送达服务端，业务结果未知。</summary>
     private static bool IsUnknownOutcome(OperationError error) =>
         error.Code is SyncErrorCodes.NetworkUnavailable or SyncErrorCodes.RequestTimeout or SyncErrorCodes.ServerUnavailable;
+
+    /// <summary>
+    /// 服务端确定性拒绝（4xx 校验类）：同一命令重发只会得到同一错误，继续留在队列会每轮堵住后续命令。
+    /// 命中集合包括 sync.invalid*、sync.validation*、sync.payload_invalid、sync.forbidden、
+    /// sync.idempotency_conflict、sync.attachment_not_staged、sync.item_not_found 及同类 4xx
+    /// （invalid_task_version、idempotency_mismatch 等）。网络/超时/5xx/限流/迁移协商类不属于终止拒绝。
+    /// </summary>
+    private static bool IsTerminalRejection(OperationError error)
+    {
+        if (IsUnknownOutcome(error)) return false;
+        var code = error.Code;
+        if (string.IsNullOrEmpty(code)) return false;
+        // 限流与迁移/协议协商是暂时性的：保留重试，绝不转为终止冲突。
+        if (code is "sync.rate_limited" or "auth.rate_limited" or "device.rate_limited"
+            or "sync.migration_pending" or "sync.migration_required" or "sync.protocol_required")
+            return false;
+        return code.StartsWith("sync.invalid", StringComparison.Ordinal)      // sync.invalid、sync.invalid_task_version、sync.invalid_cursor…
+            || code.StartsWith("sync.validation", StringComparison.Ordinal)   // sync.validation*
+            || code.StartsWith("sync.payload_invalid", StringComparison.Ordinal)
+            || code is "sync.forbidden" or "sync.idempotency_conflict" or "sync.idempotency_mismatch"
+                or "sync.attachment_not_staged" or "sync.item_not_found";
+    }
+
+    /// <summary>
+    /// 记录一次可重试失败：递增该项尝试次数并按既有指数退避策略（min(300s, 2^attempts)）计算下次可重试时间。
+    /// store 实现可选能力 <see cref="ISyncOutboxRetry"/> 时把 attempts 写回 outbox；否则仅进程内记账。
+    /// 无论哪种情况都不删除本地队列项。
+    /// </summary>
+    private async Task<OperationResult> RecordRetryableFailureAsync(TaskSyncPending item, string operationId, CancellationToken token)
+    {
+        // 同一条命令的重试才累加；用户再次编辑后载荷变化，属于新命令，尝试次数从头计。
+        var sameCommand = _retry.TryGetValue(item.Key, out var state) && state!.Payload == item.PayloadJson && state.OperationId == operationId;
+        var prior = sameCommand ? state!.Attempts : item.Attempts;
+        var attempts = prior + 1;
+        _retry[item.Key] = new RetryState(operationId, item.PayloadJson, attempts, clock.GetUtcNow() + BackoffFor(attempts));
+        if (store is ISyncOutboxRetry retry)
+            return await retry.IncrementAttemptsAsync(operationId, attempts, token).ConfigureAwait(false);
+        return OperationResult.Success();
+    }
+
+    private static TimeSpan BackoffFor(int attempts)
+        => TimeSpan.FromSeconds(Math.Min(MaxRetryBackoff.TotalSeconds, Math.Pow(2, Math.Clamp(attempts, 1, 9))));
 
     private static long? TaskVersionOf(JsonElement? authoritative) =>
         authoritative is { ValueKind: JsonValueKind.Object } change
@@ -559,4 +674,6 @@ internal sealed class SyncService(
         State = State with { IsBusy = value.IsRunning, PendingOperations = value.PendingOperations, ConflictCount = value.ConflictCount };
         StatusChanged?.Invoke(value); StateChanged?.Invoke(this, EventArgs.Empty);
     }
+
+    private sealed record RetryState(string OperationId, string Payload, int Attempts, DateTimeOffset NextAttemptAtUtc);
 }
