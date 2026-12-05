@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.20",
+  "currentReleaseId": "mosaic-0.19.21",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1248,6 +1248,21 @@
         "桌面手动刷新会话在签出或换账号后丢弃旧响应。"
       ],
       "contentSha256": "4429BE45D7D5C54500578219445129791B0999880AD73BE6F2BCA2FA8F56E462"
+    },
+    {
+      "releaseId": "mosaic-0.19.21",
+      "version": "0.19.21",
+      "releasedOn": "2026-12-05",
+      "previousReleaseId": "mosaic-0.19.20",
+      "added": [],
+      "improved": [
+        "登录前创建的任务现在可以点击编辑与保存，不再提示「任务不存在」。"
+      ],
+      "fixed": [
+        "任务已在其他设备删除时提示具体原因，而不是笼统的操作失败。",
+        "断网保存更新时明确提示修改未保存，不再误导为已保存在本机。"
+      ],
+      "contentSha256": "54FF7A2D9503156AAA557608759346BAF18DF5355A51AECA90A1F62285FF8DB5"
     }
   ]
 }
