@@ -1959,6 +1959,29 @@
       "commit": "",
       "note": "2026-12-05 任命复核·N16（opus）。\n\n2026-12-05 复核代理因用户要求降低本机负载而中止；线上四项已由规划代理实测（/health=0.1.10、stream 与 capabilities 均 401），待机器空闲后补独立复核。",
       "parent": "N5"
+    },
+    {
+      "id": "N17",
+      "title": "桌面端 outbox attempts 持久化",
+      "type": "task",
+      "status": "align",
+      "goal": "把可重试失败的 attempts 与退避时间写入 sync_outbox，使重启后仍保持退避节奏。",
+      "contract": "1. SqliteTaskSyncRepository 实现 N12 引入的 ISyncOutboxRetry.IncrementAttemptsAsync：在同一事务内 UPDATE sync_outbox SET attempts=$n WHERE operation_id=$id，保持 command_json 不变；operation_id 不存在时返回失败或幂等成功（说明选择）。\n2. 重试退避时间是否需要落库：若 N12 的 _retry 仅进程内，则本轮至少要持久化 attempts；重启后 attempts 从库读取并按 2^attempts 退避，不能被重置为 0。\n3. 补用例：可重试失败后 sync_outbox.attempts 递增并落库；重建 repository 实例后该 attempts 仍可见；成功推送后该行被删除。\n4. 不改 v2 协议、不改服务端。",
+      "files": [
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs"
+      ],
+      "readonly": [
+        "src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs"
+      ],
+      "deps": [
+        "N12"
+      ],
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release 退出码 0（含 attempts 落库与跨实例可见用例）；如该测试项目不引用 Mosaic.Tasks.Sqlite，则在 tests/Mosaic.Wpf.Tests 或新建的持久化测试中验证并对齐既有做法",
+      "commit": "",
+      "note": "图外任务（N12）",
+      "parent": "N12"
     }
   ]
 }
