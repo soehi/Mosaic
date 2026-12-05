@@ -80,6 +80,8 @@
     <string name="widget_open_hint">点按查看全部</string>
     <string name="widget_signed_out">打开应用完成登录</string>
     <string name="widget_signed_out_count">未登录</string>
+    <string name="widget_action_complete">完成</string>
+    <string name="widget_action_archive">归档</string>
     <string name="settings_widget">桌面组件</string>
     <string name="settings_widget_add">添加桌面组件</string>
     <string name="settings_widget_note">长按桌面也可以从「微件」列表添加 Mosaic 任务组件。</string>

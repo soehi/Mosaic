@@ -80,6 +80,8 @@
     <string name="widget_open_hint">Tap to view all</string>
     <string name="widget_signed_out">Open the app to sign in</string>
     <string name="widget_signed_out_count">Signed out</string>
+    <string name="widget_action_complete">Done</string>
+    <string name="widget_action_archive">Archive</string>
     <string name="settings_widget">Home widget</string>
     <string name="settings_widget_add">Add home widget</string>
     <string name="settings_widget_note">You can also long-press the home screen and pick the Mosaic task widget from Widgets.</string>
