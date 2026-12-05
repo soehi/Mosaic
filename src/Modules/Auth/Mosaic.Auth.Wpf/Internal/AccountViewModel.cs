@@ -606,11 +606,16 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
 
     private async Task RefreshSessionsAsync()
     {
-        ++_sessionRevision;
+        // 记录发起请求时的账号上下文。签出或换账号可能发生在等待响应期间，此时旧账号的会话
+        // 列表不属于当前页面，回填会覆盖新账号的数据（或让已登出的页面重新出现会话）。
+        var revision = ++_sessionRevision;
+        var accountId = _auth.State.Account?.UserId;
+        var server = _auth.State.Server;
         SessionsBusy = true;
         try
         {
             var result = await _auth.ListSessionsAsync(_lifetime.Token).ConfigureAwait(true);
+            if (IsStaleSessionResponse(revision, accountId, server)) return;
             if (!result.IsSuccess)
             {
                 Fail(AuthLocalization.Error(result.Error));
@@ -620,6 +625,12 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         }
         finally { SessionsBusy = false; }
     }
+
+    private bool IsStaleSessionResponse(long revision, Guid? accountId, Uri? server) =>
+        revision != _sessionRevision
+        || !IsSignedIn
+        || _auth.State.Account?.UserId != accountId
+        || _auth.State.Server != server;
 
     private async Task RevokeSessionAsync(string? sessionId)
     {
@@ -1125,7 +1136,12 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         var state = _auth.State;
         if (!_optionsLoaded || state == _refreshState) return;
         if (_refreshState?.Account?.UserId != state.Account?.UserId || _refreshState?.Server != state.Server)
+        {
+            // 签出、换账号或换服务器都会终止旧的会话上下文：此前发出的会话列表请求即使
+            // 返回，也属于旧上下文，不能回填到页面上。
+            ++_sessionRevision;
             ReplaceSessions([]);
+        }
         _refreshState = state;
         _contextRefresh?.Cancel();
         if (state.Status != AuthStatus.SignedIn) return;

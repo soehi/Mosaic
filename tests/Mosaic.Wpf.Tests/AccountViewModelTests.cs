@@ -31,6 +31,7 @@ public sealed class AccountViewModelTests
 {
     private static readonly Uri Server = new("https://sync.example.com/");
     private static readonly AuthAccountDto Account = new(Guid.Parse("11111111-1111-1111-1111-111111111111"), "user@example.com", "用户");
+    private static readonly AuthAccountDto OtherAccount = new(Guid.Parse("33333333-3333-3333-3333-333333333333"), "other@example.com", "另一个用户");
 
     private sealed class FakeAuth : IAuthApi
     {
@@ -49,6 +50,8 @@ public sealed class AccountViewModelTests
         public OperationResult DeleteResult = OperationResult.Success();
         public List<AuthSessionInfoDto> SessionsResult { get; set; } = [];
         public Task<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>? PendingSessions { get; set; }
+        // 按调用顺序交付待定结果：手动刷新和随后的自动刷新可以各自挂起，互不串结果。
+        public Queue<Task<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>> PendingSessionRequests { get; } = [];
         public DeviceAuthorizationDto DeviceAuthorization { get; set; } = new(
             "device-code", "BAADC832", new Uri("https://sync.example.com/device"), new Uri("https://sync.example.com/device?code=BAADC832"), 600, 5);
         public Task<OperationResult<AuthPolicyDto>> GetPolicyAsync(CancellationToken cancellationToken = default) =>
@@ -89,6 +92,7 @@ public sealed class AccountViewModelTests
         public Task<OperationResult<IReadOnlyList<AuthSessionInfoDto>>> ListSessionsAsync(CancellationToken cancellationToken = default)
         {
             ListSessionsCalls++;
+            if (PendingSessionRequests.Count > 0) return PendingSessionRequests.Dequeue();
             return PendingSessions ?? Task.FromResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success(SessionsResult));
         }
         public Task<OperationResult> RevokeSessionAsync(string sessionId, CancellationToken cancellationToken = default)
@@ -576,6 +580,85 @@ public sealed class AccountViewModelTests
         Assert.Equal(1, signedIn.Auth.ListSessionsCalls);
         Assert.Equal(2, signedIn.ViewModel.Sessions.Count);
         Assert.True(signedIn.ViewModel.HasSessions);
+    });
+
+    [Fact]
+    public Task Manual_session_refresh_discards_a_list_that_returns_after_sign_out() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        fixture.Settings.Values["sync.enabled"] = false;
+        await fixture.ViewModel.InitializeAsync();
+        Assert.Empty(fixture.ViewModel.Sessions);
+
+        var pending = new TaskCompletionSource<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>();
+        fixture.Auth.PendingSessions = pending.Task;
+        var refresh = fixture.ViewModel.RefreshSessionsCommand.ExecuteAsync(null);
+        Assert.True(fixture.ViewModel.SessionsBusy);
+
+        // 请求尚未返回时外部签出：旧账号的会话列表不允许回填到已登出的页面。
+        fixture.Auth.State = AuthState.SignedOut(Server);
+        fixture.Auth.RaiseStateChanged();
+        var now = DateTimeOffset.UtcNow;
+        pending.SetResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success(
+            [new("stale", "旧会话", "windows", now, now, now.AddDays(1), true)]));
+        await refresh;
+
+        Assert.Empty(fixture.ViewModel.Sessions);
+        Assert.False(fixture.ViewModel.HasMessage);
+        Assert.False(fixture.ViewModel.SessionsBusy);
+    });
+
+    [Fact]
+    public Task Manual_session_refresh_never_overwrites_the_new_account_after_a_switch() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        fixture.Settings.Values["sync.enabled"] = false;
+        var now = DateTimeOffset.UtcNow;
+        fixture.Auth.SessionsResult = [new("a-1", "A 的桌面", "windows", now, now, now.AddDays(1), true)];
+        await fixture.ViewModel.InitializeAsync();
+        Assert.Equal("a-1", Assert.Single(fixture.ViewModel.Sessions).Id);
+
+        // A 的手动刷新挂起；随后切换到 B，B 的自动刷新同步返回自己的列表。
+        var stale = new TaskCompletionSource<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>();
+        fixture.Auth.PendingSessionRequests.Enqueue(stale.Task);
+        var refresh = fixture.ViewModel.RefreshSessionsCommand.ExecuteAsync(null);
+        Assert.True(fixture.ViewModel.SessionsBusy);
+
+        fixture.Auth.SessionsResult = [new("b-1", "B 的手机", "android", now, now, now.AddDays(2), false)];
+        fixture.Auth.State = new AuthState(AuthStatus.SignedIn, OtherAccount, Server);
+        fixture.Auth.RaiseStateChanged();
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+        Assert.Equal(OtherAccount.Email, fixture.ViewModel.AccountEmail);
+        Assert.Equal("b-1", Assert.Single(fixture.ViewModel.Sessions).Id);
+
+        stale.SetResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success(
+            [new("a-1", "A 的桌面", "windows", now, now, now.AddDays(1), true)]));
+        await refresh;
+
+        // A 的旧响应被丢弃，B 的列表保持原样，页面不出现旧账号的错误提示。
+        Assert.Equal("b-1", Assert.Single(fixture.ViewModel.Sessions).Id);
+        Assert.False(fixture.ViewModel.HasMessage);
+        Assert.False(fixture.ViewModel.SessionsBusy);
+    });
+
+    [Fact]
+    public Task Manual_session_refresh_failure_still_shows_the_error() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        fixture.Settings.Values["sync.enabled"] = false;
+        await fixture.ViewModel.InitializeAsync();
+
+        var pending = new TaskCompletionSource<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>();
+        fixture.Auth.PendingSessions = pending.Task;
+        var refresh = fixture.ViewModel.RefreshSessionsCommand.ExecuteAsync(null);
+        pending.SetResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Failure(
+            new(AuthErrorCodes.NetworkUnavailable, "offline")));
+        await refresh;
+
+        Assert.True(fixture.ViewModel.IsError);
+        Assert.True(fixture.ViewModel.HasMessage);
+        Assert.False(fixture.ViewModel.SessionsBusy);
     });
 
     [Theory]

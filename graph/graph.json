@@ -606,7 +606,8 @@
       "contract": "自动刷新不占用页面提示。签出或换账号后丢弃旧响应。手动刷新保留错误反馈。",
       "files": [
         "src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs",
-        "tests/Mosaic.Wpf.Tests/PresentationTests.cs"
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
+        "tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs"
       ],
       "readonly": [
         "docs/implementation-status.md"
@@ -619,7 +620,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；限制网络速度，打开账户与备份并复测账号切换。",
       "commit": "",
-      "note": "本地优先随 e53350c 发布，WPF 记录为 199 项通过。待结合分区导航在真实界面复测。"
+      "note": "本地优先随 e53350c 发布，WPF 记录为 199 项通过。2026-12-05 补手动刷新时序校验：RefreshSessionsAsync 捕获版本与账号标识，签出或换账号后丢弃旧响应，失败仍提示；AccountViewModelTests 新增签出、A→B 切换、失败反馈三条用例。dotnet test tests/Mosaic.Wpf.Tests -c Release 203/203 通过（基线 200 + 新增 3），--filter-class Mosaic.Wpf.Tests.AccountViewModelTests 50/50 通过。待独立复核后填写 commit，并限制网络速度在真实界面复测账号切换。"
     },
     {
       "id": "WIN-ACCOUNT-NAV",
