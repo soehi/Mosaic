@@ -67,6 +67,7 @@
     <sys:String x:Key="Tasks.Refresh.NotFound">任务不存在或已删除，无法进入编辑。</sys:String>
     <sys:String x:Key="Tasks.Refresh.DeletedElsewhere">任务已在其他设备删除，无法进入编辑。</sys:String>
     <sys:String x:Key="Tasks.Error.NetworkQueued">网络不可用，修改已保存在本机，联网后自动同步。</sys:String>
+    <sys:String x:Key="Tasks.Error.NetworkDeferred">网络不可用，暂无法核对最新版本；修改未保存，请恢复网络后重试。</sys:String>
     <sys:String x:Key="Tasks.Refresh.NetworkUnavailable">网络不可用，无法刷新任务，未进入编辑。</sys:String>
     <sys:String x:Key="Tasks.Refresh.Unavailable">版本服务不可用，暂时无法进入编辑。</sys:String>
     <sys:String x:Key="Tasks.Refresh.Failed">无法刷新任务，未进入编辑。</sys:String>

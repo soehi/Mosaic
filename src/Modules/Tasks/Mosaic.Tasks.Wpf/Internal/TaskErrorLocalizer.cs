@@ -7,6 +7,11 @@ internal static class TaskErrorLocalizer
 {
     internal static string Localize(OperationError error, TaskConstraintsDto? constraints = null)
     {
+        // 编辑前核对最新版本时断网：修改发生在写盘之前，实际未保存，必须明确告知“未保存”，
+        // 与“已写盘、仅后台同步排队”的 SYNC_NETWORK 区分。该判断必须先于下面的 SYNC_NETWORK 分支。
+        if (error.MessageKey == "Tasks.Error.NetworkDeferred")
+            return TaskLocalization.Localize(
+                "Tasks.Error.NetworkDeferred", "网络不可用，暂无法核对最新版本；修改未保存，请恢复网络后重试。");
         // 同步失败不是任务写盘失败：本机已保存，仅后台同步未完成，必须给出明确、非惊恐的提示，
         // 不能落到 Tasks.Error.Internal（“任务操作失败，请重试。”）误导用户以为是保存失败。
         if (error.Code == "SYNC_NETWORK")

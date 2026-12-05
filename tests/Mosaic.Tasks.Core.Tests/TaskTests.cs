@@ -18,6 +18,13 @@ public sealed class TaskTests
     private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => new(2026, 11, 13, 0, 0, 0, TimeSpan.Zero); }
     private sealed class Ids : IIdGenerator { public Guid NewId() => Guid.NewGuid(); }
     private sealed class Diagnostics : IDiagnosticSink { public void Report(string correlationId, Exception exception) { } }
+    private sealed class OfflineVersions : ITaskVersionApi
+    {
+        public Task<OperationResult<bool>> RefreshForEditAsync(Guid taskId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<bool>.Failure(new("SYNC_NETWORK", "网络请求失败。")));
+        public Task<OperationResult<TaskSyncRecord>> ReadVersionAsync(Guid taskId, long? version, CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<TaskSyncRecord>.Failure(new("SYNC_NETWORK", "网络请求失败。")));
+    }
     private sealed class Settings : Mosaic.Settings.Contracts.ISettingsCore
     {
         public Dictionary<string, object?> Values { get; } = [];
@@ -67,6 +74,24 @@ public sealed class TaskTests
         Assert.True((await api.DeleteAsync(new(done.Id, 4))).IsSuccess);
         Assert.Equal(ErrorCodes.NotFound, (await api.GetAsync(done.Id)).Error?.Code);
         Assert.Equal("第一项", created.Title);
+    }
+    [Fact]
+    public async Task Update_when_offline_refresh_check_fails_reports_deferred_and_keeps_data_unwritten()
+    {
+        // 契约4根因：ChangeAsync 在写盘（ReplaceAsync）前调用 CheckLatestAsync；断网时返回失败，
+        // 修改并未落盘。必须返回带 Tasks.Error.NetworkDeferred 的专用错误，且仓储保持原值。
+        var repository = new MemoryTaskRepository();
+        await using var module = new TasksModule(new(repository, new Clock(), new Ids(), new Gate(), new Diagnostics(), Versions: new OfflineVersions()));
+        await module.ActivateAsync();
+        var created = (await module.Api.CreateAsync(new("原始标题", "原始备注"))).Value;
+        var failed = await module.Api.UpdateAsync(new(created.Id, "断网改名", "改后备注", created.Revision));
+        Assert.False(failed.IsSuccess);
+        Assert.Equal("SYNC_NETWORK", failed.Error!.Code);
+        Assert.Equal("Tasks.Error.NetworkDeferred", failed.Error.MessageKey);
+        var reloaded = (await module.Api.GetAsync(created.Id)).Value;
+        Assert.Equal("原始标题", reloaded.Title);
+        Assert.Equal("原始备注", reloaded.Notes);
+        Assert.Equal(created.Revision, reloaded.Revision);
     }
     [Fact]
     public async Task Archived_tasks_keep_their_data_and_receipts_but_leave_active_queries()

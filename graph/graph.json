@@ -1551,6 +1551,25 @@
       "commit": "",
       "note": "来源：WIN-SYNC 复核缺项 2。SyncService 从不调用 GetReceiptAsync，SyncCanonicalJson.Hash 生产无调用；DownloadAndReplaceAsync 不校验、attachments_json 写死 []; 客户端忽略导入 conflicts/epoch，无 migration_conflicts 传输方法。待 WIN-SYNC-CURSOR 完成。 待 WIN-SYNC-CURSOR 完成并复核后再置 todo（两者同改 SyncService.cs，不得并行）。",
       "parent": "SERVER-SYNC"
+    },
+    {
+      "id": "N1",
+      "title": "未同步任务编辑与保存修复",
+      "type": "task",
+      "status": "done",
+      "goal": "登录前创建的本地任务可进入编辑与保存；已删除墓碑与网络错误给出明确提示。",
+      "contract": "1. sync.item_not_found 时编辑与保存放行，本地为权威，不写 store。2. 已删除墓碑（200+deleted=true）阻止编辑并显示「任务已在其他设备删除」。3. SYNC_NETWORK 显示「网络不可用，修改已保存在本机，联网后自动同步。」，不遮蔽保存成功提示。4. 更新路径断网保存时文案与实际落盘语义一致（先落盘再同步，或文案改为「未能保存」）。",
+      "files": [
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；dotnet test tests/Mosaic.Wpf.Tests -c Release。真实场景：登录前创建任务后登录，点击并编辑该任务、断网保存。",
+      "commit": "5815bc0",
+      "note": "复核通过。",
+      "parent": "SERVER-SYNC"
     }
   ]
 }

@@ -379,6 +379,30 @@ public sealed class PresentationTests
     });
 
     [Fact]
+    public Task Update_network_check_failure_reports_not_saved() => Sta.Run(async () =>
+    {
+        // 更新路径：编辑前核对最新版本时断网（TaskService 返回带 Tasks.Error.NetworkDeferred 的 SYNC_NETWORK），
+        // 此时修改发生在写盘之前、并未落盘，文案必须明确“未保存”，不能沿用“已保存在本机”。
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api { SaveError = new("SYNC_NETWORK", "网络请求失败。", MessageKey: "Tasks.Error.NetworkDeferred") };
+        var versions = new VersionApi();
+        var page = await Page(api, new(), versions: versions);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "SelectCommand").ExecuteAsync(api.Item);
+        Assert.True(Get<bool>(model, "IsEditorOpen"));
+        var editor = Get<object>(model, "Editor");
+        Set(editor, "Title", "断网保存");
+        await Get<IAsyncRelayCommand>(model, "SaveCommand").ExecuteAsync(null);
+        var error = Get<string>(model, "Error");
+        Assert.Contains("网络不可用，暂无法核对最新版本；修改未保存，请恢复网络后重试。", error);
+        Assert.DoesNotContain("修改已保存在本机", error);
+        Assert.True(Get<bool>(model, "IsEditorOpen"));
+        Assert.Equal("断网保存", Get<string>(editor, "Title"));
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
     public Task Latest_filter_response_wins_and_dispatcher_remains_responsive() => Sta.Run(async () =>
     {
         var first = new TaskCompletionSource<OperationResult<IReadOnlyList<TaskItemDto>>>(TaskCreationOptions.RunContinuationsAsynchronously);

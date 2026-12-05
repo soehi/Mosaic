@@ -114,7 +114,7 @@ internal sealed class TaskService(
         Func<TaskItemDto, DateTimeOffset, TaskItemDto> change, CancellationToken ct, bool allowArchived = false, bool skipUnchanged = false)
     {
         if (await CheckLatestAsync(id, ct).ConfigureAwait(false) is { } refreshError)
-            return OperationResult<TaskItemDto>.Failure(refreshError);
+            return OperationResult<TaskItemDto>.Failure(DeferNetworkCheckFailure(refreshError));
         var found = await repository.FindAsync(id, ct).ConfigureAwait(false);
         if (!found.IsSuccess) return OperationResult<TaskItemDto>.Failure(found.Error!);
         if (found.Value is not { } current || current.Revision != revision) return OperationResult<TaskItemDto>.Failure(Conflict());
@@ -166,6 +166,15 @@ internal sealed class TaskService(
     }
     private static OperationError Conflict() => new(
         ErrorCodes.Conflict, "任务已更改或删除。请重新加载后再保存。", MessageKey: "Tasks.Error.Conflict");
+
+    // 编辑前的“核对最新版本”发生在写盘（ReplaceAsync）之前；这一步因断网失败时，修改并未落盘。
+    // 必须与“已写盘、仅后台同步排队”的 SYNC_NETWORK 语义区分：给专用 MessageKey，
+    // 由 TaskErrorLocalizer 映射成“修改未保存”，避免误报“修改已保存在本机”。
+    private static OperationError DeferNetworkCheckFailure(OperationError refreshError) =>
+        refreshError.Code == "SYNC_NETWORK"
+            ? new("SYNC_NETWORK", "网络不可用，暂无法核对最新版本；修改未保存，请恢复网络后重试。",
+                MessageKey: "Tasks.Error.NetworkDeferred")
+            : refreshError;
 
     private async Task<OperationError?> CheckLatestAsync(Guid id, CancellationToken ct)
     {
