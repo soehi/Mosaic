@@ -63,6 +63,11 @@
     <sys:String x:Key="Tasks.Error.DeleteFailed">Delete incomplete. Refresh the list to confirm.</sys:String>
     <sys:String x:Key="Tasks.Error.ReloadFailed">Reload failed. Your edits are preserved.</sys:String>
     <sys:String x:Key="Tasks.Error.NotFound">The task no longer exists. It may have been deleted.</sys:String>
+    <sys:String x:Key="Tasks.Refresh.NotSignedIn">Sign in before editing tasks.</sys:String>
+    <sys:String x:Key="Tasks.Refresh.NotFound">The task no longer exists or was deleted, so it cannot be edited.</sys:String>
+    <sys:String x:Key="Tasks.Refresh.NetworkUnavailable">The network is unavailable, so the task could not be refreshed. The editor was not opened.</sys:String>
+    <sys:String x:Key="Tasks.Refresh.Unavailable">The version service is unavailable. The editor cannot open right now.</sys:String>
+    <sys:String x:Key="Tasks.Refresh.Failed">The task could not be refreshed. The editor was not opened.</sys:String>
     <sys:String x:Key="Tasks.Error.Conflict">The task changed or was deleted. Reload before saving again.</sys:String>
     <sys:String x:Key="Tasks.Error.StorageUnavailable">Local storage is temporarily unavailable. Try again.</sys:String>
     <sys:String x:Key="Tasks.Error.CapabilityUnavailable">Tasks are currently unavailable.</sys:String>

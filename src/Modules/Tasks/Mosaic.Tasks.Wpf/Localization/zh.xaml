@@ -63,6 +63,11 @@
     <sys:String x:Key="Tasks.Error.DeleteFailed">删除未完成，请刷新列表确认。</sys:String>
     <sys:String x:Key="Tasks.Error.ReloadFailed">重新加载失败，编辑内容已保留。</sys:String>
     <sys:String x:Key="Tasks.Error.NotFound">任务不存在，可能已被删除。</sys:String>
+    <sys:String x:Key="Tasks.Refresh.NotSignedIn">请先登录账号后再编辑任务。</sys:String>
+    <sys:String x:Key="Tasks.Refresh.NotFound">任务不存在或已删除，无法进入编辑。</sys:String>
+    <sys:String x:Key="Tasks.Refresh.NetworkUnavailable">网络不可用，无法刷新任务，未进入编辑。</sys:String>
+    <sys:String x:Key="Tasks.Refresh.Unavailable">版本服务不可用，暂时无法进入编辑。</sys:String>
+    <sys:String x:Key="Tasks.Refresh.Failed">无法刷新任务，未进入编辑。</sys:String>
     <sys:String x:Key="Tasks.Error.Conflict">任务已更改或删除。请重新加载后再保存。</sys:String>
     <sys:String x:Key="Tasks.Error.StorageUnavailable">本地存储暂时不可用，请重试。</sys:String>
     <sys:String x:Key="Tasks.Error.CapabilityUnavailable">任务功能当前不可用。</sys:String>

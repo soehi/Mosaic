@@ -317,15 +317,17 @@ internal sealed class SyncService(
     }
     internal async Task<OperationResult<bool>> RefreshTaskForEditAsync(Guid id, CancellationToken token)
     {
-        if (auth.State.Status != AuthStatus.SignedIn) return OperationResult<bool>.Success(false);
+        if (auth.State.Status != AuthStatus.SignedIn)
+            return OperationResult<bool>.Failure(new(SyncErrorCodes.NotSignedIn, "请先登录账号后再编辑任务。"));
         await _mutex.WaitAsync(token).ConfigureAwait(false);
         try
         {
             var identity = auth.State;
             var response = await FetchTaskAsync(identity, id, null, token).ConfigureAwait(false);
             if (!response.IsSuccess)
-                return response.Error!.Code is "sync.item_not_found" or "NotFound" or SyncErrorCodes.NetworkUnavailable
-                    ? OperationResult<bool>.Success(false) : OperationResult<bool>.Failure(response.Error);
+                // 未登录/任务不存在/网络不可用时必须让调用方看到具体原因并阻止进入编辑，
+                // 不能折叠成 Success(false) 让界面误以为刷新成功。
+                return OperationResult<bool>.Failure(response.Error!);
             if (string.IsNullOrEmpty(response.Value.Epoch))
                 return OperationResult<bool>.Failure(new("SYNC_INVALID_RESPONSE", "当前任务响应缺少同步基线。"));
             var record = ParseTaskResponse(response.Value.Item, id, null);
