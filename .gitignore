@@ -21,3 +21,5 @@ TestResults/
 *.log
 !src/Modules/FloatingWindows/Mosaic.FloatingWindows.Sqlite/
 .graph/evidence/
+
+mobile-android/.kotlin/
