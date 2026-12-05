@@ -1578,7 +1578,7 @@
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增黄金用例与未知在途重试用例）",
       "commit": "21e6705",
       "note": "2026-12-05 复核·N2（opus）判定通过：五项黄金值独立复算一致，110/110，未改服务端与 DTO。缺项无。",
-      "parent": "LEGACY-PAIRING"
+      "parent": "SERVER-SYNC"
     },
     {
       "id": "N3",
@@ -1626,7 +1626,7 @@
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增「回执 404 后重发成功」与「回执摘要不一致标记为冲突」用例）",
       "commit": "9c560e8",
       "note": "2026-12-05 复核·N4（opus）通过：ReturnUnknownToReady 仅改 state/重算退避并保留标识，摘要不一致改判冲突，404 同 operationId 重发；106/106，diff 与证据逐字节一致；退避 1.6s–300s 且 attempt_count 递增，无快速重试。",
-      "parent": "LEGACY-PAIRING"
+      "parent": "SERVER-SYNC"
     },
     {
       "id": "N5",
@@ -1683,7 +1683,7 @@
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release（退出码 0，含新增断言：未完成行的徽标不可见、已完成行的徽标可见）",
       "commit": "5a51896",
       "note": "2026-12-05 复核·N6（opus）判定通过：默认 Collapsed/完成 Visible，列宽 34 未动，无障碍名称保留，Wpf.Tests 214/214。附注：TaskPeekView/TaskFloatingContent 另有独立空心圆环（属窥视/悬浮界面完成按钮），不在本节点范围。",
-      "parent": "WIN-TASKS"
+      "parent": "WIN-HOST"
     },
     {
       "id": "N7",
@@ -1710,7 +1710,7 @@
       "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.SyncFeedbackInstrumentedTest（退出码 0；新增用例覆盖 failed/conflict 时状态栏显示失败、pending 时显示待同步、详情页离线保存与冲突提示）",
       "commit": "",
       "note": "",
-      "parent": "ANDROID-M3-DATA"
+      "parent": "ANDROID-M4-WIDGET"
     },
     {
       "id": "N8",
@@ -1823,7 +1823,7 @@
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增 conflict/blocked 后 Detail 保留提示与保存失败提示用例）",
       "commit": "",
       "note": "",
-      "parent": "LEGACY-PAIRING"
+      "parent": "N13"
     },
     {
       "id": "N12",
@@ -1853,7 +1853,7 @@
       "accept": "dotnet build Mosaic.sln -c Release、dotnet test tests/Mosaic.Tasks.Core.Tests -c Release、dotnet test tests/Mosaic.Sync.Core.Tests -c Release、dotnet test tests/Mosaic.Architecture.Tests -c Release 全部退出码 0；含终止码新集合、attempts 落库与跨实例可见、重复归档/恢复用例",
       "commit": "1ae776f",
       "note": "2026-12-05 复核·N12-R2（opus）通过：终止码 8 个全命中且限流/迁移/协议仍排除，sync.item_not_found 在 push 路径不可达不误杀；SYNC_INVALID_RESPONSE 与非 orphan 失败已分流；ISyncOutboxRetry 在 Persistence.Contracts、Sqlite 同事务落库；public-api 补登 5 项后 Architecture 5/5；TaskService 净差异 0。构建 0 警告，Tasks 41/Sync 77/Architecture 5/Storage.Sqlite 36 全绿。非阻断项（记录）：①缺非 orphan 重建失败用例（假 Store 无法注入）；②实施记录随 N3 汇总；③注释称退避跨重启有效不准确（仅 attempts 持久化，NextAttemptAtUtc 在内存）；④注释遗留「恢复时间缺归档时间」示例；⑤存量 sync.migration_conflict/epoch_floor_mismatch 仍会整轮 Failed 且跳过 pull（非本节点引入，另立 N19）。",
-      "parent": "WIN-SYNC"
+      "parent": "WIN-SYNC-RECOVERY"
     },
     {
       "id": "N13",
@@ -1885,7 +1885,7 @@
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0（覆盖附件清单渲染、codec 往返/拒绝、下载校验成功/失败/404）；在模拟器安装 debug APK 后用 adb 广播触发附件下载 action，logcat 证明 WidgetActionReceiver 解析并尝试入队、进程不崩溃；真机完整点击与打开流程由 0.3.18 发布后用户确认，作为外部验收记录在案",
       "commit": "fe9ba6c",
       "note": "2026-12-05 复核·N13（opus）通过：代码契约 1-4 全过（123/123），运行期广播证据关闭「接收器→WorkManager 真实分发」缺项（Start proc→WidgetTaskActionWorker→FAILURE reschedule=false，pid 不变、无 crash；非法 GUID 被拒）。用户真机确认项（N15/用户验收）：①真实 widget 点击的 fill-in→PendingIntent 合并；②下载成功至 FileProvider 打开；③附件区块真机可读性；④前台 Toast 可见性（Android 15 后台抑制，N18 改通知）；⑤线上版本已实际为 0.1.10（原记录只写依赖 0.1.9）。",
-      "parent": "LEGACY-PAIRING"
+      "parent": "SERVER-ATTACHMENTS"
     },
     {
       "id": "N14",
