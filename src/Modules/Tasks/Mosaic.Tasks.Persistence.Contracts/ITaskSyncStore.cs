@@ -27,3 +27,13 @@ public interface ILocalSyncStore
     /// <summary>Commits the staged snapshot with the same epoch/cursor pair; the durable outbox is preserved.</summary>
     Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, SettingsRestoreOperation? settings, ISettingsRestoreTransaction? settingsRestore, CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Optional <see cref="ILocalSyncStore"/> capability: an outbox entry whose local item no longer
+/// exists cannot be rebuilt from local state. The store must move it into a terminal, user-visible
+/// conflict record and drop it from the durable queue so later synchronization rounds can proceed.
+/// </summary>
+public interface ISyncOutboxQuarantine
+{
+    Task<OperationResult> QuarantinePendingAsync(TaskSyncPending pending, string reason, CancellationToken cancellationToken = default);
+}

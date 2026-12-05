@@ -22,6 +22,7 @@ internal sealed class SyncService(
     ISettingsRestoreValidator? settingsValidator = null,
     ITaskTransferApi? tasks = null) : ISyncApi
 {
+    private const string OrphanPendingCode = "sync.orphan_pending";
     private readonly SemaphoreSlim _mutex = new(1, 1);
     private SyncStatus _status = new(false, 0, 0, 0, null, null, null, null);
     public SyncState State { get; private set; } = new(false, null, null);
@@ -109,7 +110,20 @@ internal sealed class SyncService(
             foreach (var item in pending.Value.ToArray())
             {
                 var command = await BuildCommandAsync(item, token).ConfigureAwait(false);
-                if (!command.IsSuccess) return Failed<SyncRunSummary>(command.Error!);
+                if (!command.IsSuccess)
+                {
+                    // 历史恢复/重建可能只留下 outbox 项却删掉了任务行。该项已无法从本地重建命令，
+                    // 转为终止冲突并清出队列，避免每一轮同步都在同一条目上永久失败。
+                    if (command.Error!.Code == OrphanPendingCode && store is ISyncOutboxQuarantine quarantine)
+                    {
+                        var reason = $"本地任务记录已不存在，队列项 {item.OperationId} 转为终止冲突（{item.Key}）。";
+                        var quarantined = await quarantine.QuarantinePendingAsync(item, reason, token).ConfigureAwait(false);
+                        // 冲突行由 store 持久化，ConflictCount 从 store.ConflictsAsync 统计，这里不重复累计。
+                        if (!quarantined.IsSuccess) return Failed<SyncRunSummary>(quarantined.Error!);
+                        continue;
+                    }
+                    return Failed<SyncRunSummary>(command.Error!);
+                }
                 var result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
                 // First contact with a legacy server state: the server demands a controlled
                 // migration before accepting any v2 command. Archive the local task list as
@@ -221,7 +235,7 @@ internal sealed class SyncService(
     }
 
     private static bool TryParseCursor(string? value, out long cursor) =>
-        long.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out cursor);
+        long.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out cursor) && cursor >= 0;
 
     private static long ParseCursorOrZero(string? value) => TryParseCursor(value, out var cursor) ? cursor : 0;
 
@@ -231,7 +245,7 @@ internal sealed class SyncService(
         if (!items.IsSuccess) return OperationResult<SyncCommand>.Failure(items.Error!);
         var id = pending.Key[5..];
         var record = items.Value.FirstOrDefault(i => string.Equals(i.Task.Id.ToString(), id, StringComparison.OrdinalIgnoreCase));
-        if (record is null) return OperationResult<SyncCommand>.Failure(new(ErrorCodes.StorageUnavailable, "找不到本地同步任务，队列未清除。"));
+        if (record is null) return OperationResult<SyncCommand>.Failure(new(OrphanPendingCode, "找不到本地同步任务，队列项为孤儿。"));
         using var payload = JsonDocument.Parse(pending.PayloadJson);
         // Outbox rows persisted before the v2 schema gate carry task payloads without the
         // required "attachments" array. Normalize in place (persisted, so the retried entry

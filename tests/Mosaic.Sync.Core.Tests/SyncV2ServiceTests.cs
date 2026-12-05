@@ -12,7 +12,9 @@ namespace Mosaic.Sync.Core.Tests;
 public sealed class SyncV2ServiceTests
 {
     private static readonly Guid Id = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-    private static TaskItemDto MakeTask(long revision = 1) => new(Id, "离线任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, revision);
+    private static TaskItemDto MakeTask(long revision = 1) => MakeTask(Id, "离线任务", revision);
+    private static TaskItemDto MakeTask(Guid id, string title, long revision) =>
+        new(id, title, "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, revision);
     [Fact]
     public async Task Outdated_client_is_blocked_with_an_explicit_update_requirement()
     {
@@ -163,17 +165,89 @@ public sealed class SyncV2ServiceTests
     }
 
     [Fact]
-    public async Task Cursor_invalid_with_pending_operations_fails_without_replacing_snapshot()
+    public async Task Cursor_invalid_with_pending_operations_rebuilds_snapshot_and_keeps_outbox()
+    {
+        using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"远端任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":2,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store();
+        await store.AddAsync();
+        // 推送返回冲突而不是失败：待发项必须留到 pull 阶段，真正覆盖 410/游标失效 → 重建快照路径。
+        var transport = new Transport
+        {
+            Outcome = "conflict",
+            PullError = new("sync.cursor_invalid", "游标失效"),
+            Snapshot = new SyncSnapshot("s", 1, "epoch", "5", "2", [new("task", Id.ToString("D"), 2, false, payload.RootElement, [], 2)], []),
+        };
+        var service = Create(store, transport);
+        var result = await service.SynchronizeAsync();
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:pull:snapshot", string.Join(':', transport.Calls));
+        Assert.Single((await store.Pending()).Value);
+        Assert.Equal(1, store.ReplaceCalls);
+        Assert.Equal(5, store.LastReplaceCursor);
+        Assert.Equal(5, store.Cursor);
+        Assert.Equal(1, result.Value.Conflicts);
+    }
+
+    [Fact]
+    public async Task Restore_keeps_local_only_pending_task_and_next_upload_clears_outbox()
+    {
+        var localId = Guid.NewGuid();
+        using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"远端任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store();
+        await store.AddAsync(localId, "本机待发");
+        var transport = new Transport
+        {
+            Snapshot = new SyncSnapshot("s", 1, "epoch", "7", "2", [new("task", Id.ToString("D"), 1, false, payload.RootElement, [], 1)], []),
+        };
+        var service = Create(store, transport);
+        var restore = await service.DownloadAndReplaceAsync();
+        Assert.True(restore.IsSuccess, restore.Error?.Message);
+        var restored = (await store.ListItemsAsync()).Value;
+        Assert.Contains(restored, record => record.Task.Id == localId && record.Task.Title == "本机待发");
+        Assert.Contains(restored, record => record.Task.Id == Id);
+        Assert.Single((await store.Pending()).Value);
+
+        var upload = await service.UploadTasksAsync();
+        Assert.True(upload.IsSuccess, upload.Error?.Message);
+        Assert.Equal(1, upload.Value.Pushed);
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Contains((await store.ListItemsAsync()).Value, record => record.Task.Id == localId);
+    }
+
+    [Fact]
+    public async Task Orphan_outbox_entry_is_quarantined_and_next_round_pulls_normally()
     {
         var store = new Store();
         await store.AddAsync();
-        var transport = new Transport { OutboxFail = true, PullError = new("sync.cursor_invalid", "游标失效") };
+        store.DropProjection();
+        var transport = new Transport();
         var service = Create(store, transport);
         var result = await service.SynchronizeAsync();
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        // 孤儿项在上传阶段被隔离，命令不会发送；本轮继续 pull，后续轮次照常。
+        Assert.Equal("pull", string.Join(':', transport.Calls));
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Single(store.Quarantined);
+        Assert.Equal(1, store.ConflictCount);
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+
+        transport.Calls.Clear();
+        var next = await service.SynchronizeAsync();
+        Assert.True(next.IsSuccess, next.Error?.Message);
+        Assert.Equal("pull", string.Join(':', transport.Calls));
+        Assert.Equal(0, next.Value.Pushed);
+    }
+
+    [Fact]
+    public async Task Negative_snapshot_cursor_is_rejected_as_invalid()
+    {
+        var store = new Store();
+        var transport = new Transport { Snapshot = new SyncSnapshot("s", 1, "epoch", "-1", "0", [], []) };
+        var service = Create(store, transport);
+        var result = await service.DownloadAndReplaceAsync();
         Assert.False(result.IsSuccess);
-        Assert.Equal("store.outbox", result.Error!.Code);
-        Assert.Single((await store.Pending()).Value);
-        Assert.Equal(0, transport.Snapshots);
+        Assert.Equal(SyncErrorCodes.SnapshotInvalid, result.Error!.Code);
+        Assert.Equal(0, store.ReplaceCalls);
     }
 
     [Fact]
@@ -218,13 +292,12 @@ public sealed class SyncV2ServiceTests
     }
     private sealed class Transport : ISyncTransport
     {
-        public bool Offline; public bool OutboxFail; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public int Snapshots; public OperationError? PullError; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId; public int MinClientProtocol = 2;
+        public bool Offline; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public int Snapshots; public OperationError? PullError; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId; public int MinClientProtocol = 2;
         public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, MinClientProtocol, "epoch", "ready", [], false, "test"));
         public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
         {
             Calls.Add("push"); Commands.Add(command);
             if (Offline) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("SYNC_NETWORK", "offline")));
-            if (OutboxFail) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("store.outbox", "outbox offline")));
             if (MigrationRequiredOnce) { MigrationRequiredOnce = false; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("sync.migration_required", "migrate"))); }
             var item = new SyncAuthoritative(command.Kind, command.Key, command.BaseServerRevision + 1, command.Deleted, command.Payload, []);
             return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, "1", "1", null, []), "1", "1", [item], null, "epoch"));
@@ -239,41 +312,84 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint e, string t, string d, object[] items, CancellationToken c = default) { Calls.Add("archive"); ArchiveId = "archive-1"; Assert.NotEmpty(items); return Result("archive-1"); }
         private static Task<OperationResult<T>> Result<T>(T value) => Task.FromResult(OperationResult<T>.Success(value));
     }
-    private sealed class Store : ILocalSyncStore
+    private sealed class Store : ILocalSyncStore, ISyncOutboxQuarantine
     {
         private readonly List<TaskSyncRecord> _records = []; private readonly List<TaskSyncPending> _pending = [];
         public bool ProtectPending; public int ConflictCount; public long Revision;
-        public async Task AddAsync(long revision = 1)
+        public List<TaskSyncPending> Quarantined { get; } = [];
+        public async Task AddAsync(long revision = 1) => await AddAsync(Id, "离线任务", revision);
+        public async Task AddAsync(Guid id, string title, long revision = 1)
         {
-            var task = MakeTask(revision); _records.Add(new(task, false, 0, null, []));
-            await AddPending(revision);
+            var task = MakeTask(id, title, revision); _records.Add(new(task, false, 0, null, []));
+            await AddPending(task);
         }
-        private async Task AddPending(long revision)
+        private async Task AddPending(TaskItemDto task)
         {
-            var task = MakeTask(revision); _pending.Clear();
             using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { id = task.Id, title = task.Title, notes = task.Notes, isCompleted = task.IsCompleted, createdAtUtc = task.CreatedAtUtc, updatedAtUtc = task.UpdatedAtUtc, revision = task.Revision, completedAtUtc = task.CompletedAtUtc, archivedAtUtc = task.ArchivedAtUtc, restoredAtUtc = task.RestoredAtUtc }, SyncCanonicalJson.Options));
-            _pending.Add(new("op-1", "task", "task." + Id, doc.RootElement.GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
+            _pending.Add(new("op-" + task.Id, "task", "task." + task.Id, doc.RootElement.GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
             await Task.CompletedTask;
         }
+        /// <summary>模拟历史恢复：任务投影被删掉，但仍留下待发 outbox 项。</summary>
+        public void DropProjection() => _records.Clear();
         public Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(_records));
         public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> Pending() => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncPending>>.Success(_pending));
         public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> ListPendingAsync(CancellationToken t = default) => Pending();
-        public Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken t = default) => Task.FromResult(OperationResult<TaskSyncRecord?>.Success(_records.FirstOrDefault()));
+        public Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken t = default)
+        {
+            var record = _records.FirstOrDefault(r => "task." + r.Task.Id == key);
+            return Task.FromResult(OperationResult<TaskSyncRecord?>.Success(record));
+        }
         public long Cursor;
         public int ReplaceCalls;
         public long LastReplaceCursor = -1;
         public Task<OperationResult<long>> GetCursorAsync(CancellationToken t = default) => Task.FromResult(OperationResult<long>.Success(Cursor));
         public Task<OperationResult<string?>> GetEpochAsync(CancellationToken t = default) => Task.FromResult(OperationResult<string?>.Success("epoch"));
-        public Task<OperationResult> MarkPushedAsync(string id, long revision, CancellationToken t = default) { Revision = revision; if (_records.FirstOrDefault()?.Task.Revision == revision) _pending.RemoveAll(p => p.OperationId == id); return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> MarkPushedAsync(string id, long revision, CancellationToken t = default)
+        {
+            Revision = revision;
+            var pending = _pending.FirstOrDefault(p => p.OperationId == id);
+            if (pending is not null && _records.FirstOrDefault(r => "task." + r.Task.Id == pending.Key)?.Task.Revision == revision)
+                _pending.RemoveAll(p => p.OperationId == id);
+            return Task.FromResult(OperationResult.Success());
+        }
         public Task<OperationResult> RenamePendingAsync(string oldId, string newId, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == oldId); if (i >= 0) _pending[i] = _pending[i] with { OperationId = newId }; return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> UpdatePendingPayloadAsync(string operationId, string payloadJson, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == operationId); if (i >= 0) _pending[i] = _pending[i] with { PayloadJson = payloadJson }; return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> r, long c, string e, string? snapshotId, CancellationToken t = default) { if (ProtectPending && _pending.Count > 0) ConflictCount++; return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> QuarantinePendingAsync(TaskSyncPending pending, string reason, CancellationToken t = default)
+        {
+            Quarantined.Add(pending); ConflictCount++;
+            _pending.RemoveAll(p => p.OperationId == pending.OperationId);
+            return Task.FromResult(OperationResult.Success());
+        }
         public List<TaskSyncRecord> Replaced = [];
         public Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, long cursor, CancellationToken t = default) { Replaced.AddRange(r); StagedCursor = cursor; return Task.FromResult(OperationResult.Success()); }
-        public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> r, string e, long cursor, CancellationToken t = default) { ReplaceCalls++; LastReplaceCursor = cursor; Cursor = cursor; _records.Clear(); _records.AddRange(r); return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> r, string e, long cursor, CancellationToken t = default)
+        {
+            ReplaceCalls++; LastReplaceCursor = cursor; Cursor = cursor;
+            ReplaceProjection(r);
+            return Task.FromResult(OperationResult.Success());
+        }
         public long StagedCursor;
         public Task<OperationResult<int>> ConflictsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<int>.Success(ConflictCount));
-        public Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, long cursor, Mosaic.Settings.Contracts.SettingsRestoreOperation? settings, Mosaic.Settings.Contracts.ISettingsRestoreTransaction? settingsRestore, CancellationToken t = default) { Cursor = cursor; return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, long cursor, Mosaic.Settings.Contracts.SettingsRestoreOperation? settings, Mosaic.Settings.Contracts.ISettingsRestoreTransaction? settingsRestore, CancellationToken t = default)
+        {
+            Cursor = cursor;
+            ReplaceProjection(r);
+            return Task.FromResult(OperationResult.Success());
+        }
+        /// <summary>
+        /// 与 SQLite 适配层一致：保留仍有 pending outbox 的本地任务投影，快照内其余任务照常覆盖。
+        /// </summary>
+        private void ReplaceProjection(IReadOnlyList<TaskSyncRecord> records)
+        {
+            var pendingKeys = _pending.Where(p => p.Kind == "task").Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
+            _records.RemoveAll(record => !pendingKeys.Contains("task." + record.Task.Id));
+            foreach (var record in records)
+            {
+                var index = _records.FindIndex(existing => existing.Task.Id == record.Task.Id);
+                if (index >= 0) _records[index] = record; else _records.Add(record);
+            }
+        }
     }
     private sealed class Auth : IAuthApi
     {

@@ -8,7 +8,7 @@ using Mosaic.Tasks.Persistence.Contracts;
 namespace Mosaic.Tasks.Sqlite.Internal;
 
 /// <summary>Adapter over the task transaction store, exposed through Tasks.Contracts only.</summary>
-internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITaskSyncApi, ILocalSyncStore
+internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITaskSyncApi, ILocalSyncStore, ISyncOutboxQuarantine
 {
     Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ITaskSyncApi.ExportAsync(CancellationToken cancellationToken) => ListItemsAsync(cancellationToken);
     Task<OperationResult<IReadOnlyList<TaskSyncPending>>> ITaskSyncApi.PendingAsync(CancellationToken cancellationToken) => ListPendingAsync(cancellationToken);
@@ -85,6 +85,29 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         }, cancellationToken).ConfigureAwait(false);
         return result.Map();
     }
+    /// <summary>
+    /// 历史恢复/重建可能只留下 outbox 项而没有对应任务行。该项无法从本地重建命令，
+    /// 将其转成终止冲突：sync_conflicts 保留可诊断的原始载荷与原因，sync_outbox 删除，
+    /// 后续同步轮次不再为它反复失败。冲突记录保持可见直到用户处理。
+    /// </summary>
+    public async Task<OperationResult> QuarantinePendingAsync(TaskSyncPending pending, string reason, CancellationToken cancellationToken = default)
+    {
+        var result = await database.TransactionAsync(session =>
+        {
+            session.Execute(new("INSERT OR REPLACE INTO sync_conflicts(operation_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,created_at) VALUES($operation,$kind,$key,0,$authoritative,$local,$now)", new Dictionary<string, object?>
+            {
+                ["$operation"] = pending.OperationId,
+                ["$kind"] = pending.Kind,
+                ["$key"] = pending.Key,
+                ["$authoritative"] = JsonSerializer.Serialize(new { orphan = true, reason, attempts = pending.Attempts, operationId = pending.OperationId }, SyncJson.Options),
+                ["$local"] = pending.PayloadJson,
+                ["$now"] = DateTimeOffset.UtcNow.ToString("O")
+            }));
+            session.Execute(new("DELETE FROM sync_outbox WHERE operation_id=$operation", new Dictionary<string, object?> { ["$operation"] = pending.OperationId }));
+            return OperationResult.Success();
+        }, cancellationToken).ConfigureAwait(false);
+        return result.Map();
+    }
     public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, string? snapshotId, CancellationToken cancellationToken = default) => ApplyCoreAsync(records, cursor, epoch, snapshotId, false, cancellationToken);
     public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, CancellationToken cancellationToken = default) => ApplyCoreAsync(records, cursor, epoch, null, true, cancellationToken);
     public Task<OperationResult<int>> ConflictsAsync(CancellationToken cancellationToken = default) => CountAsync("sync_conflicts", cancellationToken);
@@ -125,7 +148,10 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                 if (count != 1) return OperationResult.Failure(new(ErrorCodes.ValidationFailed, "恢复校验失败，旧数据未修改。"));
             }
             // 恢复只替换任务投影；sync_outbox 是用户尚未送达服务端的操作，必须保留。
-            session.Execute(new("DELETE FROM task_attachments")); session.Execute(new("DELETE FROM tasks")); session.Execute(new("DELETE FROM task_sync_state")); session.Execute(new("DELETE FROM sync_conflicts"));
+            // 有未确认 outbox 项的任务行与附件也一并保留：若删掉行只留队列项，上传阶段将找不到
+            // 本地任务而无法重建命令（历史缺陷）。快照中的同 id 记录随后照常覆盖这些行。
+            ClearProjectionKeepingPending(session);
+            session.Execute(new("DELETE FROM sync_conflicts"));
             foreach (var record in records) WriteRecord(session, record);
             if (settings is not null && settingsRestore is not null)
             {
@@ -149,8 +175,9 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             if (!replace && cursor < existingCursor) return OperationResult.Failure(new(ErrorCodes.Conflict, "忽略倒退的同步响应。"));
             if (replace)
             {
-                // 快照重建只替换任务投影与游标；sync_outbox 中的未送达操作必须保留。
-                session.Execute(new("DELETE FROM task_attachments")); session.Execute(new("DELETE FROM tasks")); session.Execute(new("DELETE FROM task_sync_state"));
+                // 快照重建只替换任务投影与游标；sync_outbox 中的未送达操作必须保留，
+                // 其任务行与附件投影同样保留，快照内同 id 记录随后照常覆盖。
+                ClearProjectionKeepingPending(session);
             }
             foreach (var record in records)
             {
@@ -161,7 +188,9 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                     if (record.Deleted && local[0].Int64("server_revision") > 0 && local[0].Int64("deleted") == 0) continue;
                     if (record.ServerRevision < local[0].Int64("server_revision")) continue;
                     var pending = session.Query(new("SELECT operation_id FROM sync_outbox WHERE item_key=$key", new Dictionary<string, object?> { ["$key"] = "task." + id }));
-                    if (pending.Count > 0 && record.ServerRevision >= local[0].Int64("server_revision"))
+                    // 快照重建是整包重建语义：快照内同 id 任务照常覆盖本地行（仍保留的 outbox
+                    // 队列项继续推送）。增量拉取才把与待发项冲突的服务器版本暂存为冲突。
+                    if (!replace && pending.Count > 0 && record.ServerRevision >= local[0].Int64("server_revision"))
                     {
                         session.Execute(new("INSERT OR IGNORE INTO sync_conflicts(operation_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,created_at) VALUES($operation,'task',$key,$base,$authoritative,$local,$now)", new Dictionary<string, object?> { ["$operation"] = pending[0].String("operation_id"), ["$key"] = "task." + id, ["$base"] = record.ServerRevision, ["$authoritative"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options), ["$local"] = local[0].NullableString("payload_json"), ["$now"] = DateTimeOffset.UtcNow.ToString("O") }));
                         continue;
@@ -173,6 +202,17 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             return OperationResult.Success();
         }, token).ConfigureAwait(false);
         return result.Map();
+    }
+
+    /// <summary>
+    /// 清除任务投影，但保留仍有未确认 outbox 项的任务行及其附件。本地待发意图（新建/修改/删除）
+    /// 必须能在恢复后继续上传；只清投影会把队列项变成孤儿，令整轮同步永久失败。
+    /// </summary>
+    private static void ClearProjectionKeepingPending(ITransactionSession session)
+    {
+        session.Execute(new("DELETE FROM task_attachments WHERE task_id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
+        session.Execute(new("DELETE FROM tasks WHERE id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
+        session.Execute(new("DELETE FROM task_sync_state WHERE task_id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
     }
 
     private static void WriteRecord(ITransactionSession session, TaskSyncRecord record)
