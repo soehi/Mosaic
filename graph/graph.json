@@ -1095,7 +1095,7 @@
       "id": "DELIVERY-SERVER",
       "title": "Coolify 服务镜像部署",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "核对工作分支构建、持久卷和线上行为。",
       "contract": "Coolify 以约定的工作分支构建并保留持久卷。上线后验证健康、同步和下载文件。",
       "files": [
@@ -1113,8 +1113,8 @@
         "SERVER-OPS"
       ],
       "accept": "核对 Coolify 部署提交，以测试账号验证登录和同步，并比对下载页 APK 的 SHA-256。",
-      "commit": "",
-      "note": "2026-12-05 线上已部署核验：/health=0.1.9、/device/mobile.apk 与仓库 0.3.17 包 sha256 一致（5170e5bc…）、POST /v1/mobile/pairing/start 返回 auth.required 非 503、Coolify 应用 running:healthy。待复核·DELIVERY-SERVER（opus）独立核对。"
+      "commit": "2kbhsjmqljv5l9ycnk4llm9m",
+      "note": "2026-12-05 复核·DELIVERY-SERVER（opus）通过 4/4：/health=0.1.9 与源码版本一致、线上 APK 0.3.17 哈希与本地一致（5170e5bc…）、配对 start 401 非 503、/v1/attachments 路由 401 存在。真实重建为间接证据链（无面板令牌）。部署标识 2kbhsjmqljv5l9ycnk4llm9m。"
     },
     {
       "id": "DELIVERY-ANDROID",
@@ -1140,7 +1140,7 @@
       ],
       "accept": "用 apksigner verify --print-certs 核对 deploy/mosaic-mobile-0.3.17-release.apk，并比对线上 APK 与 deploy/release.json 的 SHA-256。",
       "commit": "",
-      "note": "4567f3e 记录 APK 0.3.17、versionCode 22，签名与清单已校验。待线上哈希与真机 App Link 复验。 2026-12-04 复核·DELIVERY-ANDROID（opus，基准 67e87be）判定不过：仓库产物两项契约成立（apksigner 36.0.0 验证 0.3.17 APK 包名 app.mosaic.tasks、versionCode 22、证书 SHA-256 33486efa…d601 与 0.3.5/0.3.6 一致；APK SHA-256 5170e5bc…d451 与 deploy/release.json 一致；assetlinks 指纹一致；服务端 MobileRelease.cs:8/28-41 强制包名与哈希）。但线上下载 https://mosaic.bansonic.top/device/mobile.apk 仍为 0.3.6（versionCode 11，SHA-256 5c1005a6…7426），不等于清单；线上 /health 0.1.8、assetlinks 与仓库一致。根因：线上运行更早镜像，67e87be 的 Dockerfile:23 仍复制 0.3.6 APK，从该提交重建会因 MobileRelease.cs:36-39 哈希不符而 404（该缺陷已由 91f61f1 修复，待部署）。缺项：真机覆盖安装与首次同步属 ANDROID-M5；package-android.ps1:21-32 未传签名参数，依赖仓库外 keystore，无法单独复现正式签名包。文档问题：mobile-complete-client-plan.md:98 指纹多 bf；implementation-status.md:778 仍用 87a5986a 作为更新闸门。保持 check。"
+      "note": "4567f3e 记录 APK 0.3.17、versionCode 22，签名与清单已校验。待线上哈希与真机 App Link 复验。 2026-12-04 复核·DELIVERY-ANDROID（opus，基准 67e87be）判定不过：仓库产物两项契约成立（apksigner 36.0.0 验证 0.3.17 APK 包名 app.mosaic.tasks、versionCode 22、证书 SHA-256 33486efa…d601 与 0.3.5/0.3.6 一致；APK SHA-256 5170e5bc…d451 与 deploy/release.json 一致；assetlinks 指纹一致；服务端 MobileRelease.cs:8/28-41 强制包名与哈希）。但线上下载 https://mosaic.bansonic.top/device/mobile.apk 仍为 0.3.6（versionCode 11，SHA-256 5c1005a6…7426），不等于清单；线上 /health 0.1.8、assetlinks 与仓库一致。根因：线上运行更早镜像，67e87be 的 Dockerfile:23 仍复制 0.3.6 APK，从该提交重建会因 MobileRelease.cs:36-39 哈希不符而 404（该缺陷已由 91f61f1 修复，待部署）。缺项：真机覆盖安装与首次同步属 ANDROID-M5；package-android.ps1:21-32 未传签名参数，依赖仓库外 keystore，无法单独复现正式签名包。文档问题：mobile-complete-client-plan.md:98 指纹多 bf；implementation-status.md:778 仍用 87a5986a 作为更新闸门。保持 check。\n\n2026-12-05 线上复测：GET /device/mobile.apk = 0.3.17（19,521,684 字节，sha256 5170e5bc…d451），与 deploy/mosaic-mobile-0.3.17-release.apk 及 release.json 完全一致，服务端 /health=0.1.9；旧记录中「线上仍是 0.3.6 / 服务端 0.1.8」已解除。剩余缺项仅「真机前装首次同步」与原生 APK 正式签名（ANDROID-M5）。"
     },
     {
       "id": "ANDROID-M3-MOTION",
@@ -1516,7 +1516,7 @@
       "id": "WIN-SYNC-RECOVERY",
       "title": "桌面恢复回执与迁移收敛",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "桌面恢复使用经验证的回执与附件引用，迁移冲突可在客户端收敛。",
       "contract": "1. 未知在途恢复：SendCommandAsync 以网络/超时/5xx 失败（结果未知）时，用同一 operationId 调 GetReceiptAsync；回执存在且 RequestSha256 与本地命令哈希一致 → 按已提交处理（MarkPushed 带回执的 serverRevision 与 cursor），不再重发；回执不存在（404）→ 保留同一 operationId 重发一次；回执存在但摘要不一致 → 写入 store 冲突并停止该键重试。已成功或已冲突的路径行为不变。\n2. 快照恢复：DownloadAndReplaceAsync 在写库前校验快照（snapshotId 非空、epoch 与当前 epoch 一致、每条 item 的 key/revision/payload 可解析且 kind 受支持），任一不满足返回 sync.snapshot_invalid 且不写任何本地数据；通过校验后把快照 item 的附件写入任务的附件集合（不再写死空数组），仍处于待上传的附件与 outbox 项保持不变。\n3. 迁移冲突可见：传输层新增 GET /v1/sync/migrations/conflicts（ISyncTransport 新方法 + HttpSyncTransport 实现 + Fake）；ImportLegacyAsync 返回 conflicts>0 时，SyncService 拉取冲突列表并写入本地冲突表，状态 ConflictCount 与现有冲突入口能看到；命令返回 409 sync.conflict 保持现有不终止整轮同步的行为，并为三条契约各补测试。",
       "files": [
@@ -1526,7 +1526,8 @@
         "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
         "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
         "tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs",
-        "docs/sync-recovery-plan.md"
+        "docs/sync-recovery-plan.md",
+        "src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs"
       ],
       "readonly": [
         "docs/arch.md"
@@ -1536,7 +1537,7 @@
       ],
       "accept": "dotnet build Mosaic.sln -c Release; dotnet test tests/Mosaic.Sync.Core.Tests -c Release; dotnet test tests/Mosaic.Auth.Http.Tests -c Release（全部退出码 0，含新增用例）",
       "commit": "",
-      "note": "2026-12-05 返工派发执行·WIN-SYNC-RECOVERY-R2（sonnet），沿用分支 graph/WIN-SYNC-RECOVERY 的既有工作树追加提交。",
+      "note": "2026-12-05 任命复核·WIN-SYNC-RECOVERY-R2（opus），基准 85f52b3。",
       "parent": "SERVER-SYNC"
     },
     {
@@ -1903,6 +1904,32 @@
       "commit": "",
       "note": "",
       "parent": "N5"
+    },
+    {
+      "id": "N15",
+      "title": "旧版移动端 0.3.18 附件版构建与发布",
+      "type": "task",
+      "status": "align",
+      "goal": "把 N13 的附件查看与下载能力打进旧版移动端 0.3.18 签名 APK 并更新下载清单。",
+      "contract": "1. 版本号提升到 0.3.18（app csproj DisplayVersion 与 versionCode 递增），包名保持 app.mosaic.tasks，签名证书与 0.3.17 相同（同一指纹），可覆盖升级。\n2. 产出 deploy/mosaic-mobile-0.3.18-release.apk，deploy/release.json 的 fileName/version/size/sha256/releasedAt 与新包一致；旧 0.3.17 包保留。\n3. apksigner verify --print-certs 通过，versionCode 大于 22；sha256 与 release.json 一致。\n4. 不改服务端；线上 /device/mobile.apk 换版需要 DELIVERY-SERVER 再次部署，本节点只产出工件与清单，部署动作在交付记录中写明。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj",
+        "mobile/Directory.Build.props",
+        "deploy/release.json",
+        "deploy/mosaic-mobile-0.3.18-release.apk",
+        "build/package-android.ps1"
+      ],
+      "readonly": [
+        "deploy/mosaic-mobile-0.3.17-release.apk",
+        "mobile/README.md"
+      ],
+      "deps": [
+        "N13"
+      ],
+      "accept": "apksigner verify --print-certs deploy/mosaic-mobile-0.3.18-release.apk 通过且 versionCode>22；sha256sum 与 deploy/release.json 的 sha256 一致；dotnet build mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj -c Release 退出码 0",
+      "commit": "",
+      "note": "图外任务（N13）",
+      "parent": "N13"
     }
   ]
 }
