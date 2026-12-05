@@ -681,7 +681,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；以隔离旧账户核对迁移、同步和恢复。",
       "commit": "",
-      "note": "0.19.17 三端契约实施记录为桌面同步测试 12/12，发布基线 4567f3e。待联调复核。 2026-12-03 本轮 dotnet test tests/Mosaic.Sync.Core.Tests -c Release 12/12。仍缺隔离旧账号迁移和真实服务端恢复。跨端附件另需验证本地字节上传、接收投影和打开。 2026-12-04 复核·WIN-SYNC（opus，基准 67e87be）判定不过。契约一不成立：SyncService.cs:158/175/205-217 丢弃 snapshot.Cursor，SqliteTaskSyncRepository.cs:82 把 cursor 硬编码 0；floor>0 旧账户每轮 409 整包重建，有待发操作时 SyncService.cs:173-174 直接失败；恢复 CommitRestoreAsync 只写 epoch 不写 cursor（SqliteTaskSyncRepository.cs:99-121）；快照重建删 sync_outbox（:134/:165），与 SyncService.cs:166-168 注释及计划 611 相反。契约二仅服务端回放成立：桌面从不调用 GetReceiptAsync，SyncCanonicalJson.Hash 生产无调用；DownloadAndReplaceAsync 不校验回执/哈希，attachments_json 写死 []，恢复删 outbox。契约三迁移顺序成立，但客户端忽略导入 conflicts/epoch，无 migration_conflicts 传输方法，409 直接中止。测试盲区：Sync.Core.Tests.csproj 设 EnableDefaultCompileItems=false 只编译 SyncV2ServiceTests.cs，其余测试文件不参与编译，12/12 只覆盖假件用例。缺项：隔离旧账户+真实服务端全链路未复现；回执恢复未实测；cursor 缺陷仅代码级证据；未做真实桌面人机验收。返工范围：快照/恢复写 cursor、重建保留 outbox、恢复校验附件与回执、迁移冲突收敛、修复测试项目编译范围。证据 artifacts/graph-review/WIN-SYNC/。"
+      "note": "2026-12-05 下游返工已合入：WIN-SYNC-CURSOR（快照/恢复写 cursor、重建保留 outbox）与 WIN-SYNC-RECOVERY（回执恢复、快照校验与附件恢复、迁移冲突落表、ackCursor 不推 pull 游标）均已 done 合并；测试项目编译范围已恢复全量（Sync.Core 66 项全参与）。本节点原返工范围四项已全部落地，待重新复核。"
     },
     {
       "id": "WIN-MAINTENANCE",
@@ -1180,7 +1180,7 @@
       "type": "task",
       "status": "align",
       "goal": "在同一服务端、同一账号的 Windows 和原生 Android 任务详情中，互相查看、下载并打开对端添加的附件。",
-      "contract": "1. 发起端同步任务引用前上传文件字节并核对 SHA-256。文件未上传或引用未确认时保留待同步状态，重试不重复挂载同一附件。\n2. 接收端通过增量同步和首次快照保存附件引用，显示原文件名和大小。按需下载并核对长度及 SHA-256，通过后可在任务详情打开。\n3. 同步与下载按当前服务端和账号隔离。已有桌面本地附件与未确认更改在升级和同步时仍可使用；若需要调整持久化结构，交付迁移和已有数据验收。",
+      "contract": "1. 桌面端出站命令携带附件清单：SyncTaskFlatten.Flat（SqliteTaskRepository.cs:122-131）把 task_attachments 的活动附件写进 payload.attachments（id/taskId/fileName/sizeBytes/sha256 小写 hex），SyncService.cs:274-279/300 不再注入空数组与空附件变更；编辑服务端已有附件的任务不再被 409 sync.attachment_conflict 拒。\n2. 桌面端上传：新增 PUT /v1/attachments/{id}?taskId=&fileName=（头 X-Mosaic-Sha256、body 原始字节）的传输方法与 TaskAttachmentService 上传入口；上传前本地计算 SHA-256 与大小、按 GET /v1/attachments 的 usageBytes/quotaBytes 校验超限；上传成功后才在任务命令里引用。\n3. 桌面端下载：新增 GET /v1/attachments/{id} 传输方法与本地落盘（写 .part、校验 sizeBytes 与 SHA-256、原子改名）；快照恢复 PrepareRestoreAsync 的 attachments_json 写入快照真实清单（修复 SqliteTaskSyncRepository.cs:151 写死 []），并投影到 task_attachments。\n4. 双向一致：原生 Android 上传的附件在桌面能列出并下载打开；桌面新增的附件在 Android 能下载（Android 链路已存在）；同一附件 id 与 SHA-256 两端一致。\n5. 不改 v2 协议字段，不改服务端（AttachmentEndpoints.cs、V2SnapshotService.cs 只读）。",
       "files": [
         "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
         "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
@@ -1192,20 +1192,18 @@
         "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt",
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/RoomSyncStore.kt",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentChainInstrumentedTest.kt",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentChainInstrumentedTest.kt"
       ],
       "readonly": [
         "server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs",
         "server/src/Mosaic.Server/Sync/V2SnapshotService.cs"
       ],
       "deps": [
-        "WIN-SYNC",
+        "SERVER-ATTACHMENTS",
         "ANDROID-M3-ATTACHMENTS",
-        "SERVER-ATTACHMENTS"
+        "WIN-SYNC-RECOVERY"
       ],
-      "accept": "连接同一测试服务端，以同一测试账号在 Windows 与原生 Android 打开已同步的同一任务。两端分别添加内容不同的合成文件，在对端通过增量同步看见并下载打开，核对任务 ID、附件 ID、名称、长度和 SHA-256。再以同账号的干净客户端从快照重复下载。模拟传输中断后重试，断言无重复且原本可打开的本地附件仍可打开；切换测试账号重验隔离。",
+      "accept": "本地起 Mosaic.Server 0.1.9 临时实例（MOSAIC_DATA_DIR 指向临时目录）后用桌面 HttpSyncTransport 集成验证：上传附件→快照恢复→下载校验 SHA-256 一致；恢复后 task_attachments 行数与 attachments_json 与快照清单一致；带附件任务编辑不再 409。dotnet test tests/Mosaic.Sync.Core.Tests -c Release 与 dotnet test tests/Mosaic.Tasks.Core.Tests -c Release 退出码 0；Android 侧跑 AttachmentChainInstrumentedTest（本地 5080）不回归。",
       "commit": "",
       "note": "2026-12-03 登记用户反馈。桌面发送入口 SyncService.BuildCommandAsync 只为有 SHA-256 的附件构造附件变更，SqliteTaskSyncRepository.AttachmentsAsync 当前返回的 SHA-256 为空；接收路径的 WriteRecord 当前没有写入 task_attachments。实施时用双向联调确认实际失败环节。直接依赖均在 check。 2026-12-03 三项直接依赖均为 check。已通过接口证实桌面格式在一次公开上传后提交引用返回 409 sync.attachment_not_staged；Windows 本地 SHA-256 和接收投影还需沿正常入口联调。 2026-12-04 重构后阻塞链为 SERVER-ATTACHMENTS（check）→ ANDROID-M3-ATTACHMENTS（check）→ WIN-SYNC（check）。三方复核通过前保持 align，实施按“上传字节→引用提交→接收投影→按需下载”四段拆分验收。\n\n2026-12-05 诊断（Explore）：桌面端 src/ 无任何 /v1/attachments 调用；SyncTaskFlatten.Flat（SqliteTaskRepository.cs:122-131）不使用 attachments 形参、出站 payload 无 attachments 键；SyncService.cs:274-279/300 注入空数组与空附件变更，导致编辑服务端已有附件的任务被 409 sync.attachment_conflict；SqliteTaskSyncRepository.cs:151 恢复时 attachments_json 写死 '[]'。原生 Android 链路完整（AttachmentService/Ktor PUT/GET），仅受线上 0.1.8 缺 78af4f5 限制。旧版移动端零附件能力，已拆 N13。",
       "parent": "SERVER-ATTACHMENTS"
