@@ -1853,7 +1853,7 @@
       "id": "N13",
       "title": "旧版移动端附件查看与下载",
       "type": "task",
-      "status": "review",
+      "status": "check",
       "goal": "旧版移动端任务详情可看到附件清单，点击可下载校验并打开，解决手机上完全看不到附件的问题。",
       "contract": "1. 任务详情（小组件展开 ReadWidgetDetailAsync 路径）在备注之后列出该任务的附件：文件名与大小；无附件时不显示该区块（现状：GetAttachmentsAsync 已存在但无调用方，附件元数据已按快照投影落库）。\n2. 附件行点击触发下载：GET /v1/attachments/{attachmentId}（Bearer 访问令牌，服务端路由见 AttachmentEndpoints.cs:82），先写 .part 临时文件，校验 sizeBytes 与 SHA-256（附件表已有 sha256 列）后原子改名；校验失败或网络错误给出可见提示并保留重试入口，不产生半截文件。\n3. 下载成功后通过系统 Intent（FileProvider + ACTION_VIEW，按扩展名取 MIME）打开文件；无可用应用时提示已保存路径。\n4. 未登录、离线或附件已被删除（404）时提示明确原因；不实现上传（旧版客户端保持只读同步语义），不改服务端 v2 协议。\n5. 手机端要真正可用还依赖线上服务端升级到 0.1.9（0.1.8 缺 78af4f5 的附件提交修复），验收记录需注明线上版本。",
       "files": [
@@ -1878,7 +1878,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0，含附件清单渲染、下载校验成功/失败、404 提示用例；APK 在模拟器安装后手动核对附件区块与打开流程",
       "commit": "",
-      "note": "2026-12-05 任命复核·N13（opus），基准 85f52b3。",
+      "note": "2026-12-05 复核·N13（opus）不通过（仅验收缺项，代码静态与单测全过）：契约 1-4 逐条通过（附件行/下载校验/FileProvider authority/file_paths 覆盖/中英文案），Mobile.Tests 123/123、APK 构建 0 警告。缺项：①模拟器安装后附件区块与打开流程未执行；②接收器→WorkManager→下载→FileProvider 打开的真实链路无运行期验证（详情集合 setPendingIntentTemplate 为本节点新增，个别 ROM 合并差异可能静默无响应）；③附件行复用详情行布局的真机可读性未核对；④验收记录未写线上实际版本（现为 0.1.9）。运行期验收移交 N15。",
       "parent": "LEGACY-PAIRING"
     },
     {
@@ -1915,7 +1915,7 @@
       "type": "task",
       "status": "align",
       "goal": "把 N13 的附件查看与下载能力打进旧版移动端 0.3.18 签名 APK 并更新下载清单。",
-      "contract": "1. 版本号提升到 0.3.18（app csproj DisplayVersion 与 versionCode 递增），包名保持 app.mosaic.tasks，签名证书与 0.3.17 相同（同一指纹），可覆盖升级。\n2. 产出 deploy/mosaic-mobile-0.3.18-release.apk，deploy/release.json 的 fileName/version/size/sha256/releasedAt 与新包一致；旧 0.3.17 包保留。\n3. apksigner verify --print-certs 通过，versionCode 大于 22；sha256 与 release.json 一致。\n4. 不改服务端；线上 /device/mobile.apk 换版需要 DELIVERY-SERVER 再次部署，本节点只产出工件与清单，部署动作在交付记录中写明。",
+      "contract": "1. 版本号提升到 0.3.18（app csproj DisplayVersion 与 versionCode 递增），包名保持 app.mosaic.tasks，签名证书与 0.3.17 相同（同一指纹），可覆盖升级。\n2. 产出 deploy/mosaic-mobile-0.3.18-release.apk，deploy/release.json 的 fileName/version/size/sha256/releasedAt 与新包一致；旧 0.3.17 包保留。\n3. apksigner verify --print-certs 通过，versionCode 大于 22；sha256 与 release.json 一致。\n4. 不改服务端；线上 /device/mobile.apk 换版需要 DELIVERY-SERVER 再次部署，本节点只产出工件与清单，部署动作在交付记录中写明。\n5. 交付时必须做运行期验收：把 0.3.18 APK 安装到模拟器（MosaicAcceptance35，D:/Android/Sdk），在应用内让任务详情列出附件行并点击，确认接收器→WorkManager→下载→FileProvider 打开链路可用（可用 adb logcat 与下载目录存在性核对），截图与原始输出存证据；同时以此关闭 N13 的验收缺项，并记录线上 /health 实际版本。",
       "files": [
         "mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj",
         "mobile/Directory.Build.props",
@@ -1930,7 +1930,7 @@
       "deps": [
         "N13"
       ],
-      "accept": "apksigner verify --print-certs deploy/mosaic-mobile-0.3.18-release.apk 通过且 versionCode>22；sha256sum 与 deploy/release.json 的 sha256 一致；dotnet build mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj -c Release 退出码 0",
+      "accept": "apksigner verify --print-certs deploy/mosaic-mobile-0.3.18-release.apk 通过且 versionCode>22；sha256sum 与 deploy/release.json 的 sha256 一致；dotnet build mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj -c Release 退出码 0；模拟器安装 0.3.18 后任务详情显示附件行且点击可下载并打开（证据含 logcat 与下载文件存在性）",
       "commit": "",
       "note": "图外任务（N13）",
       "parent": "N13"
