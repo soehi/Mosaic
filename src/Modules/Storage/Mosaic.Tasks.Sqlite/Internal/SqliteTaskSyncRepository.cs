@@ -274,6 +274,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                 ["$now"] = DateTimeOffset.UtcNow.ToString("O"), ["$baseProof"] = record.BaseProofJson,
                 ["$snapshot"] = record.SnapshotId, ["$version"] = record.TaskVersion,
             }));
+    }
 
     /// <summary>
     /// 清除任务投影，但保留仍有未确认 outbox 项的任务行及其附件。本地待发意图（新建/修改/删除）
@@ -284,7 +285,6 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         session.Execute(new("DELETE FROM task_attachments WHERE task_id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
         session.Execute(new("DELETE FROM tasks WHERE id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
         session.Execute(new("DELETE FROM task_sync_state WHERE task_id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
-    }
     }
     private async Task<OperationResult<IReadOnlyList<TaskSyncAttachment>>> AttachmentsAsync(Guid id, CancellationToken token)
     {

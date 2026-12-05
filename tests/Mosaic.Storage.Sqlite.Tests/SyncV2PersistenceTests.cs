@@ -139,7 +139,7 @@ public sealed class SyncV2PersistenceTests
             Assert.Equal("task." + localId, pending.Key);
 
             // 推送成功后队列清空，本地独有任务仍保留。
-            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 2)).IsSuccess);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 2, 1)).IsSuccess);
             Assert.Empty((await tasks.SyncStore.ListPendingAsync()).Value);
             Assert.Single((await tasks.Repository.QueryAsync(new())).Value, task => task.Id == localId);
         }
