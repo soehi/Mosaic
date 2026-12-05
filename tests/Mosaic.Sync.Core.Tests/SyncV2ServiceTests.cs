@@ -299,7 +299,7 @@ public sealed class SyncV2ServiceTests
     }
     private sealed class Transport : ISyncTransport
     {
-        public bool Offline; public bool OutboxFail; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public int Snapshots; public OperationError? PullError; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId; public int MinClientProtocol = 2;
+        public bool Offline; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public int Snapshots; public OperationError? PullError; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId; public int MinClientProtocol = 2;
         public Action? BeforeReceipt { get; set; }
         public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, MinClientProtocol, "epoch", "ready", [], false, "test"));
         public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
@@ -324,7 +324,7 @@ public sealed class SyncV2ServiceTests
     private sealed class Store : ILocalSyncStore, ISyncOutboxQuarantine
     {
         private readonly List<TaskSyncRecord> _records = []; private readonly List<TaskSyncPending> _pending = [];
-        public bool ProtectPending; public int ConflictCount; public long Revision;
+        public bool ProtectPending; public int ConflictCount; public long Revision; public List<TaskSyncPending> Quarantined { get; } = [];
         public Task AddAsync(long revision = 1)
         {
             var task = MakeTask(revision); _records.Add(new(task, false, 0, null, []));
@@ -349,7 +349,6 @@ public sealed class SyncV2ServiceTests
             var key = "op-" + (revision > 0 ? revision.ToString() : id.ToString());
             _pending.Add(new(key, "task", "task." + task.Id, doc.RootElement.GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
         }
-        }
         /// <summary>模拟历史恢复：任务投影被删掉，但仍留下待发 outbox 项。</summary>
         public void DropProjection() => _records.Clear();
         public Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(_records));
@@ -369,13 +368,12 @@ public sealed class SyncV2ServiceTests
         {
             Revision = revision;
             var pending = _pending.FirstOrDefault(p => p.OperationId == id);
-            if (pending is not null && _records.FirstOrDefault(r => "task." + r.Task.Id == pending.Key)?.Task.Revision == revision)
+            _pending.RemoveAll(p => p.OperationId == id);
+            if (pending is not null)
             {
-                _pending.RemoveAll(p => p.OperationId == id);
-                if (_records.Count != 0) _records[0] = _records[0] with { ServerRevision = revision, SourceOperation = id, TaskVersion = taskVersion };
+                var index = _records.FindIndex(r => "task." + r.Task.Id == pending.Key);
+                if (index >= 0) _records[index] = _records[index] with { ServerRevision = revision, SourceOperation = id, TaskVersion = taskVersion };
             }
-            return Task.FromResult(OperationResult.Success());
-        }
             return Task.FromResult(OperationResult.Success());
         }
         public Task<OperationResult> RenamePendingAsync(string oldId, string newId, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == oldId); if (i >= 0) _pending[i] = _pending[i] with { OperationId = newId }; return Task.FromResult(OperationResult.Success()); }
