@@ -314,7 +314,7 @@
       "id": "ANDROID-M4-WIDGET",
       "title": "M4 桌面小组件任务操作（完成与归档）",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "从桌面小组件查看任务并完成或归档。",
       "contract": "1. 保持现有组件标识 app.mosaic.tasks.widget.TaskWidgetProvider 与 res/xml/task_widget_info.xml 不变，已有桌面实例无需重新添加；不引入 Glance，不新增任何依赖。\n2. 每行任务提供「完成」与「归档」两个动作：PendingIntent 广播由 TaskWidgetProvider.onReceive 接收，在 goAsync() + IO 协程内经 container.cacheFor(account).writer 调用与应用内相同的 TaskWriter.setCompleted / setArchived（同一事务写库并入队 outbox），随后立即刷新小组件；会话为 Active 时触发一次 syncRunner.run()。\n3. 未登录或会话未就绪时不渲染任何动作按钮，也不显示原账号数据（保持现有「未登录」文案）；动作失败时保持原状、记录日志、不崩溃。\n4. 动作生效后小组件与本地数据一致：该行不再出现在待办列表，待办计数同步减少；中英文案齐全，设置页「添加小组件」入口保留。\n5. 只改 app 模块，不改 core 模块（TaskWriter、DAO、同步协议），不改服务端。",
       "files": [
@@ -335,8 +335,8 @@
         "ANDROID-M3-DATA"
       ],
       "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.TaskWidgetInstrumentedTest（退出码 0；新增用例覆盖：未登录无动作按钮、已登录触发完成后任务 isCompleted=true 且 outbox 有对应操作且组件刷新后该行消失、归档同理）",
-      "commit": "",
-      "note": "2026-12-05 任命复核·ANDROID-M4-WIDGET（opus），基准 85f52b3。",
+      "commit": "204c21d",
+      "note": "2026-12-05 复核·ANDROID-M4-WIDGET（opus）判定通过：契约 1-5 全过，独立重跑 instrumented 4/4、core 85/85（--rerun-tasks）。缺项无。",
       "parent": "ANDROID-M3-DATA"
     },
     {
