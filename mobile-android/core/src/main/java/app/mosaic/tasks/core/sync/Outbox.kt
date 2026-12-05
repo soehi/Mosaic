@@ -60,6 +60,14 @@ sealed interface PushOutcome {
 
 interface OutboxPusher {
     suspend fun push(): PushOutcome
+
+    /**
+     * 最近一次 [push] 因 409 `sync.conflict` 阻塞的任务键；没有冲突时为 null。
+     *
+     * 供同步引擎在冲突回执到达后、用户选择前对账该单项当前版本。
+     */
+    val lastConflictKey: String?
+        get() = null
 }
 
 /**
@@ -74,7 +82,12 @@ class RoomOutboxPusher(
     private val maxOperations: Int = 200,
 ) : OutboxPusher {
 
+    @Volatile
+    override var lastConflictKey: String? = null
+        private set
+
     override suspend fun push(): PushOutcome {
+        lastConflictKey = null
         store.recoverSending()
         var pushed = 0
         while (pushed < maxOperations) {
@@ -99,6 +112,7 @@ class RoomOutboxPusher(
                 when {
                     e.code == "sync.conflict" -> {
                         store.markConflict(op, e.details?.toString() ?: "{}", e.code)
+                        lastConflictKey = op.taskKey
                         return PushOutcome.Blocked
                     }
 

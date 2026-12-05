@@ -67,14 +67,20 @@ interface SyncStore {
     suspend fun recordError(serverUrl: String, code: String)
 
     /**
-     * 单项对账落盘：把服务端当前项当一条增量变更写入，游标取本地现值不推进。
+     * 单项对账落盘：把服务端当前项当一条增量变更写入，游标与 epoch 都不推进。
      *
-     * 默认实现复用 [applyPage]，由 Room 实现内置的 outbox 保护决定结果：
+     * 落盘前必须重新读取本地基线 epoch：调用方持有的 epoch 是取数前读到的，读取服务端
+     * 当前项期间可能已被另一轮同步重建为新基线（TOCTOU）。不一致时不得写投影，返回
+     * [ReconcileApplyResult.EpochMismatch] 交给下一轮快照重建。
+     *
+     * Room 实现在同一事务内完成“读基线 → 比较 → 写投影”，见 `RoomSyncStore`。
+     * 默认实现只做非事务性复核，无法提供同样的原子性。
+     *
+     * 单项变更的落盘规则与 [applyPage] 一致：
      * - 同任务存在 pending/sending/conflict 行时跳过（`skipped++`），本地意图保留；
      * - `deleted=true` 时走墓碑分支，不复活本地任务；
-     * - 无待发意图时用服务端当前 revision 覆盖投影。
-     *
-     * 默认游标不推进，避免单项校正把后续增量拉取范围带偏。
+     * - 对账项 revision 低于本地 `serverRevision` 时跳过，不用旧值覆盖新投影；
+     * - 无待发意图且 revision 不旧时用服务端当前值覆盖投影。
      */
     suspend fun applyReconciledItem(
         serverUrl: String,
@@ -82,10 +88,24 @@ interface SyncStore {
         change: SyncChangeDto,
         migrationState: String?,
         migrationStateDetail: String?,
-    ): ApplyResult {
-        val cursor = load(serverUrl)?.cursor ?: "0"
-        return applyPage(serverUrl, epoch, cursor, listOf(change), migrationState, migrationStateDetail)
+    ): ReconcileApplyResult {
+        val state = load(serverUrl)
+        val currentEpoch = state?.epoch?.takeIf { it.isNotBlank() }
+        if (state == null || !state.bootstrapped || currentEpoch != epoch) {
+            return ReconcileApplyResult.EpochMismatch(epoch, currentEpoch)
+        }
+        val result = applyPage(serverUrl, epoch, state.cursor ?: "0", listOf(change), migrationState, migrationStateDetail)
+        return ReconcileApplyResult.Applied(result.applied, result.skipped)
     }
+}
+
+/** 单项对账落盘结果。 */
+sealed interface ReconcileApplyResult {
+    /** 已按对账规则处理：`skipped` 表示本地待发意图或更旧的 revision 拦下了写入。 */
+    data class Applied(val applied: Int, val skipped: Int) : ReconcileApplyResult
+
+    /** 事务内读到的基线 epoch 与取数前不一致，未写投影、未改同步基线。 */
+    data class EpochMismatch(val expectedEpoch: String, val actualEpoch: String?) : ReconcileApplyResult
 }
 
 /**

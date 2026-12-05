@@ -9,6 +9,7 @@ import app.mosaic.tasks.core.data.db.TaskEntity
 import app.mosaic.tasks.core.data.TaskMapper.toEntity
 import app.mosaic.tasks.core.sync.ApplyResult
 import app.mosaic.tasks.core.sync.LocalSyncState
+import app.mosaic.tasks.core.sync.ReconcileApplyResult
 import app.mosaic.tasks.core.sync.SyncStore
 import app.mosaic.tasks.core.sync.TaskCommands
 import app.mosaic.tasks.core.util.CursorTools
@@ -172,6 +173,55 @@ class RoomSyncStore(
         migrationStateDetail: String?,
     ): ApplyResult = database.withTransaction {
         val now = clock()
+        val (applied, skipped) = applyChanges(changes, now)
+
+        val previous = database.syncStateDao().get()
+        val previousCursor = previous?.takeIf { it.origin == serverUrl }?.cursor
+        database.syncStateDao().put(
+            SyncStateEntity(
+                origin = serverUrl,
+                epoch = epoch,
+                cursor = CursorTools.max(previousCursor, nextCursor) ?: nextCursor,
+                snapshotId = previous?.takeIf { it.origin == serverUrl }?.snapshotId,
+                migrationState = migrationState,
+                migrationStateDetail = migrationStateDetail,
+                bootstrapped = true,
+                lastSyncedAtEpochMs = now,
+                lastErrorCode = null,
+            ),
+        )
+        ApplyResult(applied = applied, skipped = skipped)
+    }
+
+    /**
+     * 单项对账落盘。必须在事务内重新读取基线 epoch：调用方传入的是取数前读到的 epoch，
+     * 读服务端当前项期间可能已被另一轮同步重建为新基线；此时写入会以旧 epoch 覆盖新基线。
+     *
+     * 不推进游标、不重写 epoch/migration 字段，只按与 [applyPage] 相同的规则处理这一项。
+     */
+    override suspend fun applyReconciledItem(
+        serverUrl: String,
+        epoch: String,
+        change: SyncChangeDto,
+        migrationState: String?,
+        migrationStateDetail: String?,
+    ): ReconcileApplyResult = database.withTransaction {
+        val state = database.syncStateDao().get()?.takeIf { it.origin == serverUrl }
+        val currentEpoch = state?.epoch?.takeIf { it.isNotBlank() }
+        if (state == null || !state.bootstrapped || currentEpoch != epoch) {
+            return@withTransaction ReconcileApplyResult.EpochMismatch(epoch, currentEpoch)
+        }
+        val (applied, skipped) = applyChanges(listOf(change), clock())
+        ReconcileApplyResult.Applied(applied, skipped)
+    }
+
+    /**
+     * 应用一批变更并返回 `(applied, skipped)`。调用方负责事务与同步基线写入。
+     *
+     * revision 单调性：对账项/分页项低于本地已存 `serverRevision` 时跳过，避免旧值覆盖
+     * 较新的投影；本地存在 pending/sending/conflict 意图时同样跳过，交给 outbox 流程。
+     */
+    private suspend fun applyChanges(changes: List<SyncChangeDto>, now: Long): Pair<Int, Int> {
         var applied = 0
         var skipped = 0
 
@@ -183,11 +233,23 @@ class RoomSyncStore(
             if (change.deleted) {
                 val key = change.key.takeIf { it.isNotBlank() }
                     ?: payload?.id?.takeIf { it.isNotBlank() }
-                // 本地还有未发送的修改时保留乐观数据，交给 outbox 冲突流程处理。
-                if (key != null && database.outboxDao().forTask(key).isEmpty()) {
-                    database.taskDao().deleteByKey(key)
-                    database.attachmentDao().deleteForTask(key)
+                if (key == null) {
+                    skipped++
+                    continue
                 }
+                val local = database.taskDao().findTask(key)
+                // 本地还有未发送的修改时保留乐观数据，交给 outbox 冲突流程处理。
+                if (database.outboxDao().forTask(key).isNotEmpty()) {
+                    skipped++
+                    continue
+                }
+                // 墓碑 revision 比本地投影旧：丢弃这条过期删除，避免误删较新的本地快照。
+                if (local != null && local.serverRevision > change.serverRevision) {
+                    skipped++
+                    continue
+                }
+                database.taskDao().deleteByKey(key)
+                database.attachmentDao().deleteForTask(key)
                 continue
             }
 
@@ -212,6 +274,12 @@ class RoomSyncStore(
                 skipped++
                 continue
             }
+            // 低于本地已存 revision 的项不能覆盖较新的投影。
+            val local = database.taskDao().findTask(task.key)
+            if (local != null && local.serverRevision > change.serverRevision) {
+                skipped++
+                continue
+            }
 
             database.taskDao().upsertAll(listOf(task))
             database.attachmentDao().deleteForTask(task.key)
@@ -219,23 +287,7 @@ class RoomSyncStore(
             if (refs.isNotEmpty()) database.attachmentDao().upsertAll(refs)
             applied++
         }
-
-        val previous = database.syncStateDao().get()
-        val previousCursor = previous?.takeIf { it.origin == serverUrl }?.cursor
-        database.syncStateDao().put(
-            SyncStateEntity(
-                origin = serverUrl,
-                epoch = epoch,
-                cursor = CursorTools.max(previousCursor, nextCursor) ?: nextCursor,
-                snapshotId = previous?.takeIf { it.origin == serverUrl }?.snapshotId,
-                migrationState = migrationState,
-                migrationStateDetail = migrationStateDetail,
-                bootstrapped = true,
-                lastSyncedAtEpochMs = now,
-                lastErrorCode = null,
-            ),
-        )
-        ApplyResult(applied = applied, skipped = skipped)
+        return applied to skipped
     }
 
     override suspend fun markSynced(serverUrl: String, atEpochMs: Long) = database.withTransaction {

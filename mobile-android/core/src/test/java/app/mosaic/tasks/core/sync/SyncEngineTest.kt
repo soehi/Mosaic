@@ -383,6 +383,54 @@ class SyncEngineTest {
         assertTrue(store.reconciled.isEmpty())
     }
 
+    @Test
+    fun syncReconcilesConflictedItemRightAfterBlockedReceipt() = runTest {
+        val initial = LocalSyncState(serverUrl, epoch, "8", "snap-1", true, 0, null)
+        val gateway = FakeGateway(
+            capabilities = caps(),
+            snapshot = null,
+            pulls = listOf({ page("9", hasMore = false) }),
+        ).also { it.item = serverItem(revision = 12, title = "服务端当前") }
+        val store = FakeStore(initial)
+        val pusher = FakePusher(mutableListOf(PushOutcome.Blocked)).also { it.lastConflictKey = "t1" }
+        val conflicts = mutableListOf<String>()
+        lateinit var engine: SyncEngine
+
+        engine = SyncEngine(
+            gateway = gateway,
+            store = store,
+            serverUrl = serverUrl,
+            deviceId = "device-1",
+            outbox = pusher,
+            onConflict = { kind, key ->
+                conflicts += "$kind/$key"
+                engine.reconcile(kind, key)
+            },
+        )
+        val outcome = engine.sync()
+
+        assertTrue(outcome is SyncOutcome.Success)
+        assertEquals(1, pusher.calls)
+        // 冲突回执（Blocked）之后、本轮同步继续拉取之前，对账被触发一次。
+        assertEquals(listOf("task/t1"), conflicts)
+        assertEquals(listOf("task/t1"), gateway.itemCalls)
+        assertEquals(1, store.reconciled.size)
+    }
+
+    @Test
+    fun reconcileSurfacesStoreEpochDriftWithoutProjectionChange() = runTest {
+        val initial = LocalSyncState(serverUrl, epoch, "8", "snap-1", true, 0, null)
+        val gateway = FakeGateway(capabilities = caps(), snapshot = null, pulls = emptyList())
+            .also { it.item = serverItem(revision = 12) }
+        val store = FakeStore(initial).also { it.forcedEpochMismatch = otherEpoch }
+        store.projections["t1"] = "本地旧投影"
+
+        val outcome = SyncEngine(gateway, store, serverUrl, "device-1").reconcile("task", "t1")
+
+        assertEquals(ItemReconcileOutcome.EpochMismatch(epoch, otherEpoch), outcome)
+        assertEquals("本地旧投影", store.projections["t1"])
+    }
+
     /** `GET /v1/sync/items/{kind}/{key}` 的顶层信封：`{ item, epoch }`。 */
     @Test
     fun itemLookupParsesServerEnvelope() {
@@ -502,6 +550,8 @@ class SyncEngineTest {
         private val outcomes = outcomes
         var calls = 0
 
+        override var lastConflictKey: String? = null
+
         override suspend fun push(): PushOutcome {
             calls++
             return outcomes.removeFirstOrNull() ?: PushOutcome.Done(0)
@@ -565,25 +615,28 @@ class SyncEngineTest {
             return ApplyResult(applied = changes.size, skipped = 0)
         }
 
+        var forcedEpochMismatch: String? = null
+
         override suspend fun applyReconciledItem(
             serverUrl: String,
             epoch: String,
             change: SyncChangeDto,
             migrationState: String?,
             migrationStateDetail: String?,
-        ): ApplyResult {
+        ): ReconcileApplyResult {
             reconciled += change
             reconcileEpochs += epoch
             reconcileMigrationStates += migrationState
+            forcedEpochMismatch?.let { return ReconcileApplyResult.EpochMismatch(epoch, it) }
             if (change.key in pendingOutboxKeys) {
-                return ApplyResult(applied = 0, skipped = 1)
+                return ReconcileApplyResult.Applied(applied = 0, skipped = 1)
             }
             if (change.deleted) {
                 projections.remove(change.key)
-                return ApplyResult(applied = 0, skipped = 0)
+                return ReconcileApplyResult.Applied(applied = 0, skipped = 0)
             }
             projections[change.key] = change.payload?.toString().orEmpty()
-            return ApplyResult(applied = 1, skipped = 0)
+            return ReconcileApplyResult.Applied(applied = 1, skipped = 0)
         }
 
         override suspend fun markSynced(serverUrl: String, atEpochMs: Long) {
