@@ -1828,7 +1828,7 @@
       "id": "N12",
       "title": "桌面恢复时间与归档时间不一致的命令卡住同步",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "未归档任务不再产生恢复命令；服务端拒绝的单条命令转为终止冲突并继续后续同步，不再每分钟重试卡死队列。",
       "contract": "1. 终止拒绝集合补齐：terminals 需包含 sync.invalid*、sync.validation*、sync.payload_invalid、sync.forbidden、sync.idempotency_conflict、sync.attachment_not_staged、sync.item_not_found；SYNC_INVALID_RESPONSE 与非 orphan 的本地重建失败必须显式分流（终止或可重试），不得整轮 Failed 堵住队列；终止项隔离该 operationId 后继续后续项。\n2. attempts 持久化：把 ISyncOutboxRetry 移到 Mosaic.Tasks.Persistence.Contracts（ITaskSyncStore.cs）并在 SqliteTaskSyncRepository 实现 IncrementAttemptsAsync（同事务 UPDATE sync_outbox.attempts，command_json 不变）；重建仓储实例后 attempts 仍可见，成功推送后该行删除；新公共类型登记到 build/public-api.txt，Mosaic.Architecture.Tests 必须通过。\n3. 隔离记录不再一律 orphan=true，服务端拒绝类写入明确原因；ConflictCount 汇总保持。\n4. 恢复幂等：既有 TaskService 守卫已满足（未归档任务恢复为无操作），本节点不改其行为，只补「重复归档→重复恢复」回归用例。\n5. 不改 v2 协议、不改服务端。",
       "files": [
@@ -1850,8 +1850,8 @@
         "WIN-SYNC-RECOVERY"
       ],
       "accept": "dotnet build Mosaic.sln -c Release、dotnet test tests/Mosaic.Tasks.Core.Tests -c Release、dotnet test tests/Mosaic.Sync.Core.Tests -c Release、dotnet test tests/Mosaic.Architecture.Tests -c Release 全部退出码 0；含终止码新集合、attempts 落库与跨实例可见、重复归档/恢复用例",
-      "commit": "",
-      "note": "2026-12-05 任命复核·N12-R2（opus），基准 8e1ca98。",
+      "commit": "1ae776f",
+      "note": "2026-12-05 复核·N12-R2（opus）通过：终止码 8 个全命中且限流/迁移/协议仍排除，sync.item_not_found 在 push 路径不可达不误杀；SYNC_INVALID_RESPONSE 与非 orphan 失败已分流；ISyncOutboxRetry 在 Persistence.Contracts、Sqlite 同事务落库；public-api 补登 5 项后 Architecture 5/5；TaskService 净差异 0。构建 0 警告，Tasks 41/Sync 77/Architecture 5/Storage.Sqlite 36 全绿。非阻断项（记录）：①缺非 orphan 重建失败用例（假 Store 无法注入）；②实施记录随 N3 汇总；③注释称退避跨重启有效不准确（仅 attempts 持久化，NextAttemptAtUtc 在内存）；④注释遗留「恢复时间缺归档时间」示例；⑤存量 sync.migration_conflict/epoch_floor_mismatch 仍会整轮 Failed 且跳过 pull（非本节点引入，另立 N19）。",
       "parent": "WIN-SYNC"
     },
     {
