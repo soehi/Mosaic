@@ -192,10 +192,13 @@
                                                 <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"/>
                                                 <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"/>
                                                 <Setter Property="BorderThickness" Value="1"/>
+                                                <!-- 未完成时不显示徽标，避免圆点被误读为状态；列宽仍由 ColumnDefinition 保留。 -->
+                                                <Setter Property="Visibility" Value="Collapsed"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsCompleted}" Value="True">
                                                         <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonBackgroundBrushKey}}"/>
                                                         <Setter Property="BorderThickness" Value="0"/>
+                                                        <Setter Property="Visibility" Value="Visible"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>

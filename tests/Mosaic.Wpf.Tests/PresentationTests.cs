@@ -1226,10 +1226,18 @@ public sealed class PresentationTests
                 var title = Assert.Single(FindVisualChildren<TextBlock>(list), text => text.Text == task.Title);
                 var row = Assert.IsType<ListBoxItem>(ItemsControl.ContainerFromElement(list, title));
                 var state = Assert.Single(FindVisualChildren<Border>(row), border => border.Name == "CompletionBadge");
+                // 未完成行整块徽标隐藏（圆点不再出现），已完成行保留强调色对勾。
+                Assert.Equal(task.IsCompleted ? Visibility.Visible : Visibility.Collapsed, state.Visibility);
                 var mark = Assert.IsType<System.Windows.Shapes.Path>(state.Child);
-                Assert.True(mark.ActualWidth > 0 && mark.ActualHeight > 0);
                 var markBrush = task.IsCompleted ? mark.Stroke : mark.Fill;
                 Assert.Same(resources[task.IsCompleted ? MosaicTheme.AccentButtonTextBrushKey : MosaicTheme.TextSecondaryBrushKey], markBrush);
+                if (task.IsCompleted)
+                {
+                    Assert.True(mark.ActualWidth > 0 && mark.ActualHeight > 0);
+                }
+                // 隐藏徽标不影响行级无障碍名称，完成状态文案仍在其中。
+                var viewModel = Assert.IsType<TaskListItemViewModel>(row.DataContext);
+                Assert.Contains(viewModel.CompletionLabel, System.Windows.Automation.AutomationProperties.GetName(row));
                 var badge = Assert.Single(FindVisualChildren<Border>(row), border => border.Name == "AttachmentBadge");
                 Assert.Equal(task.HasAttachments ? Visibility.Visible : Visibility.Collapsed, badge.Visibility);
                 if (task.HasAttachments)
