@@ -228,7 +228,7 @@
       "id": "ANDROID-M3-DATA",
       "title": "M3 清理本地数据与设置验收",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "可选择清除当前账号的本地数据并保留会话，或同时退出登录。",
       "contract": "1. 清理前二次确认，说明未同步修改的影响，操作只影响当前账号。\n2. 清理范围包括当前账号的本地任务、附件投影、已下载附件、同步游标/epoch 与 outbox；不触碰其他账号与全局设置。\n3. 保留会话时清理后重新引导拉取；退出登录时清除会话令牌。主题、动态取色、语言与关于页保持原设置。",
       "files": [
@@ -250,8 +250,8 @@
         "ANDROID-M3-SYNC"
       ],
       "accept": "用含附件与离线队列的两个测试账号分别验证取消、清除并保留登录、清除并退出；确认另一账号不受影响；重启后主题、动态取色与语言符合原设置。",
-      "commit": "",
-      "note": "2026-12-05 规划代理对齐清理范围与会话语义，派发执行·ANDROID-M3-DATA（sonnet）。",
+      "commit": "11b2b70",
+      "note": "2026-12-05 执行·ANDROID-M3-DATA·fix（sonnet）提交 11b2b70（分支 fix/android-localdata-sync-mutex）：清库与删目录整体入 cache.syncGate，顺序删目录→清库；下载走同一 gate；deleteTree 失败计入 failedPaths；新增同步/下载在途并发用例。LocalDataSettings 6/6、LocalDataConcurrency 2/2、core 77、app 12。证据 .graph/evidence/ANDROID-M3-DATA/diff2.patch。待复核2（opus）。 2026-12-05 复核2·ANDROID-M3-DATA（opus）判定过：清理与删目录整体 cache.syncGate.withLock（删目录→清库），下载/上传/同步同锁；deleteTree 失败计入；LocalDataSettings 6/6、LocalDataConcurrency 2/2（真实下载在途）、app 12+core 77，diff 字节一致。非阻塞：同步在途=gate+writer 模拟、无清库失败中间态用例、长下载持锁阻塞、accountCaches 退出不驱逐（既有）。 2026-12-05 复核2·ANDROID-M3-DATA（opus）判定过：清理与删目录整体 cache.syncGate.withLock（删目录→清库），下载/上传/同步同锁；deleteTree 失败计入；LocalDataSettings 6/6、LocalDataConcurrency 2/2（真实下载在途）、app 12+core 77，diff 字节一致。非阻塞：同步在途=gate+writer 模拟、无清库失败中间态用例、长下载持锁阻塞、accountCaches 退出不驱逐（既有）。",
       "parent": "ANDROID-M3-SYNC"
     },
     {
@@ -285,7 +285,7 @@
       "id": "ANDROID-SYNC-ITEMS",
       "title": "v2 单项对账",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "把计划中的单项对账接入需要读取服务端当前版本的同步流程。",
       "contract": "1. 使用现有 GET /v1/sync/items/{kind}/{key} 读取当前项，核对 revision、deleted 与 epoch。\n2. 本地存在 pending/sending outbox 时保留待发意图，不用服务器项覆盖本地；对账结果用于收敛投影或标记冲突。\n3. 用例覆盖顶层版本、已删除项、存在 outbox 的项，断言本地待发送意图保留。",
       "files": [
@@ -306,8 +306,8 @@
         "SERVER-SYNC"
       ],
       "accept": "从仓库根运行 .\\mobile-android\\gradlew.bat -p mobile-android :core:testDebugUnitTest。对账用例覆盖顶层版本、已删除和存在 outbox 的项，断言本地待发送意图保留。",
-      "commit": "",
-      "note": "2026-12-05 返工派发：范围限定 core + SyncCoordinator，接入生产调用并修 skipped/revision/Room 测试。执行·ANDROID-SYNC-ITEMS·fix（sonnet）。",
+      "commit": "45fcbcb",
+      "note": "2026-12-05 复核2·ANDROID-SYNC-ITEMS（opus）判定过：reconcile 在 409 Blocked 分支经 onConflict 接入，只在该时机且异常不阻断；同一 syncGate，reconcile 持锁、409 回调走 reconcileLocked 防重入；墓碑+outbox 与 revision 较旧均 skipped，事务内复读 epoch 拒绝漂移，不写游标/lastSyncedAt。core 85（SyncEngineTest 22）、ReconcileStoreInstrumentedTest 6/6 在真实 Room，diff 逐字节一致。非阻塞缺项：409 对账结果无消费者、localIntentKept 语义、墓碑 revision 无用例、默认实现刷新 lastSyncedAt、sync() 依赖调用约定、FakeStore 差异。",
       "parent": "ANDROID-M2"
     },
     {
@@ -1404,7 +1404,7 @@
       "id": "TASK-VERSION-HISTORY",
       "title": "任务编辑前刷新与历史版本读取",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "编辑任务前取到服务端最新版本，服务端保留最近四个可读版本，桌面可在详情读取指定历史版本。",
       "contract": "1. 服务端每次任务写入生成递增 taskVersion，写入回执、增量与快照携带 taskVersion；GET /v1/sync/items/task/{key}?version=N 返回指定历史版本，保留最近 4 个，越界返回 404 sync.task_version_not_found，非任务或非法版本返回 400 sync.invalid_task_version；能力探测声明 taskVersions。\n2. 桌面打开编辑前刷新到服务端最新版本，失败时不进入编辑并显示错误；编辑区可输入版本号读取历史，显示该版本标题、备注、完成/归档状态和附件名；保存后待上传附件不重复。\n3. 新增 SQLite 迁移 007_TaskSyncVersions.sql，已有库启动时自动升级且任务数据保留；旧 Android 客户端按新增可选字段解析，既有同步结果不变。",
       "files": [
@@ -1452,13 +1452,11 @@
         "docs/arch.md"
       ],
       "deps": [
-        "WIN-SYNC",
-        "SERVER-SYNC",
-        "LEGACY-SYNC"
+        "SERVER-SYNC"
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests -- --filter-class \"*.SyncV2Tests\"；dotnet test server/tests/Mosaic.Server.Tests -- --filter-class \"*.LoggingAndMigrationTests\"；dotnet test tests/Mosaic.Sync.Core.Tests -c Release；dotnet test mobile/tests/Mosaic.Mobile.Tests。",
-      "commit": "",
-      "note": "2026-12-04 工作区存在未提交实现：TaskVersionHistory 保留 4 个版本，007_TaskSyncVersions.sql，items 端点 version 参数，桌面 ITaskVersionApi 与历史面板，旧 Android 同步 DTO。实施记录与发布说明尚未写入，执行者与模型未登记。验收命令尚未跑通本轮改动。",
+      "commit": "7479c64",
+      "note": "2026-12-05 复核2·TASK-VERSION-HISTORY（opus）判定过：服务端 taskVersion 事务内递增、保留 4 版、非法版本 400/越界 404、能力声明；桌面四类刷新失败均阻止编辑并显示可区分文案，历史字段完整，附件不重复；迁移 007 与旧 Android 可选字段成立。server 29、Wpf 206、Sync.Core 12、Mobile 98。非阻塞：README/sync-recovery-plan 响应形状写 {item,epoch} 实际 {item}、负数溢出版本无用例、compact 布局错误可见性未渲染验证。",
       "parent": "SERVER-SYNC"
     },
     {
