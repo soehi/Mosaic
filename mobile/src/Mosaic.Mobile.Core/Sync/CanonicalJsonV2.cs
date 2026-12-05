@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -117,32 +118,22 @@ public static class CanonicalJsonV2
         }
     }
 
+    /// <summary>
+    /// Escapes one JSON string exactly as the server's <c>JsonCanonicalizer</c> does:
+    /// the same <see cref="Utf8JsonWriter"/> + <see cref="JavaScriptEncoder.UnsafeRelaxedJsonEscaping"/>
+    /// pair, so request and snapshot digests stay byte-identical. Control characters
+    /// below U+0020 use the <c>\b \t \n \f \r</c> short forms or uppercase <c>\u00XX</c>;
+    /// text the encoder leaves alone (CJK, for example) stays raw, non-BMP scalars are
+    /// written as uppercase surrogate pairs, and everything else the encoder escapes
+    /// (DEL, C1, unassigned code points, U+2028/U+2029/U+FEFF) becomes uppercase <c>\uXXXX</c>.
+    /// </summary>
     private static void WriteString(StringBuilder builder, string value)
     {
-        builder.Append('"');
-        foreach (var character in value)
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
-            switch (character)
-            {
-                case '"': builder.Append("\\\""); break;
-                case '\\': builder.Append("\\\\"); break;
-                case '\b': builder.Append("\\b"); break;
-                case '\f': builder.Append("\\f"); break;
-                case '\n': builder.Append("\\n"); break;
-                case '\r': builder.Append("\\r"); break;
-                case '\t': builder.Append("\\t"); break;
-                default:
-                    if (character < ' ')
-                    {
-                        builder.Append("\\u00").Append(((int)character).ToString("x2", CultureInfo.InvariantCulture));
-                    }
-                    else
-                    {
-                        builder.Append(character);
-                    }
-                    break;
-            }
+            writer.WriteStringValue(value);
         }
-        builder.Append('"');
+        builder.Append(Encoding.UTF8.GetString(buffer.WrittenSpan));
     }
 }
