@@ -54,6 +54,7 @@ public sealed record CommandReceiptDto
     public string? Cursor { get; init; }
     public string? AckCursor { get; init; }
     public SyncChangeDto? Change { get; init; }
+    public List<SyncChangeDto>? Changes { get; init; }
     public string? ReceiptStatus { get; init; }
     public bool RequiresSnapshot { get; init; }
 }
@@ -121,6 +122,8 @@ public sealed record SnapshotItemDto
     public bool Deleted { get; init; }
     public JsonElement? Payload { get; init; }
     public List<SnapshotAttachmentDto>? Attachments { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? TaskVersion { get; init; }
 }
 
 /// <summary>

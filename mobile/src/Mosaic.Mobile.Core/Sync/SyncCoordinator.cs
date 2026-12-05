@@ -230,7 +230,7 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
                 Outcome = receipt.Outcome,
                 Receipt = receipt,
                 Change = receipt.Change,
-                Changes = receipt.Change is null ? null : [receipt.Change],
+                Changes = receipt.Changes ?? (receipt.Change is null ? null : [receipt.Change]),
                 AckCursor = receipt.AckCursor,
                 Epoch = lookup.Value.Epoch ?? projection.Epoch,
                 Replayed = true,
@@ -304,6 +304,16 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
             || response.Receipt.AckCursor != response.AckCursor || response.Receipt.Cursor != response.AckCursor)
         {
             throw new InvalidOperationException("sync.receipt_invalid");
+        }
+
+        if (response.Changes.Count == 0)
+        {
+            var current = response.Change ?? response.Receipt.Change;
+            if (current is null || current.Kind != SyncKinds.Task || current.Key != command.Request.Key
+                || current.ServerRevision != response.Receipt.ServerRevision || current.ServerRevision != command.Request.BaseServerRevision
+                || current.Deleted != command.Request.Deleted || (!current.Deleted && current.Payload is null))
+                throw new InvalidOperationException("sync.receipt_task_mismatch");
+            return [AuthoritativeChange.From(current)];
         }
 
         var task = response.Changes.LastOrDefault(change => change.Kind == SyncKinds.Task && change.Key == command.Request.Key);

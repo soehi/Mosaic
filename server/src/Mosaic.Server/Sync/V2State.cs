@@ -65,19 +65,19 @@ public static class V2State
         // making prefixed task keys addressable through v2's canonical key space.
         var duplicate = await connection.ScalarInt64Async(tx, """
             SELECT EXISTS(SELECT 1 FROM sync_items WHERE user_id=$user AND kind='task'
-                GROUP BY lower(CASE WHEN substr(item_key,1,5)='task.' THEN substr(item_key,6) ELSE item_key END) HAVING count(*)>1)
+                GROUP BY lower(CASE WHEN lower(substr(item_key,1,5))='task.' THEN substr(item_key,6) ELSE item_key END) HAVING count(*)>1)
             """, token, ("$user", userId)).ConfigureAwait(false);
         if (duplicate != 0)
             throw new ApiException(409, "sync.migration_conflict", "历史任务键重复，需要先核对服务端历史记录。");
         await connection.ExecuteAsync(tx, """
-            UPDATE sync_items SET item_key=lower(CASE WHEN substr(item_key,1,5)='task.' THEN substr(item_key,6) ELSE item_key END)
+            UPDATE sync_items SET item_key=lower(CASE WHEN lower(substr(item_key,1,5))='task.' THEN substr(item_key,6) ELSE item_key END)
             WHERE user_id=$user AND kind='task'
             """, token, ("$user", userId)).ConfigureAwait(false);
         // The change log carries the same legacy keys as the items it produced; leaving them
         // prefixed would stream old keys out of /v1/sync/pull after the migration epoch.
         // Keep seq/server_revision untouched so client cursors stay valid.
         await connection.ExecuteAsync(tx, """
-            UPDATE sync_changes SET item_key=lower(CASE WHEN substr(item_key,1,5)='task.' THEN substr(item_key,6) ELSE item_key END)
+            UPDATE sync_changes SET item_key=lower(CASE WHEN lower(substr(item_key,1,5))='task.' THEN substr(item_key,6) ELSE item_key END)
             WHERE user_id=$user AND kind='task'
             """, token, ("$user", userId)).ConfigureAwait(false);
         var cursor = await connection.ScalarInt64Async(tx, """
@@ -136,19 +136,20 @@ public static class V2State
         return document.RootElement.Clone();
     }
 
-    public static async Task<CurrentItemDto> CurrentAsync(SqliteConnection connection, SqliteTransaction tx, string userId, string kind, string key, CancellationToken token)
+    public static async Task<CurrentItemDto> CurrentAsync(SqliteConnection connection, SqliteTransaction? tx, string userId, string kind, string key, CancellationToken token)
     {
         var current = await connection.SingleAsync(tx,
-            "SELECT server_revision,deleted,payload_json FROM sync_items WHERE user_id=$user AND kind=$kind AND item_key=$key",
-            r => new StoredItem(r.Long("server_revision"), r.Flag("deleted"), r.NullableStr("payload_json")), token,
+            "SELECT server_revision,deleted,payload_json,task_version FROM sync_items WHERE user_id=$user AND kind=$kind AND item_key=$key",
+            r => new { Revision = r.Long("server_revision"), Deleted = r.Flag("deleted"), Payload = r.NullableStr("payload_json"), Version = r.IsDBNull(r.GetOrdinal("task_version")) ? (long?)null : r.Long("task_version") }, token,
             ("$user", userId), ("$kind", kind), ("$key", key)).ConfigureAwait(false);
         if (current is null) throw new ApiException(404, "sync.item_not_found", "项目从未存在。");
-        var taskId = kind == V2Validation.TaskKind ? V2Validation.TaskId(Parse(current.PayloadJson), key, current.Deleted) : key;
+        var payload = Parse(current.Payload);
+        var taskId = kind == V2Validation.TaskKind ? V2Validation.TaskId(payload, key, current.Deleted) : key;
         var attachments = current.Deleted ? new List<AttachmentRef>() : await connection.QueryAsync(tx,
             "SELECT id,task_id,sha256,size_bytes,file_name,deleted,server_revision,added_at_utc FROM attachments WHERE user_id=$user AND task_id=$task ORDER BY id",
             r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "1970-01-01T00:00:00.0000000Z", r.Long("server_revision"), r.Flag("deleted")), token,
             ("$user", userId), ("$task", taskId)).ConfigureAwait(false);
-        return new(kind, key, current.ServerRevision, current.Deleted, Parse(current.PayloadJson), attachments);
+        return new(kind, key, current.Revision, current.Deleted, payload, attachments, current.Version);
     }
 
 }

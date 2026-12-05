@@ -50,7 +50,7 @@ public sealed class SyncModule : IModuleActivation
         _clock = dependencies.Clock ?? TimeProvider.System;
         _taskChanges = dependencies.TaskChanges;
         _service = new(dependencies.Auth, dependencies.Transport, dependencies.Store, _clock, dependencies.Settings, dependencies.SettingsRestore, dependencies.SettingsValidator, dependencies.Tasks);
-        _api = new GuardedSyncApi(_service, dependencies.Gate, dependencies.Diagnostics);
+        _api = new GuardedSyncApi(_service, dependencies.Gate, dependencies.Diagnostics, _options);
     }
 
     public static ModuleManifest Definition { get; } = new(
@@ -62,6 +62,7 @@ public sealed class SyncModule : IModuleActivation
     public ModuleManifest Manifest => Definition;
 
     public ISyncApi Api => _api;
+    public ITaskVersionApi TaskVersions => _api;
 
     public async Task ActivateAsync(CancellationToken cancellationToken = default)
     {

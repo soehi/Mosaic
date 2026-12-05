@@ -22,9 +22,9 @@ public sealed class V2SnapshotService(Database database, ServerOptions options, 
             await V2State.EnsureEpochAsync(connection, tx, userId, deviceId, ct).ConfigureAwait(false);
             var state = await V2State.LoadAsync(connection, tx, userId, ct).ConfigureAwait(false);
             var rows = await connection.QueryAsync(tx, """
-                SELECT kind,item_key,server_revision,deleted,payload_json,origin_operation_id
+                SELECT kind,item_key,server_revision,deleted,payload_json,origin_operation_id,task_version
                 FROM sync_items WHERE user_id=$user ORDER BY kind,item_key
-                """, r => new SnapshotRow(r.Str("kind"), r.Str("item_key"), r.Long("server_revision"), r.Flag("deleted"), r.NullableStr("payload_json"), r.NullableStr("origin_operation_id")), ct, ("$user", userId)).ConfigureAwait(false);
+                """, r => new SnapshotRow(r.Str("kind"), r.Str("item_key"), r.Long("server_revision"), r.Flag("deleted"), r.NullableStr("payload_json"), r.NullableStr("origin_operation_id"), r.IsDBNull(r.GetOrdinal("task_version")) ? null : r.Long("task_version")), ct, ("$user", userId)).ConfigureAwait(false);
             var attachments = await connection.QueryAsync(tx, """
                 SELECT id,task_id,sha256,size_bytes,file_name,deleted,server_revision,added_at_utc
                 FROM attachments WHERE user_id=$user ORDER BY id
@@ -42,6 +42,8 @@ public sealed class V2SnapshotService(Database database, ServerOptions options, 
                 ["attachments"] = r.Kind == V2Validation.TaskKind && attachmentLookup.TryGetValue(V2Validation.TaskId(V2State.Parse(r.PayloadJson), r.Key, r.Deleted), out var refs)
                     ? refs : [],
             }).ToArray();
+            for (var index = 0; index < rows.Count; index++)
+                if (rows[index].TaskVersion is { } version) items[index]["taskVersion"] = version;
             var hashInput = new Dictionary<string, object?>
             {
                 ["format"] = "mosaic-sync-snapshot-v2", ["epoch"] = state.Epoch,
@@ -93,4 +95,4 @@ public sealed class V2SnapshotService(Database database, ServerOptions options, 
 
 public sealed record SnapshotResult(string Id, long Sequence, long Cursor, string Body);
 public sealed record SnapshotIdentity(string Id, string Body);
-internal sealed record SnapshotRow(string Kind, string Key, long ServerRevision, bool Deleted, string? PayloadJson, string? OriginOperationId);
+internal sealed record SnapshotRow(string Kind, string Key, long ServerRevision, bool Deleted, string? PayloadJson, string? OriginOperationId, long? TaskVersion);

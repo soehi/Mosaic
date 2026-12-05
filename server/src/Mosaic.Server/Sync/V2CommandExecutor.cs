@@ -57,7 +57,7 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                         current = new
                         {
                             kind = current.Kind, key = current.Key, serverRevision = current.ServerRevision,
-                            deleted = current.Deleted, payload = current.Payload, attachments = current.Attachments,
+                            deleted = current.Deleted, payload = current.Payload, attachments = current.Attachments, taskVersion = current.TaskVersion,
                         },
                     });
                 }
@@ -67,36 +67,58 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
             var changes = await AttachmentsAsync(connection, tx, userId, command, previous?.ServerRevision ?? 0, mainRevision, ct).ConfigureAwait(false);
             var payload = command.Deleted ? null : command.Payload.GetRawText();
             var now = clock.GetUtcNow().ToUnixTimeSeconds();
+            long? taskVersion = null;
+            if (command.Kind == V2Validation.TaskKind)
+            {
+                var current = previous is null ? null : await V2State.CurrentAsync(connection, tx, userId, command.Kind, command.Key!, ct).ConfigureAwait(false);
+                if (current is not null && current.Deleted == command.Deleted && changes.Count == 0 &&
+                    (command.Deleted || TaskVersionHistory.HasSameContent(current.Payload.GetValueOrDefault(), command.Payload)))
+                {
+                    var cursor = current.ServerRevision.ToString(CultureInfo.InvariantCulture);
+                    var unchanged = new V2Receipt(operationId, digest, "applied", current.ServerRevision, cursor, cursor, current, [], Epoch: state.Epoch);
+                    await ReadProofAsync(connection, tx, userId, deviceId, command, current.ServerRevision, current.Payload?.GetRawText(), ct).ConfigureAwait(false);
+                    return await SaveReceiptAsync(connection, tx, userId, deviceId, command, unchanged, now, ct).ConfigureAwait(false);
+                }
+                taskVersion = (current?.TaskVersion ?? 0) + 1;
+            }
             await connection.ExecuteAsync(tx, """
-                INSERT INTO sync_items(user_id,kind,item_key,server_revision,payload_json,deleted,client_revision,device_id,updated_at,origin_operation_id,schema_version)
-                VALUES($user,$kind,$key,$mainRevision,$payload,$deleted,$client,$device,$now,$operation,2)
+                INSERT INTO sync_items(user_id,kind,item_key,server_revision,payload_json,deleted,client_revision,device_id,updated_at,origin_operation_id,schema_version,task_version)
+                VALUES($user,$kind,$key,$mainRevision,$payload,$deleted,$client,$device,$now,$operation,2,$taskVersion)
                 ON CONFLICT(user_id,kind,item_key) DO UPDATE SET
                     server_revision=excluded.server_revision,payload_json=excluded.payload_json,
                     deleted=excluded.deleted,client_revision=excluded.client_revision,device_id=excluded.device_id,
-                    updated_at=excluded.updated_at,origin_operation_id=excluded.origin_operation_id,schema_version=2
+                    updated_at=excluded.updated_at,origin_operation_id=excluded.origin_operation_id,schema_version=2,
+                    task_version=excluded.task_version
                 """, ct, ("$user", userId), ("$kind", command.Kind), ("$key", command.Key), ("$mainRevision", mainRevision),
                 ("$payload", payload), ("$deleted", command.Deleted ? 1 : 0), ("$client", command.ClientRevision),
-                ("$device", deviceId), ("$now", now), ("$operation", operationId)).ConfigureAwait(false);
+                ("$device", deviceId), ("$now", now), ("$operation", operationId), ("$taskVersion", taskVersion)).ConfigureAwait(false);
             await connection.ExecuteAsync(tx, """
-                INSERT INTO sync_changes(user_id,server_revision,kind,item_key,deleted,payload_json,device_id,created_at,epoch,origin_operation_id,schema_version)
-                VALUES($user,$mainRevision,$kind,$key,$deleted,$payload,$device,$now,$epoch,$operation,2)
+                INSERT INTO sync_changes(user_id,server_revision,kind,item_key,deleted,payload_json,device_id,created_at,epoch,origin_operation_id,schema_version,task_version)
+                VALUES($user,$mainRevision,$kind,$key,$deleted,$payload,$device,$now,$epoch,$operation,2,$taskVersion)
                 """, ct, ("$user", userId), ("$mainRevision", mainRevision), ("$kind", command.Kind), ("$key", command.Key),
-                ("$deleted", command.Deleted ? 1 : 0), ("$payload", payload), ("$device", deviceId), ("$now", now), ("$epoch", state.Epoch), ("$operation", operationId)).ConfigureAwait(false);
+                ("$deleted", command.Deleted ? 1 : 0), ("$payload", payload), ("$device", deviceId), ("$now", now), ("$epoch", state.Epoch), ("$operation", operationId), ("$taskVersion", taskVersion)).ConfigureAwait(false);
             await V2State.RecordProgressAsync(connection, tx, userId, deviceId, mainRevision, now, ct).ConfigureAwait(false);
             await ReadProofAsync(connection, tx, userId, deviceId, command, mainRevision, payload, ct).ConfigureAwait(false);
-            changes.Add(new PageChange(mainRevision.ToString(CultureInfo.InvariantCulture), mainRevision, command.Kind!, command.Key!, command.Deleted, command.Deleted ? null : command.Payload, deviceId, TimeFormat.Iso(now), operationId, state.Epoch));
+            changes.Add(new PageChange(mainRevision.ToString(CultureInfo.InvariantCulture), mainRevision, command.Kind!, command.Key!, command.Deleted, command.Deleted ? null : command.Payload, deviceId, TimeFormat.Iso(now), operationId, state.Epoch, taskVersion));
             var ack = changes[^1].Cursor;
             var currentItem = await V2State.CurrentAsync(connection, tx, userId, command.Kind!, command.Key!, ct).ConfigureAwait(false);
-            var result = new V2Receipt(operationId, digest, "applied", mainRevision, ack, ack, currentItem, changes);
-            var receipt = JsonSerializer.Serialize(result, V2Json.Options);
-            await connection.ExecuteAsync(tx, """
-                INSERT INTO sync_commands(user_id,operation_id,device_id,base_server_revision,base_proof_json,kind,item_key,request_sha256,outcome,server_revision,receipt_json,created_at)
-                VALUES($user,$operation,$device,$base,$proof,$kind,$key,$digest,$outcome,$mainRevision,$receipt,$now)
-                """, ct, ("$user", userId), ("$operation", operationId), ("$device", deviceId), ("$base", baseRevision),
-                ("$proof", JsonSerializer.Serialize(command.BaseProof, V2Json.Options)), ("$kind", command.Kind), ("$key", command.Key), ("$digest", digest),
-                ("$outcome", result.Outcome), ("$mainRevision", result.ServerRevision), ("$receipt", receipt), ("$now", clock.GetUtcNow().ToUnixTimeSeconds())).ConfigureAwait(false);
-            return result;
+            await TaskVersionHistory.RecordAsync(connection, tx, userId, currentItem, ct).ConfigureAwait(false);
+            var result = new V2Receipt(operationId, digest, "applied", mainRevision, ack, ack, currentItem, changes, Epoch: state.Epoch);
+            return await SaveReceiptAsync(connection, tx, userId, deviceId, command, result, now, ct).ConfigureAwait(false);
         }, token).ConfigureAwait(false);
+    }
+
+    private static async Task<V2Receipt> SaveReceiptAsync(SqliteConnection connection, SqliteTransaction tx, string userId,
+        string deviceId, V2SyncCommand command, V2Receipt receipt, long now, CancellationToken token)
+    {
+        await connection.ExecuteAsync(tx, """
+            INSERT INTO sync_commands(user_id,operation_id,device_id,base_server_revision,base_proof_json,kind,item_key,request_sha256,outcome,server_revision,receipt_json,created_at)
+            VALUES($user,$operation,$device,$base,$proof,$kind,$key,$digest,$outcome,$revision,$receipt,$now)
+            """, token, ("$user", userId), ("$operation", receipt.OperationId), ("$device", deviceId), ("$base", command.BaseServerRevision),
+            ("$proof", JsonSerializer.Serialize(command.BaseProof, V2Json.Options)), ("$kind", command.Kind), ("$key", command.Key),
+            ("$digest", receipt.RequestSha256), ("$outcome", receipt.Outcome), ("$revision", receipt.ServerRevision),
+            ("$receipt", JsonSerializer.Serialize(receipt, V2Json.Options)), ("$now", now)).ConfigureAwait(false);
+        return receipt;
     }
 
     public async Task<V2Receipt> ReceiptAsync(string userId, string operationId, CancellationToken token) =>

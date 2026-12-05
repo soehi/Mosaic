@@ -45,6 +45,51 @@ public sealed class SyncV2Tests
     }
 
     [Fact]
+    public async Task Task_history_keeps_four_changes_and_replays_noop_receipts()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var token = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
+        var id = Guid.NewGuid();
+        var key = $"task.{id}";
+        for (var version = 1; version <= 6; version++)
+        {
+            var response = await server.PostAsync("/v1/sync/changes",
+                Command(key, Guid.NewGuid().ToString("N"), version - 1, TaskPayload(id, $"版本 {version}", version), clientRevision: version), token);
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+            var body = await TestServerHost.JsonAsync(response);
+            Assert.Equal(version, body.GetProperty("change").GetProperty("taskVersion").GetInt64());
+        }
+
+        var noop = Command(key, Guid.NewGuid().ToString("N"), 6, TaskPayload(id, "版本 6", 7), clientRevision: 7);
+        foreach (var replayed in new[] { false, true })
+        {
+            var response = await server.PostAsync("/v1/sync/changes", noop, token);
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+            var body = await TestServerHost.JsonAsync(response);
+            Assert.Equal(replayed, body.GetProperty("replayed").GetBoolean());
+            Assert.Empty(body.GetProperty("changes").EnumerateArray());
+            Assert.Equal(6, body.GetProperty("change").GetProperty("taskVersion").GetInt64());
+            Assert.Equal("6", body.GetProperty("ackCursor").GetString());
+            Assert.False(string.IsNullOrEmpty(body.GetProperty("epoch").GetString()));
+        }
+
+        for (var version = 1; version <= 6; version++)
+        {
+            var history = await server.GetAsync($"/v1/sync/items/task/{key}?version={version}", token);
+            Assert.Equal(version < 3 ? HttpStatusCode.NotFound : HttpStatusCode.OK, history.StatusCode);
+            if (version < 3) continue;
+            var item = (await TestServerHost.JsonAsync(history)).GetProperty("item");
+            Assert.Equal(version, item.GetProperty("taskVersion").GetInt64());
+            Assert.Equal($"版本 {version}", item.GetProperty("payload").GetProperty("title").GetString());
+        }
+        var other = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
+        Assert.Equal(HttpStatusCode.NotFound, (await server.GetAsync($"/v1/sync/items/task/{key}?version=6", other)).StatusCode);
+        Assert.Equal(4, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_task_versions")));
+        Assert.Equal(6, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_changes")));
+        Assert.Equal(7, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_commands")));
+    }
+
+    [Fact]
     public async Task Restored_task_clears_archive_timestamp_and_keeps_restore_timestamp()
     {
         await using var server = await TestServerHost.StartAsync();
@@ -616,7 +661,7 @@ public sealed class SyncV2Tests
     }
 
     [Fact]
-    public async Task V2_schema_upgrades_existing_v1_install_in_one_migration()
+    public async Task V2_schema_upgrades_existing_v1_install_to_task_version_history()
     {
         var path = Path.Combine(Path.GetTempPath(), "mosaic-v2", Guid.NewGuid() + ".db");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -626,18 +671,49 @@ public sealed class SyncV2Tests
             var command = connection.CreateCommand();
             command.CommandText = Mosaic.Server.Data.Schema.Migration1 + Mosaic.Server.Data.Schema.Migration2 + Mosaic.Server.Data.Schema.Migration3 + Mosaic.Server.Data.Schema.Migration4;
             await command.ExecuteNonQueryAsync();
-            command.CommandText = "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at INTEGER NOT NULL,sha256 TEXT NOT NULL);";
-            await command.ExecuteNonQueryAsync();
-            command.CommandText = "INSERT INTO schema_migrations(version,name,applied_at,sha256) VALUES(1,'initial',0,''),(2,'sessions',0,''),(3,'attachments',0,''),(4,'pairing',0,'');";
+            command.CommandText = """
+                CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at INTEGER NOT NULL);
+                INSERT INTO schema_migrations(version,name,applied_at) VALUES(1,'initial',0),(2,'sessions',0),(3,'attachments',0),(4,'pairing',0);
+                INSERT INTO users(id,email,password_salt,password_hash,created_at,email_verified_at) VALUES('u1','upgrade@example.com',x'00',x'00',1,1);
+                INSERT INTO sync_items(user_id,kind,item_key,server_revision,deleted,payload_json,updated_at) VALUES
+                    ('u1','task','TASK.AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',9,0,'{"title":"current"}',1),
+                    ('u1','task','task.bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',11,1,NULL,1),
+                    ('u1','setting','example',12,0,'{"value":1}',1);
+                INSERT INTO sync_changes(seq,user_id,server_revision,kind,item_key,deleted,payload_json,created_at) VALUES
+                    (20,'u1',5,'task','TASK.AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',0,'{"title":"old"}',1),
+                    (22,'u1',9,'task','TASK.AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',0,'{"title":"current"}',1),
+                    (24,'u1',12,'setting','example',0,'{"value":1}',1);
+                INSERT INTO sync_cursors(user_id,device_id,cursor,updated_at) VALUES('u1','old-device',12,1);
+                INSERT INTO sync_counters(user_id,revision) VALUES('u1',12);
+                """;
             await command.ExecuteNonQueryAsync();
         }
         var database = new Mosaic.Server.Data.Database(path);
         await new Mosaic.Server.Data.DatabaseMigrator(database, TimeProvider.System).ApplyAsync();
+        await database.WriteAsync(async (connection, tx, ct) =>
+        {
+            await Mosaic.Server.Sync.V2State.EstablishBaselineAsync(connection, tx, "u1", "old-device", 2, ct);
+            return true;
+        }, CancellationToken.None);
         await using var verify = new SqliteConnection("Data Source=" + path);
         await verify.OpenAsync();
         var scalar = verify.CreateCommand();
-        scalar.CommandText = "SELECT MAX(version) FROM schema_migrations";
-        Assert.Equal(5L, await scalar.ExecuteScalarAsync());
+        scalar.CommandText = "SELECT name FROM schema_migrations WHERE version=6 AND sha256=''";
+        Assert.Equal("task_version_history", await scalar.ExecuteScalarAsync());
+        scalar.CommandText = """
+            SELECT group_concat(task_key || ':' || version || ':' || server_revision || ':' || deleted || ':' || COALESCE(payload_json,'null'), '|')
+            FROM (SELECT * FROM sync_task_versions ORDER BY task_key)
+            """;
+        Assert.Equal("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:1:9:0:{\"title\":\"current\"}|bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:1:11:1:null", await scalar.ExecuteScalarAsync());
+        scalar.CommandText = """
+            SELECT group_concat(item_key || ':' || seq || ':' || server_revision || ':' || COALESCE(task_version,0), '|')
+            FROM (SELECT * FROM sync_changes ORDER BY seq)
+            """;
+        Assert.Equal("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:20:5:0|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:22:9:1|example:24:12:0", await scalar.ExecuteScalarAsync());
+        scalar.CommandText = "SELECT cursor FROM sync_cursors WHERE user_id='u1' AND device_id='old-device'";
+        Assert.Equal(12L, await scalar.ExecuteScalarAsync());
+        scalar.CommandText = "SELECT task_version FROM sync_items WHERE kind='setting'";
+        Assert.Equal(DBNull.Value, await scalar.ExecuteScalarAsync());
         await scalar.DisposeAsync(); await verify.DisposeAsync(); SqliteConnection.ClearAllPools();
         File.Delete(path);
     }

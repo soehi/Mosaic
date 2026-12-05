@@ -12,6 +12,7 @@ public sealed class DatabaseMigrator(Database database, TimeProvider timeProvide
         (3, "attachments", Schema.Migration3),
         (4, "mobile_pairing", Schema.Migration4),
         (5, "unified_sync_v2_and_recoverable_platform_state", Schema.Migration5),
+        (6, "task_version_history", Schema.Migration6),
     ];
 
     public async Task ApplyAsync(CancellationToken cancellationToken = default)

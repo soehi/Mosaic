@@ -52,7 +52,7 @@ public sealed class LoggingAndMigrationTests
             await connection.OpenAsync();
             await using var versions = connection.CreateCommand();
             versions.CommandText = "SELECT COUNT(*) FROM schema_migrations";
-            Assert.Equal(5L, Convert.ToInt64(await versions.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+            Assert.Equal(6L, Convert.ToInt64(await versions.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
 
             await using var pairing = connection.CreateCommand();
             pairing.CommandText = "SELECT name FROM schema_migrations WHERE version = 4";

@@ -12,7 +12,7 @@ public sealed record TasksUiDependencies(
     IDiagnosticSink Diagnostics,
     Mosaic.Settings.Contracts.ISettingsCore? Settings = null,
     ITaskChangeSource? Changes = null, IFloatingDetachSource? Detach = null,
-    ITaskAttachmentApi? Attachments = null);
+    ITaskAttachmentApi? Attachments = null, ITaskVersionApi? Versions = null);
 
 public sealed class TasksUiModule(TasksUiDependencies dependencies) : IModuleActivation, IUiModule
 {

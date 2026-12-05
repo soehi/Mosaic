@@ -134,22 +134,27 @@ internal static class SyncMutation
     public static void Record(ITransactionSession session, TaskItemDto task, bool deleted)
     {
         var id = task.Id.ToString();
-        // Server requires a lowercase 128-bit hex operation id. Derive it deterministically from
-        // the GUID's last 12 bytes + big-endian revision (4 bytes) so retries of the same edit reuse
-        // the same id and distinct revisions stay distinct. The last bytes matter: GUIDs that share
-        // a prefix (sequential ids, hand-written ids differing only in the tail) would otherwise map
-        // to the same sync_outbox.operation_id primary key and fail storage with STORAGE_UNAVAILABLE.
-        var operationId = Guid.TryParse(id, out var taskGuid)
-            ? Convert.ToHexString(taskGuid.ToByteArray(), 4, 12)
-                .ToLowerInvariant()
-                + task.Revision.ToString("X8", CultureInfo.InvariantCulture).ToLowerInvariant()
-            : throw new InvalidOperationException("Task id must be a GUID.");
+        var operationId = Guid.NewGuid().ToString("N");
         var attachments = session.Query(new("SELECT id,file_name,stored_path,size_bytes,added_at FROM task_attachments WHERE task_id=$task ORDER BY added_at,id", new Dictionary<string, object?> { ["$task"] = task.Id.ToString() }))
             .Select(r => new TaskSyncAttachment(r.String("id"), r.String("file_name"), r.String("stored_path"), r.Int64("size_bytes"), DateTimeOffset.Parse(r.String("added_at"), CultureInfo.InvariantCulture))).ToArray();
         var payload = JsonSerializer.Serialize(SyncTaskFlatten.Flat(task, attachments), SyncJson.Options);
         var now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
-        session.Execute(new("INSERT INTO task_sync_state(task_id,deleted,tombstone_revision,payload_json,updated_at,base_proof_json,snapshot_id) VALUES($id,$deleted,$revision,$payload,$now,(SELECT base_proof_json FROM task_sync_state WHERE task_id=$id),(SELECT snapshot_id FROM task_sync_state WHERE task_id=$id)) ON CONFLICT(task_id) DO UPDATE SET deleted=excluded.deleted,tombstone_revision=MAX(task_sync_state.tombstone_revision,excluded.tombstone_revision),payload_json=excluded.payload_json,updated_at=excluded.updated_at", new Dictionary<string, object?> { ["$id"] = id, ["$deleted"] = deleted ? 1L : 0L, ["$revision"] = task.Revision, ["$payload"] = payload, ["$now"] = now, ["$id"] = id }));
-        session.Execute(new("INSERT INTO sync_outbox(operation_id,kind,item_key,command_json,base_proof_json,created_at) VALUES($operation,'task',$key,$payload,(SELECT base_proof_json FROM task_sync_state WHERE task_id=$id),$now) ON CONFLICT(kind,item_key) DO UPDATE SET operation_id=excluded.operation_id,command_json=excluded.command_json,base_proof_json=excluded.base_proof_json,created_at=excluded.created_at", new Dictionary<string, object?> { ["$operation"] = operationId, ["$key"] = "task." + id, ["$payload"] = payload, ["$now"] = now, ["$id"] = id }));
+        var values = new Dictionary<string, object?>
+        {
+            ["$id"] = id, ["$deleted"] = deleted, ["$revision"] = task.Revision,
+            ["$payload"] = payload, ["$now"] = now, ["$operation"] = operationId, ["$key"] = "task." + id,
+        };
+        session.Execute(new("""
+            INSERT INTO task_sync_state(task_id,deleted,tombstone_revision,payload_json,updated_at)
+            VALUES($id,$deleted,$revision,$payload,$now)
+            ON CONFLICT(task_id) DO UPDATE SET deleted=excluded.deleted,
+                tombstone_revision=MAX(task_sync_state.tombstone_revision,excluded.tombstone_revision),
+                payload_json=excluded.payload_json,updated_at=excluded.updated_at
+            """, values));
+        session.Execute(new("""
+            INSERT INTO sync_outbox(operation_id,kind,item_key,command_json,deleted,created_at)
+            VALUES($operation,'task',$key,$payload,$deleted,$now)
+            """, values));
     }
 }
 internal static class SyncResultExtensions

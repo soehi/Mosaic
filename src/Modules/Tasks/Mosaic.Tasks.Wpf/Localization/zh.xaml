@@ -17,6 +17,15 @@
     <sys:String x:Key="Tasks.ConflictTitle">这项任务已在别处更新</sys:String>
     <sys:String x:Key="Tasks.ConflictDescription">当前输入会保留。重新加载最新版本后再修改。</sys:String>
     <sys:String x:Key="Tasks.ReloadLatest">重新加载最新版本</sys:String>
+    <sys:String x:Key="Tasks.History.Title">历史版本</sys:String>
+    <sys:String x:Key="Tasks.History.Hint">输入版本号，留空读取最新版本。</sys:String>
+    <sys:String x:Key="Tasks.History.Read">读取版本</sys:String>
+    <sys:String x:Key="Tasks.History.InvalidVersion">请输入正整数版本号。</sys:String>
+    <sys:String x:Key="Tasks.History.Version">版本 {0}</sys:String>
+    <sys:String x:Key="Tasks.History.Deleted">已删除</sys:String>
+    <sys:String x:Key="Tasks.History.Archived">已归档</sys:String>
+    <sys:String x:Key="Tasks.History.Completed">已完成</sys:String>
+    <sys:String x:Key="Tasks.History.Open">未完成</sys:String>
     <sys:String x:Key="Tasks.TitleLabel">任务标题</sys:String>
     <sys:String x:Key="Tasks.NotesLabel">备注</sys:String>
     <sys:String x:Key="Tasks.Save">保存任务</sys:String>

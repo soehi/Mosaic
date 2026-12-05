@@ -20,3 +20,4 @@ TestResults/
 !tests/Mosaic.Storage.Sqlite.Tests/
 *.log
 !src/Modules/FloatingWindows/Mosaic.FloatingWindows.Sqlite/
+.graph/evidence/

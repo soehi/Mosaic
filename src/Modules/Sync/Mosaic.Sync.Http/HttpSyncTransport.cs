@@ -17,6 +17,13 @@ public sealed class HttpSyncTransport : ISyncTransport
         SendAsync<SyncCapabilities>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/capabilities", null, token);
     public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken token = default) =>
         SendAsync<SyncCommandResult>(endpoint, accessToken, HttpMethod.Post, "/v1/sync/changes", command, token);
+    public Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint endpoint, string accessToken, Guid taskId, long? version, CancellationToken token = default)
+    {
+        var path = $"/v1/sync/items/task/task.{taskId:D}";
+        if (version is { } number) path += "?version=" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return SendAsync<SyncItemResponse>(endpoint, accessToken, HttpMethod.Get, path, null, token);
+    }
+
     public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint endpoint, string accessToken, string operationId, CancellationToken token = default) =>
         SendAsync<SyncReceipt>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/commands/" + Uri.EscapeDataString(operationId), null, token);
     public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint endpoint, string accessToken, string deviceId, string after, string epoch, int limit, CancellationToken token = default) =>
@@ -123,7 +130,8 @@ public sealed class HttpSyncTransport : ISyncTransport
                     item.GetProperty("kind").GetString()!, item.GetProperty("key").GetString()!, item.GetProperty("serverRevision").GetInt64(),
                     item.GetProperty("deleted").GetBoolean(), item.TryGetProperty("payload", out var p) ? p.Clone() : null,
                     item.TryGetProperty("attachments", out var a) ? a.Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options)! : [],
-                    item.TryGetProperty("revision", out var r) ? r.GetInt64() : item.GetProperty("serverRevision").GetInt64())).ToArray();
+                    item.TryGetProperty("revision", out var r) ? r.GetInt64() : item.GetProperty("serverRevision").GetInt64(),
+                    item.TryGetProperty("taskVersion", out var version) && version.ValueKind == JsonValueKind.Number ? version.GetInt64() : null)).ToArray();
                 var attachments = content.TryGetProperty("attachments", out var atts) ? atts.Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options) ?? [] : [];
                 var snapshot = new SyncSnapshot(content.GetProperty("snapshotId").GetString()!, content.GetProperty("sequence").GetInt64(), content.GetProperty("epoch").GetString()!, content.GetProperty("cursor").GetString()!, content.GetProperty("floor").GetString()!, items, attachments);
                 return OperationResult<T>.Success((T)(object)snapshot);

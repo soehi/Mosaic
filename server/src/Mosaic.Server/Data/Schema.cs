@@ -307,4 +307,33 @@ public static class Schema
         ALTER TABLE mobile_pairings ADD COLUMN recovery_payload TEXT;
         CREATE INDEX ix_mobile_pairings_claim ON mobile_pairings(user_id, claim_reference);
         """;
+
+    public const string Migration6 = """
+        ALTER TABLE sync_items ADD COLUMN task_version INTEGER;
+        ALTER TABLE sync_changes ADD COLUMN task_version INTEGER;
+        CREATE TABLE sync_task_versions(
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            task_key TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            server_revision INTEGER NOT NULL,
+            deleted INTEGER NOT NULL,
+            payload_json TEXT,
+            attachments_json TEXT NOT NULL,
+            PRIMARY KEY(user_id,task_key,version));
+
+        UPDATE sync_items SET task_version=1 WHERE kind='task';
+        INSERT OR IGNORE INTO sync_task_versions(user_id,task_key,version,server_revision,deleted,payload_json,attachments_json)
+        SELECT i.user_id,lower(CASE WHEN lower(substr(i.item_key,1,5))='task.' THEN substr(i.item_key,6) ELSE i.item_key END),
+               1,i.server_revision,i.deleted,i.payload_json,
+               (SELECT json_group_array(json_object(
+                   'id',a.id,'taskId',a.task_id,'fileName',a.file_name,'sizeBytes',a.size_bytes,
+                   'sha256',a.sha256,'addedAtUtc',COALESCE(a.added_at_utc,'1970-01-01T00:00:00Z'),
+                   'serverRevision',a.server_revision,'deleted',json('false')))
+                FROM attachments a WHERE a.user_id=i.user_id AND a.deleted=0 AND i.deleted=0
+                  AND lower(a.task_id)=lower(CASE WHEN lower(substr(i.item_key,1,5))='task.' THEN substr(i.item_key,6) ELSE i.item_key END))
+        FROM sync_items i WHERE i.kind='task' ORDER BY i.server_revision DESC;
+        UPDATE sync_changes AS c SET task_version=1 WHERE c.kind='task' AND EXISTS(
+            SELECT 1 FROM sync_items i WHERE i.user_id=c.user_id AND i.kind=c.kind
+                AND i.item_key=c.item_key AND i.server_revision=c.server_revision);
+        """;
 }

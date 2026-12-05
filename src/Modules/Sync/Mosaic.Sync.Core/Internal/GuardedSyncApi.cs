@@ -1,7 +1,7 @@
 using Mosaic.Contracts;
 using Mosaic.Sync.Contracts;
 namespace Mosaic.Sync.Core.Internal;
-internal sealed class GuardedSyncApi(SyncService service, IModuleExecutionGate gate, IDiagnosticSink diagnostics) : ISyncApi
+internal sealed class GuardedSyncApi(SyncService service, IModuleExecutionGate gate, IDiagnosticSink diagnostics, SyncOptions options) : ISyncApi, Mosaic.Tasks.Contracts.ITaskVersionApi
 {
     public SyncState State => service.State;
     public event EventHandler? StateChanged { add => service.StateChanged += value; remove => service.StateChanged -= value; }
@@ -23,6 +23,11 @@ internal sealed class GuardedSyncApi(SyncService service, IModuleExecutionGate g
             return OperationResult<T>.Failure(new(ErrorCodes.InternalError, "同步操作未完成，请重试。", CorrelationId: id));
         }
     }
+    public Task<OperationResult<bool>> RefreshForEditAsync(Guid taskId, CancellationToken token = default) => options.Enabled
+        ? Invoke(t => service.RefreshTaskForEditAsync(taskId, t), token) : Task.FromResult(OperationResult<bool>.Success(false));
+    public Task<OperationResult<Mosaic.Tasks.Contracts.TaskSyncRecord>> ReadVersionAsync(Guid taskId, long? version, CancellationToken token = default) =>
+        Invoke(t => service.ReadTaskVersionAsync(taskId, version, t), token);
+
     public Task<OperationResult<SyncRunSummary>> SynchronizeAsync(CancellationToken token = default) => Invoke(service.SynchronizeAsync, token);
     public Task<OperationResult<SyncStatus>> GetStatusAsync(CancellationToken token = default) => Invoke(service.GetStatusAsync, token);
     public Task<OperationResult<BackupUploadResult>> UploadAsync(bool includeSettings, CancellationToken token = default) => Invoke(t => service.UploadAsync(includeSettings, t), token);

@@ -8,8 +8,8 @@
 
 ## 服务端附件删除与整任务墓碑（2026-12-04）
 
-- 根因位置。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:171` 的 `AttachmentsAsync` 用提交后的任务清单 `referenced` 校验附件删除，而该清单已移除被删附件，删除命令返回 409 `sync.attachment_conflict`。末尾检查使用 `expected.Keys`，把已删除附件行也当成必须出现在清单中的活跃附件，导致删除后的普通编辑同样失败。
-- 改动位置。`V2CommandExecutor.cs:175` 读取附件行时保留 `deleted`，以删除前的活跃集合 `live` 校验删除；`:192` 删除分支改用该集合；`:196` 记录本命令删除的 ID；`:216` 清单比对只检查未删除行并排除本命令删除项。`server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs:129` 用真实公开 PUT 和 HTTP 命令覆盖双附件新增、单附件删除、删除后编辑、整任务墓碑和跨任务删除拒绝。`docs/sync-recovery-plan.md:217` 更新契约。`docs/releases/changelog.md` 和两份任务图登记 `SERVER-ATTACHMENT-DELETE`。
+- 根因位置。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:167` 的 `AttachmentsAsync` 用提交后的任务清单 `referenced` 校验附件删除，而该清单已移除被删附件，删除命令返回 409 `sync.attachment_conflict`。末尾检查（`:190`）使用 `expected.Keys`，把已删除附件行也当成必须出现在清单中的活跃附件，导致删除后的普通编辑同样失败。
+- 改动位置。`V2CommandExecutor.cs:153` 读取附件行时保留 `deleted`，以删除前的活跃集合 `live` 校验删除；`:170` 删除分支改用该集合；`:174` 记录本命令删除的 ID；`:194` 清单比对只检查未删除行并排除本命令删除项。`server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs:129` 用真实公开 PUT 和 HTTP 命令覆盖双附件新增、单附件删除、删除后编辑、整任务墓碑和跨任务删除拒绝。`docs/sync-recovery-plan.md:217` 更新契约。`docs/releases/changelog.md` 和两份任务图登记 `SERVER-ATTACHMENT-DELETE`。
 - 工作树定向运行 `dotnet test --project server/tests/Mosaic.Server.Tests -p:NuGetAudit=false -- --filter-class '*.AttachmentStagingTests'`，5 项通过。既有数据库和附件行可直接使用；整任务墓碑保留附件行，任务复活时清单仍须与未删除附件一致。节点为 `check`，待独立复核。
 
 ## 原生 Android 上传回执丢失后恢复附件（2026-12-04）
@@ -35,6 +35,33 @@
 - 根因位置。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt:178` 的 `OutboxDao.resetSending` 恢复首次发送时保留 `attempts=0`，重发前再次编辑会折叠尚未确认的命令。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt:116` 的 `TaskWriter.resolveConflict` 在选择保留本地时可能清掉缺少本地任务行的删除操作，或为仍有墓碑行的删除操作写入非空 payload。
 - 改动位置。`Daos.kt:178` 恢复发送状态时将尝试次数至少置为 1，保留原 `operationId` 和 payload。`TaskWriter.kt:146` 用最新队列意图重建命令，删除意图始终使用 `deleted=true`、空 payload 和服务端冲突基线。`mobile-android/app/src/androidTest/java/app/mosaic/tasks/M2ConflictStateInstrumentedTest.kt:135` 新增三项回归，覆盖重发前再次编辑、保留有墓碑及无墓碑的删除。`docs/releases/changelog.md` 记录用户可见的重试行为。`graph/graph.json` 与生成的 `graph/graph.prg` 登记 `ANDROID-OUTBOX-RECOVERY` 的设备验收。
 - Android 15 `emulator-5562` 上 `M2ConflictStateInstrumentedTest` 共 11 项通过，0 失败、0 错误、0 跳过。原始结果位于 `mobile-android/app/build/outputs/androidTest-results/connected/debug/TEST-MosaicAcceptance35(AVD) - 15.xml`。既有 Room schema 和账号数据目录继续沿用。节点保留 `check`，待独立复核。
+
+## Windows 与原生 Android 用户反馈登记（2026-12-03）
+
+- 跨端附件 `CROSS-PLATFORM-ATTACHMENTS`。`SqliteTaskSyncRepository.AttachmentsAsync`（`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs:167`）读取桌面附件时传入空 SHA-256，`SyncService.BuildCommandAsync`（`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:249`）据此过滤附件变更。接收侧 `SqliteTaskSyncRepository.WriteRecord` 写任务和同步状态时未写 `task_attachments`。这些入口需要通过两端同账号联调确认实际触发路径，并按任务引用与文件字节分别验收。
+- 详情按钮 `ANDROID-TASK-DETAIL-ACTIONS`。`TaskDetailContent`（`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt:238`）以两行 `TextButton` 展示编辑、完成、归档和删除。计划让完成或恢复未完成成为主操作，编辑保持直接可达，归档、还原和删除放入更多菜单，并对窄屏、大字体、TalkBack 和返回行为进行验收。
+- 待同步明细 `ANDROID-OUTBOX-DETAILS`。`SyncStatusBar`（`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:424`）目前显示队列计数，`TaskRepository.observeOutbox` 已提供队列明细。计划由同一个当前账号队列流驱动计数与明细，确认后实时移除条目，并验收失败、冲突和切账号表现。
+- 登记位置为 `graph/graph.json` 的上述三个节点，并同步到 `graph/graph.prg`。三个节点为 `align`，直接上游仍在 `check`。本次交付为任务登记、验收标准及图校验，功能实施和跨端联调待各节点推进。
+
+## 三项用户反馈的上游复核（2026-12-03）
+
+### 根因位置与返工验收
+
+- 服务端附件：`server/src/Mosaic.Server/Attachments/AttachmentService.cs:33` 的 `SaveAsync` 在公开 PUT 中直接提交字节并清理暂存。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:183` 的显式附件变更还要求存在暂存 token。隔离服务实测单次 PUT 返回 201、任务引用提交前下载返回 200、桌面格式的显式引用提交返回 409 `sync.attachment_not_staged`。相同文件使用 Android 的任务 payload 引用提交返回 200，服务端保存的 SHA-256 与原文件一致。返工验收须覆盖一次公开上传后的显式提交、幂等重试、已有上传与 Android 恢复日志的兼容，以及快照、增量和下载隔离。
+- Android 取消归档：`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskMutations.kt:62` 清空 `archivedAtUtc` 并写入 `restoredAtUtc`，`server/src/Mosaic.Server/Sync/V2Validation.cs:126` 拒绝此组合。向隔离服务提交 Android 当前生成的字段组合时，归档返回 200，取消归档返回 400 `sync.invalid`，字段为 `restoredAtUtc`。返工验收须覆盖详情归档、还原后成功同步，以及从干净客户端读回同一状态。
+- Android 离线队列：`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt:178` 恢复 `sending` 时保留首次发送的 `attempts = 0`，`TaskWriter.kt:188` 可在重新发送前编辑同一任务时折叠该记录。`TaskWriter.kt:146` 的保留本地分支在任务行已删除时直接清队列，任务行仍在时可能给删除命令生成非空 payload。以上为独立源码复核发现。返工验收须覆盖回执未到时的后续编辑，以及删除冲突重试保留合法的删除意图。
+
+### 本轮验证
+
+- Android 15 模拟器 `emulator-5562`，真实 409 后分别点击「覆盖本地」和「保留本地重试」，两次通过。覆盖后界面显示服务端标题且未重发本地修改。保留后以最新服务端 revision 和新 `operationId` 提交，服务端保存本地标题与完成状态。
+- 同一模拟器，服务端写入成功后由回环代理拦住回执，终止并重启应用。重发的 `operationId`、请求 SHA-256 和回执 revision 相同，返回 `replayed: true`，服务端 `sync_changes` 对该操作只有 1 条记录。该场景期间未编辑同一任务。真实设备与 v1→v2 覆盖安装的当轮可复核证据仍缺。
+- 原生 Android 离线构建、core JVM 77/77、app JVM 12/12。Room 冲突、附件链路、恢复与快照投影的仪器测试 17/17。联网整组 3/4，`taskListFlowEmitsLocalWrite` 在退出登录前置超时，独立复跑 1/1。Windows `dotnet test tests/Mosaic.Sync.Core.Tests -c Release` 12/12。服务端独立定向复核 12/12，公开上传到任务引用的契约缺口由上述接口验收另行复现。
+- 证据保存在 `artifacts/android/upstream-recheck-20261203/`，包含设备联网测试原始输出、两次真实 409 和进程重启事件、服务端接口验收输出。
+
+### 改动位置与图状态
+
+- `docs/implementation-status.md` 记录本节根因、实际结果和后续验收条件。`graph/graph.json` 在 `ANDROID-M2`、`ANDROID-M3-ATTACHMENTS`、`SERVER-ATTACHMENTS`、`WIN-SYNC` 回填证据，并在三个需求节点注明阻塞条件。`graph/graph.prg` 同步上述节点详情。
+- `ANDROID-M2` 保持 `check`，剩余项包括恢复归档、删除冲突和回执中断后继续编辑。服务端附件、Android M3 附件和桌面同步保持 `check`。三个功能节点仍为 `align`，由上游验收结果决定进入实施的顺序。本轮是复核交付，无应用源码、安装或持久化结构改动。
 
 ## Windows 桌面 0.19.19 发布内容（2026-12-03）
 

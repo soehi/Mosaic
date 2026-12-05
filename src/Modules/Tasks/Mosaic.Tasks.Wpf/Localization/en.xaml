@@ -17,6 +17,15 @@
     <sys:String x:Key="Tasks.ConflictTitle">This task changed elsewhere</sys:String>
     <sys:String x:Key="Tasks.ConflictDescription">Your input is preserved. Reload the latest version before editing.</sys:String>
     <sys:String x:Key="Tasks.ReloadLatest">Reload latest</sys:String>
+    <sys:String x:Key="Tasks.History.Title">Version history</sys:String>
+    <sys:String x:Key="Tasks.History.Hint">Enter a version number or leave it blank to read the latest version.</sys:String>
+    <sys:String x:Key="Tasks.History.Read">Read version</sys:String>
+    <sys:String x:Key="Tasks.History.InvalidVersion">Enter a positive version number.</sys:String>
+    <sys:String x:Key="Tasks.History.Version">Version {0}</sys:String>
+    <sys:String x:Key="Tasks.History.Deleted">Deleted</sys:String>
+    <sys:String x:Key="Tasks.History.Archived">Archived</sys:String>
+    <sys:String x:Key="Tasks.History.Completed">Completed</sys:String>
+    <sys:String x:Key="Tasks.History.Open">Open</sys:String>
     <sys:String x:Key="Tasks.TitleLabel">Task title</sys:String>
     <sys:String x:Key="Tasks.NotesLabel">Notes</sys:String>
     <sys:String x:Key="Tasks.Save">Save task</sys:String>

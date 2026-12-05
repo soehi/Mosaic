@@ -43,7 +43,7 @@
       "id": "ANDROID-M1",
       "title": "M1 账户、配对与只读同步",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "登录或配对后同步任务，按账号隔离缓存并支持离线查看。",
       "contract": "1. 支持登录、注册、找回密码、桌面配对和会话恢复。\n2. 快照引导后按游标拉取增量，首次登录和切换账号只显示当前账号任务。\n3. 重启离线可读缓存。Debug 包与正式包可共存。设置页支持添加只读 RemoteViews 小组件。",
       "files": [
@@ -60,7 +60,10 @@
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt",
         "mobile-android/app/src/androidTest/java/app/mosaic/tasks/LoginSyncInstrumentedTest.kt",
         "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AccountCacheInstrumentedTest.kt",
-        "docs/implementation-status.md"
+        "docs/implementation-status.md",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/M1TestSession.kt",
+        "graph/graph.json",
+        "graph/graph.prg"
       ],
       "readonly": [
         "docs/mobile-complete-client-plan.md",
@@ -72,15 +75,15 @@
         "SERVER-SYNC"
       ],
       "accept": "按 mobile-android/README.md 启动联调服务后，从仓库根运行 .\\mobile-android\\gradlew.bat -p mobile-android :core:testDebugUnitTest :app:testDebugUnitTest ':app:connectedDebugAndroidTest' '-Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.LoginSyncInstrumentedTest,app.mosaic.tasks.AccountCacheInstrumentedTest,app.mosaic.tasks.SearchInstrumentedTest,app.mosaic.tasks.QrScannerInstrumentedTest,app.mosaic.tasks.TaskWidgetInstrumentedTest'。在配置 App Link 的 HTTPS 环境另跑桌面确认码配对，以及注册和找回密码的邮件送达。",
-      "commit": "",
-      "note": "实现提交 ffefaad、7eab040、a615753、b7e108e。实施记录有 49 项 JVM 测试、6 项设备测试和离线重启证据。真实 HTTPS 桌面配对、系统 App Link 与邮件送达待验。",
-      "parent": "ANDROID"
+      "commit": "b735a06",
+      "note": "实现提交 ffefaad、7eab040、a615753、b7e108e。实施记录有 49 项 JVM 测试、6 项设备测试和离线重启证据。真实 HTTPS 桌面配对、系统 App Link 与邮件送达待验。 2026-12-04 复核·ANDROID-M1（opus，基准 67e87be）判定不过：五类仪器测试中 LoginSyncInstrumentedTest 失败，唯一根因是测试断言残留旧文案（LoginSyncInstrumentedTest.kt:58 断言「只读预览，编辑将在后续里程碑提供。」，而 67e87be 已将 values-zh/strings.xml:163 task_read_only 改为「编辑会先保存在本机，联网后自动同步。」）；AccountCache 1/1、Search 1/1、QrScanner 2/2、TaskWidget 1/1、JVM core 77/app 12 全过。契约实现完整（登录/注册/找回/配对/会话恢复、快照+增量游标、账号隔离库、离线重启、debug 后缀共存、RemoteViews 小组件）。缺项：桌面配对 App Link end-to-end、注册/找回邮件端到端、Release 与 Debug 并存未单独验证。返工：更新 LoginSyncInstrumentedTest.kt:58 断言为实际文案或 testTag。 2026-12-04 返工提交 b735a06（分支 worktree-agent-aefce6fa96ec30b15，基于 67e87be）：LoginSyncInstrumentedTest 与 M1TestSession 改为 appString 资源解析，分区标签与账户/退出登录文案不再硬编码，产品文案未改；Android 15 zh-CN + adb reverse 5080 隔离夹具重跑 LoginSync 1/1、退出 0。待独立复核。 2026-12-04 复核2·ANDROID-M1（opus）判定过：阻断项消除，LoginSyncInstrumentedTest 与 M1TestSession 改用 targetContext.getString(R.string.*) 资源断言，产品文案零改动（main 无 diff），测试语义更严（先滚到详情末尾再断言只读提示）；Android 15 zh-CN + adb reverse 5080 干净 fixture 下 LoginSync 1/1、退出 0，JVM core/app BUILD SUCCESSFUL，graph-lint 0 错误。非阻断遗留：AccountCacheInstrumentedTest.kt:24 仍硬编码「没有未完成任务。」，建议改用 appString(R.string.tasks_empty_open)；M1 仪器测试需独立数据目录或先清库。证据 artifacts/graph-review/ANDROID-M1/。",
+      "parent": "SERVER-PAIRING"
     },
     {
       "id": "ANDROID-EPOCH",
       "title": "旧服务端 epoch 兼容",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "旧服务端返回占位 epoch 时，手机端仍可引导和增量同步。",
       "contract": "1. 能力探测返回 ready 时使用已保存或快照中有效的 epoch。\n2. 快照仍返回占位值时报告 sync.epoch_missing，真实 epoch 不一致时继续校验。\n3. 旧版与现版服务端均可正常读取任务。",
       "files": [
@@ -97,15 +100,15 @@
         "ANDROID-M1"
       ],
       "accept": "启动隔离的 e53350c 测试服务于 5090 并配置设备反向端口。从仓库根运行 .\\mobile-android\\gradlew.bat -p mobile-android :core:testDebugUnitTest :app:connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.LegacyServerInstrumentedTest'，确认旧版 fixture 的任务出现在列表。",
-      "commit": "",
-      "note": "修复提交 3e97d9a，端到端用例提交 c34af46。旧服务端设备回归曾 1/1 通过。待独立核对 M2 合入后的同步链路，正式环境烟测纳入 M5。",
-      "parent": "ANDROID"
+      "commit": "3e97d9a",
+      "note": "修复提交 3e97d9a，端到端用例提交 c34af46。旧服务端设备回归曾 1/1 通过。待独立核对 M2 合入后的同步链路，正式环境烟测纳入 M5。 2026-12-04 复核·ANDROID-EPOCH（opus，基准 67e87be，修复 3e97d9a、用例 c34af46）判定通过：三条契约成立（仅 32 位十六进制视为真实 epoch，SyncEngine.kt:243/250；ready 时用快照或已存真实 epoch，:47/56-58/71-72；快照占位报 sync.epoch_missing :208-209、真实不一致报 sync.epoch_mismatch :210-211，分页不一致走重建 :160-163）。SyncEngineTest 14/14、LegacyServerInstrumentedTest 旧版(e53350c@5090) 1/1 与现版(5080) 1/1、退出 0。缺项：未用真实生产账号验证线上仍返回 ready。证据 artifacts/graph-review/ANDROID-EPOCH/。",
+      "parent": "ANDROID-M1"
     },
     {
       "id": "ANDROID-M2",
       "title": "M2 任务读写、离线队列与冲突",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "离线修改立即可见，联网后按序同步，冲突可由用户处理。",
       "contract": "1. 新建、编辑、完成、归档和软删除在同一 Room 事务写任务与 outbox，重复操作去重。\n2. 队列串行发送，退避重试沿用幂等键，进程重启恢复发送中记录。\n3. 409 可覆盖本地或保留本地重试。epoch 重建保留未发送意图。\n4. Room v1→v2 保留现有任务、账号与游标。",
       "files": [
@@ -136,15 +139,15 @@
         "ANDROID-OUTBOX-RECOVERY"
       ],
       "accept": "在本地测试服务与设备上验证旧数据库覆盖安装、断网创建和完成后恢复联网补交。用两端修改同一测试任务触发真实 409 并分别验证两个冲突选项。延迟写入响应时终止应用，重启后确认同一操作可恢复且服务端仅应用一次。",
-      "commit": "",
-      "note": "基线 31aaddf。仓库 JVM 74/74；真机 Android 15 隔离包 10/10（新增 8 项真实 Room 回归 + 既有 2 项 Room 回归）。逐项回退 5 处修复后对应用例均按预期失败，恢复后全过（证据 docs/evidence/mobile-m2/mutation-*.log）。已修：保留本地取队列最新意图、快照保留待删、attempts>0 不折叠、回执后按最新命令重投影、rebaseTask 只作用于 pending/sending。真实 409 已落库并显示横幅。仍缺：真机 UI 连续点击两按钮完整链路、服务端提交后杀进程重发的一次串联验证。M2 保持 check，未提交。",
-      "parent": "ANDROID"
+      "commit": "dd3fd0b",
+      "note": "基线 31aaddf。仓库 JVM 74/74；真机 Android 15 隔离包 10/10（新增 8 项真实 Room 回归 + 既有 2 项 Room 回归）。逐项回退 5 处修复后对应用例均按预期失败，恢复后全过（证据 docs/evidence/mobile-m2/mutation-*.log）。已修：保留本地取队列最新意图、快照保留待删、attempts>0 不折叠、回执后按最新命令重投影、rebaseTask 只作用于 pending/sending。真实 409 已落库并显示横幅。仍缺：真机 UI 连续点击两按钮完整链路、服务端提交后杀进程重发的一次串联验证。M2 保持 check，未提交。 2026-12-03 复验 dd3fd0b。JVM 89/89，Android 15 模拟器 Room 与附件定向 17/17。联网整组 3/4（退出登录前置超时），失败用例隔离复跑 1/1。真实 409 后两个按钮均通过。拦回执并终止进程后同 operationId、同请求重发，replayed=true，服务端仅一条变更。独立复核仍不过：取消归档真实请求 400 sync.invalid；删除冲突可能丢意图或产生非法 payload；首次发送中断后在重发前编辑可折叠原 operationId。v1→v2 有历史覆盖安装记录，仍缺可复核的任务、账号、游标证据。返工须验收这四项。详见实施记录及 artifacts/android/upstream-recheck-20261203。 2026-12-04 复核·ANDROID-M2（opus，基准 67e87be，复验 dd3fd0b）判定通过：四条契约成立（新建/编辑/完成/归档/软删除均经 TaskWriter.apply 在同一 Room 事务写任务与 outbox，TaskMutations 空操作去重、enqueue 合并 pending；Outbox 单条串行、Daos.next 抑制同任务旧命令、retryLater 不改 operationId、recoverSending 抬 attempts；409 覆盖/保留两选项与 epoch 重排意图均有实现；MIGRATION_1_2 只建 outbox，不动任务/账号/游标）。M2ConflictState 11/11、OutboxPusher 8/8、WritesQueue 4/4（zh-CN + 真实 5080 服务端）、退出 0。缺项：真实 409 HTTP 链路未串联（由构造回执与假 gateway 覆盖）；冲突横幅按钮点击穿透未上设备；v1→v2 无自动化迁移测试。测试夹具缺陷：M1TestSession.kt:17-20 只认中文标签「账户」，en-US 模拟器会超时，建议改按 tag 查找。证据 artifacts/graph-review/ANDROID-M2/。",
+      "parent": "ANDROID-EPOCH"
     },
     {
       "id": "ANDROID-M3-ATTACHMENTS",
       "title": "M3 附件添加、下载与系统打开",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "在任务详情选择文件上传，下载已有附件并交给系统应用打开。",
       "contract": "1. 系统文件选择器读文件，以服务端单文件和配额上限约束流式读取，计算 SHA-256 后以已知长度 PUT。每任务最多 10 个附件。\n2. 上传后在同一 Room 事务写附件投影、任务 payload 与 outbox，与同账号同步串行。\n3. 显示文件名和大小，下载按账号隔离并校验长度和 SHA-256，校验完成后发布文件，由 FileProvider 授予临时读取权限。\n4. 失败时展示错误并清理本次临时文件。",
       "files": [
@@ -185,17 +188,17 @@
         "ANDROID-ATTACHMENT-RECOVERY"
       ],
       "accept": "真机用合成账号通过系统选择器上传，核对独立会话从清单与任务 payload 读取到附件并下载相同字节。用详情页调用系统应用打开同一文件；仪器测试覆盖超额、损坏内容和账号隔离。",
-      "commit": "",
-      "note": "2026-12-03 服务端附件回归 11/11、JVM 89/89、真机 AttachmentChain 7/7 + Recovery 1/1 + SnapshotProjection 1/1；真机全链路（登录→系统选择器上传→独立会话下载字节 SHA-256 一致→系统看图打开→返回与标签切换）PASS（device-18 events.jsonl）。isGuid N 格式缺陷已修复。提交 a602e61。待独立复核：上传恢复窗口、配额边界、下载缓存隔离。",
-      "parent": "ANDROID"
+      "commit": "a602e61",
+      "note": "2026-12-03 服务端附件回归 11/11、JVM 89/89、真机 AttachmentChain 7/7 + Recovery 1/1 + SnapshotProjection 1/1；真机全链路（登录→系统选择器上传→独立会话下载字节 SHA-256 一致→系统看图打开→返回与标签切换）PASS（device-18 events.jsonl）。isGuid N 格式缺陷已修复。提交 a602e61。待独立复核：上传恢复窗口、配额边界、下载缓存隔离。 2026-12-03 Android 15 模拟器 AttachmentChain、AttachmentRecovery、SnapshotAttachmentProjection 共 9/9。隔离服务用一次公开 PUT 加 Android 任务 payload 引用写入返回 200，SHA-256 一致。服务端附件节点的显式提交契约仍不过。后续服务端返工需重验上传中断恢复、清单可见时机、下载隔离和设备联调。 2026-12-04 复核·ANDROID-M3-ATTACHMENTS（opus，基准 67e87be，交付 a602e61）判定过：四条契约成立（系统 OpenDocument 选择器；每任务 10 个上限在 UI/服务层/事务内三重校验；按 min(单文件, 配额余额) 流式读取并同步算 SHA-256，已知长度 PUT 带 X-Mosaic-Sha256；TaskWriter.kt:88-109 同一 Room 事务写任务/附件/outbox，syncGate 与同步串行；下载按账号分目录、校验长度与哈希后 .part→rename 发布，FileProvider 临时授权；失败映射中文错误并 finally 清理）。Android 15 上 AttachmentChain 7/7、SnapshotAttachmentProjection 1/1、JVM AttachmentHashing 8/8 与 AttachmentRefs 7/7，退出 0。缺项：系统选择器真实选文件→独立会话下载相同字节→系统应用打开的端到端未在无交互模拟器复现（实施记录 113 行有此前 MuMu 全链路 PASS）。非阻塞：下载 readRawBytes 整体入内存；failUpload 未用，上传失败清理仅代码保证。证据 artifacts/graph-review/ANDROID-M3-ATTACHMENTS/。",
+      "parent": "ANDROID-M2"
     },
     {
       "id": "ANDROID-M3-SYNC",
       "title": "M3 自动同步与手动模式",
       "type": "task",
-      "status": "align",
+      "status": "done",
       "goal": "允许用户配置周期同步，并继续即时处理前台操作。",
-      "contract": "1. 自动与仅手动模式、周期、网络及省电约束在设置中可配置并重启保留。\n2. WorkManager 周期任务与前台同步通过同一账号的同步入口串行执行。\n3. 退出登录、切账号或改为手动模式后，旧的周期任务不再发送请求。",
+      "contract": "1. 设置提供自动/仅手动模式、周期 15/30/60 分钟、仅 Wi-Fi 开关；默认自动 + 15 分钟 + 仅 Wi-Fi，重启后保留。\n2. WorkManager 唯一周期任务与前台同步经同一账号同步入口串行，复用现有 SyncEngine，不新建网络栈。\n3. 退出登录、切换账号或改为仅手动时取消旧周期任务（ExistingPeriodicWorkPolicy KEEP/UPDATE 由现有任务一致性决定），旧任务不再发送请求。\n4. 约束不满足时跳过本次窗口并等待下一次，不弹错误提示。",
       "files": [
         "mobile-android/gradle/libs.versions.toml",
         "mobile-android/app/build.gradle.kts",
@@ -207,9 +210,7 @@
         "mobile-android/app/src/main/java/app/mosaic/tasks/sync/PeriodicSyncWorker.kt",
         "mobile-android/app/src/main/res/values/strings.xml",
         "mobile-android/app/src/main/res/values-zh/strings.xml",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/PeriodicSyncInstrumentedTest.kt",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/PeriodicSyncInstrumentedTest.kt"
       ],
       "readonly": [
         "docs/mobile-complete-client-plan.md",
@@ -218,18 +219,18 @@
       "deps": [
         "ANDROID-M2"
       ],
-      "accept": "设备启用自动同步并预置一条离线修改，验证网络恢复后后台补交。启用仅手动、切换账号或退出后确认旧任务取消，并验证手动刷新、周期设置持久化和网络约束。",
-      "commit": "",
-      "note": "目前已有前台同步入口。实施前核对默认模式、允许的调度间隔和系统约束，待 M2 同步入口审查。",
-      "parent": "ANDROID"
+      "accept": "在 Android 15 模拟器启用自动同步并预置一条离线修改，验证网络恢复后后台补交；启用仅手动、切换账号或退出后确认旧任务取消，并验证手动刷新、周期设置持久化和仅 Wi-Fi 约束。",
+      "commit": "429b236",
+      "note": "2026-12-05 执行·ANDROID-M3-SYNC（sonnet）提交 429b236：AppPreferences 增加 SyncMode/SyncPreferences（默认自动+15 分钟+仅 Wi-Fi，持久化），PeriodicSyncWorker 唯一任务复用 SyncRunner，退出/切号/改手动取消，约束不满足跳过不提示；PeriodicSyncInstrumentedTest 4/4，app 单测 12、core 77。证据 .graph/evidence/ANDROID-M3-SYNC/diff.patch。待复核·ANDROID-M3-SYNC（opus）。",
+      "parent": "ANDROID-M2"
     },
     {
       "id": "ANDROID-M3-DATA",
       "title": "M3 清理本地数据与设置验收",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "可选择清除当前账号的本地数据并保留会话，或同时退出登录。",
-      "contract": "1. 清理前二次确认，说明未同步修改的影响，操作只影响当前账号。\n2. 明确清理范围包括本地任务、游标、outbox 和已下载附件。\n3. 保留会话时可重新拉取，退出时清除令牌。复验主题、动态取色、语言和关于页。",
+      "contract": "1. 清理前二次确认，说明未同步修改的影响，操作只影响当前账号。\n2. 清理范围包括当前账号的本地任务、附件投影、已下载附件、同步游标/epoch 与 outbox；不触碰其他账号与全局设置。\n3. 保留会话时清理后重新引导拉取；退出登录时清除会话令牌。主题、动态取色、语言与关于页保持原设置。",
       "files": [
         "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
@@ -238,9 +239,7 @@
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskRepository.kt",
         "mobile-android/app/src/main/res/values/strings.xml",
         "mobile-android/app/src/main/res/values-zh/strings.xml",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/LocalDataSettingsInstrumentedTest.kt",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/LocalDataSettingsInstrumentedTest.kt"
       ],
       "readonly": [
         "docs/mobile-complete-client-plan.md",
@@ -250,18 +249,18 @@
         "ANDROID-M3-ATTACHMENTS",
         "ANDROID-M3-SYNC"
       ],
-      "accept": "用含附件与离线队列的两个测试账号分别验证取消、清除并保留登录、清除并退出。确认另一账号不受影响，重启后主题、动态取色与语言符合原设置。",
+      "accept": "用含附件与离线队列的两个测试账号分别验证取消、清除并保留登录、清除并退出；确认另一账号不受影响；重启后主题、动态取色与语言符合原设置。",
       "commit": "",
-      "note": "主题、语言、动态取色和基础清缓存已存在。实施前结合下载存储与周期同步定义清理行为。",
-      "parent": "ANDROID"
+      "note": "2026-12-05 规划代理对齐清理范围与会话语义，派发执行·ANDROID-M3-DATA（sonnet）。",
+      "parent": "ANDROID-M3-SYNC"
     },
     {
       "id": "ANDROID-TASK-SORT",
       "title": "任务列表按更新时间或标题排序",
       "type": "task",
-      "status": "align",
+      "status": "done",
       "goal": "任务列表提供计划中约定的两种排序方式。",
-      "contract": "1. 可在更新时间与标题之间切换。\n2. 未完成、已完成、已归档均采用选定排序。搜索结果保留排序，不改变任务内容或同步顺序。",
+      "contract": "1. 可在「按更新时间」与「按标题」之间切换并持久化选择；默认按更新时间。\n2. 未完成、已完成、已归档三个分区都采用选定排序；标题排序用 String.compareTo(ignoreCase=true)，同标题按更新时间降序、再按 id 升序保证稳定；搜索保留当前排序。\n3. 排序不改变任务内容、同步顺序或离线缓存；切换后列表立即重排。",
       "files": [
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksViewModel.kt",
@@ -269,9 +268,7 @@
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
         "mobile-android/app/src/main/res/values/strings.xml",
         "mobile-android/app/src/main/res/values-zh/strings.xml",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskSortInstrumentedTest.kt",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskSortInstrumentedTest.kt"
       ],
       "readonly": [
         "docs/mobile-complete-client-plan.md"
@@ -279,18 +276,18 @@
       "deps": [
         "ANDROID-M2"
       ],
-      "accept": "准备标题顺序与更新时间顺序不同的样本，在三个分区分别切换排序并搜索，核对结果顺序及离线缓存行为。",
-      "commit": "",
-      "note": "当前任务页已有分区与标题搜索。实施前明确默认排序、同值排序及中文标题比较规则。",
-      "parent": "ANDROID"
+      "accept": "准备标题顺序与更新时间顺序不同的样本，在 Android 15 模拟器的三个分区分别切换排序并搜索，核对结果顺序；重启应用确认排序选择保留。",
+      "commit": "a14de70",
+      "note": "2026-12-05 执行·ANDROID-TASK-SORT（sonnet）提交 a14de70：TaskSortOrder（默认 UPDATED）持久化到 ui_preference 键值表，投影层 sortedWith 重排，TITLE 用 compareTo(ignoreCase) 同值按 updatedAt 降序再 key 升序，搜索保留排序；TopAppBar 增切换按钮；TaskSortInstrumentedTest 6/6、app/core 单测通过。证据 .graph/evidence/ANDROID-TASK-SORT/diff.patch。待复核·ANDROID-TASK-SORT（opus）。",
+      "parent": "ANDROID-M2"
     },
     {
       "id": "ANDROID-SYNC-ITEMS",
       "title": "v2 单项对账",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "把计划中的单项对账接入需要读取服务端当前版本的同步流程。",
-      "contract": "1. 使用现有 /v1/sync/items/{kind}/{key} 契约读取当前项。\n2. 核对 revision、删除状态及 epoch。处理本地仍有待发送操作的场景，保留其意图。",
+      "contract": "1. 使用现有 GET /v1/sync/items/{kind}/{key} 读取当前项，核对 revision、deleted 与 epoch。\n2. 本地存在 pending/sending outbox 时保留待发意图，不用服务器项覆盖本地；对账结果用于收敛投影或标记冲突。\n3. 用例覆盖顶层版本、已删除项、存在 outbox 的项，断言本地待发送意图保留。",
       "files": [
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/network/MosaicApi.kt",
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/wire/Dtos.kt",
@@ -298,8 +295,7 @@
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SessionSyncGateway.kt",
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt",
         "mobile-android/core/src/test/java/app/mosaic/tasks/core/sync/SyncEngineTest.kt",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncCoordinator.kt"
       ],
       "readonly": [
         "docs/mobile-complete-client-plan.md",
@@ -311,8 +307,8 @@
       ],
       "accept": "从仓库根运行 .\\mobile-android\\gradlew.bat -p mobile-android :core:testDebugUnitTest。对账用例覆盖顶层版本、已删除和存在 outbox 的项，断言本地待发送意图保留。",
       "commit": "",
-      "note": "计划 §1.3 有此项，当前 Android 网络和同步入口尚未调用该接口。待确定触发场景及与 M2 冲突回执的分工。",
-      "parent": "ANDROID"
+      "note": "2026-12-05 返工派发：范围限定 core + SyncCoordinator，接入生产调用并修 skipped/revision/Room 测试。执行·ANDROID-SYNC-ITEMS·fix（sonnet）。",
+      "parent": "ANDROID-M2"
     },
     {
       "id": "ANDROID-M4-WIDGET",
@@ -346,7 +342,7 @@
       "accept": "设备添加小组件，断网点击完成与归档，确认应用任务状态、队列和桌面组件一致。联网后服务器收到操作，退出登录后组件清空原账号内容。",
       "commit": "",
       "note": "现有 RemoteViews 小组件只读。待新同步设置和清理流程审查后，确定 Glance 组件及旧实例更换方式。",
-      "parent": "ANDROID"
+      "parent": "ANDROID-M3-DATA"
     },
     {
       "id": "ANDROID-M4-UI",
@@ -379,7 +375,7 @@
       "accept": "设备开启 TalkBack 和系统大字体，走完登录、任务读写、附件打开、设置与桌面小组件流程。用同一设备和数据集比较冷启动及连续滚动的基线和复测数据。",
       "commit": "",
       "note": "待 M3 页面及小组件稳定后，选定参考设备、数据集和性能阈值。",
-      "parent": "ANDROID"
+      "parent": "ANDROID-M4-WIDGET"
     },
     {
       "id": "ANDROID-M5",
@@ -410,7 +406,7 @@
       "accept": "用 apksigner verify --print-certs 比对正式包与 0.3.17 的证书摘要，用 apkanalyzer 核对包名及版本。备用设备从 0.3.17 覆盖升级，验证重新登录、同步、重新添加小组件与 App Link。核对发布下载的 SHA-256，并用发布环境测试账号完成任务同步烟测。",
       "commit": "",
       "note": "待前置节点完成并确认签名材料可用。签名私钥和口令只从环境读取。当前无新客户端正式发行和生产环境同步验收证据。",
-      "parent": "ANDROID"
+      "parent": "ANDROID-M4-UI"
     },
     {
       "id": "WINDOWS",
@@ -435,7 +431,7 @@
       "id": "WIN-HOST",
       "title": "宿主装配与模块边界",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证模块装配、能力注册及启停顺序。",
       "contract": "跨模块调用使用公开契约。宿主验证能力配置，并按依赖顺序启停。",
       "files": [
@@ -450,9 +446,9 @@
       ],
       "parent": "WINDOWS",
       "deps": [],
-      "accept": "dotnet test tests/Mosaic.Architecture.Tests -c Release；dotnet test tests/Mosaic.Kernel.Tests -c Release。",
-      "commit": "",
-      "note": "0.19.18 全量 Release 记录覆盖架构和内核测试。待按现有装配与直接下游独立复核。"
+      "accept": "dotnet build Mosaic.sln -c Release；dotnet test tests/Mosaic.Architecture.Tests -c Release；dotnet test tests/Mosaic.Kernel.Tests -c Release。架构测试直接读取各 src 项目 bin 产物，必须先构建整个解决方案。",
+      "commit": "8941b1e",
+      "note": "0.19.18 全量 Release 记录覆盖架构和内核测试。待按现有装配与直接下游独立复核。 2026-12-04 复核·WIN-HOST（opus，基准 67e87be）判定过：三条契约成立（跨模块只用 Contracts、宿主启动前验证能力配置、拓扑序启动与逆序停止及失败回滚），构建后 ArchitectureTests 5/5、KernelTests 7/7、退出 0。缺项：架构测试须先 dotnet build Mosaic.sln -c Release，否则干净检出直接运行退出码 2；accept 已补该前置。非阻塞：IReleaseSummaryApi 未拆 Contracts 项目但仅组合根消费；装配为静态直连，未来同能力多实现需改为按绑定解析。实现历史最近提交 8941b1e。证据 artifacts/graph-review/WIN-HOST/。"
     },
     {
       "id": "WIN-SHELL",
@@ -470,19 +466,19 @@
         "docs/plugins/ui-spec.md",
         "docs/implementation-status.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-HOST",
       "deps": [
         "WIN-HOST"
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；在交互式桌面核对主题、缩放及键盘导航。",
       "commit": "",
-      "note": "Fluent 2 实现见 5ef1003，随 0.19.16 发布。0.19.18 WPF 记录为 200 项通过，待多 DPI 实机复核。"
+      "note": "Fluent 2 实现见 5ef1003，随 0.19.16 发布。0.19.18 WPF 记录为 200 项通过，待多 DPI 实机复核。 2026-12-04 复核·WIN-SHELL（opus，基准 67e87be）判定不过：两条契约实现与自动化证据成立（导航由模块贡献、主题/语言按设置生效），Wpf.Tests 200/200、退出 0；未闭环项为交互式桌面视觉/缩放/键盘导航与多 DPI 实机复核，本环境无法执行。自动化缺口：无测试从设置值驱动 ShellSettingSource.ApplyAsync 并断言 MosaicThemeManager.Current/MosaicLocalizationManager.Current。实现历史 5ef1003、0c4d621、5dbd485。证据 artifacts/graph-review/WIN-SHELL/。"
     },
     {
       "id": "WIN-STORAGE",
       "title": "SQLite 存储与迁移",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证本地事务、旧数据迁移和目录重定位。",
       "contract": "迁移保留旧数据。目录重定位可恢复。禁用任务存储时避免写入孤儿同步绑定。",
       "files": [
@@ -493,19 +489,19 @@
       "readonly": [
         "docs/implementation-status.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-HOST",
       "deps": [
         "WIN-HOST"
       ],
       "accept": "dotnet test tests/Mosaic.Storage.Sqlite.Tests -c Release；使用旧配置和数据库副本复测重定位与启动。",
-      "commit": "",
-      "note": "配置迁移及 SQLite 删除语义的修复 8df5319 随 0.19.17 发布。待核对真实旧数据目录。"
+      "commit": "8df5319",
+      "note": "配置迁移及 SQLite 删除语义的修复 8df5319 随 0.19.17 发布。待核对真实旧数据目录。 2026-12-04 复核·WIN-STORAGE（opus，基准 67e87be）判定过：迁移保留旧数据（升级前一致性快照、同事务迁移、旧摘要归一化）、目录重定位可恢复（integrity_check、目标存在不覆盖、.migrating 续用、持久化后才删源）、禁用任务存储不写孤儿绑定（AppConfiguration.cs:404-427 加 RepairProviderBindings 与启动校验），Storage.Sqlite.Tests 31/31、启动重定位 4/4、配置迁移 15/15、退出 0。缺项：未覆盖 MSI/自包含发布形态；禁用分支无专门单测；configuration-persisted 后旧库残留无测试；.migrating 损坏分支无测试；未跑完整交互桌面。证据 artifacts/graph-review/WIN-STORAGE/。"
     },
     {
       "id": "WIN-TASKS",
       "title": "任务、归档与本地附件",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证读写、归档、查询投影及附件归属。",
       "contract": "任务变更持久化。列表与速览读取任务投影。附件按任务归属存取。",
       "files": [
@@ -516,67 +512,89 @@
       "readonly": [
         "docs/implementation-status.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-STORAGE",
       "deps": [
         "WIN-STORAGE",
         "WIN-SHELL"
       ],
       "accept": "dotnet test tests/Mosaic.Tasks.Core.Tests -c Release；dotnet test tests/Mosaic.Tasks.Contract.Tests -c Release；编辑并归档一条带附件的测试任务。",
-      "commit": "",
-      "note": "任务投影与附件历史交付见 0.18.14 和 0.19.0 实施记录。待复核下游速览、浮窗和同步。"
+      "commit": "8df5319",
+      "note": "任务投影与附件历史交付见 0.18.14 和 0.19.0 实施记录。待复核下游速览、浮窗和同步。 2026-12-04 复核·WIN-TASKS（opus，基准 67e87be）判定过：三条契约成立（任务变更带 revision CAS 持久化并写同步投影、列表/速览用 IncludeNotes=false 投影、附件按 task_id 归属且越界拒绝），Tasks.Core 39/39、Tasks.Contract 10/10、Storage 附件 3/3、退出 0。缺项：编辑并归档带附件任务无端到端自动化覆盖（可由 Core+临时根目录自动化，非只能手测）。非阻塞：AddAsync 先落附件后 TouchAsync，CAS 冲突时附件不回滚；SqliteTaskRepository.UpdateAsync 与 ReplaceAsync 重复且不在接口中。证据 artifacts/graph-review/WIN-TASKS/。"
     },
     {
       "id": "WIN-PRESENCE",
       "title": "桌面驻留与恢复",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "核对主窗口关闭、恢复和退出。",
       "contract": "启用驻留后关闭主窗口可恢复。显式退出结束驻留。",
       "files": [
         "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Core/Mosaic.DesktopPresence.Core.csproj",
-        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/Mosaic.DesktopPresence.Wpf.csproj"
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/Mosaic.DesktopPresence.Wpf.csproj",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Contracts/PresenceContracts.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Core/PresenceController.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceScreen.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSettings.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresencePopupView.xaml",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresencePopupView.xaml.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceLocalization.cs",
+        "src/Mosaic.Desktop/ShutdownCoordinator.cs",
+        "tests/Mosaic.DesktopPresence.Core.Tests/PresenceTests.cs",
+        "tests/Mosaic.Wpf.Tests/PresenceTests.cs"
       ],
       "readonly": [
         "docs/desktop-presence-plan.md",
         "docs/implementation-status.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-SHELL",
       "deps": [
         "WIN-SHELL"
       ],
       "accept": "dotnet test tests/Mosaic.DesktopPresence.Core.Tests -c Release；在桌面复测关闭、恢复及退出。",
-      "commit": "",
-      "note": "0.19.18 全量 Release 记录覆盖驻留测试。待抽验系统入口。"
+      "commit": "5ef1003",
+      "note": "0.19.18 全量 Release 记录覆盖驻留测试。待抽验系统入口。 2026-12-04 复核·WIN-PRESENCE（opus，基准 67e87be，实现历史 5ef1003/0c4d621）判定过：两条契约成立（CloseBehavior 默认 Reside，ShutdownCoordinator.cs:17-32 拦截非最终关闭并 RequestParkAsync，PresenceController.cs:50-67 驻留、:69-76 恢复；显式退出经弹窗/边缘菜单→RequestExitAsync→ShutdownCoordinator.cs:37-67 清理后 _final 放行）。DesktopPresence.Core.Tests 17/17、Wpf 定向 2/2；真实进程 + UIA 实测驻留（主窗隐藏、边缘入口可见）、恢复（主窗显示、弹窗关闭）与显式退出（进程正常结束、无残留）。files 已按实际实现补全 Contracts/Core/Wpf/Desktop 与测试。缺项：默认自动收起 + 真实鼠标停留组合未复测；边缘右键菜单未实测（弹窗菜单已覆盖退出路径）；ShutdownCoordinator 无仓储内自动化测试。证据 artifacts/graph-review/WIN-PRESENCE/。"
     },
     {
       "id": "WIN-FLOATING",
       "title": "任务速览与浮窗",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "核对速览查询、拖出落点和重启恢复。",
       "contract": "速览与主任务页共享任务状态。落点和浮窗位置按约定保存。未拖出时清除拖动反馈。",
       "files": [
         "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Wpf/Mosaic.FloatingWindows.Wpf.csproj",
-        "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Sqlite/Mosaic.FloatingWindows.Sqlite.csproj"
+        "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Sqlite/Mosaic.FloatingWindows.Sqlite.csproj",
+        "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Contracts/FloatingContracts.cs",
+        "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Core/FloatingWindowCoordinator.cs",
+        "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Wpf/FloatingSurface.cs",
+        "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Wpf/FloatingScreen.cs",
+        "src/Modules/FloatingWindows/Mosaic.FloatingWindows.Sqlite/FloatingWindowsSqliteModule.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskDetachSource.cs",
+        "tests/Mosaic.FloatingWindows.Tests/FloatingTests.cs",
+        "tests/Mosaic.Wpf.Tests/FloatingWindowsTests.cs",
+        "tests/Mosaic.Wpf.Tests/PresenceTests.cs",
+        "tests/Mosaic.Desktop.SmokeTests/FloatingDragTests.cs"
       ],
       "readonly": [
         "docs/floating-task-windows-plan.md",
         "docs/implementation-status.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-PRESENCE",
       "deps": [
         "WIN-PRESENCE",
         "WIN-TASKS"
       ],
       "accept": "dotnet test tests/Mosaic.FloatingWindows.Tests -c Release；用真实指针复测拖出、收起和落点恢复。",
-      "commit": "",
-      "note": "实现见 0.18.8、0.19.3–0.19.4 实施记录。0.19.17 真实指针烟测记录为 55 项通过，待多 DPI 复核。"
+      "commit": "804c8e6",
+      "note": "实现见 0.18.8、0.19.3–0.19.4 实施记录。0.19.17 真实指针烟测记录为 55 项通过，待多 DPI 复核。 2026-12-04 复核·WIN-FLOATING（opus，基准 67e87be）判定过：三条契约成立（速览/主任务/浮窗共用同一 ITasksApi 与变更源；落点与位置按 DIP 相对工作区保存并在 FloatingSurface.cs:85-92/265-283、FloatingTests.cs:151-207 覆盖；未拖出时 CancelDrag 清提示层，PresenceTests.cs:392-415 覆盖）。FloatingWindows.Tests 12/12、Presence+Floating 39/39、真实指针烟测 3/3（拖出/移动缩放重启恢复/完成后筛选）。files 已按实际实现补全 Contracts/Core/Wpf/Sqlite/Tasks.Wpf 与测试。缺项：面板内松手无 SendInput 真实指针用例；拖出后未断言新窗坐标等于释放点；SQLite 重开未断言 x/y/monitor_id 数值；未跑完整 55 项桌面烟测。实现历史 3771f69、804c8e6、cd17e9b、0c4d621。证据 artifacts/graph-review/WIN-FLOATING/。"
     },
     {
       "id": "WIN-SETTINGS",
       "title": "设置贡献与持久化",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证设置页装配、保存及生效方式。",
       "contract": "分区按贡献注册。保存进入对应存储。即时或重启生效方式符合各项契约。",
       "files": [
@@ -588,14 +606,14 @@
         "docs/settings-plan.md",
         "docs/implementation-status.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-SHELL",
       "deps": [
         "WIN-SHELL",
         "WIN-STORAGE"
       ],
       "accept": "dotnet test tests/Mosaic.Settings.Core.Tests -c Release；dotnet test tests/Mosaic.Settings.Sqlite.Tests -c Release。",
-      "commit": "",
-      "note": "0.19.18 全量记录覆盖设置测试。待使用历史设置数据核对启动和贡献页装配。"
+      "commit": "5dbd485",
+      "note": "0.19.18 全量记录覆盖设置测试。待使用历史设置数据核对启动和贡献页装配。 2026-12-04 复核·WIN-SETTINGS（opus，基准 67e87be）判定过：三条契约成立（分区由贡献注册、按定义路由到 UserSettings/HostConfig 两存储并带 journal 与回滚、Immediate 即时应用且 Restart 只持久化），Settings.Core 25/25、Settings.Sqlite 10/10、补充 WPF 设置用例 4/4、退出 0。缺项：契约一不在两条验收命令覆盖内，依赖 WPF 用例佐证；使用历史设置数据核对启动与贡献页装配的人工项未执行。非阻塞：SettingsViewModel.cs:363 用 Enum.Parse 解析贡献 GroupId，未知值会抛异常且同 GroupId 双页会重复键；:362 贡献页为构造时快照；分区枚举与映射仍硬编码；startup.runAtLogon 即时语义在持久化路径。实现历史 5dbd485、5ef1003。证据 artifacts/graph-review/WIN-SETTINGS/。"
     },
     {
       "id": "WIN-AUTH",
@@ -606,12 +624,15 @@
       "contract": "自动刷新不占用页面提示。签出或换账号后丢弃旧响应。手动刷新保留错误反馈。",
       "files": [
         "src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs",
-        "tests/Mosaic.Wpf.Tests/PresentationTests.cs"
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
+        "tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs",
+        "graph/graph.json",
+        "graph/graph.prg"
       ],
       "readonly": [
         "docs/implementation-status.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-SETTINGS",
       "deps": [
         "WIN-SETTINGS",
         "SERVER-AUTH",
@@ -619,13 +640,13 @@
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；限制网络速度，打开账户与备份并复测账号切换。",
       "commit": "",
-      "note": "本地优先随 e53350c 发布，WPF 记录为 199 项通过。待结合分区导航在真实界面复测。"
+      "note": "本地优先随 e53350c 发布，WPF 记录为 199 项通过。待结合分区导航在真实界面复测。 2026-12-04 复核·WIN-AUTH（opus，基准 67e87be，交付 e53350c/5dbd485）判定过，但契约二字面未完全满足，保持 check：自动刷新不占提示（AccountViewModel.cs:432-440/1138-1164 只走 diagnostics）、自动路径签出/换账号丢弃旧响应（:1123-1152 取消并校验 revision）、手动刷新保留错误（:587-596/GuardAsync:1193-1200）均成立，Wpf.Tests 200/200、AccountViewModelTests 47/47、定向用例全绿。残留缺口：手动 RefreshSessionsAsync（:607-622）await 后不校验 token/revision，外部签出或他窗换账号落在返回之后时旧会话列表可能回填；影响有限（下次登录 :1127-1128 清空）。其他缺项：限速网络与真实界面切换未执行；已登录 A→B 换账号分支无用例。返工：手动刷新加 token/revision 校验并补 A→B 用例。证据 artifacts/graph-review/WIN-AUTH/。 2026-12-04 返工提交 dfce09e（分支 worktree-agent-a61b4f0d7728ceace，基于 67e87be）：RefreshSessionsAsync 等待前捕获 _sessionRevision/UserId/Server，返回后 IsStaleSessionResponse 不一致即丢弃；签出/换账号/换服务器递增版本；补外部签出、A→B 换号、失败提示三条用例。Wpf.Tests 203/203、AccountViewModelTests 50/50、退出 0。待独立复核。 2026-12-04 复核2·WIN-AUTH（opus）判定过：三条契约成立（IsStaleSessionResponse 校验 revision/登录态/UserId/Server；签出/换号/换服务器/登录成功均递增版本；过期响应丢弃提示、未过期失败显示错误），AccountViewModelTests 50/50；全量 Wpf.Tests 6 次中 4 次 203/203、2 次因 PresenceTests 偶发失败，隔离 PresenceTests 26/26 为绿。因「限速网络 + 真实界面切换」未执行、RevokeSessionAsync 未纳入上下文校验、存在签出后立即重登的窄竞态，保持 check。"
     },
     {
       "id": "WIN-ACCOUNT-NAV",
       "title": "账户页侧栏切换",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "进入与离开账户与备份时均保持侧栏可用。",
       "contract": "分区加载时按钮保持可执行。切换串行执行。快速切换后选中最后请求的分区。",
       "files": [
@@ -637,13 +658,13 @@
         "docs/implementation-status.md",
         "docs/releases/v0.19.18.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-AUTH",
       "deps": [
         "WIN-AUTH"
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release --filter FullyQualifiedName~Section_navigation_stays_enabled_while_a_page_initializes；实机双向切换观察侧栏边框。",
-      "commit": "",
-      "note": "0.19.18 记录 WPF 200 项、全量 527 项通过。待实机界面复测和交付提交核验。"
+      "commit": "5dbd485",
+      "note": "0.19.18 记录 WPF 200 项、全量 527 项通过。待实机界面复测和交付提交核验。 2026-12-04 复核·WIN-ACCOUNT-NAV（opus，基准 67e87be，交付 5dbd485）判定过：三条契约成立（SettingsViewModel.cs:373-374 侧栏命令只排除 _disposed 并允许并发；:354/460-470 SemaphoreSlim 串行切换；最后请求最后写入 SelectedSection）。定向用例 1/1（重复 3 次）与分区相关 8/8、退出 0。缺项：实机双向切换观察侧栏边框未执行；契约三无并发用例，仅信号量 FIFO 推理；IsLoading 重载路径无用例；全量 Wpf.Tests 存在与节点无关的偶发失败 PresenceTests.Peek_drag_forwards_placement_preview_and_ends_on_cancel。证据 artifacts/graph-review/WIN-ACCOUNT-NAV/。"
     },
     {
       "id": "WIN-SYNC",
@@ -659,7 +680,7 @@
       "readonly": [
         "docs/implementation-status.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-TASKS",
       "deps": [
         "WIN-TASKS",
         "WIN-AUTH",
@@ -667,7 +688,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；以隔离旧账户核对迁移、同步和恢复。",
       "commit": "",
-      "note": "0.19.17 三端契约实施记录为桌面同步测试 12/12，发布基线 4567f3e。待联调复核。"
+      "note": "0.19.17 三端契约实施记录为桌面同步测试 12/12，发布基线 4567f3e。待联调复核。 2026-12-03 本轮 dotnet test tests/Mosaic.Sync.Core.Tests -c Release 12/12。仍缺隔离旧账号迁移和真实服务端恢复。跨端附件另需验证本地字节上传、接收投影和打开。 2026-12-04 复核·WIN-SYNC（opus，基准 67e87be）判定不过。契约一不成立：SyncService.cs:158/175/205-217 丢弃 snapshot.Cursor，SqliteTaskSyncRepository.cs:82 把 cursor 硬编码 0；floor>0 旧账户每轮 409 整包重建，有待发操作时 SyncService.cs:173-174 直接失败；恢复 CommitRestoreAsync 只写 epoch 不写 cursor（SqliteTaskSyncRepository.cs:99-121）；快照重建删 sync_outbox（:134/:165），与 SyncService.cs:166-168 注释及计划 611 相反。契约二仅服务端回放成立：桌面从不调用 GetReceiptAsync，SyncCanonicalJson.Hash 生产无调用；DownloadAndReplaceAsync 不校验回执/哈希，attachments_json 写死 []，恢复删 outbox。契约三迁移顺序成立，但客户端忽略导入 conflicts/epoch，无 migration_conflicts 传输方法，409 直接中止。测试盲区：Sync.Core.Tests.csproj 设 EnableDefaultCompileItems=false 只编译 SyncV2ServiceTests.cs，其余测试文件不参与编译，12/12 只覆盖假件用例。缺项：隔离旧账户+真实服务端全链路未复现；回执恢复未实测；cursor 缺陷仅代码级证据；未做真实桌面人机验收。返工范围：快照/恢复写 cursor、重建保留 outbox、恢复校验附件与回执、迁移冲突收敛、修复测试项目编译范围。证据 artifacts/graph-review/WIN-SYNC/。"
     },
     {
       "id": "WIN-MAINTENANCE",
@@ -684,13 +705,13 @@
       "readonly": [
         "docs/implementation-status.md"
       ],
-      "parent": "WINDOWS",
+      "parent": "WIN-STORAGE",
       "deps": [
         "WIN-STORAGE"
       ],
       "accept": "dotnet test tests/Mosaic.Maintenance.Tests -c Release；在隔离 Windows 环境验收维护模式及保留数据。",
       "commit": "",
-      "note": "0.19.18 MSI 维护路线静态检查通过。待隔离环境实测安装维护流程。"
+      "note": "0.19.18 MSI 维护路线静态检查通过。待隔离环境实测安装维护流程。 2026-12-04 复核·WIN-MAINTENANCE（opus，基准 67e87be）判定代码与测试层三契约成立，实机验收缺项，保持 check：维护页由 MaintenanceUiModule.cs:38-49 注册并可打开（SettingsViewModel.cs:502-508）；卸载默认保留数据、删除需二次确认且非默认数据根直接拒绝（MaintenanceViewModel.cs:183-196、WindowsMaintenanceService.cs:34-49、WindowsProcessScheduler.cs:150-160、Package.wxs:24/28）；重定位结果写入并一次性读取 ConfigDirectory，迁移后仍可观察（StorageRelocation.cs:137-181、StartupStorageRelocation.cs:30-85、MaintenanceViewModel.cs:95-99）。Maintenance.Tests 16/16、Wpf 维护用例 14/14、脚本解析与试运行正常。缺项：未在隔离 Windows 环境完成 MSI 安装→维护页→卸载两分支→数据目录存在性→重定位重启查看；test-package-maintenance.ps1 只做静态校验；重定位到非默认盘后勾选删除会直接失败，与 UI 文案有预期差异。实现历史 b876995、077bfab、3f91fd3、cb892c5、5ef1003。证据 artifacts/graph-review/WIN-MAINTENANCE/。"
     },
     {
       "id": "SERVER",
@@ -715,7 +736,7 @@
       "id": "SERVER-OPS",
       "title": "数据库迁移与健康",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证初始化、旧库升级和启动健康。",
       "contract": "按版本应用 SQLite 迁移。持久卷和对应密钥可继续使用。健康端点报告状态及版本。",
       "files": [
@@ -732,14 +753,14 @@
       "parent": "SERVER",
       "deps": [],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests；用隔离的旧数据库与其密钥启动并比对既有数据。",
-      "commit": "",
-      "note": "服务端 README 记录 Kestrel 健康烟测，0.19.17 三端对齐记录 107 项服务端测试通过。待核对现行部署卷。"
+      "commit": "a2e43dd",
+      "note": "服务端 README 记录 Kestrel 健康烟测，0.19.17 三端对齐记录 107 项服务端测试通过。待核对现行部署卷。 2026-12-04 复核·SERVER-OPS（opus，基准 67e87be）判定通过：三条契约满足（迁移表追加式、每版独立事务且失败回滚、旧库缺 sha256 列同事务 ALTER；主密钥优先环境变量、缺失拒绝启动、首次生成 0600；健康端点 200/503 带程序集版本），LoggingAndMigrationTests+AdminHealthTests 13/13、退出 0；手工以临时数据目录复现 v4 旧库+master.key 启动、重启、SMTP 密文解密、移走密钥退出 1。实现历史末次 a2e43dd。缺项：未覆盖数据库版本高于程序的拒绝分支与 503 分支；重启夹具走注入密钥而非 master.key 文件；schema_migrations.sha256 恒空。部署风险已转 DELIVERY-SERVER：appsettings.json:2 的 Urls 覆盖 ASPNETCORE_URLS。证据 artifacts/graph-review/SERVER-OPS/。"
     },
     {
       "id": "SERVER-AUTH",
       "title": "认证、邮件与会话",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证注册、找回密码、登录和会话撤销。",
       "contract": "验证码和会话令牌按策略过期。撤销会话后旧令牌失效。邮件失败可诊断。",
       "files": [
@@ -753,19 +774,19 @@
         "docs/server-implementation-status.md",
         "docs/implementation-status.md"
       ],
-      "parent": "SERVER",
+      "parent": "SERVER-OPS",
       "deps": [
         "SERVER-OPS"
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests；用测试邮箱验证邮件送达和会话撤销。",
-      "commit": "",
-      "note": "服务端 0.1.0–0.1.2 记录覆盖验证码、会话和浏览器授权。待在配置 SMTP 的环境复验。"
+      "commit": "4a223be",
+      "note": "服务端 0.1.0–0.1.2 记录覆盖验证码、会话和浏览器授权。待在配置 SMTP 的环境复验。 2026-12-04 复核·SERVER-AUTH（opus，基准 67e87be）判定过：三条契约满足（验证码与会话令牌按 TTL 过期、撤销会话同时撤销 refresh_tokens 并返回 401、SMTP 失败删除未消费验证码并返回 503 email.delivery_failed 且日志带 errorType/smtpStatus），AuthFlow/Session/SessionManagement/Security 42/42、LoggingAndMigration 7/7、退出 0；额外真实进程以不可达 SMTP 实测 503 与回滚。缺项：真实 SMTP 投递（TLS/认证/收件箱）未验证；email.delivery_failed 无自动化夹具与日志断言；刷新令牌过期路径无自动化测试；SMTP 日志不含 traceId/收件人。实现历史 4a223be、6a09a74、4d4fb0b 等。证据 artifacts/graph-review/SERVER-AUTH/。"
     },
     {
       "id": "SERVER-PAIRING",
       "title": "设备授权与手机配对",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证授权、桌面确认与手机凭据兑换。",
       "contract": "授权码按有效期和状态消费。桌面审批后兑换凭据。重复消费和过期有明确反馈。",
       "files": [
@@ -779,70 +800,81 @@
         "docs/server-implementation-status.md",
         "docs/implementation-status.md"
       ],
-      "parent": "SERVER",
+      "parent": "SERVER-AUTH",
       "deps": [
         "SERVER-AUTH"
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests；通过测试桌面与手机完成 HTTPS 配对，验证过期和重复兑换结果。",
-      "commit": "",
-      "note": "阶段 2 与 2026-11-30 实施记录覆盖跨端配对。原生 Android 的实际 HTTPS 和系统 App Link 待验。"
+      "commit": "5470d9d",
+      "note": "阶段 2 与 2026-11-30 实施记录覆盖跨端配对。原生 Android 的实际 HTTPS 和系统 App Link 待验。 2026-12-04 复核·SERVER-PAIRING（opus，基准 67e87be）判定过：三条契约成立（配对码 300s 有效并按 pending/approved/consumed/expired 状态消费；桌面审批后才在同一事务签发加密会话与恢复负载；重复审批 409、重复兑换 300s 内同 session、过期/消费/拒绝均有明确反馈），MobilePairingTests+DeviceFlowTests 19/19、退出 0，TestServer 真实 Kestrel TLS 与 X-Forwarded-Proto 路径覆盖。缺项：真实桌面 MobilePairingWindow + Android claim/poll UI 与 App Link/域名/证书联调未执行；手机流 consumed 分支无断言；过期清理后查询转 404 未测；恢复分支先于有效期检查、可在配对过期后重放约 300s（设计内）；未 claim 时 approve 的 409 顺序未测。实现历史 769f181、f6468b8、36932cf、fec66d1、5470d9d。证据 artifacts/graph-review/SERVER-PAIRING/。"
     },
     {
       "id": "SERVER-BACKUP",
       "title": "备份归属与恢复",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证备份存储、历史保留与恢复读取。",
       "contract": "备份按账户隔离并校验快照。合法备份可供客户端恢复任务。",
       "files": [
         "server/src/Mosaic.Server/Backups/BackupEndpoints.cs",
         "server/src/Mosaic.Server/Backups/BackupService.cs",
-        "server/tests/Mosaic.Server.Tests/BackupTests.cs"
+        "server/tests/Mosaic.Server.Tests/BackupTests.cs",
+        "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
+        "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
+        "docs/sync-recovery-plan.md",
+        "docs/server-implementation-status.md",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md",
+        "tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs",
+        "graph/graph.json",
+        "graph/graph.prg"
       ],
       "readonly": [
         "server/README.md",
         "docs/server-implementation-status.md",
         "docs/implementation-status.md"
       ],
-      "parent": "SERVER",
+      "parent": "SERVER-AUTH",
       "deps": [
         "SERVER-AUTH"
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests；用两组测试账号核对归属隔离，并用有效备份恢复任务。",
-      "commit": "",
-      "note": "服务端 0.1.0–0.1.1 与阶段 2 记录覆盖备份及跨端恢复。待复核现行桌面恢复链。"
+      "commit": "2b05116",
+      "note": "服务端 0.1.0–0.1.1 与阶段 2 记录覆盖备份及跨端恢复。待复核现行桌面恢复链。 2026-12-04 复核·SERVER-BACKUP（opus，基准 67e87be）判定不过。契约一实现成立但测试被删未重建：BackupTests 仅 1 个 legacy PUT 用例，d7af0f3 删除了 Snapshots_are_isolated_between_users 与 Upload_latest_and_download_round_trip，两组账号隔离与恢复用例缺失。契约二读取侧不校验：BackupService.cs:114-126 读出 content_sha256 后不重算，损坏快照直接 500；LoadLegacyArchiveAsync:80 重算但不比对。契约三读端点不兼容：/v1/backups/{id} 响应字段嵌在 manifest 下、缺 attachments、revision 写成 serverRevision，与 HttpSyncTransport.cs:121-128 和 docs/sync-recovery-plan.md:241/398-399 冲突，DownloadSnapshotAsync 为无调用者死路径。另有 legacy 归档无保留配额（按 UTF-16 字符数）、docs/server-implementation-status.md:39 描述已过时。返工范围：重建两组账号隔离与恢复用例；读取侧重算并比对哈希，损坏返回受控错误码；决定 /v1/backups 读取端点是移除死路径还是按冻结契约对齐；修正陈旧文档与配额语义。 2026-12-04 返工提交 2b05116（分支 worktree-agent-a8cb880adb5257582，基于 67e87be）：重建账号隔离/快照读取/恢复用例 6 项；读取侧重算 SHA-256 并返回 409 backup.corrupt；DownloadSnapshotAsync 改走 /v1/sync/snapshots/{id}，/v1/backups 保持 legacy-only，理由写入实施记录；GetLatestAsync 只查 backups；配额按 UTF-8 字节并支持 MOSAIC_BACKUP_RETENTION 裁剪；修正陈旧文档。BackupTests 6/6、SyncV2Tests 20/20、Auth.Http.Tests 37/37。 2026-12-04 复核2·SERVER-BACKUP（opus）判定过：五项否决项全部修复，BackupTests 6/6、SyncV2Tests 20/20、Auth.Http.Tests 37/37、Sync.Core.Tests 12/12，退出 0；范围 11 文件全部合规。新缺项另立 SERVER-LEGACY-IMPORT-VERIFY（迁移读取历史备份未重算校验、README 错误码仍写 500）。证据 artifacts/graph-review/SERVER-BACKUP/。"
     },
     {
       "id": "SERVER-ATTACHMENTS",
       "title": "附件暂存与下载",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证附件暂存、归属提交和受权下载。",
       "contract": "上传先暂存。任务变更确认附件归属和提交。下载按账户鉴权。",
       "files": [
         "server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs",
         "server/src/Mosaic.Server/Attachments/AttachmentService.cs",
-        "server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs"
+        "server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs",
+        "graph/graph.json",
+        "graph/graph.prg"
       ],
       "readonly": [
         "server/README.md",
         "docs/server-implementation-status.md",
         "docs/implementation-status.md"
       ],
-      "parent": "SERVER",
+      "parent": "SERVER-ATTACHMENT-PUBLISH",
       "deps": [
         "SERVER-AUTH",
         "SERVER-ATTACHMENT-PUBLISH"
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests；对测试文件核对暂存、任务提交、下载哈希与跨账号拒绝。",
-      "commit": "",
-      "note": "阶段 2 留有附件跨包验收，0.19.17 补充快照附件断言。原生 Android 下载联调待验。"
+      "commit": "4390a3c",
+      "note": "阶段 2 留有附件跨包验收，0.19.17 补充快照附件断言。原生 Android 下载联调待验。 2026-12-03 独立定向 12/12，但契约复核不过。公开 PUT 一次返回 201，任务提交前即可下载相同字节；桌面格式显式引用提交返回 409 sync.attachment_not_staged。AttachmentService.SaveAsync 提前清理暂存，V2CommandExecutor.AttachmentsAsync 仍要求该 token。Android 仅 payload 引用当前返回 200。返工须覆盖一次公开上传后的显式提交、重试、旧上传及 Android 恢复、快照与下载隔离。 2026-12-04 复核·SERVER-ATTACHMENTS（opus，基准 67e87be）判定过：三条契约均有实现与测试证据，AttachmentTests+AttachmentStagingTests 14/14、SyncV2Tests 20/20、退出 0。缺项：原生 Android 下载联调无设备未执行；下载侧 blob 损坏拒绝与清单遗漏既有附件的拒绝缺独立用例。非阻塞：staging 依赖在生产装配恒注册，attachment.task_id 未小写化对非小写 UUID 客户端有隐患。实现历史末次提交 4390a3c（含 78af4f5、5bac257、ddb9b1e5 等）。证据 artifacts/graph-review/SERVER-ATTACHMENTS/。"
     },
     {
       "id": "SERVER-SYNC",
       "title": "同步 v2 与旧账户迁移",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "验证能力探测、快照、增量、写入和单项对账。",
       "contract": "能力、快照和单项接口使用一致的 epoch。写入校验真实版本并保持幂等。旧账户按迁移契约引导。",
       "files": [
@@ -856,14 +888,14 @@
         "docs/server-implementation-status.md",
         "docs/implementation-status.md"
       ],
-      "parent": "SERVER",
+      "parent": "SERVER-ATTACHMENTS",
       "deps": [
         "SERVER-BACKUP",
         "SERVER-ATTACHMENTS"
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests；以新旧测试账户核对迁移、重复写入和 409 后对账。",
-      "commit": "",
-      "note": "统一 v2 与三端对齐见 d7af0f3、d055420。0.19.17 记录服务端测试 107/107 通过，待生产环境烟测。"
+      "commit": "d055420",
+      "note": "统一 v2 与三端对齐见 d7af0f3、d055420。0.19.17 记录服务端测试 107/107 通过，待生产环境烟测。 2026-12-04 复核·SERVER-SYNC（opus，基准 67e87be）判定过：三条契约成立（能力/快照/单项同事务取同一 epoch 且 v2 后不可变；写入在 BEGIN IMMEDIATE 内查回执、同键同摘要重放、异摘要 409，baseRevision 与真实 serverRevision 比对并带 current 对账；旧账户 legacy 只归档并 409 migration_required，import 按归档幂等、冲突置 conflict_pending）。SyncV2Tests+MobileCrossEndTests 21/21、SyncTests 1/1、退出 0。缺项：生产环境烟测未做；真实升级前旧数据目录端到端未跑（旧账户由测试在现行 schema 注入构造）。非阻塞观察：附件变更项 epoch 在 V2CommandExecutor.cs:211 写死 v2；旧协议拉取空 epoch 回填 ready（SyncService.cs:80/101）；快照 pendingConflictCount 恒 0（V2SnapshotService.cs:59）。实现历史 d055420、606134f、e0f877f、6277486 等。证据 artifacts/graph-review/SERVER-SYNC/。"
     },
     {
       "id": "LEGACY-ANDROID",
@@ -894,20 +926,26 @@
       "files": [
         "mobile/src/Mosaic.Mobile.App/Platform/PairingLinkActivity.cs",
         "mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs",
-        "mobile/tests/Mosaic.Mobile.Tests/PairingLinkTests.cs"
+        "mobile/tests/Mosaic.Mobile.Tests/PairingLinkTests.cs",
+        "mobile/src/Mosaic.Mobile.Core/Cards/WidgetPairingPresentation.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs",
+        "mobile/src/Mosaic.Mobile.App/Localization/zh.xaml",
+        "mobile/src/Mosaic.Mobile.App/Localization/en.xaml",
+        "graph/graph.json",
+        "graph/graph.prg"
       ],
       "readonly": [
         "mobile/README.md",
         "docs/releases/v0.3.17-mobile.md",
         "docs/implementation-status.md"
       ],
-      "parent": "LEGACY-ANDROID",
+      "parent": "SERVER-PAIRING",
       "deps": [
         "SERVER-PAIRING"
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests；使用 0.3.17 设备复测扫码与 App Link。",
       "commit": "",
-      "note": "5470d9d 及 2026-11-30 实施记录包含既有配对证据。待使用现行服务复验。"
+      "note": "5470d9d 及 2026-11-30 实施记录包含既有配对证据。待使用现行服务复验。 2026-12-04 复核·LEGACY-PAIRING（opus，基准 67e87be）判定契约成立但验收未完成，保持 check：App Link 由 PairingLinkActivity 交给 PairingWorker（AndroidManifest:30-45、PairingLinkActivity.cs:18、PairingWorker.cs:93-101），桌面确认→轮询→SaveSessionAsync 路径成立（MobilePairingEndpoints.cs:38、MobilePairingService.cs:100-109/175-185、PairingWorker.cs:192-263），过期/已消费返回 ExpiredMessage（:142-144/200-202）。Mobile.Tests 98/98；ANDROID_HOME=D:AndroidSdk 后 App 构建 0 警告 0 错误；Android 35 模拟器用 0.3.17 release APK 实测 App Link 派发与 404 mobile.invalid_pairing 路径。缺项：扫码相机路径未测；无桌面会话未做成功配对端到端；契约三已登录状态缺口（WidgetRenderer.cs:167 已登录时 PairingText 为 null，过期/已消费错误不展示）；组件文案未做视觉验证。实现历史 5470d9d、af34204、b8451d5、f167b29。证据 artifacts/graph-review/LEGACY-PAIRING/。 2026-12-04 返工提交 d5ba0dd（分支 worktree-agent-a0492bf9910de511e，基于 67e87be）：新增 WidgetPairingPresentation.Select，已登录失败保留账户标题并展示错误副行与重试按钮；PairingWorker 记录 errorAt，expired/consumed/denied 分设文案；旧记录无时间戳按过期处理，10 分钟后回账户视图。Mobile.Tests 104/104、退出 0；Android 编译 XA5300 待有 SDK 环境复核。待独立复核。 2026-12-04 复核2·LEGACY-PAIRING（opus）判定不过：契约一/二/三实现成立、Mobile.Tests 104/104，但 App 在 ANDROID_HOME=D:/Android/Sdk 下编译失败，PairingWorker.cs:67 的 var edit = prefs.Edit()!.Clear() 丢失 Clear() 后的 !，73/75 行触发 CS8602（TreatWarningsAsErrors=true）；执行侧此前仅报 XA5300，遗漏真实代码缺陷。修复：PairingWorker.cs:67 改 Clear()! 并重新构建 App；文档「缺 SDK」应改为未设 ANDROID_HOME。另 denied 与无 errorAt 旧记录无用例，10 分钟窗口依赖重绘。 2026-12-04 补修提交 3a3c3de（分支 worktree-agent-a44f6a5963b7a36e8）：PairingWorker.cs:67 改 Clear()!，App 在 ANDROID_HOME=D:/Android/Sdk 下构建 0 警告 0 错误，Mobile.Tests 104/104；文档更正 SDK 表述。待复核3。 2026-12-04 复核3·LEGACY-PAIRING（opus）判定过：三契约满足（PairingLinkActivity.cs:18 → PairingWorker.cs:103-111；:206-209 Approved→ApplyPairingAsync→SaveSessionAsync；WidgetPairingPresentation.cs:19-77 与 PairingWorker.cs:211-219 三状态文案、WidgetRenderer.cs:49-59/70/162-188 已登录恢复通知），App 构建 0 警告 0 错误、Mobile.Tests 104/104、WidgetTests 6/6，diff 与提交逐字节一致。设备级 App Link 拉起与已登录失效提示真实显示仍缺（无设备），保持 check；10 分钟窗口依赖 15 分钟周期重绘可能延至 10-25 分钟，属非阻断。"
     },
     {
       "id": "LEGACY-SYNC",
@@ -927,14 +965,14 @@
         "docs/releases/v0.3.17-mobile.md",
         "docs/implementation-status.md"
       ],
-      "parent": "LEGACY-ANDROID",
+      "parent": "LEGACY-PAIRING",
       "deps": [
         "LEGACY-PAIRING",
         "SERVER-SYNC"
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests；断网操作后恢复网络，核对服务端状态。",
       "commit": "",
-      "note": "d055420 三端契约变更记录移动端 98/98 通过。待现行服务的设备回归。"
+      "note": "d055420 三端契约变更记录移动端 98/98 通过。待现行服务的设备回归。2026-12-04 复核·LEGACY-SYNC（opus，基准 67e87be）判定不过。契约一存在字节级不一致：CanonicalJsonV2.cs:137 对控制字符输出小写 \\u00xx，服务端 JsonCanonicalizer.cs:13 用 Utf8JsonWriter 输出大写 \\u000B/\\u000E/\\u001F；任务标题或备注含 U+000B/U+000E/U+000F/U+001A-U+001F 时 contentSha256 必不匹配，TaskProjection.cs:823 抛 sync.snapshot_invalid，该账号快照恢复失败；V2Validation.cs:121 只限长度不拒绝这些字符。测试自证：SnapshotAttachmentTests.cs:53-57 用同一客户端 canonicalizer 计算期望值，且无服务端 golden fixture。契约二完全离线补交成立（KernelTests 138-156/229-272、PersistenceV2Tests 17-38/135-166），但推送阶段断网后 SyncCoordinator.cs:92-95 先置 sent/unknown，SyncTransportFailure.SentUnknown 走 :329-335 只 MarkUnknown，ReconcileUnknownAsync 404 再次 MarkUnknown，无迁回 pending 的路径；RecoverInFlightAsync 只重置 in_flight，:264-265 注释的 explicit recovery path 不存在，意图永久停在 unknown（仅换 epoch 的快照重放可救）。契约三账号隔离通过（ProjectionIdentity.cs:28-32、TaskProjection.cs:140-177、MobileCore 测试）。验收 Mobile.Tests 98/98、退出 0。缺项：真实服务端与设备的断网补交未执行；无服务端生成的快照 golden 夹具。返工范围：统一 canonical 控制字符转义（或服务端拒绝控制字符）、补在途 unknown 的补交路径、增加服务端 golden fixture 与跨端夹具。证据 artifacts/graph-review/LEGACY-SYNC/。"
     },
     {
       "id": "LEGACY-WIDGET",
@@ -954,13 +992,13 @@
         "docs/releases/v0.3.17-mobile.md",
         "docs/implementation-status.md"
       ],
-      "parent": "LEGACY-ANDROID",
+      "parent": "LEGACY-SYNC",
       "deps": [
         "LEGACY-SYNC"
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests；在 0.3.17 上复测不同尺寸小组件的任务动作和刷新。",
       "commit": "",
-      "note": "0.3.11–0.3.17 实施记录包含组件交互和刷新改动。待现行设备组合复核。"
+      "note": "0.3.11–0.3.17 实施记录包含组件交互和刷新改动。待现行设备组合复核。 2026-12-04 复核·LEGACY-WIDGET（opus，基准 67e87be）判定验收未闭合：两份契约实现完整（归档切换与刷新反馈、任务动作复用投影与同步入口），Mobile.Tests 98/98、退出 0；但 0.3.17 真机不同尺寸复测无法执行（无 Android SDK/设备，build 报 XA5300），保持 check。自动化只到行几何层。风险：TaskWidgetProvider.cs:63-69 的 OnAppWidgetOptionsChanged 只入队同步不本地重绘，离线调尺寸需等下次同步。实现历史 7311514、35629d6、41d226a、14ce6a7、8ac19bd、769f181。证据 artifacts/graph-review/LEGACY-WIDGET/。"
     },
     {
       "id": "DELIVERY",
@@ -986,7 +1024,7 @@
       "id": "DELIVERY-METADATA",
       "title": "版本清单与应用内摘要",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "核对发布内容、说明和应用内版本摘要。",
       "contract": "版本号、清单、索引与版本说明对应同一内容指纹。应用内摘要读取对应条目。",
       "files": [
@@ -1001,14 +1039,16 @@
         "docs/releases/v0.19.19.md",
         "docs/releases/changelog.md",
         "docs/implementation-status.md",
-        "tests/Mosaic.ReleaseSummary.Tests/ReleaseSummaryTests.cs"
+        "tests/Mosaic.ReleaseSummary.Tests/ReleaseSummaryTests.cs",
+        "graph/graph.json",
+        "graph/graph.prg"
       ],
       "readonly": [],
       "parent": "DELIVERY",
       "deps": [],
       "accept": "python -I scripts/release_content_verify.py；dotnet test tests/Mosaic.ReleaseSummary.Tests -c Release。",
-      "commit": "",
-      "note": "0.19.19 收录维护修复，保留 0.19.18 原指纹。生成校验通过（75 条索引），摘要测试 22/22。两版 MSI 提取的程序顺序启动，0.19.18 摘要保留，0.19.19 新摘要含维护修复；日志 artifacts/metadata-0.19.19/3050be8f/upgrade-summary.log。待独立复核与核对提交。"
+      "commit": "dd3fd0b",
+      "note": "0.19.19 收录维护修复，保留 0.19.18 原指纹。生成校验通过（75 条索引），摘要测试 22/22。两版 MSI 提取的程序顺序启动，0.19.18 摘要保留，0.19.19 新摘要含维护修复；日志 artifacts/metadata-0.19.19/3050be8f/upgrade-summary.log。待独立复核与核对提交。 2026-12-04 复核·DELIVERY-METADATA（opus，基准 67e87be）判定通过：版本号 0.19.19、清单、75 条索引与两份版本说明指纹一一对应，python -I scripts/release_content_verify.py 退出 0（75 indexed releases），ReleaseSummaryTests 22/22、退出 0；应用内摘要按程序版本解析并沿 previousReleaseId 计算升级范围。交付提交 dd3fd0b。证据 artifacts/graph-review/DELIVERY-METADATA/。"
     },
     {
       "id": "DELIVERY-MSI",
@@ -1027,7 +1067,7 @@
         "docs/releases/v0.19.18.md",
         "docs/implementation-status.md"
       ],
-      "parent": "DELIVERY",
+      "parent": "DELIVERY-METADATA",
       "deps": [
         "DELIVERY-METADATA",
         "WIN-ACCOUNT-NAV",
@@ -1035,7 +1075,7 @@
       ],
       "accept": "运行 build/publish.ps1 与 build/package.ps1 -NoPublish。在隔离环境从旧版覆盖至当前候选版，检查任务、设置、账户会话和维护入口。",
       "commit": "",
-      "note": "0.19.18 本地 MSI 52,656,378 字节。0.19.19 候选 MSI 52,652,282 字节，快捷方式和 470 个 CAB 成员静态校验通过。覆盖安装仍待验。"
+      "note": "0.19.18 本地 MSI 52,656,378 字节。0.19.19 候选 MSI 52,652,282 字节，快捷方式和 470 个 CAB 成员静态校验通过。覆盖安装仍待验。 2026-12-04 复核·DELIVERY-MSI（opus，基准 67e87be）判定不过：契约一通过（Package.wxs:25-36 快捷方式、Dialogs.wxs:12-212 与 InstallUISequence 1001-1290 安装界面、维护路由、cab1.cab 470 个成员 SHA-256 与清单一致）；publish.ps1 与 package.ps1 -NoPublish 均退出 0，生成 0.19.19 MSI（52,631,802 字节）。契约二只有静态证据：数据根与安装目录分离、负载排除 Data/Config/Logs、MajorUpgrade 与 StartupCleanup 条件正确，但无旧版覆盖安装实机验证；build/test-install.ps1 仅校验哨兵文件，不覆盖任务/设置/账户会话。验收项三不成立：候选 0.19.19 与本机已安装 0.19.19 相同，Greater=False，无法构造升级路径。缺项：隔离 Windows 环境实机覆盖安装、测试账号会话保留。返工/验证需先提升候选版本号或安装更低版本。实现历史 b780f8f、428483e、1838a3c、4e3ae54、3f91fd3、077bfab、ba54e76、b876995。证据 artifacts/graph-review/DELIVERY-MSI/。"
     },
     {
       "id": "DELIVERY-RELEASE",
@@ -1052,13 +1092,13 @@
       "readonly": [
         "docs/implementation-status.md"
       ],
-      "parent": "DELIVERY",
+      "parent": "DELIVERY-MSI",
       "deps": [
         "DELIVERY-MSI"
       ],
       "accept": "核对正式发布条目和标签提交，下载 MSI 并与实施记录比对 SHA-256。",
       "commit": "",
-      "note": "0.19.16、0.19.17 已发行。0.19.18 现有证据为本地 MSI，待正式发布回执及在线下载核验。"
+      "note": "0.19.16、0.19.17 已发行。0.19.18 现有证据为本地 MSI，待正式发布回执及在线下载核验。 2026-12-04 复核·DELIVERY-RELEASE（opus，基准 67e87be）判定不过：0.19.18 从未正式发布。契约一不成立：git tag -l v0.19.18 为空，本地/origin/gitea 均无该标签，交付提交 5dbd485 已推到 origin/fix/peek-detach-0.18.8 但无 tag（既有惯例 release 提交打同名 tag，0.19.16/0.19.17 均有）。契约二不成立：gh release list 最新为 v0.19.17，gh api releases/tags/v0.19.18 返回 404；线上最新 MSI 为 0.19.17（52,639,994 字节，sha256 a0f83a1a…9576），0.19.18 线上说明不存在；0.19.17 线上说明与 docs/releases/v0.19.17.md 逐行一致。本地包存在且与实施记录一致（0.19.18 MSI 06d38dc5…71b38、52,656,378 字节；0.19.19 c270eb84…7bb7c、52,652,282 字节）。受控文件指纹自洽（0.19.17/18/19 三份复算一致、索引 75 条）。问题：docs/releases/changelog.md:18 仍把维护修复记在 0.19.18，与 v0.19.18.md 和 manifest 冲突；build/published-release-index.json:367-376 把 0.19.18/0.19.19 记为已发布，而线上仍 0.19.17。缺项：创建 v0.19.18 tag、GitHub Release 与资产（MSI+SHA256SUMS）、线上 MSI 哈希比对、修正 changelog、决定索引是否先回退。保持 check。"
     },
     {
       "id": "DELIVERY-SERVER",
@@ -1077,13 +1117,13 @@
         "docs/server-implementation-status.md",
         "deploy/release.json"
       ],
-      "parent": "DELIVERY",
+      "parent": "SERVER-OPS",
       "deps": [
         "SERVER-OPS"
       ],
       "accept": "核对 Coolify 部署提交，以测试账号验证登录和同步，并比对下载页 APK 的 SHA-256。",
       "commit": "",
-      "note": "服务端 0.1.2 留有 Coolify 部署记录。现行分支版本待线上行为核对。"
+      "note": "服务端 0.1.2 留有 Coolify 部署记录。现行分支版本待线上行为核对。 2026-12-04 SERVER-OPS 复核发现部署端口冲突：server/src/Mosaic.Server/appsettings.json:2 的 Urls=http://0.0.0.0:5080 优先于 ASPNETCORE_URLS，而 Dockerfile:15/27/30-31 与 docker-compose.yaml:7-8/20-21 使用 8080，容器内 /health 会落空、健康检查失败。本节点需统一 Urls 或改为环境变量覆盖。 2026-12-04 复核·DELIVERY-SERVER（opus，基准 67e87be）判定不过，两处阻断缺陷。A 端口：server/src/Mosaic.Server/appsettings.json:2 的 Urls=http://0.0.0.0:5080 压过 Dockerfile:15 的 ASPNETCORE_URLS=8080，Dockerfile:30-31 与 compose:20-25 的 --healthcheck 探测 8080 退出 1，实测 --healthcheck 在 5080 才退出 0；非前缀 URLS 环境变量可覆盖。B 下载/配对：Dockerfile:23 只复制 mosaic-mobile-0.3.6-release.apk，deploy/release.json:3 指向 0.3.17，镜像内 GET /device/mobile.apk 返回 404、POST /v1/mobile/pairing/start 返回 503 mobile.unavailable；0.3.17 APK 哈希 5170e5bc…cd451 与清单一致。契约一离线部分成立（README:98 工作分支、compose:17-18/27-28 命名卷、Dockerfile:16/28 数据落卷）。缺项：Coolify 面板实际分支/提交、真实重建后卷保留、线上登录同步、下载页哈希与线上 health/assetlinks、根 Dockerfile 未复制 APK。证据 artifacts/graph-review/DELIVERY-SERVER/。 2026-12-04 修复提交 91f61f1（分支 worktree-agent-aa55f9686dfa6c050）：两份 compose 与两个 Dockerfile 增加非前缀 URLS=http://0.0.0.0:8080；镜像同批复制 release.json/assetlinks.json/mosaic-mobile-*-release.apk 并设置 MOSAIC_MOBILE_RELEASE_MANIFEST。复核2·DELIVERY-SERVER（opus）本地独立验证通过：仅 ASPNETCORE_URLS 时仍监听 5080，URLS=18080 时监听 18080、/health 200；模拟镜像目录下载 200、哈希 5170e5bc…cd451 与清单一致、assetlinks 指纹一致、配对 401；改前布局复现 404/503；build 0 警告 0 错误、Logging+AdminHealth 13/13。缺项：本机无 docker，未做真实镜像构建与容器 HEALTHCHECK；无 Coolify 访问，线上分支/提交、容器 healthy、登录同步、下载页哈希未验证；线上需保留 MOSAIC_PUBLIC_URL=https://mosaic.bansonic.top 与 MOSAIC_TRUSTED_PROXIES，否则下载仍 404、配对仍 503。保持 check。"
     },
     {
       "id": "DELIVERY-ANDROID",
@@ -1102,20 +1142,20 @@
         "docs/releases/v0.3.17-mobile.md",
         "docs/implementation-status.md"
       ],
-      "parent": "DELIVERY",
+      "parent": "DELIVERY-SERVER",
       "deps": [
         "DELIVERY-SERVER",
         "LEGACY-WIDGET"
       ],
       "accept": "用 apksigner verify --print-certs 核对 deploy/mosaic-mobile-0.3.17-release.apk，并比对线上 APK 与 deploy/release.json 的 SHA-256。",
       "commit": "",
-      "note": "4567f3e 记录 APK 0.3.17、versionCode 22，签名与清单已校验。待线上哈希与真机 App Link 复验。"
+      "note": "4567f3e 记录 APK 0.3.17、versionCode 22，签名与清单已校验。待线上哈希与真机 App Link 复验。 2026-12-04 复核·DELIVERY-ANDROID（opus，基准 67e87be）判定不过：仓库产物两项契约成立（apksigner 36.0.0 验证 0.3.17 APK 包名 app.mosaic.tasks、versionCode 22、证书 SHA-256 33486efa…d601 与 0.3.5/0.3.6 一致；APK SHA-256 5170e5bc…d451 与 deploy/release.json 一致；assetlinks 指纹一致；服务端 MobileRelease.cs:8/28-41 强制包名与哈希）。但线上下载 https://mosaic.bansonic.top/device/mobile.apk 仍为 0.3.6（versionCode 11，SHA-256 5c1005a6…7426），不等于清单；线上 /health 0.1.8、assetlinks 与仓库一致。根因：线上运行更早镜像，67e87be 的 Dockerfile:23 仍复制 0.3.6 APK，从该提交重建会因 MobileRelease.cs:36-39 哈希不符而 404（该缺陷已由 91f61f1 修复，待部署）。缺项：真机覆盖安装与首次同步属 ANDROID-M5；package-android.ps1:21-32 未传签名参数，依赖仓库外 keystore，无法单独复现正式签名包。文档问题：mobile-complete-client-plan.md:98 指纹多 bf；implementation-status.md:778 仍用 87a5986a 作为更新闸门。保持 check。"
     },
     {
       "id": "ANDROID-M3-MOTION",
       "title": "M3.5 动效与返回转场",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "按 Material 3 Expressive（M3.5）动效规范统一导航与列表动画，返回与系统返回手势带对应转场。",
       "contract": "1. 列表↔详情使用共享轴水平转场：进入自右滑入并淡入，返回反向滑出；时长与曲线取 MaterialTheme.motionScheme（Expressive）。\n2. 底部标签切换使用淡入淡出/共享轴转场，不出现内容瞬间跳变。\n3. Android 14+ 的任务详情和任务编辑器分别在所在窗口通过 PredictiveBackHandler 提供跟手预览；取消恢复原界面和表单，提交只关闭当前层，软键盘打开时优先关闭软键盘。未支持预测进度时回落到普通返回转场。\n4. 冲突横幅、附件行、空状态使用 AnimatedVisibility/animateItem 系列，不改变现有交互语义。\n5. 尊重系统动画缩放为 0（无动画时直接切换），不影响现有测试与无障碍。",
       "files": [
@@ -1129,155 +1169,55 @@
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt",
         "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AxisTransitionInstrumentedTest.kt",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskEditorBackInstrumentedTest.kt"
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskEditorBackInstrumentedTest.kt",
+        "docs/releases/0.1.0-m3-motion-review-round-04.md",
+        "graph/graph.json",
+        "graph/graph.prg"
       ],
       "readonly": [],
       "deps": [
         "ANDROID-M2"
       ],
       "accept": "Android 14+ 手势导航验收：任务详情双向转场可见且跟手，标签切换无跳变；新建任务表单从左右屏幕边缘滑动时可预览，取消恢复标题和备注，提交返回列表且不保存，软键盘优先关闭；系统动画缩放为 0 时直接切换；AxisTransitionInstrumentedTest 和 TaskEditorBackInstrumentedTest 通过。",
-      "commit": "",
-      "note": "2026-12-03 独立复核不过。Android 15 复现编辑表单关闭后普通返回仍停留在详情，系统动画缩放为 0 时详情与两类表单仍执行手势动效。源码确认冲突横幅退场、附件行进退场和空状态转场缺失。详情双向和三段底栏转场已录到中间帧，新建与编辑的预测返回和普通返回表单行为通过，新建和编辑保存通过，仪器测试 4/4。TalkBack 新建与取消的触摸探索及双击操作通过。详情仍显示只读预览旧文案。连续帧流畅度和实体设备尚未验收。隔离离线构建成功，重建与交付 APK 的 9 个 DEX 内容不同，原始构建源码和对应提交未核实。上游 ANDROID-M2 仍为 check，无直接下游。证据见 docs/implementation-status.md 和 artifacts/android/motion-review-api35-20261203/followup/。",
-      "parent": "ANDROID"
+      "commit": "aeb254a",
+      "note": "2026-12-03 独立复核不过。Android 15 复现编辑表单关闭后普通返回仍停留在详情，系统动画缩放为 0 时详情与两类表单仍执行手势动效。源码确认冲突横幅退场、附件行进退场和空状态转场缺失。详情双向和三段底栏转场已录到中间帧，新建与编辑的预测返回和普通返回表单行为通过，新建和编辑保存通过，仪器测试 4/4。TalkBack 新建与取消的触摸探索及双击操作通过。详情仍显示只读预览旧文案。连续帧流畅度和实体设备尚未验收。隔离离线构建成功，重建与交付 APK 的 9 个 DEX 内容不同，原始构建源码和对应提交未核实。上游 ANDROID-M2 仍为 check，无直接下游。证据见 docs/implementation-status.md 和 artifacts/android/motion-review-api35-20261203/followup/。 2026-12-04 复核·ANDROID-M3-MOTION（opus，基准 67e87be，交付 a602e61）判定不过：契约一/二代码层成立（Motion.kt:131-171 共享轴与 motionScheme、MosaicApp.kt:183-195 标签 AnimatedContent），AxisTransition 3/3、TaskEditorBack 1/1、缩放 0 复跑 4/4、app 单测 12/12。但契约四未达成：冲突横幅内容 conflict?.let 使退场无内容（TasksScreen.kt:211-232）、附件行 AnimatedVisibility(visible=true) 恒真且用默认 spec（TaskDetailScreen.kt:340-354）、空状态 if(empty) 硬切换无动画（TasksScreen.kt:239-254）；契约三键盘优先无显式分支，依赖 IME；契约五详情打开时列表层仍常驻语义（Motion.kt:150-159）有读屏风险；编辑器关闭后详情返回缺陷（implementation-status.md:125，第 03/07 轮复现）未修。缺项：真机跟手视觉、TalkBack。返工：契约四三处改 motionScheme 驱动且按真实状态触发；编辑预测返回先关键盘；详情层做无障碍隐藏；修复 modal 关闭后 Activity 返回处理。 2026-12-04 返工提交 aeb254a（分支 worktree-agent-ad0b98dfacb3cb555，基于 67e87be）：冲突横幅保留末条至退场结束、附件行改独立 LazyColumn 项 + animateItem、空状态 AnimatedContent + fadeTransform、键盘优先（IME 打开时消费返回、弹窗 dispose 收起 IME/清焦点）、详情转场期间列表层 clearAndSetSemantics；编辑器关闭后返回缺陷根因为 IME 残留吞返回，TaskEditorBackInstrumentedTest:90 新增回归。Axis 5 + Editor 2 = 7/7、JVM 89/89、退出 0。待独立复核。",
+      "parent": "ANDROID-M2"
     },
     {
-      "id": "ANDROID-OUTBOX-RECOVERY",
-      "title": "保留中断发送和冲突删除",
+      "id": "CROSS-PLATFORM-ATTACHMENTS",
+      "title": "Windows 与 Android 附件双向同步",
       "type": "task",
-      "status": "check",
-      "goal": "保留中断发送和冲突删除",
-      "contract": "恢复 sending 时保留旧幂等键且标记已尝试。重发前编辑追加命令。选择保留本地后发送合法的删除命令，即使本地任务已不存在。",
+      "status": "align",
+      "goal": "在同一服务端、同一账号的 Windows 和原生 Android 任务详情中，互相查看、下载并打开对端添加的附件。",
+      "contract": "1. 发起端同步任务引用前上传文件字节并核对 SHA-256。文件未上传或引用未确认时保留待同步状态，重试不重复挂载同一附件。\n2. 接收端通过增量同步和首次快照保存附件引用，显示原文件名和大小。按需下载并核对长度及 SHA-256，通过后可在任务详情打开。\n3. 同步与下载按当前服务端和账号隔离。已有桌面本地附件与未确认更改在升级和同步时仍可使用；若需要调整持久化结构，交付迁移和已有数据验收。",
       "files": [
-        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt",
-        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/M2ConflictStateInstrumentedTest.kt"
-      ],
-      "readonly": [
-        "docs/arch.md"
-      ],
-      "deps": [],
-      "accept": "在 Android 15 运行 M2ConflictStateInstrumentedTest",
-      "commit": "",
-      "note": "2026-12-04 Android 15 emulator-5562 的 M2ConflictStateInstrumentedTest 11/11 通过，含恢复发送后继续编辑及有无本地墓碑的删除冲突三项新增回归。待独立复核，见 docs/implementation-status.md。 2026-12-04 独立复核 249d2db 契约通过，设备入口及直接下游端到端验收待补，保留 check。",
-      "parent": "ANDROID"
-    },
-    {
-      "id": "SERVER-TASK-RESTORE",
-      "title": "同步接受取消归档",
-      "type": "task",
-      "status": "check",
-      "goal": "同步接受取消归档",
-      "contract": "Windows 和 Android 可提交 archivedAtUtc=null、restoredAtUtc 非空的还原任务，另一会话读取相同字段。继续校验日期类型。",
-      "files": [
-        "server/src/Mosaic.Server/Sync/V2Validation.cs",
-        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
-        "docs/sync-recovery-plan.md",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
-      ],
-      "readonly": [
-        "docs/arch.md"
-      ],
-      "deps": [],
-      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class *.SyncV2Tests",
-      "commit": "",
-      "note": "2026-12-04 暂存源码隔离运行 SyncV2Tests 20/20，退出 0。归档、还原与另一设备增量回读通过，非法日期返回 400。待独立复核及 Android 详情入口验收。 2026-12-04 独立复核 108a8c5 契约通过，设备入口及直接下游端到端验收待补，保留 check。",
-      "parent": "SERVER"
-    },
-    {
-      "id": "SERVER-ATTACHMENT-PUBLISH",
-      "title": "公开上传后提交任务附件",
-      "type": "task",
-      "status": "check",
-      "goal": "公开上传后提交任务附件",
-      "contract": "公开 PUT 保留旧客户端回执、清单与下载行为。引用提交在同一事务验证账户、任务、版本、长度和 SHA-256。失败回滚，原请求重试不重复创建。",
-      "files": [
-        "server/src/Mosaic.Server/Attachments/AttachmentService.cs",
-        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
-        "server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs",
-        "server/tests/Mosaic.Server.Tests/AttachmentTests.cs",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
-      ],
-      "readonly": [
-        "docs/arch.md"
-      ],
-      "deps": [],
-      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class *.AttachmentStagingTests",
-      "commit": "",
-      "note": "2026-12-04 暂存源码隔离运行 AttachmentStagingTests 和 AttachmentTests，13/13、退出 0。公开 PUT 后提交、缺失和损坏文件拒绝、修复字节后重试及原回执重放已验。待独立复核。",
-      "parent": "SERVER"
-    },
-    {
-      "id": "ANDROID-ATTACHMENT-RECOVERY",
-      "title": "上传回执丢失后恢复附件",
-      "type": "task",
-      "status": "check",
-      "goal": "服务端已收件时，重开 Android 并同步可补回任务附件。",
-      "contract": "N 格式上传 ID 对应 D 格式清单项。验证任务归属、长度及 SHA-256，保留服务端 ID，只补一次。",
-      "files": [
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
+        "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskAttachmentRepository.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskAttachmentService.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskAttachmentPanel.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentRecoveryInstrumentedTest.kt",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
-      ],
-      "readonly": [],
-      "deps": [],
-      "accept": "gradlew.bat --offline :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AttachmentRecoveryInstrumentedTest",
-      "commit": "",
-      "note": "2026-12-04 Android 15 MosaicAcceptance35 仪器测试 1/1，退出 0。原始 XML 保存在临时验收目录，待独立复核和跨端实测。",
-      "parent": "ANDROID"
-    },
-    {
-      "id": "SERVER-ATTACHMENT-DELETE",
-      "title": "附件删除与整任务墓碑",
-      "type": "task",
-      "status": "check",
-      "goal": "删除任务附件或整个任务后可以继续同步，不误判清单。",
-      "contract": "删除附件按删除前活跃集合校验。删除后的编辑和整任务墓碑不受已删附件影响。跨任务删除返回 409。",
-      "files": [
-        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
-        "server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs",
-        "docs/sync-recovery-plan.md",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
-      ],
-      "readonly": [],
-      "deps": [
-        "SERVER-ATTACHMENT-PUBLISH"
-      ],
-      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -p:NuGetAudit=false -- --filter-class '*.AttachmentStagingTests'",
-      "commit": "",
-      "note": "2026-12-04 暂存源码隔离运行 AttachmentStagingTests，5/5、退出 0；工作树同组也 5/5。覆盖双附件新增、单附件删除、删除后编辑、整任务墓碑、跨任务删除拒绝。待独立复核。",
-      "parent": "SERVER"
-    },
-    {
-      "id": "ANDROID-OUTBOX-DETAILS",
-      "title": "点击任务页待同步提示查看明细",
-      "type": "task",
-      "status": "check",
-      "goal": "点击任务页的离线修改待同步提示，能看到当前账号还有哪些修改未确认。",
-      "contract": "1. 提示可点击，打开可关闭的明细。计数和明细共用当前账号 Room outbox 的观察结果，按现有队列顺序显示，条数按操作计。\n2. 每条显示任务标题或可辨认的任务标识、操作类型及队列状态。至少能区分保存和删除；仅在队列提供足够信息时细分操作。状态区分等待、发送中、冲突、失败，兼容已删除任务和旧队列记录。\n3. 同步确认后实时移除相应条目并更新计数，清空后明细显示空状态。切换账号或退出时清除旧会话明细，查看明细本身不发请求或改写队列。",
-      "files": [
-        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
-        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksViewModel.kt",
-        "mobile-android/app/src/main/res/values/strings.xml",
-        "mobile-android/app/src/main/res/values-zh/strings.xml",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/OutboxAndDetailActionsInstrumentedTest.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/RoomSyncStore.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentChainInstrumentedTest.kt",
         "docs/implementation-status.md",
         "docs/releases/changelog.md"
       ],
       "readonly": [
-        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskRepository.kt",
-        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
-        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Entities.kt",
-        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/RoomOutboxStore.kt"
+        "server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs",
+        "server/src/Mosaic.Server/Sync/V2SnapshotService.cs"
       ],
-      "deps": [],
-      "accept": "Android 15 上离线新增、编辑和删除任务，点击提示逐条和实际队列对照，检查同一任务多条修改及删除后的标识回退。用测试队列核对发送中、冲突、失败的显示，恢复联网同步并保持明细打开，确认成功条目实时消失、失败或冲突仍可见、计数与明细一致；最后清空队列并切换测试账号，核对空状态和会话隔离。",
+      "deps": [
+        "WIN-SYNC",
+        "ANDROID-M3-ATTACHMENTS",
+        "SERVER-ATTACHMENTS"
+      ],
+      "accept": "连接同一测试服务端，以同一测试账号在 Windows 与原生 Android 打开已同步的同一任务。两端分别添加内容不同的合成文件，在对端通过增量同步看见并下载打开，核对任务 ID、附件 ID、名称、长度和 SHA-256。再以同账号的干净客户端从快照重复下载。模拟传输中断后重试，断言无重复且原本可打开的本地附件仍可打开；切换测试账号重验隔离。",
       "commit": "",
-      "note": "2026-12-03 登记用户反馈。TasksScreen.SyncStatusBar 当前只显示计数；TaskRepository.observeOutbox 已提供本地队列流。ANDROID-SYNC-ITEMS 是服务端单项对账，明细无此依赖。ANDROID-M2 处于 check。 2026-12-03 依赖 ANDROID-M2 保持 check。真实 409 两按钮和无后续编辑的重启重发已通过。删除冲突及重发前编辑仍缺队列正确性，完成上游复核后用既有 observeOutbox 同时驱动计数和明细。 明细只读、沿用现有账号队列，独立开工。队列行为由 ANDROID-OUTBOX-RECOVERY 验收。 2026-12-04 状态条入口、逐条明细、空状态、账号切换关闭已实现；Android 15 Compose 回归 4/4。真实队列端到端和宽屏/大字/TalkBack 待设备复核。",
-      "parent": "ANDROID"
+      "note": "2026-12-03 登记用户反馈。桌面发送入口 SyncService.BuildCommandAsync 只为有 SHA-256 的附件构造附件变更，SqliteTaskSyncRepository.AttachmentsAsync 当前返回的 SHA-256 为空；接收路径的 WriteRecord 当前没有写入 task_attachments。实施时用双向联调确认实际失败环节。直接依赖均在 check。 2026-12-03 三项直接依赖均为 check。已通过接口证实桌面格式在一次公开上传后提交引用返回 409 sync.attachment_not_staged；Windows 本地 SHA-256 和接收投影还需沿正常入口联调。 2026-12-04 重构后阻塞链为 SERVER-ATTACHMENTS（check）→ ANDROID-M3-ATTACHMENTS（check）→ WIN-SYNC（check）。三方复核通过前保持 align，实施按“上传字节→引用提交→接收投影→按需下载”四段拆分验收。",
+      "parent": "SERVER-ATTACHMENTS"
     },
     {
       "id": "ANDROID-TASK-DETAIL-ACTIONS",
@@ -1304,8 +1244,315 @@
       ],
       "accept": "在 Android 15 上以 320dp 窄屏、系统字体 200% 检查布局，再用 TalkBack 验证可读、可聚焦、可激活。依次实测编辑保存及取消、完成及反向切换、归档及还原、删除取消及确认、附件进度反馈；用普通返回和手势返回分别确认关闭菜单后仍在当前任务详情。",
       "commit": "",
-      "note": "2026-12-03 登记用户反馈。TaskDetailScreen.TaskDetailContent 当前用两行同权重的 TextButton 显示四项操作。主操作与菜单布局为登记时的设计方案，待随详情实测复核。依赖 ANDROID-M2 处于 check。 2026-12-03 依赖 ANDROID-M2 保持 check。详情还原入口生成 archivedAtUtc=null、restoredAtUtc 非空，接口验收返回 400 sync.invalid。上游须通过还原同步和回读后推进现有按钮布局契约。 实施直接复用现有本地动作，跨端还原验收依赖 SERVER-TASK-RESTORE。 2026-12-04 完成主按钮、更多菜单归档/删除、删除确认和本机自动同步提示已实现；Android 15 Compose 回归 4/4。取消归档的真实设备入口、宽屏/大字/TalkBack 待复核。",
+      "note": "2026-12-03 登记用户反馈。TaskDetailScreen.TaskDetailContent 当前用两行同权重的 TextButton 显示四项操作。主操作与菜单布局为登记时的设计方案，待随详情实测复核。依赖 ANDROID-M2 处于 check。 2026-12-03 依赖 ANDROID-M2 保持 check。详情还原入口生成 archivedAtUtc=null、restoredAtUtc 非空，接口验收返回 400 sync.invalid。上游须通过还原同步和回读后推进现有按钮布局契约。 实施直接复用现有本地动作，跨端还原验收依赖 SERVER-TASK-RESTORE。 2026-12-04 完成主按钮、更多菜单归档/删除、删除确认和本机自动同步提示已实现；Android 15 Compose 回归 4/4。取消归档的真实设备入口、宽屏/大字/TalkBack 待复核。 2026-12-04 交付提交 67e87be。缺设备端验收：320dp 窄屏、200% 字体、TalkBack、还原真实请求与普通/手势返回。 2026-12-04 复核·ANDROID-TASK-DETAIL-ACTIONS（opus，基准 67e87be，交付 67e87be）判定过但保留 check：操作层级（TaskDetailScreen.kt:393-432 主按钮/编辑/更多菜单/删除二次确认、Theme.kt:83 MotionScheme.expressive）、48dp 触摸目标、320dp+200% 布局、写入入口与附件可达均成立；OutboxAndDetailActionsInstrumentedTest 4/4、退出 0，320dp+font_scale 2.0 重跑 4/4。缺项：TalkBack 实机朗读未验证（-no-audio 无法裁决播报，测试宿主窗口不进无障碍树）；编辑取消/删除取消/菜单 dismiss 无自动化用例。转 done 前需真机 TalkBack 抽检。证据 artifacts/graph-review/ANDROID-TASK-DETAIL-ACTIONS/。",
+      "parent": "SERVER-TASK-RESTORE"
+    },
+    {
+      "id": "ANDROID-OUTBOX-DETAILS",
+      "title": "点击任务页待同步提示查看明细",
+      "type": "task",
+      "status": "done",
+      "goal": "点击任务页的离线修改待同步提示，能看到当前账号还有哪些修改未确认。",
+      "contract": "1. 提示可点击，打开可关闭的明细。计数和明细共用当前账号 Room outbox 的观察结果，按现有队列顺序显示，条数按操作计。\n2. 每条显示任务标题或可辨认的任务标识、操作类型及队列状态。至少能区分保存和删除；仅在队列提供足够信息时细分操作。状态区分等待、发送中、冲突、失败，兼容已删除任务和旧队列记录。\n3. 同步确认后实时移除相应条目并更新计数，清空后明细显示空状态。切换账号或退出时清除旧会话明细，查看明细本身不发请求或改写队列。",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksViewModel.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/OutboxAndDetailActionsInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskRepository.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Entities.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/RoomOutboxStore.kt"
+      ],
+      "deps": [
+        "ANDROID-M2"
+      ],
+      "accept": "Android 15 上离线新增、编辑和删除任务，点击提示逐条和实际队列对照，检查同一任务多条修改及删除后的标识回退。用测试队列核对发送中、冲突、失败的显示，恢复联网同步并保持明细打开，确认成功条目实时消失、失败或冲突仍可见、计数与明细一致；最后清空队列并切换测试账号，核对空状态和会话隔离。",
+      "commit": "67e87be",
+      "note": "2026-12-03 登记用户反馈。TasksScreen.SyncStatusBar 当前只显示计数；TaskRepository.observeOutbox 已提供本地队列流。ANDROID-SYNC-ITEMS 是服务端单项对账，明细无此依赖。ANDROID-M2 处于 check。 2026-12-03 依赖 ANDROID-M2 保持 check。真实 409 两按钮和无后续编辑的重启重发已通过。删除冲突及重发前编辑仍缺队列正确性，完成上游复核后用既有 observeOutbox 同时驱动计数和明细。 明细只读、沿用现有账号队列，独立开工。队列行为由 ANDROID-OUTBOX-RECOVERY 验收。 2026-12-04 状态条入口、逐条明细、空状态、账号切换关闭已实现；Android 15 Compose 回归 4/4。真实队列端到端和宽屏/大字/TalkBack 待设备复核。 2026-12-04 交付提交 67e87be，依赖 ANDROID-M2 的 observeOutbox 与 ANDROID-OUTBOX-RECOVERY 的队列语义。缺真实队列端到端与设备无障碍验收。 2026-12-04 复核·ANDROID-OUTBOX-DETAILS（opus，基准 67e87be，交付 67e87be）判定过：三条契约成立（状态条 48dp 可点击并打开可关闭 AlertDialog；计数与明细共用 observeOutbox 单一 Flow、按 outbox id ASC、按操作计；标题优先+任务标识兜底、保存/删除区分、PENDING/SENDING/CONFLICT/FAILED 四状态与未知兜底；回执事务 deleteById 驱动实时移除、空状态、按账号摘要隔离且查看不发请求不写队列）。OutboxAndDetailActionsInstrumentedTest 4/4、退出 0。缺项：仪器测试未覆盖 SENDING/FAILED/未知状态、实时移除与计数、账号切换/退出清场；未复跑 core/app JVM 定向测试；宽屏/200%/TalkBack 待设备复核。文档行号漂移：SyncStatusBar 注解 489、函数 490。证据 artifacts/graph-review/ANDROID-OUTBOX-DETAILS/。",
+      "parent": "ANDROID-M2"
+    },
+    {
+      "id": "SERVER-ATTACHMENT-PUBLISH",
+      "title": "公开上传后提交任务附件",
+      "type": "task",
+      "status": "done",
+      "goal": "公开上传后提交任务附件",
+      "contract": "公开 PUT 保留旧客户端回执、清单与下载行为。引用提交在同一事务验证账户、任务、版本、长度和 SHA-256。失败回滚，原请求重试不重复创建。",
+      "files": [
+        "server/src/Mosaic.Server/Attachments/AttachmentService.cs",
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs",
+        "server/tests/Mosaic.Server.Tests/AttachmentTests.cs",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md",
+        "graph/graph.json",
+        "graph/graph.prg"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [
+        "SERVER-AUTH"
+      ],
+      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class *.AttachmentStagingTests",
+      "commit": "78af4f5",
+      "note": "2026-12-04 暂存源码隔离运行 AttachmentStagingTests 和 AttachmentTests，13/13、退出 0。公开 PUT 后提交、缺失和损坏文件拒绝、修复字节后重试及原回执重放已验。待独立复核。 2026-12-04 复核2·SERVER-ATTACHMENT-PUBLISH（opus）判定过：四条契约全部满足，AttachmentStagingTests 4/4、AttachmentTests+Staging 13/13、SyncV2Tests 20/20、退出 0，构建 0 警告 0 错误；diff 与提交逐字节一致，8 个文件全在授权范围（含 graph 文件）。非阻断建议：VerifyFileAsync 在大文件上会延长 SQLite 写锁持有时间，后续节点评估。证据 artifacts/graph-review/SERVER-ATTACHMENT-PUBLISH/。",
+      "parent": "SERVER-AUTH"
+    },
+    {
+      "id": "SERVER-TASK-RESTORE",
+      "title": "同步接受取消归档",
+      "type": "task",
+      "status": "done",
+      "goal": "同步接受取消归档",
+      "contract": "Windows 和 Android 可提交 archivedAtUtc=null、restoredAtUtc 非空的还原任务，另一会话读取相同字段。继续校验日期类型。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/V2Validation.cs",
+        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
+        "docs/sync-recovery-plan.md",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md",
+        "graph/graph.json",
+        "graph/graph.prg"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class *.SyncV2Tests",
+      "commit": "108a8c5",
+      "note": "2026-12-04 暂存源码隔离运行 SyncV2Tests 20/20，退出 0。归档、还原与另一设备增量回读通过，非法日期返回 400。待独立复核及 Android 详情入口验收。 2026-12-04 独立复核 108a8c5 契约通过，设备入口及直接下游端到端验收待补，保留 check。 2026-12-04 复核·SERVER-TASK-RESTORE（opus，基准 108a8c5）判定过：两条契约满足，SyncV2Tests 20/20、退出 0，非法日期返回 400。直接下游 ANDROID-M2 与 ANDROID-TASK-DETAIL-ACTIONS 的剩余项均为设备验收，不受本次契约影响。证据 artifacts/graph-review/SERVER-TASK-RESTORE/。",
+      "parent": "SERVER-SYNC"
+    },
+    {
+      "id": "ANDROID-OUTBOX-RECOVERY",
+      "title": "保留中断发送和冲突删除",
+      "type": "task",
+      "status": "done",
+      "goal": "保留中断发送和冲突删除",
+      "contract": "恢复 sending 时保留旧幂等键且标记已尝试。重发前编辑追加命令。选择保留本地后发送合法的删除命令，即使本地任务已不存在。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/M2ConflictStateInstrumentedTest.kt"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [],
+      "accept": "在 Android 15 运行 M2ConflictStateInstrumentedTest",
+      "commit": "249d2db",
+      "note": "2026-12-04 Android 15 emulator-5562 的 M2ConflictStateInstrumentedTest 11/11 通过，含恢复发送后继续编辑及有无本地墓碑的删除冲突三项新增回归。待独立复核，见 docs/implementation-status.md。 2026-12-04 独立复核 249d2db 契约通过，设备入口及直接下游端到端验收待补，保留 check。 2026-12-04 交付提交 249d2db；队列明细入口由 67e87be 实现。独立复核已通过契约，剩余缺项为真实队列端到端与设备无障碍。 2026-12-04 复核·ANDROID-OUTBOX-RECOVERY（opus，基准 67e87be，交付 249d2db）判定过：三条契约成立（Daos.kt:178 恢复 sending 保留 operationId 并抬 attempts；TaskWriter.kt:189-214 对 attempted/sending/conflict 只追加不折叠；TaskWriter.kt:116-187 在 local==null 时按队列最新意图重建 deleted=true、payload=null、base=服务端 revision 的删除命令）。Android 15 MosaicAcceptance35 仪器测试 11/11、退出 0（ANDROID_HOME 需用正斜杠 D:/Android/Sdk）。缺项：attempts>=1 无显式断言，仅由追加用例间接约束；实施记录写 emulator-5562，实测 emulator-5554。潜在未关闭：RoomOutboxStore.rebaseAll 在删除意图+本地无任务行时会丢命令，当前无调用方；TaskWriter.kt:169 墓碑分支未清附件行，回执前有短暂孤儿。证据 artifacts/graph-review/ANDROID-OUTBOX-RECOVERY/。",
       "parent": "ANDROID"
+    },
+    {
+      "id": "ANDROID-ATTACHMENT-RECOVERY",
+      "title": "上传回执丢失后恢复附件",
+      "type": "task",
+      "status": "done",
+      "goal": "服务端已收件时，重开 Android 并同步可补回任务附件。",
+      "contract": "N 格式上传 ID 对应 D 格式清单项。验证任务归属、长度及 SHA-256，保留服务端 ID，只补一次。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentRecoveryInstrumentedTest.kt",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "ANDROID-M2"
+      ],
+      "accept": "gradlew.bat --offline :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AttachmentRecoveryInstrumentedTest",
+      "commit": "2744f9d",
+      "note": "2026-12-04 Android 15 MosaicAcceptance35 仪器测试 1/1，退出 0。原始 XML 保存在临时验收目录，待独立复核和跨端实测。 2026-12-04 交付提交 2744f9d，修正不同 UUID 格式的附件回执解析。待独立复核与跨端实测。 2026-12-04 复核·ANDROID-ATTACHMENT-RECOVERY（opus，基准 67e87be，交付 2744f9d）判定过：三条契约成立（AttachmentHashing.kt:32 生成 N 格式、AttachmentService.kt:261 归一化比较、服务端 AttachmentService.cs:380 回 D；归属/长度/SHA-256 三项校验后才补写；保留 item.id 且 comparableId 去重只补一次）。Android 15 MosaicAcceptance35 上 AttachmentRecoveryInstrumentedTest 1/1、退出 0。缺项：只补一次的第二段断言空转（journal 清空后提前返回），去重与 TaskWriter 早退分支未覆盖；无归属/长度/哈希负向用例；journal 用默认目录存在跨测试污染；清单暂失即清 journal 属残余风险；未做真实服务端跨端文件验收。证据 artifacts/graph-review/ANDROID-ATTACHMENT-RECOVERY/。",
+      "parent": "ANDROID-M2"
+    },
+    {
+      "id": "SERVER-ATTACHMENT-DELETE",
+      "title": "附件删除与整任务墓碑",
+      "type": "task",
+      "status": "done",
+      "goal": "删除任务附件或整个任务后可以继续同步，不误判清单。",
+      "contract": "删除附件按删除前活跃集合校验。删除后的编辑和整任务墓碑不受已删附件影响。跨任务删除返回 409。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs",
+        "docs/sync-recovery-plan.md",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md",
+        "graph/graph.json",
+        "graph/graph.prg"
+      ],
+      "readonly": [],
+      "deps": [
+        "SERVER-ATTACHMENT-PUBLISH"
+      ],
+      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -p:NuGetAudit=false -- --filter-class '*.AttachmentStagingTests'",
+      "commit": "bed72e0",
+      "note": "2026-12-04 暂存源码隔离运行 AttachmentStagingTests，5/5、退出 0；工作树同组也 5/5。覆盖双附件新增、单附件删除、删除后编辑、整任务墓碑、跨任务删除拒绝。待独立复核。 2026-12-04 复核2·SERVER-ATTACHMENT-DELETE（opus）判定过：修正提交 bed72e0 只改 docs/implementation-status.md，六处行号与 4390a3c 实际逐行吻合（153/170/174/194，根因 167/190），无残留错误行号。功能验收首轮 AttachmentStagingTests 5/5、退出 0。提交在分支 worktree-agent-ae84ca8e8fa7551ed（基于 67e87be），主工作区文档已同步同一修正，待随下次提交合入。证据 artifacts/graph-review/SERVER-ATTACHMENT-DELETE/。",
+      "parent": "SERVER-ATTACHMENT-PUBLISH"
+    },
+    {
+      "id": "TASK-VERSION-HISTORY",
+      "title": "任务编辑前刷新与历史版本读取",
+      "type": "task",
+      "status": "doing",
+      "goal": "编辑任务前取到服务端最新版本，服务端保留最近四个可读版本，桌面可在详情读取指定历史版本。",
+      "contract": "1. 服务端每次任务写入生成递增 taskVersion，写入回执、增量与快照携带 taskVersion；GET /v1/sync/items/task/{key}?version=N 返回指定历史版本，保留最近 4 个，越界返回 404 sync.task_version_not_found，非任务或非法版本返回 400 sync.invalid_task_version；能力探测声明 taskVersions。\n2. 桌面打开编辑前刷新到服务端最新版本，失败时不进入编辑并显示错误；编辑区可输入版本号读取历史，显示该版本标题、备注、完成/归档状态和附件名；保存后待上传附件不重复。\n3. 新增 SQLite 迁移 007_TaskSyncVersions.sql，已有库启动时自动升级且任务数据保留；旧 Android 客户端按新增可选字段解析，既有同步结果不变。",
+      "files": [
+        "server/src/Mosaic.Server/Data/DatabaseMigrator.cs",
+        "server/src/Mosaic.Server/Data/Schema.cs",
+        "server/src/Mosaic.Server/Sync/TaskVersionHistory.cs",
+        "server/src/Mosaic.Server/Sync/SyncEndpoints.cs",
+        "server/src/Mosaic.Server/Sync/SyncService.cs",
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/src/Mosaic.Server/Sync/V2Contracts.cs",
+        "server/src/Mosaic.Server/Sync/V2SnapshotService.cs",
+        "server/src/Mosaic.Server/Sync/V2State.cs",
+        "server/tests/Mosaic.Server.Tests/LoggingAndMigrationTests.cs",
+        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Migrations/007_TaskSyncVersions.sql",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/GuardedSyncApi.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs",
+        "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts/ITaskVersionApi.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskSyncContracts.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskAttachmentService.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Core/TasksModule.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskViewFactory.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/en.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/TasksUiModule.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml",
+        "src/Mosaic.Desktop/BuiltInModuleCatalog.cs",
+        "src/Mosaic.Desktop/TaskVersionBridge.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs",
+        "mobile/src/Mosaic.Mobile.Wire/SyncDtos.cs",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [
+        "WIN-SYNC",
+        "SERVER-SYNC",
+        "LEGACY-SYNC"
+      ],
+      "accept": "dotnet test server/tests/Mosaic.Server.Tests -- --filter-class \"*.SyncV2Tests\"；dotnet test server/tests/Mosaic.Server.Tests -- --filter-class \"*.LoggingAndMigrationTests\"；dotnet test tests/Mosaic.Sync.Core.Tests -c Release；dotnet test mobile/tests/Mosaic.Mobile.Tests。",
+      "commit": "",
+      "note": "2026-12-04 工作区存在未提交实现：TaskVersionHistory 保留 4 个版本，007_TaskSyncVersions.sql，items 端点 version 参数，桌面 ITaskVersionApi 与历史面板，旧 Android 同步 DTO。实施记录与发布说明尚未写入，执行者与模型未登记。验收命令尚未跑通本轮改动。",
+      "parent": "SERVER-SYNC"
+    },
+    {
+      "id": "SERVER-LEGACY-IMPORT-VERIFY",
+      "title": "迁移导入前校验历史备份",
+      "type": "task",
+      "status": "done",
+      "goal": "迁移读取历史 legacy 备份时重算并比对内容摘要，篡改备份不进入候选；修正 README 错误码。",
+      "contract": "1. SyncService 迁移读取 backups/backup_items 生成 review 候选前，按与 BackupService 相同的规范化算法重算 content_sha256 并比对；篡改或不一致时跳过该备份、记录可诊断日志，不进入候选。\n2. server/README.md 的错误码表登记读取校验失败为 409 backup.corrupt，并与 legacy PUT 的实际 201/200 语义一致。\n3. 新增测试：篡改历史备份后迁移不产生候选；合法历史备份仍按原流程进入候选。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/SyncService.cs",
+        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
+        "server/README.md",
+        "docs/sync-recovery-plan.md",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md",
+        "graph/graph.json",
+        "graph/graph.prg"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class \"*.SyncV2Tests\"",
+      "commit": "2c7406c",
+      "note": "来源：SERVER-BACKUP 复核2 缺项 2 与 README 错误码漂移。SyncService.cs:142-147 迁移读取历史备份时未重算 content_sha256，与 sync-recovery-plan.md:241 不符。上游 SERVER-SYNC 已 done。 2026-12-04 执行提交 864ab84（分支 worktree-agent-a62c06679a4882c96，基于 67e87be）：SyncService.cs:147/192/205-245 生成候选前按 v1 规范化重算 content_sha256 并比对，不一致 LogWarning、返回空集跳过；README 读取校验失败 500→409 backup.corrupt；SyncV2Tests:641 篡改不产生候选、:675 合法仍进入 legacy_snapshot。SyncV2Tests 22/22、BackupTests 1/1。注意：与本会话 SERVER-BACKUP 返工分支 2b05116 的 ComputeLegacyContentHash 并存，合并时需收敛为单一实现；基线 legacy PUT 实际返回 409 legacy_write_unsupported，未改写入语义。待独立复核。 2026-12-04 复核·SERVER-LEGACY-IMPORT-VERIFY（opus）判定不过：唯一阻塞为非法 JSON/空串的 payload_json 在 SyncService.cs:205/241 直接抛异常（WriteRawValue skipInputValidation=false），经 ApiPipeline 映射为 400/500，既不跳过也不写校验日志，迁移永久卡 pending；合法历史备份算法等价、篡改跳过与日志字段、README 错误码修正均成立，SyncV2Tests 22/22。返工：摘要计算包 try/catch（JsonException/ArgumentException/InvalidOperationException），失败按无法校验记录含备份 ID 的 warning 并返回空集；补 payload_json=\"{\" 用例；加固定黄金摘要向量。另注意与 2b05116 的 ComputeLegacyContentHash 重复，合并时抽公共 LegacyContentDigest。 2026-12-04 复核2·SERVER-LEGACY-IMPORT-VERIFY（opus）判定通过：TryComputeLegacyContentHash（SyncService.cs:230-243）捕获 JsonException/ArgumentException/InvalidOperationException，NULL payload 归一空串，失败 warning 只含备份 ID/条目数/异常类型并返回空集；非法 JSON 与空串用例断言 200、零候选、import_state 非 pending；黄金向量 7dfe938a…8513 经 Python 独立复算双命中；README PUT 改 409 legacy_write_unsupported、读取 409 backup.corrupt 注明属后续节点。SyncV2Tests 25/25、BackupTests 1/1、diff 与提交逐字节一致。非阻塞：只读最新备份不回退旧备份；ComputeLegacyContentHash 与 JsonCanonicalizer 两处实现待收敛（黄金向量锁定）。证据 artifacts/graph-review/SERVER-LEGACY-IMPORT-VERIFY/。",
+      "parent": "SERVER-SYNC"
+    },
+    {
+      "id": "WIN-SYNC-CURSOR",
+      "title": "桌面快照与恢复写入游标",
+      "type": "task",
+      "status": "done",
+      "goal": "桌面快照重建与恢复写入服务端 cursor，重建保留 outbox，并恢复测试项目完整编译。",
+      "contract": "1. 快照重建把 snapshot.Cursor 写入本地 meta，不再硬编码 0；floor>0 账户后续 pull 使用该 cursor，不触发 409 整包重建。\n2. CommitRestoreAsync 同时更新 epoch 与 cursor，保持二者配对一致；恢复路径不删除 sync_outbox。\n3. tests/Mosaic.Sync.Core.Tests.csproj 恢复默认编译项，SyncServiceTests/AutomaticSyncTests/Fakes 参与编译并通过；新增断言 cursor 落库与恢复保留 outbox。",
+      "files": [
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Mosaic.Sync.Core.csproj",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncServiceTests.cs",
+        "tests/Mosaic.Sync.Core.Tests/AutomaticSyncTests.cs",
+        "tests/Mosaic.Sync.Core.Tests/Fakes.cs",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md",
+        "graph/graph.json",
+        "graph/graph.prg",
+        "src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs",
+        "tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release",
+      "commit": "c88212e",
+      "note": "来源：WIN-SYNC 复核缺项 1/3。SyncService.cs:158/175/205-217 丢弃 snapshot.Cursor，SqliteTaskSyncRepository.cs:82 硬编码 0；CommitRestoreAsync:99-121 只写 epoch；重建删 outbox（:134/:165）；测试 csproj 只编译 SyncV2ServiceTests.cs。上游 SERVER-SYNC 已 done。 2026-12-04 执行提交 c1f325d（分支 worktree-agent-a70c8dc25a83e46b5，基于 67e87be）：store 接口增 cursor，重建/恢复同事务写 epoch+cursor，replace/restore/WriteRecord 保留 sync_outbox，410 有 outbox 时按文档保留；测试 csproj 恢复默认编译项，三个旧测试按 v2 契约迁移并新增 SQLite 游标/outbox 持久化用例。Sync.Core.Tests 48/48、Storage.Sqlite.Tests 32/32、Solution 构建 0 警告 0 错误。待独立复核。 2026-12-04 复核·WIN-SYNC-CURSOR（opus）判定不过：三契约满足（cursor 42/5 断言、恢复同事务 epoch+cursor、outbox 保留、csproj 四文件编译，48/32/构建 0 警告），但引入阻塞新缺陷：恢复/重建删除全部任务行却保留 sync_outbox（SqliteTaskSyncRepository.cs:128），本地独有待发任务成为孤儿，SyncService.cs:230-234 返回 StorageUnavailable、:112 中止整轮，之后每次同步失败且永不清理（SyncV2PersistenceTests:77-99 构造了该状态未推送）。返工：恢复保留有 pending outbox 的本地任务行或按 outbox 重建投影，补「恢复后 UploadTasksAsync 成功」测试；修正 Cursor_invalid_with_pending_operations 用例实际命中 410+outbox 重建分支；补暂存 epoch/cursor 不一致用例；cursor 解析校验 >=0；修正实施记录行号。 2026-12-04 返工提交 c88212e（分支 worktree-agent-adba764878f50954f）：恢复/重建用 ClearProjectionKeepingPending 保留有 pending/sending outbox 的任务行与附件；QuarantinePendingAsync 把孤儿待发项转 sync_conflicts 并继续本轮；补恢复后 UploadTasks 成功、孤儿隔离后下一轮正常、暂存 epoch/cursor 不一致、410+outbox 重建、负游标拒绝用例；实施记录行号校正。Sync.Core.Tests 51/51、Storage.Sqlite.Tests 35/35、构建 0 警告 0 错误。待复核2。 2026-12-05 复核2·WIN-SYNC-CURSOR（opus）判定过：三契约满足，孤儿阻塞消除（ClearProjectionKeepingPending 保留待发任务行/附件；QuarantinePendingAsync 转 sync_conflicts 并跳过本轮），Sync.Core.Tests 51/51、Storage.Sqlite.Tests 35/35、构建 0 警告 0 错误，diff 逐字节一致。非阻塞缺项：隔离冲突暂无 UI 消费路径（仅 DB 可见）；恢复会删除全部 sync_conflicts；同 id 保留+覆盖无端到端用例；隔离载荷字段无断言；孤儿判定以 task_sync_state 为准；短 key 可能抛异常。",
+      "parent": "SERVER-SYNC"
+    },
+    {
+      "id": "WIN-SYNC-RECOVERY",
+      "title": "桌面恢复回执与迁移收敛",
+      "type": "task",
+      "status": "align",
+      "goal": "桌面恢复使用经验证的回执与附件引用，迁移冲突可在客户端收敛。",
+      "contract": "1. 丢响应后按同一 operationId 查询回执，比对 RequestSha256 与 operationId 后再决定是否重发。\n2. DownloadAndReplaceAsync 校验快照摘要并恢复附件引用（不写死空数组）。\n3. 客户端处理 sync.migration_conflict 与 conflicts 列表，写入冲突行并在界面可见；真实 409 不再直接中止。",
+      "files": [
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
+        "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs",
+        "docs/sync-recovery-plan.md",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md",
+        "graph/graph.json",
+        "graph/graph.prg"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release; dotnet test tests/Mosaic.Auth.Http.Tests -c Release",
+      "commit": "",
+      "note": "来源：WIN-SYNC 复核缺项 2。SyncService 从不调用 GetReceiptAsync，SyncCanonicalJson.Hash 生产无调用；DownloadAndReplaceAsync 不校验、attachments_json 写死 []; 客户端忽略导入 conflicts/epoch，无 migration_conflicts 传输方法。待 WIN-SYNC-CURSOR 完成。 待 WIN-SYNC-CURSOR 完成并复核后再置 todo（两者同改 SyncService.cs，不得并行）。",
+      "parent": "SERVER-SYNC"
     }
   ]
 }

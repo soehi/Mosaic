@@ -14,7 +14,8 @@ internal sealed class TaskService(
     TaskRules rules,
     Action<TaskChange> changed,
     ITaskAttachmentRepository? attachments = null,
-    ITaskAttachmentBlobStore? attachmentBlobs = null)
+    ITaskAttachmentBlobStore? attachmentBlobs = null,
+    ITaskVersionApi? versions = null)
 {
     private OperationError? Validate(string title, string notes)
     {
@@ -112,6 +113,8 @@ internal sealed class TaskService(
     private async Task<OperationResult<TaskItemDto>> ChangeAsync(Guid id, long revision,
         Func<TaskItemDto, DateTimeOffset, TaskItemDto> change, CancellationToken ct, bool allowArchived = false, bool skipUnchanged = false)
     {
+        if (await CheckLatestAsync(id, ct).ConfigureAwait(false) is { } refreshError)
+            return OperationResult<TaskItemDto>.Failure(refreshError);
         var found = await repository.FindAsync(id, ct).ConfigureAwait(false);
         if (!found.IsSuccess) return OperationResult<TaskItemDto>.Failure(found.Error!);
         if (found.Value is not { } current || current.Revision != revision) return OperationResult<TaskItemDto>.Failure(Conflict());
@@ -127,6 +130,8 @@ internal sealed class TaskService(
     }
     internal async Task<OperationResult> DeleteAsync(DeleteTaskRequest request, CancellationToken ct)
     {
+        if (await CheckLatestAsync(request.Id, ct).ConfigureAwait(false) is { } refreshError)
+            return OperationResult.Failure(refreshError);
         // 005 迁移后 task_attachments 带 ON DELETE CASCADE：行随任务删除级联消失，
         // 路径信息也随之丢失，因此必须在删除前取出文件路径，删除成功后清理磁盘文件。
         List<(TaskAttachmentDto Attachment, string? StoredPath)>? orphanedFiles = null;
@@ -162,8 +167,17 @@ internal sealed class TaskService(
     private static OperationError Conflict() => new(
         ErrorCodes.Conflict, "任务已更改或删除。请重新加载后再保存。", MessageKey: "Tasks.Error.Conflict");
 
-    internal async Task<OperationResult<TaskItemDto>> FindForAttachmentAsync(Guid id, CancellationToken ct)
+    private async Task<OperationError?> CheckLatestAsync(Guid id, CancellationToken ct)
     {
+        if (versions is null) return null;
+        var refreshed = await versions.RefreshForEditAsync(id, ct).ConfigureAwait(false);
+        return refreshed.IsSuccess ? refreshed.Value ? Conflict() : null : refreshed.Error;
+    }
+
+    internal async Task<OperationResult<TaskItemDto>> FindForAttachmentAsync(Guid id, CancellationToken ct, bool forWrite = false)
+    {
+        if (forWrite && await CheckLatestAsync(id, ct).ConfigureAwait(false) is { } refreshError)
+            return OperationResult<TaskItemDto>.Failure(refreshError);
         var found = await repository.FindAsync(id, ct).ConfigureAwait(false);
         if (!found.IsSuccess) return OperationResult<TaskItemDto>.Failure(found.Error!);
         if (found.Value is not { } current)

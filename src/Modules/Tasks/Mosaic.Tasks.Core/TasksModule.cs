@@ -14,7 +14,8 @@ public sealed record TasksDependencies(
     Mosaic.Settings.Contracts.ISettingsCore? Settings = null,
     ITaskTransferRepository? TransferRepository = null,
     ITaskAttachmentRepository? AttachmentRepository = null,
-    string? DefaultAttachmentRoot = null);
+    string? DefaultAttachmentRoot = null,
+    ITaskVersionApi? Versions = null);
 
 public sealed class TasksModule : IModuleActivation
 {
@@ -38,7 +39,7 @@ public sealed class TasksModule : IModuleActivation
         });
         _changes = new(dependencies.Diagnostics);
         var service = new TaskService(dependencies.Repository, dependencies.Clock, dependencies.Ids, _rules, _changes.Publish,
-            dependencies.AttachmentRepository, _attachmentBlobs);
+            dependencies.AttachmentRepository, _attachmentBlobs, dependencies.Versions);
         var api = new GuardedTasksApi(service, _gate, dependencies.Diagnostics);
         // 对外 API 附带附件计数；自动归档内部仍用原始 API，避免轮询时逐任务查询计数。
         Api = dependencies.AttachmentRepository is { } counter

@@ -87,12 +87,15 @@ internal sealed class SyncService(
         await _mutex.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (auth.State.Status != AuthStatus.SignedIn || auth.State.Server is null)
+            var identity = auth.State;
+            if (identity is not { Status: AuthStatus.SignedIn, Server: not null, Account: not null })
                 return OperationResult<SyncRunSummary>.Failure(new(SyncErrorCodes.NotSignedIn, "请先登录账号。离线操作已保存在本机队列中。"));
+            var account = identity.Server.AbsoluteUri + "\n" + identity.Account.UserId.ToString("D");
             Publish(_status with { IsRunning = true, LastAttemptAtUtc = clock.GetUtcNow(), LastError = null });
             var access = await auth.GetAccessTokenAsync(token).ConfigureAwait(false);
             if (!access.IsSuccess) return Failed<SyncRunSummary>(access.Error!);
-            var endpoint = new ServerEndpoint(auth.State.Server);
+            if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
+            var endpoint = new ServerEndpoint(identity.Server);
             var capabilities = await transport.CapabilitiesAsync(endpoint, access.Value, token).ConfigureAwait(false);
             if (!capabilities.IsSuccess) return Failed<SyncRunSummary>(capabilities.Error!);
             // 服务器升级后协议参数以 capability 为准；旧客户端必须明确提示更新，而不是带旧参数反复失败。
@@ -103,10 +106,14 @@ internal sealed class SyncService(
             var pending = await store.ListPendingAsync(token).ConfigureAwait(false);
             if (!pending.IsSuccess) return Failed<SyncRunSummary>(pending.Error!);
             var pushed = 0; var conflicts = 0;
+            var conflicted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in pending.Value.ToArray())
             {
-                var command = await BuildCommandAsync(item, token).ConfigureAwait(false);
+                if (conflicted.Contains(item.Key)) continue;
+                if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
+                var command = await BuildCommandAsync(item, account, token).ConfigureAwait(false);
                 if (!command.IsSuccess) return Failed<SyncRunSummary>(command.Error!);
+                if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                 var result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
                 // First contact with a legacy server state: the server demands a controlled
                 // migration before accepting any v2 command. Archive the local task list as
@@ -130,25 +137,33 @@ internal sealed class SyncService(
                     if (!imported.IsSuccess) return Failed<SyncRunSummary>(imported.Error!);
                     result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
                 }
-                if (!result.IsSuccess) return Failed<SyncRunSummary>(result.Error!);
-                if (result.Value.Outcome == "applied")
+                if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
+                if ((!result.IsSuccess && result.Error!.Code is "sync.conflict" or "sync.attachment_conflict") ||
+                    (result.IsSuccess && result.Value.Outcome == "conflict"))
                 {
-                    var current = await store.GetItemAsync("task", item.Key, token).ConfigureAwait(false);
-                    // A late response for an older operation must not clear a newer outbox entry.
-                    if (current.IsSuccess && current.Value?.Task.Revision == command.Value.ClientRevision)
-                    {
-                        var marked = await store.MarkPushedAsync(command.Value.ClientOperationId, result.Value.Receipt.ServerRevision, token).ConfigureAwait(false);
-                        if (!marked.IsSuccess) return Failed<SyncRunSummary>(marked.Error!);
-                    }
-                    pushed++;
+                    conflicts++;
+                    conflicted.Add(item.Key);
+                    continue;
                 }
-                else if (result.Value.Outcome == "conflict") conflicts++;
+                if (!result.IsSuccess) return Failed<SyncRunSummary>(result.Error!);
+                if (result.Value.Outcome != "applied" || result.Value.Receipt.OperationId != command.Value.ClientOperationId ||
+                    result.Value.Receipt.ServerRevision < command.Value.BaseServerRevision)
+                    return Failed<SyncRunSummary>(new("SYNC_INVALID_RESPONSE", "同步回执与待上传操作不一致。"));
+                var authoritative = result.Value.Change ?? result.Value.Receipt.Change;
+                var version = authoritative is { ValueKind: JsonValueKind.Object } change
+                    && change.TryGetProperty("taskVersion", out var number) && number.ValueKind == JsonValueKind.Number
+                    && number.TryGetInt64(out var taskVersion) && taskVersion > 0
+                        ? (long?)taskVersion : null;
+                var marked = await store.MarkPushedAsync(command.Value.ClientOperationId, result.Value.Receipt.ServerRevision, version, token).ConfigureAwait(false);
+                if (!marked.IsSuccess) return Failed<SyncRunSummary>(marked.Error!);
+                pushed++;
             }
             var pulled = 0;
             if (!pushOnly)
             {
                 while (true)
                 {
+                    if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                     var cursor = await store.GetCursorAsync(token).ConfigureAwait(false);
                     if (!cursor.IsSuccess) return Failed<SyncRunSummary>(cursor.Error!);
                     var epoch = await store.GetEpochAsync(token).ConfigureAwait(false);
@@ -161,6 +176,7 @@ internal sealed class SyncService(
                         break;
                     }
                     var page = await transport.PullAsync(endpoint, access.Value, DeviceId, cursor.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), epoch.Value, 200, token).ConfigureAwait(false);
+                    if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                     if (!page.IsSuccess)
                     {
                         // The cursor was pruned or belongs to another epoch. Rebuild the local
@@ -217,51 +233,51 @@ internal sealed class SyncService(
         return OperationResult<int>.Success(records.Value.Count);
     }
 
-    private async Task<OperationResult<SyncCommand>> BuildCommandAsync(TaskSyncPending pending, CancellationToken token)
+    private async Task<OperationResult<SyncCommand>> BuildCommandAsync(TaskSyncPending pending, string account, CancellationToken token)
     {
-        var items = await store.ListItemsAsync(token).ConfigureAwait(false);
-        if (!items.IsSuccess) return OperationResult<SyncCommand>.Failure(items.Error!);
-        var id = pending.Key[5..];
-        var record = items.Value.FirstOrDefault(i => string.Equals(i.Task.Id.ToString(), id, StringComparison.OrdinalIgnoreCase));
-        if (record is null) return OperationResult<SyncCommand>.Failure(new(ErrorCodes.StorageUnavailable, "找不到本地同步任务，队列未清除。"));
-        using var payload = JsonDocument.Parse(pending.PayloadJson);
-        // Outbox rows persisted before the v2 schema gate carry task payloads without the
-        // required "attachments" array. Normalize in place (persisted, so the retried entry
-        // is canonical) instead of failing the whole run on stale rows.
-        var payloadElement = payload.RootElement;
-        if (!record.Deleted && payloadElement.ValueKind == JsonValueKind.Object && !payloadElement.TryGetProperty("attachments", out _))
+        if (pending.FrozenCommandJson is { } frozen)
         {
-            var repaired = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            foreach (var property in payloadElement.EnumerateObject()) repaired[property.Name] = property.Value.Clone();
-            repaired["attachments"] = JsonSerializer.SerializeToElement(Array.Empty<object>(), SyncCanonicalJson.Options);
-            var normalized = JsonSerializer.SerializeToElement(repaired, SyncCanonicalJson.Options);
-            var stored = await store.UpdatePendingPayloadAsync(pending.OperationId, normalized.GetRawText(), token).ConfigureAwait(false);
-            if (!stored.IsSuccess) return OperationResult<SyncCommand>.Failure(stored.Error!);
-            payloadElement = normalized;
+            if (pending.FrozenAccount != account) return OperationResult<SyncCommand>.Failure(AccountChanged);
+            return OperationResult<SyncCommand>.Success(JsonSerializer.Deserialize<SyncCommand>(frozen, SyncCanonicalJson.Options)!);
         }
+
+        var current = await store.GetItemAsync(pending.Kind, pending.Key, token).ConfigureAwait(false);
+        if (!current.IsSuccess) return OperationResult<SyncCommand>.Failure(current.Error!);
+        if (current.Value is not { } record)
+            return OperationResult<SyncCommand>.Failure(new(ErrorCodes.StorageUnavailable, "找不到本地同步任务，队列仍然保留。"));
+
+        using var payload = JsonDocument.Parse(pending.PayloadJson);
+        var clientRevision = payload.RootElement.GetProperty("revision").GetInt64();
+        JsonElement? body = pending.Deleted ? null : payload.RootElement.Clone();
+        if (body is { } task && !task.TryGetProperty("attachments", out _))
+        {
+            var fields = task.EnumerateObject().ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
+            fields["attachments"] = JsonSerializer.SerializeToElement(Array.Empty<object>(), SyncCanonicalJson.Options);
+            body = JsonSerializer.SerializeToElement(fields, SyncCanonicalJson.Options);
+        }
+
         JsonElement? proof = null;
-        if (pending.BaseProofJson is not null)
-            proof = JsonDocument.Parse(pending.BaseProofJson).RootElement.Clone();
-        else if (record.BaseProofJson is not null)
-            proof = JsonDocument.Parse(record.BaseProofJson).RootElement.Clone();
-        else if (record.SourceOperation is not null)
-            proof = JsonSerializer.SerializeToElement(new { sourceOperation = record.SourceOperation }, SyncCanonicalJson.Options);
-        var changes = record.Deleted ? [] : record.Attachments.Where(a => a.Sha256 is not null).Select(a => new SyncAttachmentChange(a.Id, a.ServerRevision, false, JsonSerializer.SerializeToElement(new { taskId = id, a.FileName, a.SizeBytes, a.Sha256, a.AddedAtUtc }, SyncCanonicalJson.Options))).ToArray();
-        // Outbox rows persisted before the id format fix carry "<guid>-<revision>" ids that
-        // the server rejects. Derive the canonical 128-bit hex id deterministically (last
-        // 12 GUID bytes + big-endian revision) and persist it so the retried entry replaces
-        // the legacy one 1:1 — same key, same payload, no duplicate writes. The GUID tail is
-        // used because prefix-only ids collide on sequential or tail-distinct task ids.
+        if (record.BaseProofJson is { } proofJson)
+        {
+            using var parsedProof = JsonDocument.Parse(proofJson);
+            proof = parsedProof.RootElement.Clone();
+        }
+        else if (record.SourceOperation is { } source)
+            proof = JsonSerializer.SerializeToElement(new { sourceOperation = source }, SyncCanonicalJson.Options);
+
         var operationId = pending.OperationId;
         if (!Guid.TryParseExact(operationId, "N", out _))
         {
-            var bytes = record.Task.Id.ToByteArray();
-            operationId = Convert.ToHexString(bytes, 4, 12).ToLowerInvariant()
-                + record.Task.Revision.ToString("X8", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
+            operationId = Convert.ToHexString(record.Task.Id.ToByteArray(), 4, 12).ToLowerInvariant()
+                + clientRevision.ToString("X8", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
             var renamed = await store.RenamePendingAsync(pending.OperationId, operationId, token).ConfigureAwait(false);
             if (!renamed.IsSuccess) return OperationResult<SyncCommand>.Failure(renamed.Error!);
         }
-        return OperationResult<SyncCommand>.Success(new(2, DeviceId, "task", pending.Key, record.Deleted ? null : payloadElement.Clone(), record.Deleted, record.ServerRevision, record.Task.Revision, operationId, operationId, proof, changes));
+
+        var command = new SyncCommand(2, DeviceId, pending.Kind, pending.Key, body, pending.Deleted,
+            record.ServerRevision, clientRevision, operationId, operationId, proof, []);
+        var persisted = await store.FreezePendingCommandAsync(operationId, JsonSerializer.Serialize(command, SyncCanonicalJson.Options), account, token).ConfigureAwait(false);
+        return persisted.IsSuccess ? OperationResult<SyncCommand>.Success(command) : OperationResult<SyncCommand>.Failure(persisted.Error!);
     }
     private static OperationResult<IReadOnlyList<TaskSyncRecord>> Records(IReadOnlyList<SyncAuthoritative> items)
     {
@@ -273,12 +289,16 @@ internal sealed class SyncService(
                 var rawKey = item.Key.StartsWith("task.", StringComparison.OrdinalIgnoreCase) ? item.Key[5..] : item.Key;
                 var id = Guid.Parse(rawKey);
                 var task = item.Deleted || item.Payload is null ? new TaskItemDto(id, "", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1) : ParseTask(item.Payload.Value);
-                records.Add(new(task, item.Deleted, item.ServerRevision, null, item.AttachmentList.Select(a => new TaskSyncAttachment(a.Id, a.FileName, "", a.SizeBytes, ParseDateOrEpoch(a.AddedAtUtc), a.Sha256, a.Deleted, a.ServerRevision)).ToArray()));
+                if (task.Id != id) throw new JsonException("Task identifier differs from its item key.");
+                records.Add(new(task, item.Deleted, item.ServerRevision, null, item.AttachmentList.Select(a => new TaskSyncAttachment(a.Id, a.FileName, "", a.SizeBytes, ParseDateOrEpoch(a.AddedAtUtc), a.Sha256, a.Deleted, a.ServerRevision)).ToArray(), TaskVersion: item.TaskVersion));
             }
             catch (Exception e) when (e is FormatException or JsonException or InvalidOperationException)
             { return OperationResult<IReadOnlyList<TaskSyncRecord>>.Failure(new("SYNC_SNAPSHOT_INVALID", "快照包含无效任务（" + item.Key + "：" + e.GetType().Name + "），旧数据未修改。")); }
         }
-        return OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(records);
+        return OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(records.GroupBy(record => record.Task.Id)
+            .Select(group => group.OrderByDescending(record => record.TaskVersion ?? 0)
+                .ThenByDescending(record => record.ServerRevision).First())
+            .OrderBy(record => record.ServerRevision).ToArray());
     }
     internal static DateTimeOffset ParseDateOrEpoch(string? value) =>
         string.IsNullOrWhiteSpace(value) || !DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed)
@@ -295,6 +315,65 @@ internal sealed class SyncService(
         var revision = p.TryGetProperty("revision", out var rev) && rev.ValueKind == JsonValueKind.Number ? rev.GetInt64() : 1;
         return new(id, Text("title"), Text("notes"), completed, Date("createdAtUtc"), Date("updatedAtUtc"), revision) { CompletedAtUtc = OptionalDate("completedAtUtc"), ArchivedAtUtc = OptionalDate("archivedAtUtc"), RestoredAtUtc = OptionalDate("restoredAtUtc") };
     }
+    internal async Task<OperationResult<bool>> RefreshTaskForEditAsync(Guid id, CancellationToken token)
+    {
+        if (auth.State.Status != AuthStatus.SignedIn) return OperationResult<bool>.Success(false);
+        await _mutex.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var identity = auth.State;
+            var response = await FetchTaskAsync(identity, id, null, token).ConfigureAwait(false);
+            if (!response.IsSuccess)
+                return response.Error!.Code is "sync.item_not_found" or "NotFound" or SyncErrorCodes.NetworkUnavailable
+                    ? OperationResult<bool>.Success(false) : OperationResult<bool>.Failure(response.Error);
+            if (string.IsNullOrEmpty(response.Value.Epoch))
+                return OperationResult<bool>.Failure(new("SYNC_INVALID_RESPONSE", "当前任务响应缺少同步基线。"));
+            var record = ParseTaskResponse(response.Value.Item, id, null);
+            if (!record.IsSuccess) return OperationResult<bool>.Failure(record.Error!);
+            var local = await store.GetItemAsync("task", $"task.{id:D}", token).ConfigureAwait(false);
+            if (!local.IsSuccess) return OperationResult<bool>.Failure(local.Error!);
+            var applied = await store.ApplyCurrentTaskAsync(record.Value, response.Value.Epoch, token).ConfigureAwait(false);
+            if (!applied.IsSuccess) return OperationResult<bool>.Failure(applied.Error!);
+            return OperationResult<bool>.Success(record.Value.ServerRevision > (local.Value?.ServerRevision ?? 0));
+        }
+        finally { _mutex.Release(); }
+    }
+
+    internal async Task<OperationResult<TaskSyncRecord>> ReadTaskVersionAsync(Guid id, long? version, CancellationToken token)
+    {
+        if (id == Guid.Empty || version is < 1)
+            return OperationResult<TaskSyncRecord>.Failure(new(ErrorCodes.InvalidRequest, "任务版本号必须为正整数。"));
+        var result = await FetchTaskAsync(auth.State, id, version, token).ConfigureAwait(false);
+        return result.IsSuccess ? ParseTaskResponse(result.Value.Item, id, version) : OperationResult<TaskSyncRecord>.Failure(result.Error!);
+    }
+
+    private async Task<OperationResult<SyncItemResponse>> FetchTaskAsync(AuthState identity, Guid id, long? version, CancellationToken token)
+    {
+        if (identity is not { Status: AuthStatus.SignedIn, Server: not null, Account: not null })
+            return OperationResult<SyncItemResponse>.Failure(new(SyncErrorCodes.NotSignedIn, "请先登录账号。"));
+        var access = await auth.GetAccessTokenAsync(token).ConfigureAwait(false);
+        if (!access.IsSuccess) return OperationResult<SyncItemResponse>.Failure(access.Error!);
+        if (!SameAccount(identity)) return OperationResult<SyncItemResponse>.Failure(AccountChanged);
+        var result = await transport.GetTaskAsync(new(identity.Server), access.Value, id, version, token).ConfigureAwait(false);
+        return SameAccount(identity) ? result : OperationResult<SyncItemResponse>.Failure(AccountChanged);
+    }
+
+    private static OperationResult<TaskSyncRecord> ParseTaskResponse(SyncAuthoritative item, Guid id, long? version)
+    {
+        var records = Records([item]);
+        if (records.IsSuccess && records.Value.Count == 1 && records.Value[0] is { } record && record.Task.Id == id
+            && (version is null || record.TaskVersion == version)) return OperationResult<TaskSyncRecord>.Success(record);
+        return OperationResult<TaskSyncRecord>.Failure(new("SYNC_INVALID_RESPONSE", "同步响应中的任务或版本不一致。"));
+    }
+
+    private static readonly OperationError AccountChanged = new(SyncErrorCodes.Conflict, "同步账号已切换，待上传操作仍然保留。");
+
+    private bool SameAccount(AuthState identity)
+    {
+        var current = auth.State;
+        return current.Status == AuthStatus.SignedIn && current.Server == identity.Server && current.Account?.UserId == identity.Account?.UserId;
+    }
+
     private string DeviceId => auth.DeviceId.ToString("N");
     private OperationResult<T> Failed<T>(OperationError error) { Publish(_status with { IsRunning = false, LastError = error.Code }); return OperationResult<T>.Failure(error); }
     private void Publish(SyncStatus value)

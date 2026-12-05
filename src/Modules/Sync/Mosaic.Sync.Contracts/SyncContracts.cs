@@ -21,7 +21,7 @@ public sealed record SyncAttachmentRef(string Id, string? TaskId, string FileNam
 public sealed record SyncAttachmentChange(string Id, long BaseServerRevision, bool? Deleted, JsonElement? Payload);
 public sealed record SyncCommand(int Protocol, string DeviceId, string Kind, string Key, JsonElement? Payload, bool Deleted,
     long BaseServerRevision, long ClientRevision, string ClientOperationId, string IdempotencyKey, JsonElement? BaseProof, IReadOnlyList<SyncAttachmentChange> Attachments);
-public sealed record SyncAuthoritative(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<SyncAttachmentRef> Attachments, long Revision = 0)
+public sealed record SyncAuthoritative(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<SyncAttachmentRef> Attachments, long Revision = 0, long? TaskVersion = null)
 {
     public IReadOnlyList<SyncAttachmentRef> AttachmentList => Attachments ?? [];
 }
@@ -34,8 +34,11 @@ public sealed record SyncPage(IReadOnlyList<SyncAuthoritative> Items, long NextC
 public sealed record SyncStatus(bool IsRunning, int PendingOperations, int ConflictCount, long Cursor, string? Epoch, DateTimeOffset? LastAttemptAtUtc, DateTimeOffset? LastSuccessAtUtc, string? LastError);
 public sealed record SyncRunSummary(int Pushed, int Pulled, int Conflicts, bool ResetRequired, string? Detail = null);
 public sealed record SyncMigrationResult(string Epoch, int Imported, int Conflicts, int Unchanged, bool MigrationRequired);
+public sealed record SyncItemResponse(SyncAuthoritative Item, string? Epoch);
 public interface ISyncTransport
 {
+    Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint endpoint, string accessToken, Guid taskId, long? version, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<SyncItemResponse>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持按任务读取。")));
     Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint endpoint, string accessToken, string operationId, CancellationToken cancellationToken = default);

@@ -30,7 +30,7 @@ internal sealed class TaskAttachmentService(
     internal async Task<OperationResult<TaskItemDto>> AddAsync(AddTaskAttachmentRequest request, CancellationToken ct)
     {
         if (!blobs.CanStore) return OperationResult<TaskItemDto>.Failure(StoreUnavailable());
-        var found = await tasks.FindForAttachmentAsync(request.TaskId, ct).ConfigureAwait(false);
+        var found = await tasks.FindForAttachmentAsync(request.TaskId, ct, forWrite: true).ConfigureAwait(false);
         if (!found.IsSuccess) return found;
         var task = found.Value;
         if (task.Revision != request.ExpectedRevision) return OperationResult<TaskItemDto>.Failure(Conflict());
@@ -72,7 +72,7 @@ internal sealed class TaskAttachmentService(
 
     internal async Task<OperationResult<TaskItemDto>> ExportAsync(ExportTaskAttachmentRequest request, CancellationToken ct)
     {
-        var found = await tasks.FindForAttachmentAsync(request.TaskId, ct).ConfigureAwait(false);
+        var found = await tasks.FindForAttachmentAsync(request.TaskId, ct, forWrite: true).ConfigureAwait(false);
         if (!found.IsSuccess) return found;
         var task = found.Value;
         if (task.Revision != request.ExpectedRevision) return OperationResult<TaskItemDto>.Failure(Conflict());
@@ -127,7 +127,7 @@ internal sealed class TaskAttachmentService(
 
     internal async Task<OperationResult<TaskItemDto>> RemoveAsync(RemoveTaskAttachmentRequest request, CancellationToken ct)
     {
-        var found = await tasks.FindForAttachmentAsync(request.TaskId, ct).ConfigureAwait(false);
+        var found = await tasks.FindForAttachmentAsync(request.TaskId, ct, forWrite: true).ConfigureAwait(false);
         if (!found.IsSuccess) return found;
         var task = found.Value;
         if (task.Revision != request.ExpectedRevision) return OperationResult<TaskItemDto>.Failure(Conflict());

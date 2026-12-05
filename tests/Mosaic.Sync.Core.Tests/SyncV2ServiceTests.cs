@@ -65,12 +65,19 @@ public sealed class SyncV2ServiceTests
     public async Task Late_older_receipt_does_not_clear_newer_edit()
     {
         var store = new Store(); await store.AddAsync(2);
-        var transport = new Transport { Outcome = "applied" };
+        var transport = new Transport { BeforeReceipt = () => store.AddPending(3) };
         var service = Create(store, transport);
         var result = await service.UploadTasksAsync();
-        Assert.True(result.IsSuccess);
-        Assert.Single((await store.Pending()).Value);
-        Assert.Equal(2, transport.Commands[0].ClientRevision);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("op-3", Assert.Single((await store.Pending()).Value).OperationId);
+        Assert.Equal(2, Assert.Single(transport.Commands).ClientRevision);
+
+        transport.BeforeReceipt = null;
+        var next = await service.UploadTasksAsync();
+        Assert.True(next.IsSuccess, next.Error?.Message);
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal(3, transport.Commands[1].ClientRevision);
+        Assert.Equal(1, transport.Commands[1].BaseServerRevision);
     }
     [Fact]
     public async Task First_launch_unpushed_task_survives_pull_and_records_conflict()
@@ -194,6 +201,7 @@ public sealed class SyncV2ServiceTests
     private sealed class Transport : ISyncTransport
     {
         public bool Offline; public bool OutboxFail; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public int Snapshots; public OperationError? PullError; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId; public int MinClientProtocol = 2;
+        public Action? BeforeReceipt { get; set; }
         public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, MinClientProtocol, "epoch", "ready", [], false, "test"));
         public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
         {
@@ -202,6 +210,7 @@ public sealed class SyncV2ServiceTests
             if (OutboxFail) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("store.outbox", "outbox offline")));
             if (MigrationRequiredOnce) { MigrationRequiredOnce = false; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("sync.migration_required", "migrate"))); }
             var item = new SyncAuthoritative(command.Kind, command.Key, command.BaseServerRevision + 1, command.Deleted, command.Payload, []);
+            BeforeReceipt?.Invoke();
             return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, "1", "1", null, []), "1", "1", [item], null, "epoch"));
         }
         public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
@@ -217,17 +226,17 @@ public sealed class SyncV2ServiceTests
     {
         private readonly List<TaskSyncRecord> _records = []; private readonly List<TaskSyncPending> _pending = [];
         public bool ProtectPending; public int ConflictCount; public long Revision;
-        public async Task AddAsync(long revision = 1)
+        public Task AddAsync(long revision = 1)
         {
             var task = MakeTask(revision); _records.Add(new(task, false, 0, null, []));
-            await AddPending(revision);
+            AddPending(revision);
+            return Task.CompletedTask;
         }
-        private async Task AddPending(long revision)
+        public void AddPending(long revision)
         {
-            var task = MakeTask(revision); _pending.Clear();
+            var task = MakeTask(revision);
             using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new { id = task.Id, title = task.Title, notes = task.Notes, isCompleted = task.IsCompleted, createdAtUtc = task.CreatedAtUtc, updatedAtUtc = task.UpdatedAtUtc, revision = task.Revision, completedAtUtc = task.CompletedAtUtc, archivedAtUtc = task.ArchivedAtUtc, restoredAtUtc = task.RestoredAtUtc }, SyncCanonicalJson.Options));
-            _pending.Add(new("op-1", "task", "task." + Id, doc.RootElement.GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
-            await Task.CompletedTask;
+            _pending.Add(new($"op-{revision}", "task", "task." + Id, doc.RootElement.GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
         }
         public Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(_records));
         public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> Pending() => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncPending>>.Success(_pending));
@@ -235,9 +244,20 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken t = default) => Task.FromResult(OperationResult<TaskSyncRecord?>.Success(_records.FirstOrDefault()));
         public Task<OperationResult<long>> GetCursorAsync(CancellationToken t = default) => Task.FromResult(OperationResult<long>.Success(0));
         public Task<OperationResult<string?>> GetEpochAsync(CancellationToken t = default) => Task.FromResult(OperationResult<string?>.Success("epoch"));
-        public Task<OperationResult> MarkPushedAsync(string id, long revision, CancellationToken t = default) { Revision = revision; if (_records.FirstOrDefault()?.Task.Revision == revision) _pending.RemoveAll(p => p.OperationId == id); return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> MarkPushedAsync(string id, long revision, long? taskVersion, CancellationToken t = default)
+        {
+            Revision = revision;
+            _pending.RemoveAll(p => p.OperationId == id);
+            if (_records.Count != 0) _records[0] = _records[0] with { ServerRevision = revision, SourceOperation = id, TaskVersion = taskVersion };
+            return Task.FromResult(OperationResult.Success());
+        }
         public Task<OperationResult> RenamePendingAsync(string oldId, string newId, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == oldId); if (i >= 0) _pending[i] = _pending[i] with { OperationId = newId }; return Task.FromResult(OperationResult.Success()); }
-        public Task<OperationResult> UpdatePendingPayloadAsync(string operationId, string payloadJson, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == operationId); if (i >= 0) _pending[i] = _pending[i] with { PayloadJson = payloadJson }; return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> FreezePendingCommandAsync(string operationId, string commandJson, string account, CancellationToken t = default)
+        {
+            var index = _pending.FindIndex(p => p.OperationId == operationId);
+            if (index >= 0) _pending[index] = _pending[index] with { FrozenCommandJson = commandJson, FrozenAccount = account };
+            return Task.FromResult(OperationResult.Success());
+        }
         public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> r, long c, string e, string? snapshotId, CancellationToken t = default) { if (ProtectPending && _pending.Count > 0) ConflictCount++; return Task.FromResult(OperationResult.Success()); }
         public List<TaskSyncRecord> Replaced = [];
         public Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) { Replaced.AddRange(r); return Task.FromResult(OperationResult.Success()); }

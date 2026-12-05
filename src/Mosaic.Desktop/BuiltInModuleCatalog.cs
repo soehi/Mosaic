@@ -20,6 +20,7 @@ using Mosaic.Storage.Sqlite;
 using Mosaic.Sync.Core;
 using Mosaic.Sync.Http;
 using Mosaic.Tasks.Core;
+using Mosaic.Tasks.Contracts;
 using Mosaic.Tasks.Sqlite;
 using Mosaic.Tasks.Wpf;
 using Mosaic.DesktopPresence.Contracts;
@@ -65,6 +66,7 @@ internal sealed class ModuleRuntimeContext(
     internal AuthModule? Auth { get; set; }
     internal HttpSyncModule? SyncTransport { get; set; }
     internal SyncModule? Sync { get; set; }
+    internal ITaskVersionApi TaskVersions => new TaskVersionBridge(() => Sync?.TaskVersions);
     internal WindowsMaintenanceService? Maintenance { get; set; }
     internal IApplicationLifecycle? Lifecycle { get; init; }
 }
@@ -107,7 +109,7 @@ internal static class BuiltInModuleCatalog
                 context.Settings?.Api,
                 context.Repository?.TransferRepository,
                 context.Repository?.AttachmentRepository,
-                Path.Combine(context.Paths.Root, "Attachments")));
+                Path.Combine(context.Paths.Root, "Attachments"), context.TaskVersions));
             return context.Tasks;
         }),
         [TasksUiModule.Definition.Id] = new(TasksUiModule.Definition, context =>
@@ -117,7 +119,7 @@ internal static class BuiltInModuleCatalog
                 context.Dispatcher,
                 context.Dialogs,
                 context.Diagnostics,
-                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments));
+                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments, Versions: context.TaskVersions));
             context.FloatingFactory=module.FloatingFactory;
             context.DetachSource=module.DetachSource;
             context.CompanionFactory = module.CompanionFactory;
