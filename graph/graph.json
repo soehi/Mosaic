@@ -1946,7 +1946,7 @@
       "id": "N16",
       "title": "服务端 0.1.10 发布（实时通道与版本存档停用）",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "把 N5 的 WebSocket 通道与 N14 的版本存档停用部署到线上并核验。",
       "contract": "1. server/Directory.Build.props Version=0.1.10，docs/server-implementation-status.md 记录根因/改动位置/回滚方式。\n2. 推送工作分支到 Gitea 并由 Coolify 重建，线上 /health 返回 0.1.10。\n3. 线上 /v1/sync/capabilities 的 features 含 stream、不含 taskVersions（需 Bearer，可用无认证 401 证明路由存在，特性以代码与测试为证）。\n4. 不改其它服务端行为。",
       "files": [
@@ -1961,8 +1961,8 @@
         "N14"
       ],
       "accept": "curl -s https://mosaic.bansonic.top/health 返回 version 0.1.10；Coolify 部署 status=finished；server 测试 138/138（合并后）",
-      "commit": "",
-      "note": "2026-12-05 任命复核·N16（opus）。\n\n2026-12-05 复核代理因用户要求降低本机负载而中止；线上四项已由规划代理实测（/health=0.1.10、stream 与 capabilities 均 401），待机器空闲后补独立复核。",
+      "commit": "993e345",
+      "note": "2026-12-05 复核·N16（opus）通过：/health=0.1.10 与源码版本一致；/v1/sync/stream 与 capabilities 均 401（路由存在）；features 含 stream、不含 taskVersions；TaskVersionHistory 写入侧已删、FindAsync 保留；server 138/138。说明：SyncStreamHub 仅在部署所跟的工作分支 fix/peek-detach-0.18.8，main 未合并——按项目既有惯例（Coolify 跟工作分支、暂不合并 main），不计缺项。",
       "parent": "N5"
     },
     {
