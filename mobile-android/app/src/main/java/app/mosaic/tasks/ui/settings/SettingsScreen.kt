@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Card
@@ -39,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,7 +65,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
     val message by viewModel.message.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val activity = LocalContext.current.findActivity()
-    var confirmClear by remember { mutableStateOf(false) }
+    var confirmMode by remember { mutableStateOf<LocalDataClearMode?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -316,13 +318,36 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
 
             item {
                 OutlinedButton(
-                    onClick = { confirmClear = true },
-                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { confirmMode = LocalDataClearMode.KEEP_SESSION },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_clear_keep"),
                 ) {
                     Icon(Icons.Outlined.DeleteSweep, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.settings_clear_cache))
                 }
+            }
+
+            item {
+                OutlinedButton(
+                    onClick = { confirmMode = LocalDataClearMode.SIGN_OUT },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_clear_signout"),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.settings_clear_signout))
+                }
+            }
+
+            item {
+                Text(
+                    text = stringResource(R.string.settings_clear_scope_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             message?.let {
@@ -367,17 +392,27 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
         }
     }
 
-    if (confirmClear) {
+    confirmMode?.let { mode ->
         ConfirmDialog(
             title = stringResource(R.string.settings_clear_cache_confirm),
-            message = stringResource(R.string.settings_clear_cache_message),
-            confirmLabel = stringResource(R.string.action_clear),
+            message = stringResource(
+                when (mode) {
+                    LocalDataClearMode.KEEP_SESSION -> R.string.settings_clear_cache_message
+                    LocalDataClearMode.SIGN_OUT -> R.string.settings_clear_signout_message
+                },
+            ),
+            confirmLabel = stringResource(
+                when (mode) {
+                    LocalDataClearMode.KEEP_SESSION -> R.string.action_clear
+                    LocalDataClearMode.SIGN_OUT -> R.string.action_clear_signout
+                },
+            ),
             dismissLabel = stringResource(R.string.action_cancel),
             onConfirm = {
-                confirmClear = false
-                viewModel.clearCache()
+                confirmMode = null
+                viewModel.clearLocalData(mode)
             },
-            onDismiss = { confirmClear = false },
+            onDismiss = { confirmMode = null },
         )
     }
 }
