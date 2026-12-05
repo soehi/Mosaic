@@ -29,6 +29,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
 {
     private const string SyncEnabledId = "sync.enabled";
     private const string SyncIncludeSettingsId = "sync.includeSettings";
+    private const string SyncIncludeAttachmentsId = "sync.includeAttachments";
 
     private readonly IAuthApi _auth;
     private readonly ISyncApi _sync;
@@ -36,6 +37,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     private readonly IUserDialogService _dialogs;
     private readonly IUiDispatcher _dispatcher;
     private readonly IDiagnosticSink _diagnostics;
+    private readonly IMobilePairingApi _pairing;
     private readonly Action<Uri> _openUri;
     private readonly Action<string> _copyText;
 
@@ -65,8 +67,13 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     private Uri? _deviceVerificationUri;
     private bool _syncEnabled = true;
     private bool _includeSettings = true;
+    private bool _includeAttachments = true;
     private bool _includeOnUpload = true;
     private bool _loadingSync;
+    private bool _optionsLoaded;
+    private AuthState? _refreshState;
+    private CancellationTokenSource? _contextRefresh;
+    private long _sessionRevision;
     private readonly SemaphoreSlim _syncPersistGate = new(1, 1);
     private string? _snapshotSummary;
     private string? _restoreSummary;
@@ -78,6 +85,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
 
     public AccountViewModel(
         IAuthApi auth,
+    IMobilePairingApi pairing,
         ISyncApi sync,
         ISettingsApi settings,
         IUserDialogService dialogs,
@@ -91,6 +99,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         _offlineChosen = offlineChosen;
         _offlineChosenChanged = offlineChosenChanged;
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
+        _pairing = pairing;
         _sync = sync ?? throw new ArgumentNullException(nameof(sync));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
@@ -133,6 +142,8 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     public IAsyncRelayCommand LogoutCommand { get; }
     public IAsyncRelayCommand UploadCommand { get; }
     public IAsyncRelayCommand DownloadCommand { get; }
+    internal IAuthApi Auth => _auth;
+    internal IMobilePairingApi Pairing => _pairing;
     public IAsyncRelayCommand RefreshLatestCommand { get; }
     public IRelayCommand CopyDeviceCodeCommand { get; }
     public IRelayCommand OpenDeviceUriCommand { get; }
@@ -324,6 +335,16 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         }
     }
 
+    public bool IncludeAttachments
+    {
+        get => _includeAttachments;
+        set
+        {
+            if (!SetProperty(ref _includeAttachments, value) || _loadingSync) return;
+            QueueSyncOptionsPersist();
+        }
+    }
+
     public bool IncludeOnUpload
     {
         get => _includeOnUpload;
@@ -343,6 +364,9 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     public ReadOnlyObservableCollection<AuthSessionInfoDto> Sessions { get; }
 
     public bool HasSessions => Sessions.Count > 0;
+
+    public bool HasBoundMobile => Sessions.Any(session => session.ExpiresAtUtc > DateTimeOffset.UtcNow
+        && string.Equals(session.Platform, "android", StringComparison.OrdinalIgnoreCase));
 
     public bool ShowSessionsLoading => !HasSessions && SessionsBusy;
 
@@ -408,20 +432,11 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     public async Task InitializeAsync()
     {
         await LoadSyncOptionsAsync().ConfigureAwait(true);
+        if (_disposed) return;
+        _optionsLoaded = true;
         RefreshSummaries();
-        if (IsSignedIn && SyncEnabled)
-        {
-            var latest = await _sync.RefreshLatestAsync(_lifetime.Token).ConfigureAwait(true);
-            if (!latest.IsSuccess) SetMessage(AuthLocalization.Error(latest.Error), isError: true);
-            RefreshSummaries();
-        }
-        if (IsSignedIn)
-        {
-            var sessions = await _auth.ListSessionsAsync(_lifetime.Token).ConfigureAwait(true);
-            if (sessions.IsSuccess)
-                ReplaceSessions(sessions.Value);
-        }
         NotifyAuth();
+        RefreshAccountIfChanged();
     }
 
     public Task<bool> CanLeaveAsync() => Task.FromResult(true);
@@ -542,9 +557,10 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         RefreshSummaries();
         SetMessage(string.Format(
             CultureInfo.CurrentCulture,
-            L("Auth.Sync.Uploaded", "备份已上传：{0} 个任务，{1} 项设置。"),
+            L("Auth.Sync.Uploaded", "备份已上传：{0} 个任务，{1} 项设置，{2} 个附件。"),
             result.Value.TaskCount,
-            result.Value.SettingCount), isError: false);
+            result.Value.SettingCount,
+            result.Value.AttachmentCount), isError: false);
     }
 
     private async Task DownloadAsync()
@@ -562,9 +578,10 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         RefreshSummaries();
         SetMessage(string.Format(
             CultureInfo.CurrentCulture,
-            L("Auth.Sync.Restored", "已从备份恢复：{0} 个任务，{1} 项设置。"),
+            L("Auth.Sync.Restored", "已从备份恢复：{0} 个任务，{1} 项设置，{2} 个附件。"),
             result.Value.TaskCount,
-            result.Value.SettingCount), isError: false);
+            result.Value.SettingCount,
+            result.Value.AttachmentCount), isError: false);
     }
 
     private async Task RefreshLatestAsync()
@@ -583,15 +600,22 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         _sessions.Clear();
         foreach (var session in sessions) _sessions.Add(session);
         OnPropertyChanged(nameof(HasSessions));
+        OnPropertyChanged(nameof(HasBoundMobile));
         OnPropertyChanged(nameof(ShowSessionsLoading));
     }
 
     private async Task RefreshSessionsAsync()
     {
+        // 记录发起请求时的账号上下文。签出或换账号可能发生在等待响应期间，此时旧账号的会话
+        // 列表不属于当前页面，回填会覆盖新账号的数据（或让已登出的页面重新出现会话）。
+        var revision = ++_sessionRevision;
+        var accountId = _auth.State.Account?.UserId;
+        var server = _auth.State.Server;
         SessionsBusy = true;
         try
         {
             var result = await _auth.ListSessionsAsync(_lifetime.Token).ConfigureAwait(true);
+            if (IsStaleSessionResponse(revision, accountId, server)) return;
             if (!result.IsSuccess)
             {
                 Fail(AuthLocalization.Error(result.Error));
@@ -602,6 +626,12 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         finally { SessionsBusy = false; }
     }
 
+    private bool IsStaleSessionResponse(long revision, Guid? accountId, Uri? server) =>
+        revision != _sessionRevision
+        || !IsSignedIn
+        || _auth.State.Account?.UserId != accountId
+        || _auth.State.Server != server;
+
     private async Task RevokeSessionAsync(string? sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId)) return;
@@ -611,6 +641,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
             Fail(AuthLocalization.Error(result.Error));
             return;
         }
+        ++_sessionRevision;
         ReplaceSessions(_sessions.Where(session => session.Id != sessionId).ToList());
         SetMessage(L("Auth.Sessions.Revoked", "会话已撤销。"), isError: false);
     }
@@ -728,7 +759,8 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
             var changes = new Dictionary<string, object?>
             {
                 [SyncEnabledId] = SyncEnabled,
-                [SyncIncludeSettingsId] = IncludeSettings
+                [SyncIncludeSettingsId] = IncludeSettings,
+                [SyncIncludeAttachmentsId] = IncludeAttachments
             };
             var session = await _settings.BeginEditSessionAsync(_lifetime.Token).ConfigureAwait(true);
             if (!session.IsSuccess)
@@ -779,6 +811,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         {
             SyncEnabled = values.Value.GetValueOrDefault(SyncEnabledId) is not false;
             IncludeSettings = values.Value.GetValueOrDefault(SyncIncludeSettingsId) is not false;
+            IncludeAttachments = values.Value.GetValueOrDefault(SyncIncludeAttachmentsId) is not false;
             IncludeOnUpload = IncludeSettings;
         }
         finally { _loadingSync = false; }
@@ -1028,9 +1061,10 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
             ? null
             : string.Format(
                 CultureInfo.CurrentCulture,
-                L("Auth.Sync.LastRestore", "上次恢复：{0} 个任务，{1} 项设置"),
+                L("Auth.Sync.LastRestore", "上次恢复：{0} 个任务，{1} 项设置，{2} 个附件"),
                 restore.TaskCount,
-                restore.SettingCount);
+                restore.SettingCount,
+                restore.AttachmentCount);
         OnPropertyChanged(nameof(SnapshotSummary));
         OnPropertyChanged(nameof(HasSnapshot));
         OnPropertyChanged(nameof(RestoreSummary));
@@ -1078,14 +1112,11 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     private void OnAuthChanged(object? sender, EventArgs e) => OnUi(() =>
     {
         NotifyAuth();
+        RefreshAccountIfChanged();
         if (IsSignedIn)
         {
             SetOfflineChosen(false);
             if (Mode == AccountMode.Device) SetMode(AccountMode.Login);
-            // Sign-in also happens outside this page (device approval elsewhere, token refresh),
-            // so sessions and the latest backup are refreshed from the event rather than only in
-            // InitializeAsync on first visit.
-            _ = RefreshAccountContextAsync();
             return;
         }
         if (Mode == AccountMode.Device) SetMode(AccountMode.Login);
@@ -1100,21 +1131,51 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         NotifyCommands();
     });
 
-    private async Task RefreshAccountContextAsync()
+    private void RefreshAccountIfChanged()
     {
+        var state = _auth.State;
+        if (!_optionsLoaded || state == _refreshState) return;
+        if (_refreshState?.Account?.UserId != state.Account?.UserId || _refreshState?.Server != state.Server)
+        {
+            // 签出、换账号或换服务器都会终止旧的会话上下文：此前发出的会话列表请求即使
+            // 返回，也属于旧上下文，不能回填到页面上。
+            ++_sessionRevision;
+            ReplaceSessions([]);
+        }
+        _refreshState = state;
+        _contextRefresh?.Cancel();
+        if (state.Status != AuthStatus.SignedIn) return;
+
+        var refresh = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _contextRefresh = refresh;
+        _ = RefreshAccountContextAsync(refresh);
+    }
+
+    private async Task RefreshAccountContextAsync(CancellationTokenSource refresh)
+    {
+        var token = refresh.Token;
+        var sessionRevision = _sessionRevision;
         try
         {
-            var latest = await _sync.RefreshLatestAsync(_lifetime.Token).ConfigureAwait(true);
-            if (!latest.IsSuccess && !_lifetime.IsCancellationRequested)
-                SetMessage(AuthLocalization.Error(latest.Error), isError: true);
-            RefreshSummaries();
-            var sessions = await _auth.ListSessionsAsync(_lifetime.Token).ConfigureAwait(true);
-            if (sessions.IsSuccess) ReplaceSessions(sessions.Value);
+            if (SyncEnabled)
+            {
+                var latest = await _sync.RefreshLatestAsync(token).ConfigureAwait(true);
+                if (token.IsCancellationRequested) return;
+                if (latest.IsSuccess) RefreshSummaries();
+            }
+            var sessions = await _auth.ListSessionsAsync(token).ConfigureAwait(true);
+            if (!token.IsCancellationRequested && sessions.IsSuccess && sessionRevision == _sessionRevision)
+                ReplaceSessions(sessions.Value);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             _diagnostics.Report(Guid.NewGuid().ToString("N"), ex);
+        }
+        finally
+        {
+            if (_contextRefresh == refresh) _contextRefresh = null;
+            refresh.Dispose();
         }
     }
 

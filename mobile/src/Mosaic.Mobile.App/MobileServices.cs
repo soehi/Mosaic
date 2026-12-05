@@ -66,4 +66,7 @@ public static class MobileServices
 
     public static CardModel Fallback(string detail) =>
         CardModelBuilder.Status(CardState.Offline, FluidCloud.Status, detail);
+
+    public static CardModel Syncing() =>
+        new(CardState.Offline, "正在同步任务…", "完成后显示服务端任务", 0, 0, [], FluidCloud.Status);
 }

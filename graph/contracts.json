@@ -1,0 +1,15 @@
+{
+  "interfaces": [
+    {
+      "name": "sync.stream",
+      "signature": "GET /v1/sync/stream（WebSocket 升级，Authorization: Bearer 访问令牌）。服务端→客户端文本帧：hello {\"type\":\"hello\",\"protocol\":1,\"epoch\":string,\"cursor\":long,\"features\":[\"stream\"],\"serverVersion\":string}；change {\"type\":\"change\",\"epoch\":string,\"cursor\":long,\"keys\":string[],\"originDeviceId\":string,\"at\":string(ISO8601 UTC)}；ping {\"type\":\"ping\",\"at\":string}；error {\"type\":\"error\",\"code\":\"sync.stream_unknown_message\"}。客户端→服务端：{\"type\":\"pong\"}。关闭码：1000 正常、1001 空闲超时、4001 令牌失效、4002 协议不支持。capabilities.features 含 \"stream\"；每账号最多 4 条连接，超出在升级前返回 429；未认证 401。",
+      "producer": "N5",
+      "consumers": [
+        "N8",
+        "N9",
+        "N10"
+      ],
+      "notes": "通知只含 epoch、cursor 与任务键，不含任务内容；客户端据此触发既有 pull，不新增 HTTP 同步端点。"
+    }
+  ]
+}

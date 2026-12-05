@@ -1,7 +1,6 @@
 using Mosaic.Auth.Contracts;
 using Mosaic.Contracts;
 using Mosaic.Settings.Contracts;
-using System.Reflection;
 
 namespace Mosaic.Auth.Core.Internal;
 
@@ -10,7 +9,8 @@ internal sealed class AuthService(
     IAuthSecretStore secrets,
     ISettingsApi settings,
     TimeProvider clock,
-    IDiagnosticSink diagnostics) : IAuthApi
+    IDiagnosticSink diagnostics,
+    string appVersion) : IAuthApi
 {
     private static readonly IReadOnlyDictionary<string, string> KnownMessages = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -197,7 +197,7 @@ internal sealed class AuthService(
     public async Task<OperationResult<DeviceAuthorizationDto>> StartDeviceAuthorizationAsync(CancellationToken cancellationToken = default)
     {
         if (State.Server is not { } server) return Failure<DeviceAuthorizationDto>(AuthErrorCodes.ServerRequired, "请先填写服务器地址。", "Server");
-        var started = await transport.StartDeviceAuthorizationAsync(server, AppVersion, cancellationToken).ConfigureAwait(false);
+        var started = await transport.StartDeviceAuthorizationAsync(server, appVersion, cancellationToken).ConfigureAwait(false);
         if (!started.IsSuccess) return OperationResult<DeviceAuthorizationDto>.Failure(Map(started.Error!));
         var authorization = started.Value;
         if (string.IsNullOrWhiteSpace(authorization.DeviceCode) || string.IsNullOrWhiteSpace(authorization.UserCode))
@@ -272,20 +272,7 @@ internal sealed class AuthService(
         finally { _operations.Release(); }
     }
 
-    private static string AppVersion
-    {
-        get
-        {
-            var assembly = System.Reflection.Assembly.GetEntryAssembly() ?? typeof(AuthService).Assembly;
-            var informational = assembly.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            if (!string.IsNullOrWhiteSpace(informational))
-            {
-                var plus = informational.IndexOf('+');
-                return plus > 0 ? informational[..plus] : informational;
-            }
-            return assembly.GetName().Version?.ToString() ?? "0.0.0";
-        }
-    }
+    private string AppVersion => appVersion;
 
     private async Task<OperationResult<string>> AccessTokenOrFailureAsync(CancellationToken cancellationToken)
     {
@@ -351,16 +338,16 @@ internal sealed class AuthService(
 
     public async Task<OperationResult<string>> GetAccessTokenAsync(CancellationToken cancellationToken = default)
     {
-        var session = _session;
-        if (session is null || _stored is null || State.Server is not { } server)
-            return Failure<string>(AuthErrorCodes.TokenInvalid, "尚未登录。");
-        if (clock.GetUtcNow() < _accessExpiresAtUtc) return OperationResult<string>.Success(session.AccessToken);
+        // Restart recovery: ActivateAsync only restores AuthStatus.SignedIn from the stored refresh token and
+        // deliberately keeps startup offline (no network). The first request that needs a token therefore
+        // redeems the stored refresh token here instead of forcing the user to sign in again.
         await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            session = _session;
-            if (session is null || _stored is null) return Failure<string>(AuthErrorCodes.TokenInvalid, "尚未登录。");
-            if (clock.GetUtcNow() < _accessExpiresAtUtc) return OperationResult<string>.Success(session.AccessToken);
+            if (State.Server is not { } server || _stored is null)
+                return Failure<string>(AuthErrorCodes.TokenInvalid, "尚未登录。");
+            if (_session is { } session && clock.GetUtcNow() < _accessExpiresAtUtc)
+                return OperationResult<string>.Success(session.AccessToken);
             var refreshed = await transport.RefreshAsync(server, _stored.RefreshToken, cancellationToken).ConfigureAwait(false);
             if (!refreshed.IsSuccess)
             {

@@ -108,8 +108,30 @@ internal static class SqliteExtensions
         return reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal);
     }
 
+    public static byte[]? BlobOrNull(this SqliteDataReader reader, string column)
+    {
+        var ordinal = reader.GetOrdinal(column);
+        return reader.IsDBNull(ordinal) ? null : (byte[])reader.GetValue(ordinal);
+    }
+
     public static byte[] Blob(this SqliteDataReader reader, string column) =>
         (byte[])reader.GetValue(reader.GetOrdinal(column));
+
+    public static string? NullableStr(this SqliteDataReader reader, string column)
+    {
+        var ordinal = reader.GetOrdinal(column);
+        return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+    }
+
+    public static async Task<T?> SingleValueAsync<T>(
+        this SqliteConnection connection, SqliteTransaction? transaction, string text,
+        Func<SqliteDataReader, T> reader, CancellationToken cancellationToken,
+        params (string Name, object? Value)[] parameters) where T : struct
+    {
+        await using var command = connection.Bind(transaction, text, parameters);
+        await using var result = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await result.ReadAsync(cancellationToken).ConfigureAwait(false) ? reader(result) : null;
+    }
 
     public static bool Flag(this SqliteDataReader reader, string column) =>
         reader.GetInt64(reader.GetOrdinal(column)) != 0;

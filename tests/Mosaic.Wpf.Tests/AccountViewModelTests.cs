@@ -1,15 +1,23 @@
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.Input;
 using Mosaic.Auth.Contracts;
+using Mosaic.Auth.Wpf;
 using Mosaic.Auth.Wpf.Internal;
 using Mosaic.Auth.Wpf.Views;
 using Mosaic.Contracts;
 using Mosaic.Presentation.Contracts;
 using Mosaic.Presentation.Wpf;
 using Mosaic.Settings.Contracts;
+using Mosaic.Settings.Wpf;
+using Mosaic.Shell.Wpf;
 using Mosaic.Sync.Contracts;
 
 namespace Mosaic.Wpf.Tests;
@@ -23,6 +31,7 @@ public sealed class AccountViewModelTests
 {
     private static readonly Uri Server = new("https://sync.example.com/");
     private static readonly AuthAccountDto Account = new(Guid.Parse("11111111-1111-1111-1111-111111111111"), "user@example.com", "用户");
+    private static readonly AuthAccountDto OtherAccount = new(Guid.Parse("33333333-3333-3333-3333-333333333333"), "other@example.com", "另一个用户");
 
     private sealed class FakeAuth : IAuthApi
     {
@@ -41,6 +50,8 @@ public sealed class AccountViewModelTests
         public OperationResult DeleteResult = OperationResult.Success();
         public List<AuthSessionInfoDto> SessionsResult { get; set; } = [];
         public Task<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>? PendingSessions { get; set; }
+        // 按调用顺序交付待定结果：手动刷新和随后的自动刷新可以各自挂起，互不串结果。
+        public Queue<Task<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>> PendingSessionRequests { get; } = [];
         public DeviceAuthorizationDto DeviceAuthorization { get; set; } = new(
             "device-code", "BAADC832", new Uri("https://sync.example.com/device"), new Uri("https://sync.example.com/device?code=BAADC832"), 600, 5);
         public Task<OperationResult<AuthPolicyDto>> GetPolicyAsync(CancellationToken cancellationToken = default) =>
@@ -75,11 +86,13 @@ public sealed class AccountViewModelTests
         public Task<OperationResult> CancelDeviceAuthorizationAsync() { CancelDeviceCalls++; return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> LogoutAsync(CancellationToken cancellationToken = default)
         { LogoutCalls++; State = AuthState.SignedOut(State.Server); return Task.FromResult(OperationResult.Success()); }
+        public Func<OperationResult<string>> AccessToken { get; set; } = () => OperationResult<string>.Success("access");
         public Task<OperationResult<string>> GetAccessTokenAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(OperationResult<string>.Success("access"));
+            Task.FromResult(AccessToken());
         public Task<OperationResult<IReadOnlyList<AuthSessionInfoDto>>> ListSessionsAsync(CancellationToken cancellationToken = default)
         {
             ListSessionsCalls++;
+            if (PendingSessionRequests.Count > 0) return PendingSessionRequests.Dequeue();
             return PendingSessions ?? Task.FromResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success(SessionsResult));
         }
         public Task<OperationResult> RevokeSessionAsync(string sessionId, CancellationToken cancellationToken = default)
@@ -92,24 +105,32 @@ public sealed class AccountViewModelTests
 
     private sealed class FakeSync : ISyncApi
     {
-        public SyncState State { get; set; } = new(false, false, null, null, null);
+        public SyncState State { get; set; } = new(false, null, null);
         public event EventHandler? StateChanged { add { } remove { } }
         public int UploadCalls, DownloadCalls, RefreshCalls;
         public bool? LastIncludeSettings;
+        public Task<OperationResult<BackupSnapshotDto?>>? PendingSnapshot { get; set; }
         public Task<OperationResult<BackupSnapshotDto?>> RefreshLatestAsync(CancellationToken cancellationToken = default)
-        { RefreshCalls++; return Task.FromResult(OperationResult<BackupSnapshotDto?>.Success(State.LatestSnapshot)); }
+        { RefreshCalls++; return PendingSnapshot ?? Task.FromResult(OperationResult<BackupSnapshotDto?>.Success(State.LatestSnapshot)); }
         public Task<OperationResult<BackupUploadResult>> UploadAsync(bool includeSettings, CancellationToken cancellationToken = default)
-        { UploadCalls++; LastIncludeSettings = includeSettings; return Task.FromResult(OperationResult<BackupUploadResult>.Success(new("snap-1", 2, 1, 100))); }
+        { UploadCalls++; LastIncludeSettings = includeSettings; return Task.FromResult(OperationResult<BackupUploadResult>.Success(new(2, 1, 0))); }
         public Task<OperationResult<RestoreSummary>> DownloadAndReplaceAsync(CancellationToken cancellationToken = default)
-        { DownloadCalls++; State = State with { LastRestore = new(3, 2) }; return Task.FromResult(OperationResult<RestoreSummary>.Success(new(3, 2))); }
+        { DownloadCalls++; State = State with { LastRestore = new(3, 2, 0) }; return Task.FromResult(OperationResult<RestoreSummary>.Success(new(3, 2, 0))); }
+        public Task<OperationResult<SyncRunSummary>> SynchronizeAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<SyncRunSummary>.Success(new(0, 0, 0, false)));
+        public Task<OperationResult<SyncStatus>> GetStatusAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<SyncStatus>.Success(new(State.IsBusy, State.PendingOperations, State.ConflictCount, 0, null, null, null, null)));
+        public Task<OperationResult<SyncRunSummary>> UploadTasksAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<SyncRunSummary>.Success(new(0, 0, 0, false)));
     }
 
     private sealed class FakeSettings : ISettingsApi
     {
         public Dictionary<string, object?> Values { get; } = [];
         public List<IReadOnlyDictionary<string, object?>> Commits { get; } = [];
+        public IReadOnlyList<SettingDefinition> Definitions { get; set; } = [];
         public Task<OperationResult<IReadOnlyList<SettingDefinition>>> ListDefinitionsAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(OperationResult<IReadOnlyList<SettingDefinition>>.Success([]));
+            Task.FromResult(OperationResult<IReadOnlyList<SettingDefinition>>.Success(Definitions));
         public Task<OperationResult<IReadOnlyDictionary<string, object?>>> GetValuesAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<IReadOnlyDictionary<string, object?>>.Success(new Dictionary<string, object?>(Values)));
         public Task<OperationResult<IReadOnlyDictionary<string, OperationError>>> ProposeChangesAsync(
@@ -172,8 +193,8 @@ public sealed class AccountViewModelTests
         public Task<Fixture> StartAsync(bool signedIn = false)
         {
             Auth.State = signedIn ? new AuthState(AuthStatus.SignedIn, Account, Server) : AuthState.SignedOut(Server);
-            Sync.State = new(signedIn, false, null, null, null);
-            ViewModel = new AccountViewModel(Auth, Sync, Settings, Dialogs, new Dispatcher(), Diagnostics,
+            Sync.State = new(signedIn, null, null);
+            ViewModel = new AccountViewModel(Auth, new TestPairing(), Sync, Settings, Dialogs, new Dispatcher(), Diagnostics,
                 Opened.Add, Copied.Add);
             return Task.FromResult(this);
         }
@@ -182,6 +203,19 @@ public sealed class AccountViewModelTests
     }
 
     private static Task Run(Func<Task> test) => Sta.Run(test);
+
+    private static Task Initialize(object model) => (Task)model.GetType().GetMethod("InitializeAsync")!.Invoke(model, null)!;
+
+    private static T Get<T>(object model, string property) => (T)model.GetType().GetProperty(property)!.GetValue(model)!;
+
+    // 分区命令是 AsyncRelayCommand<T>，T 为内部枚举；经非泛型接口传参数会丢失，按参数类型找具体重载。
+    private static Task ExecuteAsync(object command, object parameter) =>
+        (Task)command.GetType().GetMethods()
+            .First(method => method.Name == "ExecuteAsync"
+                && method.GetParameters() is [{ ParameterType: var type }]
+                && type == parameter.GetType()
+                && typeof(Task).IsAssignableFrom(method.ReturnType))
+            .Invoke(command, [parameter])!;
 
     private static Task RunFixture(Func<Fixture, Task> test) => Sta.Run(async () =>
     {
@@ -248,7 +282,7 @@ public sealed class AccountViewModelTests
     {
         await using var fixture = await new Fixture().StartAsync();
         fixture.Auth.State = AuthState.SignedOut();
-        var viewModel = new AccountViewModel(fixture.Auth, fixture.Sync, fixture.Settings, fixture.Dialogs,
+        var viewModel = new AccountViewModel(fixture.Auth, new TestPairing(), fixture.Sync, fixture.Settings, fixture.Dialogs,
             new Dispatcher(), fixture.Diagnostics, fixture.Opened.Add, fixture.Copied.Add);
         await using var scope = viewModel;
         await viewModel.InitializeAsync();
@@ -325,7 +359,7 @@ public sealed class AccountViewModelTests
     {
         await using var fixture = await new Fixture().StartAsync();
         fixture.Auth.State = AuthState.SignedOut();
-        var viewModel = new AccountViewModel(fixture.Auth, fixture.Sync, fixture.Settings, fixture.Dialogs,
+        var viewModel = new AccountViewModel(fixture.Auth, new TestPairing(), fixture.Sync, fixture.Settings, fixture.Dialogs,
             new Dispatcher(), fixture.Diagnostics, fixture.Opened.Add, fixture.Copied.Add);
         await using var scope = viewModel;
 
@@ -417,6 +451,121 @@ public sealed class AccountViewModelTests
     });
 
     [Fact]
+    public Task Local_account_is_ready_while_automatic_refresh_is_pending() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        var model = fixture.ViewModel;
+        var snapshot = new TaskCompletionSource<OperationResult<BackupSnapshotDto?>>();
+        fixture.Sync.PendingSnapshot = snapshot.Task;
+        var now = DateTimeOffset.UtcNow;
+        fixture.Auth.SessionsResult = [new("desktop", null, null, now, now, now.AddDays(1), true)];
+
+        Assert.True(model.InitializeAsync().IsCompletedSuccessfully);
+        Assert.Equal(Account.Email, model.AccountEmail);
+        Assert.Equal(Account.DisplayName, model.AccountName);
+        Assert.False(model.IsBusy);
+        Assert.True(model.LogoutCommand.CanExecute(null));
+        fixture.Auth.RaiseStateChanged();
+        Assert.Equal(1, fixture.Sync.RefreshCalls);
+
+        snapshot.SetResult(OperationResult<BackupSnapshotDto?>.Failure(new(AuthErrorCodes.NetworkUnavailable, "offline")));
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.Single(model.Sessions);
+        Assert.False(model.HasMessage);
+        await model.RefreshLatestCommand.ExecuteAsync(null);
+        Assert.True(model.IsError);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Late_session_list_is_ignored_after_sign_out_or_close(bool close) => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        fixture.Settings.Values["sync.enabled"] = false;
+        var sessions = new TaskCompletionSource<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>();
+        fixture.Auth.PendingSessions = sessions.Task;
+        var model = fixture.ViewModel;
+        Assert.True(model.InitializeAsync().IsCompletedSuccessfully);
+        Assert.Equal(0, fixture.Sync.RefreshCalls);
+        Assert.Equal(1, fixture.Auth.ListSessionsCalls);
+        if (close) await model.DisposeAsync();
+        else
+        {
+            fixture.Auth.State = AuthState.SignedOut(Server);
+            fixture.Auth.RaiseStateChanged();
+        }
+        var now = DateTimeOffset.UtcNow;
+        sessions.SetResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success([new("old", null, null, now, now, now, true)]));
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.Empty(model.Sessions);
+        Assert.Empty(fixture.Diagnostics.Reports);
+    });
+
+    [Fact]
+    public Task Settings_sidebar_stays_usable_while_the_account_page_syncs() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        var snapshot = new TaskCompletionSource<OperationResult<BackupSnapshotDto?>>();
+        var sessions = new TaskCompletionSource<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>();
+        fixture.Sync.PendingSnapshot = snapshot.Task;
+        fixture.Auth.PendingSessions = sessions.Task;
+        fixture.Settings.Definitions = new ShellSettingSource().Definitions.ToArray();
+        foreach (var definition in fixture.Settings.Definitions)
+            fixture.Settings.Values[definition.Id] = definition.DefaultValue;
+        UiTestApplication.EnsureTheme();
+
+        var registry = new SettingsPageRegistry();
+        await using var auth = new AuthUiModule(new(fixture.Auth, new TestPairing(), fixture.Sync, fixture.Settings,
+            new Dispatcher(), fixture.Dialogs, fixture.Diagnostics, registry));
+        await auth.ActivateAsync();
+        var model = Activator.CreateInstance(
+            typeof(SettingsUiModule).Assembly.GetType("Mosaic.Settings.Wpf.Internal.SettingsViewModel")!,
+            fixture.Settings, fixture.Dialogs, registry)!;
+        await Initialize(model);
+        var command = Get<IAsyncRelayCommand>(model, "SelectSectionCommand");
+        var sectionType = Get<object>(model, "SelectedSection").GetType();
+        var account = Enum.Parse(sectionType, "AccountsAndBackup");
+        var appearance = Enum.Parse(sectionType, "Appearance");
+
+        var sections = Get<System.Collections.IEnumerable>(model, "Sections").Cast<object>().Select(section => section.ToString()).ToArray();
+        Assert.Contains("AccountsAndBackup", sections);
+
+        // 账户页只等本地设置；服务器刷新仍挂在后台，所以命令必须马上返回。
+        await ExecuteAsync(command, account).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("AccountsAndBackup", Get<object>(model, "SelectedSection").ToString());
+        var page = Assert.IsType<ViewPage>(Get<ViewPage?>(model, "SelectedPageView"));
+        Assert.Equal(Account.Email, Get<string>(page.View.DataContext, "AccountEmail"));
+        Assert.Equal(Account.DisplayName, Get<string>(page.View.DataContext, "AccountName"));
+        Assert.False(Get<bool>(page.View.DataContext, "IsBusy"));
+        Assert.Equal(1, fixture.Sync.RefreshCalls);
+        Assert.Equal(0, fixture.Auth.ListSessionsCalls);
+
+        // 侧栏不能被这次后台往返锁住：可以切走、再切回。
+        Assert.True(command.CanExecute(appearance));
+        await ExecuteAsync(command, appearance);
+        Assert.False(Get<bool>(model, "HasSelectedPage"));
+        await ExecuteAsync(command, account).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(Get<bool>(model, "HasSelectedPage"));
+        Assert.False(snapshot.Task.IsCompleted);
+        Assert.False(sessions.Task.IsCompleted);
+
+        // 后台往返完成后，摘要与会话静默填充，不影响已经可用的界面。
+        var now = DateTimeOffset.UtcNow;
+        snapshot.SetResult(OperationResult<BackupSnapshotDto?>.Success(null));
+        await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert.Equal(1, fixture.Auth.ListSessionsCalls);
+        sessions.SetResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success(
+            [new("desktop", null, null, now, now, now.AddDays(1), true)]));
+        await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert.Single(Get<System.Collections.IEnumerable>(page.View.DataContext, "Sessions").Cast<object>());
+        Assert.False(Get<bool>(page.View.DataContext, "HasMessage"));
+
+        await ((IPageController)model).DisposeAsync();
+        Assert.Empty(fixture.Diagnostics.Reports);
+    });
+
+    [Fact]
     public Task Sessions_are_loaded_when_the_page_opens_signed_in() => RunFixture(async fixture =>
     {
         await using var signedIn = await new Fixture().StartAsync(signedIn: true);
@@ -431,6 +580,85 @@ public sealed class AccountViewModelTests
         Assert.Equal(1, signedIn.Auth.ListSessionsCalls);
         Assert.Equal(2, signedIn.ViewModel.Sessions.Count);
         Assert.True(signedIn.ViewModel.HasSessions);
+    });
+
+    [Fact]
+    public Task Manual_session_refresh_discards_a_list_that_returns_after_sign_out() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        fixture.Settings.Values["sync.enabled"] = false;
+        await fixture.ViewModel.InitializeAsync();
+        Assert.Empty(fixture.ViewModel.Sessions);
+
+        var pending = new TaskCompletionSource<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>();
+        fixture.Auth.PendingSessions = pending.Task;
+        var refresh = fixture.ViewModel.RefreshSessionsCommand.ExecuteAsync(null);
+        Assert.True(fixture.ViewModel.SessionsBusy);
+
+        // 请求尚未返回时外部签出：旧账号的会话列表不允许回填到已登出的页面。
+        fixture.Auth.State = AuthState.SignedOut(Server);
+        fixture.Auth.RaiseStateChanged();
+        var now = DateTimeOffset.UtcNow;
+        pending.SetResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success(
+            [new("stale", "旧会话", "windows", now, now, now.AddDays(1), true)]));
+        await refresh;
+
+        Assert.Empty(fixture.ViewModel.Sessions);
+        Assert.False(fixture.ViewModel.HasMessage);
+        Assert.False(fixture.ViewModel.SessionsBusy);
+    });
+
+    [Fact]
+    public Task Manual_session_refresh_never_overwrites_the_new_account_after_a_switch() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        fixture.Settings.Values["sync.enabled"] = false;
+        var now = DateTimeOffset.UtcNow;
+        fixture.Auth.SessionsResult = [new("a-1", "A 的桌面", "windows", now, now, now.AddDays(1), true)];
+        await fixture.ViewModel.InitializeAsync();
+        Assert.Equal("a-1", Assert.Single(fixture.ViewModel.Sessions).Id);
+
+        // A 的手动刷新挂起；随后切换到 B，B 的自动刷新同步返回自己的列表。
+        var stale = new TaskCompletionSource<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>();
+        fixture.Auth.PendingSessionRequests.Enqueue(stale.Task);
+        var refresh = fixture.ViewModel.RefreshSessionsCommand.ExecuteAsync(null);
+        Assert.True(fixture.ViewModel.SessionsBusy);
+
+        fixture.Auth.SessionsResult = [new("b-1", "B 的手机", "android", now, now, now.AddDays(2), false)];
+        fixture.Auth.State = new AuthState(AuthStatus.SignedIn, OtherAccount, Server);
+        fixture.Auth.RaiseStateChanged();
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+        Assert.Equal(OtherAccount.Email, fixture.ViewModel.AccountEmail);
+        Assert.Equal("b-1", Assert.Single(fixture.ViewModel.Sessions).Id);
+
+        stale.SetResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success(
+            [new("a-1", "A 的桌面", "windows", now, now, now.AddDays(1), true)]));
+        await refresh;
+
+        // A 的旧响应被丢弃，B 的列表保持原样，页面不出现旧账号的错误提示。
+        Assert.Equal("b-1", Assert.Single(fixture.ViewModel.Sessions).Id);
+        Assert.False(fixture.ViewModel.HasMessage);
+        Assert.False(fixture.ViewModel.SessionsBusy);
+    });
+
+    [Fact]
+    public Task Manual_session_refresh_failure_still_shows_the_error() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        fixture.Settings.Values["sync.enabled"] = false;
+        await fixture.ViewModel.InitializeAsync();
+
+        var pending = new TaskCompletionSource<OperationResult<IReadOnlyList<AuthSessionInfoDto>>>();
+        fixture.Auth.PendingSessions = pending.Task;
+        var refresh = fixture.ViewModel.RefreshSessionsCommand.ExecuteAsync(null);
+        pending.SetResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Failure(
+            new(AuthErrorCodes.NetworkUnavailable, "offline")));
+        await refresh;
+
+        Assert.True(fixture.ViewModel.IsError);
+        Assert.True(fixture.ViewModel.HasMessage);
+        Assert.False(fixture.ViewModel.SessionsBusy);
     });
 
     [Theory]
@@ -548,6 +776,136 @@ public sealed class AccountViewModelTests
         Assert.Equal(0, fixture.Auth.DeleteAccountCalls);
     });
 
+    [Theory]
+    [InlineData("AUTH_REAUTH_REQUIRED", "重新登录")]
+    [InlineData(ErrorCodes.NotFound, "还未上线")]
+    [InlineData("mobile.unavailable", "发布清单尚未就绪")]
+    [InlineData("mobile.https_required", "反向代理")]
+    [InlineData("AUTH_NETWORK_UNAVAILABLE", "无法连接配对服务")]
+    public Task Mobile_pairing_window_explains_the_service_error(string code, string expected) => Run(async () =>
+    {
+        var auth = new FakeAuth { State = new(AuthStatus.SignedIn, Account, Server) };
+        var pairing = new TestPairing { StartResult = OperationResult<MobilePairingStart>.Failure(new(code, "pairing failed")) };
+        var window = new MobilePairingWindow(auth, pairing);
+        try
+        {
+            window.Show();
+            await window.StartAsync();
+            var controls = (StackPanel)window.Content;
+            await WaitForPairingWindowAsync(() => ((TextBlock)controls.Children[0]).Text.Contains(expected, StringComparison.Ordinal));
+            Assert.Equal(Visibility.Collapsed, ((Image)controls.Children[1]).Visibility);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task Mobile_pairing_window_stays_open_when_refresh_signs_out() => Run(async () =>
+    {
+        var auth = new FakeAuth { State = new(AuthStatus.SignedIn, Account, Server) };
+        var pairing = new TestPairing { StartResult = OperationResult<MobilePairingStart>.Failure(new(AuthErrorCodes.TokenExpired, "expired")) };
+        var window = new MobilePairingWindow(auth, pairing);
+        try
+        {
+            window.Show();
+            await window.StartAsync();
+            await WaitForPairingWindowAsync(() => ((TextBlock)((StackPanel)window.Content).Children[0]).Text.Contains("重新登录", StringComparison.Ordinal));
+            Assert.True(window.IsVisible);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task Mobile_pairing_window_explains_download_then_rescan() => Run(async () =>
+    {
+        var auth = new FakeAuth { State = new(AuthStatus.SignedIn, Account, Server) };
+        var pairing = new TestPairing();
+        var window = new MobilePairingWindow(auth, pairing);
+        try
+        {
+            window.Show();
+            await window.StartAsync();
+            var controls = (StackPanel)window.Content;
+            var hint = (TextBlock)controls.Children[3];
+            Assert.Contains("未安装", hint.Text, StringComparison.Ordinal);
+            Assert.Contains("再次扫码", hint.Text, StringComparison.Ordinal);
+            Assert.Contains("打开组件", hint.Text, StringComparison.Ordinal);
+            var qr = (Image)controls.Children[1];
+            await WaitForPairingWindowAsync(() => qr.Visibility == Visibility.Visible);
+            Assert.NotNull(qr.Source);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task Mobile_pairing_window_renders_the_qr_and_approves_the_phone() => Run(async () =>
+    {
+        var auth = new FakeAuth { State = new(AuthStatus.SignedIn, Account, Server) };
+        var pairing = new TestPairing();
+        pairing.OnApprove = () => pairing.StatusResult = OperationResult<MobilePairingStatusDto>.Success(new(MobilePairingState.Consumed, "Android Test", null));
+        var window = new MobilePairingWindow(auth, pairing);
+        window.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/Mosaic.Presentation.Wpf;component/Themes/Theme.xaml", UriKind.Relative),
+        });
+        try
+        {
+            window.Show();
+            await window.StartAsync();
+            var controls = (StackPanel)window.Content;
+            var qr = (Image)controls.Children[1];
+            await WaitForPairingWindowAsync(() => qr.Visibility == Visibility.Visible);
+            Assert.NotNull(qr.Source);
+            var confirmation = (StackPanel)controls.Children[2];
+            await WaitForPairingWindowAsync(() => confirmation.Visibility == Visibility.Visible);
+            var approve = (Button)confirmation.Children[1];
+            var code = (TextBox)confirmation.Children[0];
+            Assert.True(code.IsEnabled);
+            Assert.True(code.Focusable);
+            window.UpdateLayout();
+            var contentHost = Assert.IsType<ScrollViewer>(code.Template.FindName("PART_ContentHost", code));
+            Assert.True(contentHost.ActualHeight >= code.FontSize);
+            code.Text = "0";
+            window.UpdateLayout();
+            var firstDigit = code.GetRectFromCharacterIndex(0);
+            for (var length = 2; length <= code.MaxLength; length++)
+            {
+                code.Text = "012345"[..length];
+                window.UpdateLayout();
+                var first = code.GetRectFromCharacterIndex(0);
+                var last = code.GetRectFromCharacterIndex(length - 1, trailingEdge: true);
+                var viewport = contentHost.TransformToAncestor(code).TransformBounds(new Rect(contentHost.RenderSize));
+                Assert.Equal(firstDigit.X, first.X, precision: 1);
+                Assert.True(first.X > viewport.Left && last.X < viewport.Right);
+            }
+            Assert.False(approve.IsEnabled);
+            pairing.StatusResult = OperationResult<MobilePairingStatusDto>.Success(new(MobilePairingState.Pending, "Android Test", null));
+            await WaitForPairingWindowAsync(() => approve.IsEnabled);
+            code.Text = "１２３４５６";
+            Assert.False(approve.IsEnabled);
+            code.Text = "012345";
+            Assert.True(approve.IsEnabled);
+            approve.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal("012345", pairing.ApprovedCode);
+            await WaitForPairingWindowAsync(() => window.IsBound);
+            Assert.Contains("已绑定", ((TextBlock)controls.Children[0]).Text, StringComparison.Ordinal);
+            Assert.Equal(Visibility.Collapsed, qr.Visibility);
+            Assert.Equal(Visibility.Collapsed, controls.Children[3].Visibility);
+        }
+        finally { window.Close(); }
+    });
+
+    private static async Task WaitForPairingWindowAsync(Func<bool> ready)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        while (!ready())
+        {
+            timeout.Token.ThrowIfCancellationRequested();
+            await dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            await Task.Delay(25, timeout.Token);
+        }
+    }
+
     [Fact]
     public Task Session_rows_follow_the_ui_language_for_missing_device_and_platform() => Run(async () =>
     {
@@ -624,12 +982,31 @@ public sealed class AccountViewModelTests
             new("s-2", "Mosaic 手机", "android", DateTimeOffset.UtcNow.AddDays(-5), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(5), false)
         ];
         await signedIn.ViewModel.InitializeAsync();
+        Assert.True(signedIn.ViewModel.HasBoundMobile);
+
+        UiTestApplication.EnsureTheme();
+        var view = new AccountView { DataContext = signedIn.ViewModel };
+        var badge = Assert.Single(LogicalDescendants(view).OfType<TextBlock>(),
+            text => AutomationProperties.GetAutomationId(text) == "MobileBindingStatus");
+        Assert.Equal(Visibility.Visible, badge.Visibility);
 
         await signedIn.ViewModel.RevokeSessionCommand.ExecuteAsync("s-2");
 
+        Assert.False(signedIn.ViewModel.HasBoundMobile);
+        await badge.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        Assert.Equal(Visibility.Collapsed, badge.Visibility);
         var remaining = Assert.Single(signedIn.ViewModel.Sessions);
         Assert.Equal("s-1", remaining.Id);
         Assert.False(signedIn.ViewModel.IsError);
+
+        static IEnumerable<DependencyObject> LogicalDescendants(DependencyObject parent)
+        {
+            foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+            {
+                yield return child;
+                foreach (var descendant in LogicalDescendants(child)) yield return descendant;
+            }
+        }
     });
 
     [Fact]
@@ -724,7 +1101,7 @@ public sealed class AccountViewModelTests
         await fixture.StartAsync();
         var saved = false;
         await using var model = new AccountViewModel(
-            fixture.Auth, fixture.Sync, fixture.Settings, fixture.Dialogs, new Dispatcher(), fixture.Diagnostics,
+            fixture.Auth, new TestPairing(), fixture.Sync, fixture.Settings, fixture.Dialogs, new Dispatcher(), fixture.Diagnostics,
             fixture.Opened.Add, fixture.Copied.Add, offlineChosenChanged: value => saved = value);
 
         await model.InitializeAsync();
@@ -732,7 +1109,7 @@ public sealed class AccountViewModelTests
         Assert.True(saved);
 
         await using var restored = new AccountViewModel(
-            fixture.Auth, fixture.Sync, fixture.Settings, fixture.Dialogs, new Dispatcher(), fixture.Diagnostics,
+            fixture.Auth, new TestPairing(), fixture.Sync, fixture.Settings, fixture.Dialogs, new Dispatcher(), fixture.Diagnostics,
             fixture.Opened.Add, fixture.Copied.Add, offlineChosen: saved);
         await restored.InitializeAsync();
         Assert.True(restored.ShowOfflineNote);
@@ -782,8 +1159,8 @@ public sealed class AccountViewModelTests
         [
             new AuthSessionInfoDto("session-1", "Windows", "Windows 11", now.AddDays(-1), now, now.AddDays(30), true)
         ];
-        fixture.Sync.State = new(true, false,
-            new BackupSnapshotDto("snap-1", now, 3, "sha256", 100), new RestoreSummary(3, 2), null);
+        fixture.Sync.State = new(true,
+            new BackupSnapshotDto("snap-1", now, 3, 100, 7), new RestoreSummary(3, 2, 0));
         await fixture.ViewModel.InitializeAsync();
         Assert.True(fixture.ViewModel.HasRestore);
 

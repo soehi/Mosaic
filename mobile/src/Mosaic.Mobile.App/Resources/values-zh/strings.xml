@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="attachment_opened">已打开附件</string>
+  <string name="attachment_downloading">正在下载附件…</string>
+  <string name="attachment_saved_to_cache">附件已校验并保存到缓存，没有应用可以打开它</string>
+  <string name="attachment_download_failed">附件下载失败，轻触可重试</string>
+  <string name="attachment_not_found">附件已不存在</string>
+  <string name="attachment_not_configured">尚未配置服务器</string>
+  <string name="attachment_session_expired">会话已失效，请重新扫码绑定</string>
+  <string name="attachment_offline">当前离线，暂时无法下载附件</string>
+  <string name="attachment_too_large">附件大于已登记的大小，已拒绝下载</string>
+  <string name="attachment_verification_failed">附件大小或校验和不一致，已丢弃，轻触可重试</string>
+  <string name="attachment_notification_channel">附件下载</string>
+  <string name="attachment_notification_channel_description">小组件附件下载进度与结果</string>
+  <string name="attachment_notification_downloading_title">正在下载附件</string>
+  <string name="attachment_notification_downloaded_title">附件已下载</string>
+  <string name="attachment_notification_downloaded_text">已下载 %1$s</string>
+  <string name="attachment_notification_failed_title">附件下载失败</string>
+  <string name="attachment_notification_retry">重试</string>
+  <string name="attachment_status_downloading">正在下载…</string>
+  <string name="attachment_status_saved">已保存 {0}</string>
+  <string name="attachment_status_failed">下载失败：{0}</string>
+  <string name="attachment_status_reason_failed">无法完成下载</string>
+</resources>

@@ -6,6 +6,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <knownfolders.h>
 #include <msi.h>
 #include <msiquery.h>
 #include <bcrypt.h>
@@ -829,16 +830,33 @@ std::wstring ShortcutLinkPath(MSIHANDLE hInstall, const std::wstring& location, 
     std::wstring folder = Trim(GetProperty(hInstall, folderId.c_str()));
     if (folder.empty() || folder.size() < 2 || folder[1] != L':')
     {
-        int csidl = location == L"desktop" ? CSIDL_DESKTOPDIRECTORY : CSIDL_PROGRAMS;
-        wchar_t buffer[MAX_PATH * 2];
-        if (FAILED(SHGetFolderPathW(nullptr, csidl, nullptr, SHGFP_TYPE_CURRENT, buffer)))
-            return std::wstring();
-        folder = buffer;
+        // SHGetFolderPathW(CSIDL_PROGRAMS) 在部分环境的 64 位进程里返回被截断的
+        // "C:\...\AppData\Roaming"（丢失 "Microsoft\Windows\Start Menu\Programs" 后缀），
+        // 会把快捷方式误判为缺失。SHGetKnownFolderPath 在同样条件下返回正确值，
+        // 且 Vista 起即为推荐入口；CSIDL 仅作最后兜底。
+        // FOLDERID_* 在旧 SDK 经 INITGUID 链接；为免依赖额外 .lib，这里直接定义已知文件夹 GUID。
+        const GUID folderPrograms = {0xA77F5D77, 0x2E2B, 0x44C3, {0xA6, 0xA2, 0xAB, 0xA6, 0x01, 0x05, 0x4A, 0x51}};
+        const GUID folderDesktop = {0xB4BFCC3A, 0xDB2C, 0x424C, {0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41}};
+        const GUID& knownId = location == L"desktop" ? folderDesktop : folderPrograms;
+        PWSTR known = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(knownId, KF_FLAG_DONT_VERIFY, nullptr, &known)))
+        {
+            folder = known;
+            CoTaskMemFree(known);
+        }
+        else
+        {
+            int csidl = location == L"desktop" ? CSIDL_DESKTOPDIRECTORY : CSIDL_PROGRAMS;
+            wchar_t buffer[MAX_PATH * 2];
+            if (FAILED(SHGetFolderPathW(nullptr, csidl, nullptr, SHGFP_TYPE_CURRENT, buffer)))
+                return std::wstring();
+            folder = buffer;
+        }
     }
-    // MSI 目录属性以反斜杠结尾；ProgramMenuFolder 的快捷方式在 Mosaic 子目录内。
+    // MSI 目录属性以反斜杠结尾。清单里的 relativeLink 已包含完整相对路径
+    // （开始菜单为 "Mosaic\Mosaic.lnk"），这里不能再补一次 Mosaic 子目录，
+    // 否则会拼成 ...\Programs\Mosaic\Mosaic\Mosaic.lnk，导致修复后复检永远判缺失。
     std::wstring base = TrimEndingSeparators(folder);
-    if (location != L"desktop")
-        base = Combine(base, L"Mosaic");
     return Combine(base, relativeLink);
 }
 

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -8,207 +7,192 @@ using Mosaic.Sync.Contracts;
 
 namespace Mosaic.Sync.Http;
 
-/// <summary>
-/// Wire adapter for the server's <c>/v1/backups</c> endpoints. Only the access token travels in
-/// the Authorization header; item payloads are opaque JSON that never touch local logs.
-/// </summary>
-public sealed class HttpSyncTransport : ISyncTransport
+/// <summary>camelCase v2 transport; a legacy server is rejected before any push.</summary>
+public sealed class HttpSyncTransport : ISyncTransport, ISyncStreamClient
 {
-    private const string BackupsPath = "v1/backups";
-    private const string LatestPath = "v1/backups/latest";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
     private readonly HttpClient _client;
-    private readonly TimeProvider _clock;
-    private readonly bool _allowInsecureLoopback;
-
-    public HttpSyncTransport(HttpClient client, TimeProvider? clock = null, bool allowInsecureLoopback = false)
+    private readonly SyncStreamClient _stream;
+    public HttpSyncTransport(HttpClient? client = null, SyncStreamClient? stream = null)
     {
-        _client = client ?? throw new ArgumentNullException(nameof(client));
-        _clock = clock ?? TimeProvider.System;
-        _allowInsecureLoopback = allowInsecureLoopback;
+        _client = client ?? new HttpClient();
+        _stream = stream ?? new SyncStreamClient();
     }
 
-    public async Task<OperationResult<BackupSnapshotDto>> UploadAsync(
-        Uri server,
-        string accessToken,
-        Guid deviceId,
-        IReadOnlyList<BackupItemDto> items,
-        CancellationToken cancellationToken = default)
+    public async Task<OperationResult<bool>> SupportsStreamAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default)
     {
-        var payloads = new List<UploadItem>(items.Count);
-        foreach (var item in items)
+        var capabilities = await CapabilitiesAsync(endpoint, accessToken, token).ConfigureAwait(false);
+        return capabilities.IsSuccess
+            ? OperationResult<bool>.Success(capabilities.Value.Features.Contains(SyncStreamProtocol.Feature, StringComparer.Ordinal))
+            : OperationResult<bool>.Failure(capabilities.Error!);
+    }
+
+    public Task<OperationResult<ISyncStreamConnection>> ConnectStreamAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default) =>
+        _stream.ConnectAsync(endpoint, accessToken, token);
+
+    public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default) =>
+        SendAsync<SyncCapabilities>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/capabilities", null, token);
+    public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken token = default) =>
+        SendAsync<SyncCommandResult>(endpoint, accessToken, HttpMethod.Post, "/v1/sync/changes", command, token);
+    public Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint endpoint, string accessToken, Guid taskId, long? version, CancellationToken token = default)
+    {
+        var path = $"/v1/sync/items/task/task.{taskId:D}";
+        if (version is { } number) path += "?version=" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return SendAsync<SyncItemResponse>(endpoint, accessToken, HttpMethod.Get, path, null, token);
+    }
+
+    public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint endpoint, string accessToken, string operationId, CancellationToken token = default) =>
+        SendAsync<SyncReceipt>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/commands/" + Uri.EscapeDataString(operationId), null, token);
+    public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint endpoint, string accessToken, string deviceId, string after, string epoch, int limit, CancellationToken token = default) =>
+        SendAsync<SyncPage>(endpoint, accessToken, HttpMethod.Get, $"/v1/sync/pull?deviceId={Uri.EscapeDataString(deviceId)}&cursor={after}&epoch={Uri.EscapeDataString(epoch)}&limit={limit}", null, token);
+    public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, CancellationToken token = default) =>
+        SendAsync<SyncSnapshot>(endpoint, accessToken, HttpMethod.Post, "/v1/sync/snapshots", new { deviceId }, token);
+
+    public async Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint endpoint, string accessToken, string archiveId, CancellationToken token = default)
+    {
+        var result = await SendAsync<JsonElement>(endpoint, accessToken, HttpMethod.Post, $"/v1/sync/migrations/legacy-backups/{Uri.EscapeDataString(archiveId)}/import", null, token).ConfigureAwait(false);
+        if (!result.IsSuccess) return OperationResult<SyncMigrationResult>.Failure(result.Error!);
+        var root = result.Value;
+        return OperationResult<SyncMigrationResult>.Success(new(
+            root.TryGetProperty("epoch", out var epoch) ? epoch.GetString() ?? "" : "",
+            root.TryGetProperty("imported", out var imported) ? imported.GetInt32() : 0,
+            root.TryGetProperty("conflicts", out var conflicts) ? conflicts.GetInt32() : 0,
+            root.TryGetProperty("unchanged", out var unchanged) ? unchanged.GetInt32() : 0,
+            root.TryGetProperty("migrationRequired", out var migrationRequired) && migrationRequired.GetBoolean()));
+    }
+
+    public async Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, object[] items, CancellationToken token = default)
+    {
+        // An empty items array is a legal legacy snapshot: the server quarantines it the same
+        // way and the controlled import establishes the baseline (docs/sync-recovery-plan.md §525).
+        var result = await SendAsync<JsonElement>(endpoint, accessToken, HttpMethod.Put, "/v1/backups", new
         {
-            JsonElement payload;
-            try
-            {
-                payload = JsonSerializer.Deserialize<JsonElement>(item.Payload);
-            }
-            catch (JsonException)
-            {
-                return OperationResult<BackupSnapshotDto>.Failure(new(SyncErrorCodes.SnapshotInvalid, "备份内容无法读取。"));
-            }
-            if (payload.ValueKind != JsonValueKind.Object)
-                return OperationResult<BackupSnapshotDto>.Failure(new(SyncErrorCodes.SnapshotInvalid, "备份条目必须是 JSON 对象。"));
-            payloads.Add(new(item.Kind, item.Key, item.Revision, payload));
-        }
-        var body = new UploadBody(deviceId.ToString("N"), null, null, payloads);
-        return await ReadAsync(HttpMethod.Put, server, BackupsPath, body, accessToken, ReadSnapshot, cancellationToken).ConfigureAwait(false);
-    }
-
-    public async Task<OperationResult<BackupSnapshotDto?>> GetLatestAsync(Uri server, string accessToken, CancellationToken cancellationToken = default)
-    {
-        var latest = await ReadAsync(HttpMethod.Get, server, LatestPath, null, accessToken, ReadSnapshot, cancellationToken).ConfigureAwait(false);
-        if (latest.IsSuccess) return OperationResult<BackupSnapshotDto?>.Success(latest.Value);
-        if (string.Equals(latest.Error!.Code, "backup.not_found", StringComparison.Ordinal))
-            return OperationResult<BackupSnapshotDto?>.Success(null);
-        return OperationResult<BackupSnapshotDto?>.Failure(latest.Error);
-    }
-
-    public async Task<OperationResult<BackupSnapshotContentDto>> DownloadAsync(Uri server, string accessToken, string snapshotId, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(snapshotId))
-            return OperationResult<BackupSnapshotContentDto>.Failure(new(SyncErrorCodes.SnapshotInvalid, "备份标识无效。"));
-        var path = BackupsPath + "/" + Uri.EscapeDataString(snapshotId);
-        return await ReadAsync(HttpMethod.Get, server, path, null, accessToken, root =>
+            deviceId,
+            baseSnapshotId = (string?)null,
+            contentSha256 = "",
+            items,
+        }, token, acceptError: errorBody =>
         {
-            if (!TryReadSnapshot(root, out var snapshot))
-                return Invalid<BackupSnapshotContentDto>("服务器返回的备份信息无效。");
-            var items = new List<BackupItemDto>();
-            if (root.TryGetProperty("items", out var array) && array.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in array.EnumerateArray())
-                {
-                    var kind = Text(item, "kind");
-                    var key = Text(item, "key");
-                    if (string.IsNullOrWhiteSpace(kind) || string.IsNullOrWhiteSpace(key) ||
-                        !item.TryGetProperty("payload", out var payload))
-                        return Invalid<BackupSnapshotContentDto>("备份条目内容无效。");
-                    var revision = item.TryGetProperty("revision", out var value) && value.TryGetInt64(out var parsed) ? parsed : 1;
-                    items.Add(new(kind, key, payload.GetRawText(), revision));
-                }
-            }
-            return OperationResult<BackupSnapshotContentDto>.Success(new(snapshot, items));
-        }, cancellationToken).ConfigureAwait(false);
+            if (errorBody.TryGetProperty("code", out var code) && code.GetString() == "backup.legacy_write_unsupported"
+                && errorBody.TryGetProperty("archiveId", out var id) && id.ValueKind == JsonValueKind.String)
+                return OperationResult<JsonElement>.Success(JsonSerializer.SerializeToElement(id.GetString(), SyncCanonicalJson.Options));
+            return null;
+        }).ConfigureAwait(false);
+        if (!result.IsSuccess) return OperationResult<string>.Failure(result.Error!);
+        if (result.Value.ValueKind == JsonValueKind.String) return OperationResult<string>.Success(result.Value.GetString()!);
+        if (result.Value.TryGetProperty("archiveId", out var archivedId) && archivedId.ValueKind == JsonValueKind.String)
+            return OperationResult<string>.Success(archivedId.GetString()!);
+        return OperationResult<string>.Failure(new("SYNC_INVALID_RESPONSE", "归档响应缺少 archiveId。"));
     }
+    // Frozen contract: v2 snapshots are read from /v1/sync/snapshots/{id};
+    // /v1/backups/{id} stays a legacy-only endpoint.
+    public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken token = default) =>
+        SendAsync<SyncSnapshot>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/snapshots/" + Uri.EscapeDataString(snapshotId), null, token);
 
-    private OperationResult<BackupSnapshotDto> ReadSnapshot(JsonElement root) =>
-        TryReadSnapshot(root, out var snapshot)
-            ? OperationResult<BackupSnapshotDto>.Success(snapshot)
-            : Invalid<BackupSnapshotDto>("服务器返回的备份信息无效。");
-
-    private bool TryReadSnapshot(JsonElement root, out BackupSnapshotDto snapshot)
+    public async Task<OperationResult<IReadOnlyList<SyncMigrationConflict>>> GetMigrationConflictsAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default)
     {
-        snapshot = null!;
-        var id = Text(root, "snapshotId");
-        if (string.IsNullOrWhiteSpace(id)) return false;
-        var createdAt = DateTimeOffset.TryParse(Text(root, "createdAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
-            ? parsed
-            : _clock.GetUtcNow();
-        var itemCount = root.TryGetProperty("itemCount", out var count) && count.TryGetInt32(out var items) ? items : 0;
-        var bytes = root.TryGetProperty("sizeBytes", out var size) && size.TryGetInt64(out var total) ? total : 0;
-        var serverRevision = root.TryGetProperty("serverRevision", out var revision) && revision.TryGetInt64(out var parsedRevision) ? parsedRevision : 0;
-        snapshot = new(id, createdAt, itemCount, Text(root, "contentSha256") ?? "", bytes, serverRevision, Text(root, "cursor"));
-        return true;
-    }
-
-    private async Task<OperationResult<T>> ReadAsync<T>(
-        HttpMethod method,
-        Uri server,
-        string path,
-        object? body,
-        string accessToken,
-        Func<JsonElement, OperationResult<T>> read,
-        CancellationToken cancellationToken)
-    {
-        if (!IsAllowedServer(server))
-            return Failure<T>(SyncErrorCodes.ServerUntrusted, "服务器地址必须使用 HTTPS。");
-        if (!Uri.TryCreate(server, path, out var endpoint))
-            return Failure<T>(SyncErrorCodes.ServerUntrusted, "服务器地址无效。");
-        using var request = new HttpRequestMessage(method, endpoint);
-        if (body is not null) request.Content = JsonContent.Create(body, options: JsonOptions);
-        if (!string.IsNullOrEmpty(accessToken)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        var result = await SendAsync<JsonElement>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/migrations/conflicts", null, token).ConfigureAwait(false);
+        if (!result.IsSuccess) return OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(result.Error!);
+        var root = result.Value;
+        if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            return OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(new(SyncErrorCodes.InvalidResponse, "迁移冲突响应缺少 items。"));
         try
         {
-            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return OperationResult<T>.Failure(ReadError(response.StatusCode, text));
-            using var document = JsonDocument.Parse(text.Length == 0 ? "{}" : text);
-            return read(document.RootElement);
+            var conflicts = items.Deserialize<IReadOnlyList<SyncMigrationConflict>>(SyncCanonicalJson.Options)!
+                // JsonElement 值必须脱离其来源文档，后续读取不受其生命周期影响。
+                .Select(conflict => conflict with
+                {
+                    LocalIntent = conflict.LocalIntent?.Clone(),
+                    Current = conflict.Current is { } current ? current with { Payload = current.Payload?.Clone() } : null,
+                }).ToArray();
+            return OperationResult<IReadOnlyList<SyncMigrationConflict>>.Success(conflicts);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (JsonException)
-        {
-            return Invalid<T>("服务器响应格式无效。");
-        }
-        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
-        {
-            return Failure<T>(SyncErrorCodes.NetworkUnavailable, "无法连接服务器，请检查网络与服务器地址。");
-        }
+        catch (JsonException) { return OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(new(SyncErrorCodes.InvalidResponse, "迁移冲突响应无效。")); }
     }
 
-    private bool IsAllowedServer(Uri server) =>
-        server.IsAbsoluteUri && (IsHttps(server) || (_allowInsecureLoopback && IsLoopback(server)));
-
-    private static bool IsHttps(Uri server) =>
-        string.Equals(server.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-        string.IsNullOrEmpty(server.UserInfo) && string.IsNullOrEmpty(server.Query);
-
-    private static bool IsLoopback(Uri server) =>
-        string.Equals(server.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-        (string.Equals(server.Host, "127.0.0.1", StringComparison.Ordinal) ||
-         string.Equals(server.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-         string.Equals(server.Host, "::1", StringComparison.Ordinal));
-
-    private static OperationError ReadError(HttpStatusCode status, string text)
+    private async Task<OperationResult<T>> SendAsync<T>(ServerEndpoint endpoint, string accessToken, HttpMethod method, string path, object? body, CancellationToken token, Func<JsonElement, OperationResult<T>?>? acceptError = null)
     {
-        string? code = null, message = null, traceId = null;
-        if (text.Length > 0)
+        try
         {
+            using var request = new HttpRequestMessage(method, new Uri(endpoint.BaseAddress, path));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            if (body is not null) request.Content = JsonContent.Create(body, options: SyncCanonicalJson.Options);
+            using var response = await _client.SendAsync(request, token).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                // 5xx（含反代返回的非 JSON 响应）一律按“结果未知”归类：请求可能已到达并提交，
+                // 调用方必须用同一 operationId 查回执对账，不能直接重发。
+                if ((int)response.StatusCode >= 500)
+                    return OperationResult<T>.Failure(new(SyncErrorCodes.ServerUnavailable, $"同步服务暂不可用（{(int)response.StatusCode}），结果未知。"));
+                try
+                {
+                    using var error = JsonDocument.Parse(text);
+                    var root = error.RootElement;
+                    var accepted = acceptError?.Invoke(root);
+                    if (accepted is not null) return accepted;
+                    var code = root.TryGetProperty("code", out var c) ? c.GetString() ?? response.StatusCode.ToString() : response.StatusCode.ToString();
+                    var message = root.TryGetProperty("message", out var m) ? m.GetString() ?? "同步请求失败。" : "同步请求失败。";
+                    return OperationResult<T>.Failure(new(code, message));
+                }
+                catch (JsonException) { return OperationResult<T>.Failure(new(response.StatusCode.ToString(), "同步服务返回了无效错误响应。")); }
+                catch (KeyNotFoundException) { return OperationResult<T>.Failure(new(response.StatusCode.ToString(), "同步服务错误响应缺少必要字段。")); }
+            }
             try
             {
+            if (typeof(T) == typeof(SyncCommandResult))
+            {
                 using var document = JsonDocument.Parse(text);
-                if (document.RootElement.ValueKind == JsonValueKind.Object)
-                {
-                    code = Text(document.RootElement, "code");
-                    message = Text(document.RootElement, "message");
-                    traceId = Text(document.RootElement, "traceId");
-                }
+                return OperationResult<T>.Success((T)(object)document.RootElement.Deserialize<SyncCommandResult>(SyncCanonicalJson.Options)!);
             }
-            catch (JsonException) { }
+            if (typeof(T) == typeof(SyncReceipt) && path.Contains("/commands/", StringComparison.Ordinal))
+            {
+                using var document = JsonDocument.Parse(text);
+                var receipt = document.RootElement.GetProperty("receipt").Deserialize<SyncReceipt>(SyncCanonicalJson.Options)!;
+                // JsonElement values parsed from this document must be detached before it is disposed.
+                return OperationResult<T>.Success((T)(object)(receipt with { Change = receipt.Change?.Clone(), Changes = receipt.Changes.Select(x => x.Clone()).ToArray() }));
+            }
+            if (typeof(T) == typeof(SyncPage))
+            {
+                using var document = JsonDocument.Parse(text);
+                var changes = document.RootElement.GetProperty("changes").Deserialize<IReadOnlyList<SyncAuthoritative>>(SyncCanonicalJson.Options)!
+                    .Select(c => c with { Payload = c.Payload?.Clone() }).ToArray();
+                var page = new SyncPage(changes,
+                    long.Parse(document.RootElement.GetProperty("nextCursor").GetString()!, System.Globalization.CultureInfo.InvariantCulture),
+                    document.RootElement.GetProperty("hasMore").GetBoolean(),
+                    long.Parse(document.RootElement.GetProperty("floor").GetString()!, System.Globalization.CultureInfo.InvariantCulture),
+                    document.RootElement.GetProperty("epoch").GetString()!,
+                    document.RootElement.TryGetProperty("snapshotId", out var sid) ? sid.GetString() : null);
+                return OperationResult<T>.Success((T)(object)page);
+            }
+            if (typeof(T) == typeof(SyncSnapshot))
+            {
+                using var document = JsonDocument.Parse(text);
+                var root = document.RootElement;
+                var content = root.TryGetProperty("content", out var c) ? c : root;
+                var items = content.GetProperty("items").EnumerateArray().Select(item => new SyncAuthoritative(
+                    item.GetProperty("kind").GetString()!, item.GetProperty("key").GetString()!, item.GetProperty("serverRevision").GetInt64(),
+                    item.GetProperty("deleted").GetBoolean(), item.TryGetProperty("payload", out var p) ? p.Clone() : null,
+                    item.TryGetProperty("attachments", out var a) ? a.Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options)! : [],
+                    item.TryGetProperty("revision", out var r) ? r.GetInt64() : item.GetProperty("serverRevision").GetInt64(),
+                    item.TryGetProperty("taskVersion", out var version) && version.ValueKind == JsonValueKind.Number ? version.GetInt64() : null)).ToArray();
+                var attachments = content.TryGetProperty("attachments", out var atts) ? atts.Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options) ?? [] : [];
+                var snapshot = new SyncSnapshot(
+                    content.TryGetProperty("snapshotId", out var snapshotId) && snapshotId.ValueKind == JsonValueKind.String ? snapshotId.GetString()! : "",
+                    content.GetProperty("sequence").GetInt64(),
+                    content.TryGetProperty("epoch", out var snapshotEpoch) && snapshotEpoch.ValueKind == JsonValueKind.String ? snapshotEpoch.GetString()! : "",
+                    content.GetProperty("cursor").GetString()!, content.GetProperty("floor").GetString()!, items, attachments);
+                return OperationResult<T>.Success((T)(object)snapshot);
+            }
+            return OperationResult<T>.Success(JsonSerializer.Deserialize<T>(text, SyncCanonicalJson.Options)!);
+            }
+            catch (KeyNotFoundException e) { return OperationResult<T>.Failure(new("SYNC_INVALID_RESPONSE", "同步服务响应缺少必要字段：" + e.Message)); }
+            catch (JsonException) { return OperationResult<T>.Failure(new("SYNC_INVALID_RESPONSE", "同步服务响应无效。")); }
+            catch (FormatException) { return OperationResult<T>.Failure(new("SYNC_INVALID_RESPONSE", "同步服务响应字段格式无效。")); }
         }
-        var mapped = status switch
-        {
-            HttpStatusCode.Unauthorized => SyncErrorCodes.NotSignedIn,
-            HttpStatusCode.TooManyRequests => "SYNC_RATE_LIMITED",
-            _ => code ?? "SYNC_FAILED"
-        };
-        return new(mapped, message ?? FallbackMessage(mapped), CorrelationId: traceId);
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return OperationResult<T>.Failure(new(ErrorCodes.Canceled, "同步已取消。")); }
+        // 调用方未取消而抛出的取消异常是 HttpClient 超时：结果未知，不能当作可安全重发的失败。
+        catch (OperationCanceledException) { return OperationResult<T>.Failure(new(SyncErrorCodes.RequestTimeout, "同步请求超时，结果未知。")); }
+        catch (HttpRequestException e) { return OperationResult<T>.Failure(new(SyncErrorCodes.NetworkUnavailable, e.Message)); }
+        catch (JsonException) { return OperationResult<T>.Failure(new(SyncErrorCodes.InvalidResponse, "同步服务响应无效。")); }
     }
-
-    private static string FallbackMessage(string code) => code switch
-    {
-        SyncErrorCodes.NotSignedIn => "登录已过期，请重新登录。",
-        "SYNC_RATE_LIMITED" => "请求过于频繁，请稍后再试。",
-        _ => "备份请求未完成，请稍后再试。"
-    };
-
-    private static string? Text(JsonElement element, string name) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-
-    private static OperationResult<T> Invalid<T>(string message) =>
-        Failure<T>(SyncErrorCodes.SnapshotInvalid, message);
-
-    private static OperationResult<T> Failure<T>(string code, string message) =>
-        OperationResult<T>.Failure(new(code, message));
-
-    private sealed record UploadBody(string DeviceId, string? BaseSnapshotId, string? ContentSha256, IReadOnlyList<UploadItem> Items);
-
-    private sealed record UploadItem(string Kind, string Key, long Revision, JsonElement Payload);
 }

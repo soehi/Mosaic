@@ -419,6 +419,24 @@ try {
         if ($row.Count -ne 1 -or $row[0][4] -cne '[INSTALLFOLDER]Mosaic.Desktop.exe') {
             Fail "Shortcut '$($expected[0])' must target [INSTALLFOLDER]Mosaic.Desktop.exe."
         }
+        # 清单里的 relativeLink 是相对“标准文件夹”（桌面/开始菜单程序）的完整路径；
+        # 原生复检动作直接拼 folder + relativeLink，因此这里必须与 Shortcut 行的目录链一致，
+        # 否则会在开始菜单下多叠一层 Mosaic，修复后复检永远判缺失（0.19.18 的实际故障）。
+        $dirRowsForShortcut = Read-MsiRows $database 'SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`' 3
+        $dirByName = @{}
+        foreach ($d in $dirRowsForShortcut) { $dirByName[$d[0]] = $d }
+        $segments = @()
+        $cursor = $row[0][1]
+        while ($cursor -and $cursor -notin @('DesktopFolder', 'ProgramMenuFolder', 'TARGETDIR') -and $dirByName.ContainsKey($cursor)) {
+            $seg = ($dirByName[$cursor][2] -split '\|')[-1] -replace '\.$',''
+            if ($seg -and $seg -ne '.') { $segments = @($seg) + $segments }
+            $cursor = $dirByName[$cursor][1]
+        }
+        $linkFile = ($manifestShortcut[0][2] -split '\\' | Select-Object -Last 1)
+        $expectedRelative = (@($segments) + @($linkFile)) -join '\'
+        if ($manifestShortcut[0][2] -cne $expectedRelative) {
+            Fail "Manifest relativeLink '$($manifestShortcut[0][2])' must equal '$expectedRelative' derived from the Shortcut directory chain."
+        }
     }
 
     # 媒体与载荷桶：单个内嵌 CAB，顺序覆盖全部文件。

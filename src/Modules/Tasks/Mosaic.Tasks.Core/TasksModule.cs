@@ -14,7 +14,8 @@ public sealed record TasksDependencies(
     Mosaic.Settings.Contracts.ISettingsCore? Settings = null,
     ITaskTransferRepository? TransferRepository = null,
     ITaskAttachmentRepository? AttachmentRepository = null,
-    string? DefaultAttachmentRoot = null);
+    string? DefaultAttachmentRoot = null,
+    ITaskVersionApi? Versions = null);
 
 public sealed class TasksModule : IModuleActivation
 {
@@ -38,7 +39,7 @@ public sealed class TasksModule : IModuleActivation
         });
         _changes = new(dependencies.Diagnostics);
         var service = new TaskService(dependencies.Repository, dependencies.Clock, dependencies.Ids, _rules, _changes.Publish,
-            dependencies.AttachmentRepository, _attachmentBlobs);
+            dependencies.AttachmentRepository, _attachmentBlobs, dependencies.Versions);
         var api = new GuardedTasksApi(service, _gate, dependencies.Diagnostics);
         // 对外 API 附带附件计数；自动归档内部仍用原始 API，避免轮询时逐任务查询计数。
         Api = dependencies.AttachmentRepository is { } counter
@@ -47,7 +48,8 @@ public sealed class TasksModule : IModuleActivation
         _archive = new(dependencies.Repository, api, dependencies.Clock, dependencies.Diagnostics);
         CreateOnceApi = api;
         Transfer = dependencies.TransferRepository is { } transfer
-            ? new GuardedTaskTransferApi(new TaskTransferService(Api, transfer, _rules, _changes.Publish), _gate, dependencies.Diagnostics)
+            ? new GuardedTaskTransferApi(new TaskTransferService(Api, transfer, _rules, _changes.Publish,
+                dependencies.AttachmentRepository, _attachmentBlobs), _gate, dependencies.Diagnostics)
             : null;
         Attachments = dependencies.AttachmentRepository is { } attachments
             ? new GuardedTaskAttachmentApi(new TaskAttachmentService(service, attachments, _attachmentBlobs, _rules, _changes.Publish, dependencies.Clock, dependencies.Ids), _gate, dependencies.Diagnostics)

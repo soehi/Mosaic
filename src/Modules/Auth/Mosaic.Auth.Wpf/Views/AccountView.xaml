@@ -230,6 +230,11 @@
                         <CheckBox Content="{DynamicResource Auth.Sync.IncludeSettings}" IsChecked="{Binding IncludeSettings}"
                                   MinHeight="36" AutomationProperties.AutomationId="SyncIncludeSettingsToggle"/>
                         <TextBlock Text="{DynamicResource Auth.Sync.IncludeSettings.Description}" TextWrapping="Wrap"
+                                   FontSize="12" Margin="0,0,0,10"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+                        <CheckBox Content="{DynamicResource Auth.Sync.IncludeAttachments}" IsChecked="{Binding IncludeAttachments}"
+                                  MinHeight="36" AutomationProperties.AutomationId="SyncIncludeAttachmentsToggle"/>
+                        <TextBlock Text="{DynamicResource Auth.Sync.IncludeAttachments.Description}" TextWrapping="Wrap"
                                    FontSize="12" Margin="0,0,0,14"
                                    Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
 
@@ -256,6 +261,17 @@
                                     Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
                                     Padding="12,7" MinHeight="36" Margin="0,0,0,4"
                                     AutomationProperties.AutomationId="RefreshBackupButton"/>
+                        </WrapPanel>
+                        <WrapPanel Margin="0,8,0,0">
+                            <Button Content="{DynamicResource Auth.Mobile.Title}" Click="OpenMobilePairing"
+                                    Padding="12,7" MinHeight="36"
+                                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                    AutomationProperties.AutomationId="DownloadMobileWidgetButton"/>
+                            <TextBlock Text="{DynamicResource Auth.Mobile.Bound}" Margin="10,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                                       Visibility="{Binding HasBoundMobile, Converter={StaticResource BoolVisibility}}"
+                                       AutomationProperties.AutomationId="MobileBindingStatus"/>
                         </WrapPanel>
                     </StackPanel>
                 </Border>

@@ -516,7 +516,8 @@ public sealed partial class DesktopTests
         var providers=config["providers"].Deserialize<Dictionary<string,string>>()!.Where(item=>!item.Key.StartsWith("floating.",StringComparison.Ordinal)&&item.Key!="tasks.changes@1").ToDictionary();
         config["modules"]=JsonSerializer.SerializeToElement(scenario=="empty"?Array.Empty<string>():modules);
         config["providers"]=JsonSerializer.SerializeToElement(scenario=="empty"?new Dictionary<string,string>():providers);
-        config["appliedMigrations"]=JsonSerializer.SerializeToElement(scenario=="disabled"?new[]{"desktop-presence-v1","release-summary-v1","floating-windows-v1"}:new[]{"desktop-presence-v1","release-summary-v1"});
+        // "disabled" 验证 floating 已迁移且模块被禁用时文件不再被改写，因此其余迁移标记也必须全部就绪。
+        config["appliedMigrations"]=JsonSerializer.SerializeToElement(scenario=="disabled"?new[]{"desktop-presence-v1","release-summary-v1","floating-windows-v1","auth-sync-v1","maintenance-v1","task-sync-store-v1"}:new[]{"desktop-presence-v1","release-summary-v1"});
         if(scenario=="disabled") {providers["tasks.changes@1"]="tasks-core";providers["floating.task-content@1"]="tasks-ui";providers["floating.detach-source@1"]="tasks-ui";config["providers"]=JsonSerializer.SerializeToElement(providers);}
         var settings=new Dictionary<string,object>();
         if(scenario is "both" or "modules")settings["host.modules"]=modules;

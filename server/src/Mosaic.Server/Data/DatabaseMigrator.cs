@@ -9,6 +9,10 @@ public sealed class DatabaseMigrator(Database database, TimeProvider timeProvide
     [
         (1, "initial", Schema.Migration1),
         (2, "session_management_and_sync_floor", Schema.Migration2),
+        (3, "attachments", Schema.Migration3),
+        (4, "mobile_pairing", Schema.Migration4),
+        (5, "unified_sync_v2_and_recoverable_platform_state", Schema.Migration5),
+        (6, "task_version_history", Schema.Migration6),
     ];
 
     public async Task ApplyAsync(CancellationToken cancellationToken = default)
@@ -22,9 +26,12 @@ public sealed class DatabaseMigrator(Database database, TimeProvider timeProvide
                     CREATE TABLE IF NOT EXISTS schema_migrations(
                         version INTEGER PRIMARY KEY,
                         name TEXT NOT NULL,
-                        applied_at INTEGER NOT NULL);
+                        applied_at INTEGER NOT NULL,
+                        sha256 TEXT NOT NULL DEFAULT '');
                     """,
                     token).ConfigureAwait(false);
+                if (await connection.ScalarInt64Async(transaction, "SELECT COUNT(*) FROM pragma_table_info('schema_migrations') WHERE name='sha256'", token).ConfigureAwait(false) == 0)
+                    await connection.ExecuteAsync(transaction, "ALTER TABLE schema_migrations ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''", token).ConfigureAwait(false);
                 return 0;
             },
             cancellationToken).ConfigureAwait(false);
@@ -61,7 +68,7 @@ public sealed class DatabaseMigrator(Database database, TimeProvider timeProvide
                     await connection.ExecuteAsync(transaction, migration.Sql, token).ConfigureAwait(false);
                     await connection.ExecuteAsync(
                         transaction,
-                        "INSERT INTO schema_migrations(version, name, applied_at) VALUES($version, $name, $at)",
+                        "INSERT INTO schema_migrations(version, name, applied_at, sha256) VALUES($version, $name, $at, '')",
                         token,
                         ("$version", migration.Version),
                         ("$name", migration.Name),
@@ -124,11 +131,17 @@ public static class MasterKeyStore
     {
         try
         {
-            return Convert.FromBase64String(encoded);
+            var value = encoded.Trim();
+            var bytes = value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+                ? Base64Url.DecodeFromChars(value)
+                : Convert.FromBase64String(value);
+            if (bytes.Length != 32)
+                throw new InvalidOperationException("master.key 必须严格解码为 32 字节，已停止启动以保护数据。");
+            return bytes;
         }
         catch (FormatException)
         {
-            return Base64Url.DecodeFromChars(encoded);
+            throw new InvalidOperationException("master.key 必须是有效的 base64 或 base64url 32 字节密钥，已停止启动以保护数据。");
         }
     }
 }

@@ -1,4 +1,5 @@
 using Android.App;
+using Android.Appwidget;
 using Android.Runtime;
 using Mosaic.Mobile.App.Platform;
 using Mosaic.Mobile.App.Widgets;
@@ -21,10 +22,17 @@ public sealed class MosaicApplication : Application
     public override void OnCreate()
     {
         base.OnCreate();
-        MobileServices.Initialize(this);
-#if MOSAIC_WIDGET_TEST_SEED
-        TestSeedStore.EnsureSeeded(this);
-#endif
         LegacyInstallCleanup.Run(this);
+        WidgetSnapshotStore.RemoveRetiredFixture(this);
+        MobileServices.Initialize(this);
+        SyncScheduler.SchedulePeriodic(this);
+        SyncScheduler.ObserveConnectivity(this);
+
+        // The launcher can reset its views during a package update before it asks for a refresh.
+        var manager = AppWidgetManager.GetInstance(this);
+        if (manager is not null && WidgetRuntime.InstanceIds(this, manager).Length > 0)
+        {
+            _ = Task.Run(() => WidgetRuntime.RenderCachedAsync(this));
+        }
     }
 }

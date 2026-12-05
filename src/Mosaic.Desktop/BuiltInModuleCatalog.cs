@@ -20,6 +20,7 @@ using Mosaic.Storage.Sqlite;
 using Mosaic.Sync.Core;
 using Mosaic.Sync.Http;
 using Mosaic.Tasks.Core;
+using Mosaic.Tasks.Contracts;
 using Mosaic.Tasks.Sqlite;
 using Mosaic.Tasks.Wpf;
 using Mosaic.DesktopPresence.Contracts;
@@ -65,6 +66,7 @@ internal sealed class ModuleRuntimeContext(
     internal AuthModule? Auth { get; set; }
     internal HttpSyncModule? SyncTransport { get; set; }
     internal SyncModule? Sync { get; set; }
+    internal ITaskVersionApi TaskVersions => new TaskVersionBridge(() => Sync?.TaskVersions);
     internal WindowsMaintenanceService? Maintenance { get; set; }
     internal IApplicationLifecycle? Lifecycle { get; init; }
 }
@@ -107,7 +109,7 @@ internal static class BuiltInModuleCatalog
                 context.Settings?.Api,
                 context.Repository?.TransferRepository,
                 context.Repository?.AttachmentRepository,
-                Path.Combine(context.Paths.Root, "Attachments")));
+                Path.Combine(context.Paths.Root, "Attachments"), context.TaskVersions));
             return context.Tasks;
         }),
         [TasksUiModule.Definition.Id] = new(TasksUiModule.Definition, context =>
@@ -117,7 +119,7 @@ internal static class BuiltInModuleCatalog
                 context.Dispatcher,
                 context.Dialogs,
                 context.Diagnostics,
-                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments));
+                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments, Versions: context.TaskVersions));
             context.FloatingFactory=module.FloatingFactory;
             context.DetachSource=module.DetachSource;
             context.CompanionFactory = module.CompanionFactory;
@@ -198,7 +200,9 @@ internal static class BuiltInModuleCatalog
                 context.Settings?.Api ?? throw new InvalidOperationException("Settings core was not assembled before account core."),
                 context.Clock,
                 new Mosaic.Kernel.ModuleExecutionGate(),
-                context.Diagnostics));
+                context.Diagnostics,
+                typeof(BuiltInModuleCatalog).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? "0.0.0",
+                context.AuthTransport?.PairingTransport ?? throw new InvalidOperationException("Pairing transport was not assembled before account core.")));
             return context.Auth;
         }),
         [HttpSyncModule.Definition.Id] = new(HttpSyncModule.Definition, context =>
@@ -212,15 +216,21 @@ internal static class BuiltInModuleCatalog
                 context.Auth?.Api ?? throw new InvalidOperationException("Account API was not assembled before backup core."),
                 context.SyncTransport?.Transport ?? throw new InvalidOperationException("Backup transport was not assembled before backup core."),
                 context.Tasks?.Transfer ?? throw new InvalidOperationException("Task transfer was not assembled before backup core."),
+                context.Repository?.SyncStore ?? throw new InvalidOperationException("Task sync store was not assembled before sync core."),
                 context.Settings?.Api ?? throw new InvalidOperationException("Settings core was not assembled before backup core."),
                 new Mosaic.Kernel.ModuleExecutionGate(),
-                context.Diagnostics));
+                context.Diagnostics,
+                context.SettingsRepository?.CreateRestoreTransaction(),
+                context.Settings?.Validator,
+                context.Clock,
+                context.Tasks?.Changes));
             return context.Sync;
         }),
         [AuthUiModule.Definition.Id] = new(AuthUiModule.Definition, context =>
         {
             return new AuthUiModule(new(
                 context.Auth?.Api ?? throw new InvalidOperationException("Account API was not assembled before account UI."),
+                context.Auth?.Pairing ?? throw new InvalidOperationException("Pairing API was not assembled before account UI."),
                 context.Sync?.Api ?? throw new InvalidOperationException("Backup API was not assembled before account UI."),
                 context.Settings?.Api ?? throw new InvalidOperationException("Settings API was not assembled before account UI."),
                 context.Dispatcher,

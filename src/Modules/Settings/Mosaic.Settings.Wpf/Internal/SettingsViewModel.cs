@@ -351,6 +351,8 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
     private bool _isPreviewing;
     private ViewPage? _selectedPageView;
     private readonly Dictionary<string, ViewPage> _createdPages = [];
+    private readonly SemaphoreSlim _selectionGate = new(1, 1);
+    private TaskCompletionSource? _loadingCompletion;
 
     public SettingsViewModel(ISettingsApi settings, IUserDialogService dialogs) : this(settings, dialogs, new SettingsPageRegistry()) { }
 
@@ -365,7 +367,11 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
         ResetSectionCommand = new AsyncRelayCommand(() => ResetCoreAsync(VisibleRows.ToArray()), () => IsNotBusy && HasVisibleRows);
         ResetAllCommand = new AsyncRelayCommand(() => ResetCoreAsync(_rows.Values.ToArray()), () => IsNotBusy && ShowAdvanced);
         ResetToDefaultCommand = new RelayCommand<SettingRow>(row => { if (row is not null) ResetRows([row]); }, row => IsNotBusy && row is not null);
-        SelectSectionCommand = new AsyncRelayCommand<SettingsSection>(SelectSectionAsync, _ => IsNotBusy);
+        // 导航按钮不跟随忙碌/加载状态禁用：同一命令在分区初始化期间运行，禁用会让整个侧栏同时
+        // 变成禁用样式（主题会补上深色边框），看起来像全部选中。并发执行只用来保持按钮可用，
+        // 真正的切换由 SelectSectionAsync 内的信号量串行化。
+        SelectSectionCommand = new AsyncRelayCommand<SettingsSection>(
+            SelectSectionAsync, _ => !_disposed, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         MosaicLocalizationManager.LanguageChanged += OnLanguageChanged;
     }
     public ObservableCollection<SettingsSection> Sections { get; } = [];
@@ -397,7 +403,16 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
             RefreshSections(); ApplySectionFilter(); OnPropertyChanged(nameof(ModeDescription)); UpdateCommands();
         }
     }
-    public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
+    public bool IsLoading
+    {
+        get => _isLoading;
+        private set
+        {
+            if (!SetProperty(ref _isLoading, value)) return;
+            if (value) _loadingCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            else _loadingCompletion?.TrySetResult();
+        }
+    }
     public bool IsBusy
     {
         get => _isBusy;
@@ -443,6 +458,18 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
     private static string Local(string key, string fallback) => SettingsLocalization.Localize(key, fallback);
 
     private async Task SelectSectionAsync(SettingsSection section)
+    {
+        await _selectionGate.WaitAsync();
+        try
+        {
+            // 首次进入设置时行数据还在加载；导航保持可用，但切换必须等加载结束后再执行。
+            if (IsLoading && _loadingCompletion is { } loading) await loading.Task;
+            await SelectSectionCoreAsync(section);
+        }
+        finally { _selectionGate.Release(); }
+    }
+
+    private async Task SelectSectionCoreAsync(SettingsSection section)
     {
         if (!Sections.Contains(section) || section == SelectedSection) return;
         if (_selectedPageView is not null && !await _selectedPageView.Controller.CanLeaveAsync()) return;

@@ -24,6 +24,8 @@ public sealed class ServerOptions
 
     public string ServerName { get; set; } = "Mosaic";
 
+    public string? MobileReleaseManifest { get; set; }
+
     public RegistrationMode RegistrationMode { get; set; } = RegistrationMode.Open;
 
     public byte[]? MasterKey { get; set; }
@@ -39,6 +41,12 @@ public sealed class ServerOptions
     public int MaxItemsPerBackup { get; set; } = 20_000;
 
     public long MaxRequestBodyBytes { get; set; } = 16L * 1024 * 1024;
+
+    /// <summary>Total attachment bytes stored per user (task attachment sync).</summary>
+    public long AttachmentQuotaBytes { get; set; } = 1024L * 1024 * 1024;
+
+    /// <summary>Largest single attachment body accepted by PUT /v1/attachments/{id}.</summary>
+    public long AttachmentMaxBytes { get; set; } = 50L * 1024 * 1024;
 
     public long AccessTokenSeconds { get; set; } = 900;
 
@@ -69,6 +77,18 @@ public sealed class ServerOptions
     /// <summary>How long sync change history is kept before clients must fall back to a backup snapshot.</summary>
     public long SyncHistorySeconds { get; set; } = 90L * 24 * 60 * 60;
 
+    public long SyncTombstoneSeconds { get; set; } = 365L * 24 * 60 * 60;
+
+    public long SyncReceiptMaxPerUser { get; set; } = 100_000;
+
+    public int SyncSnapshotRetention { get; set; } = 20;
+
+    /// <summary>Interval between server text pings on /v1/sync/stream.</summary>
+    public int SyncStreamHeartbeatSeconds { get; set; } = 25;
+
+    /// <summary>Close an idle /v1/sync/stream connection after this many seconds without a client frame.</summary>
+    public int SyncStreamIdleTimeoutSeconds { get; set; } = 60;
+
     /// <summary>Test seam: a deterministic clock.</summary>
     public TimeProvider? TimeProvider { get; set; }
 
@@ -89,10 +109,13 @@ public sealed class ServerOptions
             DatabasePath = Text(configuration, "MOSAIC_DATABASE_PATH"),
             PublicUrl = Text(configuration, "MOSAIC_PUBLIC_URL") ?? "http://localhost:5080",
             ServerName = Text(configuration, "MOSAIC_SERVER_NAME") ?? "Mosaic",
+            MobileReleaseManifest = Text(configuration, "MOSAIC_MOBILE_RELEASE_MANIFEST"),
             AdminToken = Text(configuration, "MOSAIC_ADMIN_TOKEN"),
             BackupQuotaBytes = Number(configuration, "MOSAIC_BACKUP_QUOTA_BYTES", 50L * 1024 * 1024),
             BackupRetention = (int)Number(configuration, "MOSAIC_BACKUP_RETENTION", 20),
             MaxRequestBodyBytes = Number(configuration, "MOSAIC_MAX_BODY_BYTES", 16L * 1024 * 1024),
+            AttachmentQuotaBytes = Number(configuration, "MOSAIC_ATTACHMENT_QUOTA_BYTES", 1024L * 1024 * 1024),
+            AttachmentMaxBytes = Number(configuration, "MOSAIC_ATTACHMENT_MAX_BYTES", 50L * 1024 * 1024),
             AccessTokenSeconds = Number(configuration, "MOSAIC_ACCESS_TOKEN_SECONDS", 900),
             RefreshTokenSeconds = Number(configuration, "MOSAIC_REFRESH_TOKEN_SECONDS", 14L * 24 * 60 * 60),
             EmailCodeTtlSeconds = (int)Number(configuration, "MOSAIC_EMAIL_CODE_TTL_SECONDS", 600),
@@ -107,6 +130,11 @@ public sealed class ServerOptions
             LoginFailureWindowSeconds = (int)Number(configuration, "MOSAIC_LOGIN_FAILURE_WINDOW_SECONDS", 900),
             DeviceCodeTtlSeconds = Number(configuration, "MOSAIC_DEVICE_TTL_SECONDS", 600),
             SyncHistorySeconds = Number(configuration, "MOSAIC_SYNC_HISTORY_DAYS", 90) * 24 * 60 * 60,
+            SyncTombstoneSeconds = Number(configuration, "MOSAIC_SYNC_TOMBSTONE_DAYS", 365) * 24 * 60 * 60,
+            SyncReceiptMaxPerUser = Number(configuration, "MOSAIC_SYNC_RECEIPT_MAX_PER_USER", 100_000),
+            SyncSnapshotRetention = (int)Number(configuration, "MOSAIC_SYNC_SNAPSHOT_RETENTION", 20),
+            SyncStreamHeartbeatSeconds = (int)Number(configuration, "MOSAIC_SYNC_STREAM_HEARTBEAT_SECONDS", 25),
+            SyncStreamIdleTimeoutSeconds = (int)Number(configuration, "MOSAIC_SYNC_STREAM_IDLE_SECONDS", 60),
             TrustedProxies = (Text(configuration, "MOSAIC_TRUSTED_PROXIES") ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             Email = new EmailSettings
@@ -132,6 +160,10 @@ public sealed class ServerOptions
             };
         }
 
+        if (configuration["MOSAIC_MASTER_KEY"] is { Length: > 0 } encodedKey)
+        {
+            options.MasterKey = DecodeMasterKey(encodedKey);
+        }
         options.Normalize();
         options.Validate();
         return options;
@@ -167,7 +199,8 @@ public sealed class ServerOptions
         }
 
         if (AccessTokenSeconds <= 0 || RefreshTokenSeconds <= 0 || DeviceCodeTtlSeconds <= 0
-            || EmailCodeTtlSeconds <= 0 || EmailCodeResendSeconds <= 0 || SyncHistorySeconds <= 0)
+            || EmailCodeTtlSeconds <= 0 || EmailCodeResendSeconds <= 0 || SyncHistorySeconds <= 0
+            || SyncTombstoneSeconds <= 0 || SyncReceiptMaxPerUser <= 0 || SyncSnapshotRetention < 1)
         {
             throw new InvalidOperationException("令牌与验证码有效期必须为正数。");
         }
@@ -177,9 +210,20 @@ public sealed class ServerOptions
             throw new InvalidOperationException("MOSAIC_MAX_BODY_BYTES 太小。");
         }
 
+        if (SyncStreamHeartbeatSeconds < 1 || SyncStreamIdleTimeoutSeconds < 1)
+        {
+            throw new InvalidOperationException("实时同步心跳与空闲超时必须是正整数秒。");
+        }
+
+        if (AttachmentMaxBytes < 1 || AttachmentQuotaBytes < AttachmentMaxBytes)
+        {
+            throw new InvalidOperationException(
+                "MOSAIC_ATTACHMENT_MAX_BYTES 必须为正数且不超过 MOSAIC_ATTACHMENT_QUOTA_BYTES。");
+        }
+
         foreach (var proxy in TrustedProxies)
         {
-            if (!IPAddress.TryParse(proxy, out _))
+            if (!IPAddress.TryParse(proxy, out _) && !System.Net.IPNetwork.TryParse(proxy, out _))
             {
                 throw new InvalidOperationException($"MOSAIC_TRUSTED_PROXIES 包含无效地址：{proxy}");
             }
@@ -191,6 +235,23 @@ public sealed class ServerOptions
         }
 
         PublicUrl = publicUri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+    }
+
+    private static byte[] DecodeMasterKey(string encoded)
+    {
+        try
+        {
+            var value = encoded.Trim();
+            var bytes = value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+                ? System.Buffers.Text.Base64Url.DecodeFromChars(value)
+                : Convert.FromBase64String(value);
+            if (bytes.Length != 32) throw new InvalidOperationException("MOSAIC_MASTER_KEY 必须严格解码为 32 字节。");
+            return bytes;
+        }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("MOSAIC_MASTER_KEY 必须是有效的 base64 或 base64url 32 字节密钥。");
+        }
     }
 
     private static string? Text(IConfiguration configuration, string key)

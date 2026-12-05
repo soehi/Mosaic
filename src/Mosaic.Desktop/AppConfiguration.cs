@@ -19,7 +19,8 @@ internal sealed record AppConfiguration(
     private const string FloatingMigration="floating-windows-v1";
     private const string AuthSyncMigration = "auth-sync-v1";
     private const string MaintenanceMigration = "maintenance-v1";
-    private static readonly string[] KnownMigrations = [PresenceMigration, ReleaseSummaryMigration,FloatingMigration,AuthSyncMigration,MaintenanceMigration];
+    private const string TaskSyncStoreMigration = "task-sync-store-v1";
+    private static readonly string[] KnownMigrations = [PresenceMigration, ReleaseSummaryMigration,FloatingMigration,AuthSyncMigration,MaintenanceMigration,TaskSyncStoreMigration];
 
     internal static AppConfiguration Load(AppPaths paths)
     {
@@ -59,10 +60,19 @@ internal sealed record AppConfiguration(
         if (!appliedMigrations.Contains(MaintenanceMigration, StringComparer.Ordinal))
             configuration = ApplyMaintenanceMigration(configuration);
 
+        // 0.19.6 moved the local sync store capability to tasks-sqlite. Installs that already
+        // recorded auth-sync-v1 never re-run that migration, so the tasks.sync.store@1 binding
+        // would stay missing and ModuleGraph.Resolve would refuse to start.
+        if (!appliedMigrations.Contains(TaskSyncStoreMigration, StringComparer.Ordinal))
+            configuration = ApplyTaskSyncStoreMigration(configuration);
+
         if (configuration != original)
         {
             ValidateCoreConfiguration(configuration, validateDependencies: true);
-            WriteConfiguration(paths, configuration);
+            // Record members are reference-compared, so a migration that clones Settings/Providers
+            // without changing them makes the records unequal. Only rewrite when the persisted
+            // contents actually differ; otherwise a healthy file would be reformatted on every start.
+            if (HasContentChange(configuration, original)) WriteConfiguration(paths, configuration);
         }
 
         return configuration with
@@ -337,6 +347,7 @@ internal sealed record AppConfiguration(
             // Provided capability, so existing installs failed to start with
             // "Provider binding is missing or incompatible: tasks.transfer-repository@1".
             providers.TryAdd("tasks.transfer-repository@1", "tasks-sqlite");
+            providers.TryAdd("tasks.sync.store@1", "tasks-sqlite");
             providers.TryAdd("tasks.transfer@1", "tasks-core");
         }
         if (overrideModules) settings["host.modules"] = JsonSerializer.SerializeToElement(modules.ToArray());
@@ -379,11 +390,41 @@ internal sealed record AppConfiguration(
         };
     }
 
-    private static string[] MarkMigration(AppConfiguration configuration, string migration) =>
-        (configuration.AppliedMigrations ?? [])
-            .Append(migration)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
+    private static string[] MarkMigration(AppConfiguration configuration, string migration)
+    {
+        var applied = configuration.AppliedMigrations ?? [];
+        // Return the original array when the marker is already present so a record with unchanged
+        // contents stays reference-equal to the parsed configuration and Load does not rewrite the file.
+        return applied.Contains(migration, StringComparer.Ordinal) ? applied : [.. applied, migration];
+    }
+
+    // Adds the tasks.sync.store@1 binding introduced by the 0.19.6 unified sync model. Older
+    // installs recorded auth-sync-v1 before that capability existed and would otherwise keep a
+    // permanently missing binding: ModuleGraph.Resolve refuses to start without it.
+    private static AppConfiguration ApplyTaskSyncStoreMigration(AppConfiguration configuration)
+    {
+        var settings = configuration.Settings is null
+            ? new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            : new Dictionary<string, JsonElement>(configuration.Settings, StringComparer.Ordinal);
+        var overrideProviders = settings.ContainsKey("host.providers");
+        var modules = ReadModuleOverride(configuration) ?? configuration.Modules;
+        // A configuration that disables the tasks storage module must not gain an orphan capability
+        // binding: an unbound provider makes dependency validation fail and the app cannot start.
+        if (!modules.Contains("tasks-sqlite", StringComparer.Ordinal))
+            return configuration with { AppliedMigrations = MarkMigration(configuration, TaskSyncStoreMigration) };
+        var providers = new Dictionary<string, string>(ReadProviderOverride(configuration) ?? configuration.Providers, StringComparer.Ordinal);
+        if (providers.TryGetValue("tasks.sync.store@1", out var bound) && bound == "tasks-sqlite")
+            return configuration with { AppliedMigrations = MarkMigration(configuration, TaskSyncStoreMigration) };
+        providers["tasks.sync.store@1"] = "tasks-sqlite";
+        if (overrideProviders)
+            settings["host.providers"] = JsonSerializer.SerializeToElement(providers);
+        return configuration with
+        {
+            Providers = overrideProviders ? configuration.Providers : providers,
+            Settings = settings,
+            AppliedMigrations = MarkMigration(configuration, TaskSyncStoreMigration)
+        };
+    }
 
     private static string[]? ReadModuleOverride(AppConfiguration configuration)
     {
@@ -436,6 +477,24 @@ internal sealed record AppConfiguration(
         return name is "CON" or "PRN" or "AUX" or "NUL" || (name.Length == 4 && (name.StartsWith("COM", StringComparison.Ordinal) || name.StartsWith("LPT", StringComparison.Ordinal)) && name[3] is >= '1' and <= '9');
     }
 
+    private static bool HasContentChange(AppConfiguration left, AppConfiguration right) =>
+        left.ConfigVersion != right.ConfigVersion
+        || !left.Modules.SequenceEqual(right.Modules, StringComparer.Ordinal)
+        || !DictionaryEquals(left.Providers, right.Providers)
+        || left.Storage != right.Storage
+        || !SettingsEqual(left.Settings, right.Settings)
+        || !(left.AppliedMigrations ?? []).SequenceEqual(right.AppliedMigrations ?? [], StringComparer.Ordinal);
+
+    private static bool DictionaryEquals(Dictionary<string, string> left, Dictionary<string, string> right) =>
+        left.Count == right.Count && left.All(item => right.TryGetValue(item.Key, out var value) && value == item.Value);
+
+    private static bool SettingsEqual(IReadOnlyDictionary<string, JsonElement>? left, IReadOnlyDictionary<string, JsonElement>? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null || left.Count != right.Count) return false;
+        return left.All(item => right.TryGetValue(item.Key, out var value) && value.GetRawText() == item.Value.GetRawText());
+    }
+
     private static void WriteConfiguration(AppPaths paths, AppConfiguration configuration)
     {
         var options = new JsonSerializerOptions
@@ -456,9 +515,11 @@ internal sealed record AppConfiguration(
                 engine = configuration.Storage.Engine,
                 location = configuration.Storage.Location,
                 filename = configuration.Storage.Filename
-            },
-            ["settings"] = configuration.Settings
+            }
         };
+        // Never persist a literal `"settings": null`: consumers call TryGetProperty on that element
+        // and crash with a type mismatch. Omitting the key keeps the file readable and smaller.
+        if (configuration.Settings is not null) root["settings"] = configuration.Settings;
         var temporaryPath = paths.ConfigPath + ".tmp";
         var backupPath = paths.ConfigPath + ".pre-migration";
         try

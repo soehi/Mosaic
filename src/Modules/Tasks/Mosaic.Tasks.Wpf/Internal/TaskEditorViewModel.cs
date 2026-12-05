@@ -147,14 +147,14 @@ internal sealed class TaskEditorViewModel : ObservableObject
         if (_validationErrors) Validate();
     }
 
-    internal void Load(TaskItemDto? task)
+    internal void Load(TaskItemDto? task, bool preservePendingAttachments = false)
     {
         _current = task;
         Title = task?.Title ?? "";
         Notes = task?.Notes ?? "";
         TitleError = "";
         NotesError = "";
-        PendingAttachments.Clear();
+        if (!preservePendingAttachments) PendingAttachments.Clear();
         OnPropertyChanged(nameof(HasAttachments));
         foreach (var name in new[]
         {

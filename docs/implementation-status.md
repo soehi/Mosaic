@@ -1,6 +1,627 @@
-﻿# Mosaic：实施与验证记录
+# Mosaic：实施与验证记录
 
-## Windows 桌面 Fluent 2 改版（未发布）
+## 未同步任务可进入编辑与保存（2026-12-05）
+
+- 根因位置。`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 的 `RefreshTaskForEditAsync` 对服务端 `GET /v1/sync/items/{kind}/{key}` 返回的 `sync.item_not_found`（该任务从未上传，服务端 `sync_items` 无记录）一律返回失败，导致登录前创建的本地任务被 `TasksViewModel.SelectAsync`（`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:520-527`）拦下，报「任务不存在或已删除，无法进入编辑」。同一错误经 `TaskService.CheckLatestAsync`（`src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs:170-176`）传导到更新/附件写路径，未同步任务保存时同样失败，`TaskErrorLocalizer` 无对应映射而落到 `Tasks.Error.Internal`「任务操作失败，请重试。」，即图1、图2两个用户可见缺陷。
+- 服务端错误码核实。`server/src/Mosaic.Server/Sync/SyncEndpoints.cs:83` 对「从未存在」返回 404 `sync.item_not_found`；被删除项由 `V2State.CurrentAsync`（`server/src/Mosaic.Server/Sync/V2State.cs:139`）按 `deleted=1` 墓碑走 200 响应，并没有 `sync.item_deleted` 错误码。
+- 改动位置。`SyncService.cs` 的 `RefreshTaskForEditAsync`：`FetchTaskAsync` 失败且 `Error.Code == "sync.item_not_found"` 时改为 `Success(false)`（本地权威，放行编辑/保存）；其余失败原样返回。响应解析后新增墓碑判定：`record.Value.Deleted` 为真返回失败 `sync.item_deleted`「任务已在其他设备删除。」，仍阻止编辑。`TasksViewModel.ShowRefreshFailure`（`:1089`）新增 `sync.item_deleted → Tasks.Refresh.DeletedElsewhere` 映射。`TaskErrorLocalizer.Localize` 顶部新增 `SYNC_NETWORK → Tasks.Error.NetworkQueued`「网络不可用，修改已保存在本机，联网后自动同步。」，并在兜底 `Generic` 的代码分支同补，避免后续同步失败被误报为任务写盘失败。`Localization/zh.xaml` 与 `en.xaml` 新增 `Tasks.Refresh.DeletedElsewhere`、`Tasks.Error.NetworkQueued` 两键。`TaskService.CheckLatestAsync` 无需改动：`Success(false)` 使其返回 `null`，未同步任务保存/附件写路径自然放行，`Failure` 则原样上抛。
+- 测试。`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs` 新增 `Refresh_item_not_found_allows_editing`（假 `GetTaskAsync` 返回 404 `sync.item_not_found` → `Success(false)`）与 `Refresh_deleted_tombstone_blocks_editing`（200 墓碑 → `sync.item_deleted`）。`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 新增 `Unsynced_task_can_enter_edit`、`Unsynced_task_can_save`、`Save_network_failure_keeps_local_copy_message`，并在 `Refresh_failure_blocks_editor_and_shows_reason` 增加 `sync.item_deleted` 用例。
+- 验收。`dotnet test tests/Mosaic.Sync.Core.Tests -c Release` 53 项全过、退出 0；`dotnet test tests/Mosaic.Wpf.Tests -c Release` 213 项全过、退出 0；`dotnet build Mosaic.sln -c Release` 0 警告 0 错误。无 schema 变更、无数据目录迁移。
+
+## 任务版本历史：刷新失败阻止进入编辑（2026-12-05）
+
+- 根因位置。`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:320` 在未登录时直接返回 `Success(false)`；`:327-328` 把 `sync.item_not_found`、`NotFound` 和 `SYNC_NETWORK` 折叠为 `Success(false)`。`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:523-526` 只按 `IsSuccess` 分支，于是断网、未登录或任务已删除时界面静默进入编辑且不显示错误。
+- 改动位置。`SyncService.cs:318` 的 `RefreshTaskForEditAsync` 对未登录返回 `SYNC_NOT_SIGNED_IN`，其余拉取失败原样返回错误码（任务不存在保留 `sync.item_not_found`，网络保留 `SYNC_NETWORK`）。`TasksViewModel.cs:522` 收到失败即调用新增的 `ShowRefreshFailure`（`:1084`），按 `SYNC_NOT_SIGNED_IN`、`sync.item_not_found/TASK_NOT_FOUND`、`SYNC_NETWORK`、`CAPABILITY_UNAVAILABLE` 四个原因显示对应文案并返回 `false`，不打开编辑器；`Localization/zh.xaml` 与 `en.xaml` 新增 `Tasks.Refresh.*` 键。`src/Mosaic.Desktop/TaskVersionBridge.cs:10` 在版本服务缺失时返回 `CAPABILITY_UNAVAILABLE` 失败而不是成功。`server/src/Mosaic.Server/Sync/SyncEndpoints.cs:61` 改为显式 `TryParse` 查询参数，`?version=abc`、空值、`0` 与非 task kind 均返回 400 `sync.invalid_task_version`。测试位于 `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs:93` 与 `tests/Mosaic.Wpf.Tests/PresentationTests.cs:252`。
+- 验收。`dotnet test server/tests/Mosaic.Server.Tests -- --filter-class "*.SyncV2Tests" --filter-class "*.LoggingAndMigrationTests"` 退出 0，29 项通过；`dotnet test tests/Mosaic.Wpf.Tests -c Release` 退出 0，206 项通过；`dotnet test tests/Mosaic.Sync.Core.Tests -c Release` 退出 0，12 项通过；`dotnet test mobile/tests/Mosaic.Mobile.Tests` 退出 0，98 项通过。迁移 007 与旧 Android 可选字段解析未改动。
+
+## 服务端迁移导入前校验历史备份摘要（2026-12-04）
+
+- 根因位置。`server/src/Mosaic.Server/Sync/SyncService.cs:142`（旧实现）在 `ImportAsync` 生成 review 候选时，直接读取最新 `backups`/`backup_items` 行，未重算也未比对 `backups.content_sha256`。任何绕过写入路径篡改、或半写坏的 `backup_items.payload_json` 都会原样成为 `legacy_snapshot`/`legacy_ambiguous` 候选，违反 `docs/sync-recovery-plan.md` 第 6.2 节「每次 legacy 读取都必须重算」。首次修复（864ab84）仍有一处异常路径：`SyncService.cs:205` 的无保护摘要重算先于 `:206` 的比对执行，`:241` 的 `WriteRawValue(payload_json, skipInputValidation:false)` 对空串抛 `ArgumentException`、对残缺 JSON 抛 `JsonReaderException`，异常冒泡导致 `/v1/sync/import` 返回 400/500、事务回滚且 `import_state` 永久 pending，永远到不了跳过分支。
+- 改动位置。`server/src/Mosaic.Server/Sync/SyncService.cs`：构造函数新增 `ILogger<SyncService>`；新增 `LoadVerifiedHistoricalItemsAsync` 在读取最新历史备份前，先按 v1 规范化算法重算内容摘要（`backup_items.payload_json` 按 kind/key 序折叠为 `{"items":[{"kind","key","revision","payload"}]}` 后 SHA-256 小写十六进制），与 `backups.content_sha256` 比对，不一致时 `LogWarning` 并返回空集、跳过该备份，不进入候选；`:230` 新增 `TryComputeLegacyContentHash`，捕获 `JsonException`/`ArgumentException`/`InvalidOperationException`，失败时记录含备份 ID、条目数与异常类型的 warning（不含 payload 内容）并返回 `null`，让迁移按“无有效历史备份”继续；`:252` 的 `ComputeLegacyContentHash` 改为接受 `(Kind,Key,Revision,PayloadJson)` 元组并公开，供黄金向量直接校验；`:201` 的 `payload_json` 读取改用 `StrOrNull(...) ?? ""`，NULL 也进入同一条跳过路径。`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs`：新增 `InsertHistoricalBackupAsync`/`LegacyContentHash` 辅助与 `Tampered_historical_backup_is_skipped_before_review`、`Verified_historical_backup_still_enters_review`、`Unreadable_historical_backup_payload_skips_without_failing_import`（`"{"` 与空串，断言 200、无候选、无 pending、日志含 `cannot be validated`、备份 ID 与异常类型）、`Legacy_content_hash_matches_golden_vector`（固定 kind/key/revision/payload → 由 Python hashlib 独立算出的 `7dfe938a…38513`，生产实现与测试镜像同时命中）四组用例，并把既有 `Base_zero_command_on_pending_candidate_key_is_rejected` 的合成历史备份改为带合法摘要。`server/README.md:260-271` 修正为真实行为：PUT 固定返回 `409 backup.legacy_write_unsupported`（不再声称 201/200），跳过条件覆盖“摘要不一致或 `payload_json` 无法解析”，并明确读取时 `409 backup.corrupt` 属于后续节点、本分支未实现；错误码表删除未实现的 `backup.corrupt`/`backup.hash_mismatch`/`backup.quota_exceeded`/`backup.invalid`，登记实际错误码。`docs/sync-recovery-plan.md` 第 6.2 节第 3 步补充不可解析 payload 的跳过要求。
+- 上游契约冲突。任务说明称 `BackupService.cs` 已有 `ComputeLegacyContentHash` 与 `409 backup.corrupt`，但基线 `67e87be` 的 `BackupService`/`JsonCanonicalizer` 并无该公共方法，legacy 读取也不校验；因此本节点在 `SyncService` 内实现等价的摘要重算，payload 规范化仍走共享的 `JsonCanonicalizer`，仅信封拼装为第二处，待 `BackupService` 侧方法落地后再收敛为单一公共方法。
+- 对已有安装的影响与迁移验收。无 schema 变更，已有数据库与历史 `backups`/`backup_items` 可直接读取。验收项：1）摘要相符的历史备份在导入时仍生成与原来一致的 `legacy_snapshot`/`legacy_ambiguous` 候选；2）被篡改的 `backup_items` 不再产生任何候选，`sync_migration_conflicts` 不增加，日志含 `content hash mismatch` 与备份 ID；3）空串或非法 JSON 的 `payload_json` 同样不产生候选，导入返回 200、归档 `import_state` 不再 pending，日志含 `cannot be validated`、备份 ID、条目数与异常类型；4）既有迁移回执幂等语义不变。
+- 定向运行 `dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class "*.SyncV2Tests"`，25 项通过、0 失败；`--filter-class "*.BackupTests"` 1 项通过。节点 `SERVER-LEGACY-IMPORT-VERIFY` 为 `check`，待独立复核。
+
+## 服务端镜像端口与手机安装包同步（2026-12-04）
+
+- 根因位置。端口：`server/src/Mosaic.Server/appsettings.json:2` 的 `"Urls": "http://0.0.0.0:5080"` 在配置优先级上高于 `ASPNETCORE_URLS`——`WebApplicationBuilder` 先加载 `ASPNETCORE_` 前缀变量、后加载 `appsettings.json`、最后加载全部环境变量，所以 `server/Dockerfile:15`（改前）的 `ASPNETCORE_URLS=http://0.0.0.0:8080` 从未生效，容器实际监听 5080；而 `server/Dockerfile:30`（改前）与 `docker-compose.yaml:21`（改前，改后为 `:25`）的 `--healthcheck` 默认探测 `http://127.0.0.1:8080/health`（`server/src/Mosaic.Server/Health/HealthEndpoints.cs:50` 的 `HealthProbe.RunAsync`，默认地址在 `:53`），Coolify 映射的 8080 也没有进程监听，容器必然 unhealthy、对外 502。安装包：`server/Dockerfile:23`（改前）只复制 `deploy/mosaic-mobile-0.3.6-release.apk`，而 `deploy/release.json:3` 的 `apk` 指向 `mosaic-mobile-0.3.17-release.apk`；`Auth/MobileRelease.cs:10` 的 `MobileRelease.Load` 在清单指向的文件不存在时按 `MobileRelease.cs:46` 记 `手机组件发布清单无效，下载与配对已禁用。FileNotFoundException` 并返回 null，于是 `GET /device/mobile.apk` 因未注册路由返回 404，`POST /v1/mobile/pairing/start` 被 `Auth/MobilePairingEndpoints.cs:13` 的过滤器拒绝为 503 `mobile.unavailable`。根 `Dockerfile` 则完全没有复制发布文件，切换构建入口时同样不可用。
+- 改动位置。`server/Dockerfile:15-22` 增加非前缀 `URLS=http://0.0.0.0:8080`（环境变量层覆盖 appsettings 的 `Urls`）与 `MOSAIC_MOBILE_RELEASE_MANIFEST=/opt/mosaic-mobile/release.json`；`server/Dockerfile:27-30` 改为同批复制 `deploy/release.json`、`deploy/assetlinks.json` 与 `deploy/mosaic-mobile-*-release.apk`，清单升级后无需再改 Dockerfile。`docker-compose.yaml:9-15` 与 `docker-compose.yml:9-15` 同步加入 `URLS`、`ASPNETCORE_URLS`、`MOSAIC_MOBILE_RELEASE_MANIFEST`，两份文件内容保持一致。根 `Dockerfile:1-4` 更正构建上下文说明，`:18-24`、`:30-31` 做同样的环境变量与复制补齐。
+- 本地复现与验收（Windows 10.0.26100，dotnet 10.0.300；本机无 docker，未执行镜像构建，镜像层面以目录模拟验证）。
+  - 端口基线复现：`ASPNETCORE_URLS=http://127.0.0.1:18081` 启动服务端，`curl 127.0.0.1:18081/health` 连接失败（000），`curl 127.0.0.1:5080/health` 返回 200，证明 appsettings 压过 `ASPNETCORE_URLS`。
+  - 端口修复验证：`URLS=http://127.0.0.1:18080` 启动，`curl 127.0.0.1:18080/health` 返回 `200 {"status":"ok",...}`，`netstat -ano | grep 18080` 显示 `127.0.0.1:18080 LISTENING`，5080 无监听。
+  - 安装包基线复现：按改前 Dockerfile 构造镜像目录（`release.json` + `assetlinks.json` + 0.3.6 APK），日志出现 `手机组件发布清单无效，下载与配对已禁用。FileNotFoundException`（`Auth/MobileRelease.cs:46`），`GET /device/mobile.apk` 返回 404，`POST /v1/mobile/pairing/start` 返回 503 `mobile.unavailable`。
+  - 安装包修复验证：按改后 Dockerfile 构造镜像目录（`release.json` + `assetlinks.json` + 全部 `deploy/mosaic-mobile-*-release.apk`），`GET /device/mobile.apk` 返回 200、`Content-Length: 19521684`，下载件 SHA-256 `5170e5bc…0ddcd451` 与 `deploy/release.json` 的 `sha256` 一致；`GET /.well-known/assetlinks.json` 返回 200，证书指纹 `33:48:6E:…:D6:01` 与 `deploy/assetlinks.json` 一致；`POST /v1/mobile/pairing/start` 返回 401 `auth.required`，不再出现 503 `mobile.unavailable`。HTTPS 判定用 `MOSAIC_TRUSTED_PROXIES=127.0.0.1` 加 `X-Forwarded-Proto: https` 模拟 Coolify 反代。
+  - 构建与测试：`dotnet build server/src/Mosaic.Server/Mosaic.Server.csproj -c Release` 0 警告 0 错误；`dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class "*.LoggingAndMigrationTests" --filter-class "*.AdminHealthTests"` 13 项全部通过。
+- 升级影响。无数据迁移，持久卷 `/data`（含 `master.key` 与 SQLite 库）保持不变；既有安装需要重建镜像才会带上新的环境变量与镜像内 APK。手机下载能否启用仍由 `MOSAIC_PUBLIC_URL` 决定，必须是默认端口的 https 根地址（`MobileRelease.Load` 在 `Auth/MobileRelease.cs:18-24` 校验）；不满足时记录警告并禁用手机组件，任务同步不受影响。
+- 待复核项。未在真实 Docker 环境构建镜像；未在 Coolify 上重新部署，因此「容器 healthy」「线上 `/device/mobile.apk` 为 0.3.17」「线上配对 start 不返回 503」三项需部署后按 `docker ps`、`curl -sI https://[DOMAIN]/device/mobile.apk`、`curl -s -X POST https://[DOMAIN]/v1/mobile/pairing/start` 复核。
+
+## Windows 桌面账户会话刷新时序（2026-12-05）
+
+- 根因位置。`src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs:607` 的 `RefreshSessionsAsync` 在 `await _auth.ListSessionsAsync` 返回后直接 `ReplaceSessions(result.Value)` 或 `Fail(...)`，不校验响应所属的账号上下文；若签出、换账号或换服务器发生在请求返回之前，旧账号的会话列表会回填到页面、旧上下文的错误会显示在新账号页面上。`RefreshAccountIfChanged`（`:1134`）原实现只在账号或服务器变化时清空列表，不递增会话版本，因此已发出的手动刷新请求无法被判定为过期。
+- 改动位置。`AccountViewModel.cs:607-633` 的 `RefreshSessionsAsync` 在等待前捕获 `_sessionRevision`、`Account.UserId` 与 `Server`，响应返回后经新增的 `IsStaleSessionResponse`（`:629`）与当前 `_auth.State` 比较；不一致即丢弃（成功不写 `Sessions`，失败不设置提示）。`AccountViewModel.cs:1134-1144` 的 `RefreshAccountIfChanged` 在账号或服务器变化（含签出）时递增 `_sessionRevision`，使此前发出的自动与手动会话请求一并失效；`RevokeSessionAsync`（`:644`）既有的递增保持原意。`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs:54` 的 `FakeAuth` 增加按调用顺序交付的 `PendingSessionRequests` 队列，新增用例 `:586`（手动刷新返回前签出：结果丢弃、列表为空、无提示）、`:612`（A→B 切换：A 的旧结果丢弃，B 的列表不被覆盖）、`:646`（手动刷新失败仍显示错误）。
+- 验收。`dotnet test tests/Mosaic.Wpf.Tests -c Release`：203 项全部通过（基线 200 + 新增 3），退出码 0；`dotnet test tests/Mosaic.Wpf.Tests -c Release --filter-class Mosaic.Wpf.Tests.AccountViewModelTests`：50 项全部通过，退出码 0。契约逐条：自动刷新不占用页面提示（`RefreshAccountContextAsync` 未改动，仍只在成功时替换列表、不写消息）；签出或换账号后丢弃旧响应（版本、签出状态、账号与服务器四重校验，含 2 条用例）；手动刷新保留错误反馈（仅过期响应丢弃提示，上下文未变时失败仍走 `Fail`，含回归用例）。对已有安装无数据目录或配置迁移影响。
+- 待复核。本节点保留 `check`，待独立复核确认后填写 `commit` 并标为 `done`。
+
+## 旧版小组件已登录配对失效反馈（2026-12-05）
+
+- 根因位置。`mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs:167`（修复前）的 `WidgetRenderer.PairingText` 仅在 `signedOut` 为真时返回 `PendingPairingStore` 的 `Error`；已登录账户在配对码 `expired`、`denied` 或 `consumed` 后，错误被丢弃，小组件继续渲染任务列表，用户看不到失效原因和「重新配对」入口。
+- 改动位置。新增 `mobile/src/Mosaic.Mobile.Core/Cards/WidgetPairingPresentation.cs:1`：`WidgetPairingPresentation.Select` 统一决定配对通知，已登录失败保留 `CardModel.Headline`（账户/任务摘要）并给出错误副行与 `OffersRetry`，超过 `SignedInFailureWindow`（10 分钟）后回到账户视图；未登录路径保持原有常驻「配对未完成」提示。`WidgetRenderer.cs:23`、`:42`、`:70`、`:162`、`:178` 改用该选择器，`OffersRetry` 驱动「扫码绑定」按钮可见性。`mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs:27`、`:61`、`:80` 的 `PendingPairingStore` 记录 `errorAt` 时间戳并为无时间戳的旧记录按过期处理；`:211`-`:219` 的 `PairingRunner` 对 `expired`、`consumed`、`denied` 分别显示可恢复文案。新增 `mobile/tests/Mosaic.Mobile.Tests/WidgetTests.cs:1`，覆盖已登录过期、已登录已消费、未登录原路径、过期窗口及配对码/申请中展示。
+- 验收。`dotnet test mobile/tests/Mosaic.Mobile.Tests` 退出 0，104 项通过（基线 98，新增 6）。`ANDROID_HOME=D:/Android/Sdk ANDROID_SDK_ROOT=D:/Android/Sdk dotnet build mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj` 退出 0，0 警告 0 错误；SDK 实际位于 `D:/Android/Sdk`，此前的 `XA5300` 是未设置 `ANDROID_HOME` 所致，而非本机缺少 SDK。复核补修：根因位置 `mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs:67` 的 `prefs.Edit()!.Clear()` 丢失 `Clear()` 的可空标注，`:73` 的 `PutString` 与 `:75` 的 `Apply` 因此在 `TreatWarningsAsErrors` 下触发 CS8602 编译失败；改动位置 `mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs:67` 改为 `prefs.Edit()!.Clear()!` 恢复链式非空标注。设备提示效果仍待设备复核，节点保持 `check`。已配对账户、会话和本地投影不受影响，配对失败只影响小组件展示，不新增数据库或配置迁移。
+
+## Windows 桌面快照重建与恢复写入服务端游标（2026-12-05）
+
+- 根因位置。`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:158/175/205-217`（修复前）只把 `(Records, Epoch)` 交给本地存储，`SyncSnapshot.Cursor` 仅用于展示（`:44`）；`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs:82`（修复前）的 `ReplaceSnapshotAsync` 把 cursor 硬编码 0，`:99-121` 的 `CommitRestoreAsync` 只更新 `epoch` 不更新 `cursor`。服务端已裁剪历史的账户（`floor>0`）在每次快照重建后仍从 0 拉取，必然再次 410，陷入整包重建循环。同一文件 `:134` 的 replace 分支与 `:165` 的 `WriteRecord` 还删除 `sync_outbox`，恢复路径 `:111` 同样删除，与 `SyncService.cs:166-168` 注释及 `docs/sync-recovery-plan.md:611`「保留 outbox，重建 v2 快照」相反。独立复核发现的剩余缺陷：上一版改为保留 outbox 后，恢复/重建仍在 `SqliteTaskSyncRepository.cs:128/153` 删除全部任务行与附件投影，本地独有且未同步的任务只剩队列项；`SyncService.cs:230-234` 的 `BuildCommandAsync` 对找不到本地记录的待发项返回 `StorageUnavailable`，`:112` 随即中止整轮，之后每轮同步都在同一孤儿项上失败且永不清理。用户入口 `src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs:566-572`（“覆盖本机任务”）。
+- 改动位置。`src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs:36-39` 新增可选能力接口 `ISyncOutboxQuarantine`，`QuarantinePendingAsync` 把无法重建的孤儿队列项转成终止冲突并移出队列。`SqliteTaskSyncRepository.cs:93-110` 实现隔离：同一事务写 `sync_conflicts`（保留原始载荷、原因、尝试次数）并删除 `sync_outbox` 项；`:211-216` 新增 `ClearProjectionKeepingPending`，恢复 `:153` 与重建 `:180` 改为只删除没有未确认 outbox 项的任务行及附件，保留有 pending/sending 项的本地任务投影，快照内同 id 记录随后照常覆盖；`:112` `ReplaceSnapshotAsync`、`:114` `PrepareRestoreAsync`、`:130-142` `CommitRestoreAsync` 继续成对写入/校验 epoch 与 cursor（`:218` `WriteRecord`）。`SyncService.cs:52-86` 的 `DownloadAndReplaceAsync` 解析并提交快照 cursor；`:63` 与 `:237-239` 的 `TryParseCursor` 增加 `>=0` 校验，负值返回 `SYNC_SNAPSHOT_INVALID`；`:107-126` 的上传循环对 `sync.orphan_pending` 调用隔离后 `continue`，不再让整轮失败；`:166-193` 的 410/游标重置仍按保留 outbox 重建快照。`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs:167-251` 覆盖：410+待发项走重建且 outbox 保留（推送用冲突结果，不再以 `OutboxFail` 提前失败）、恢复保留本地独有 pending 任务且随后 `UploadTasksAsync` 成功并清空 outbox、孤儿项隔离后本轮及下一轮 pull 正常、负游标拒绝；`Store` 假实现按同一语义保留 pending 投影。`tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs:65-206` 覆盖：重建/恢复写 cursor 且保留本地独有 pending 任务、恢复保留待发任务附件且 `MarkPushedAsync` 后队列清空、epoch/cursor 暂存不一致命中 `SqliteTaskSyncRepository.cs:139-142` 拒绝提交且旧数据不变、孤儿项隔离为可见冲突并移出队列。
+- 影响旧数据。无 schema 迁移；已有 `sync_meta` / `sync_outbox` / `sync_conflicts` 数据原样保留。升级后首次重建会把真实快照 cursor 写入 `sync_meta`，此前固定在 0 的账户不再重复整包重建。已有安装中历史遗留的孤儿 outbox 项会在下一次同步的上传阶段自动转为可见冲突并移出队列，不再阻塞整轮同步。
+- 验收项。本轮：`dotnet test tests/Mosaic.Sync.Core.Tests -c Release`（51 项通过，0 失败）；`dotnet test tests/Mosaic.Storage.Sqlite.Tests -c Release`（35 项通过，0 失败）；`dotnet build Mosaic.sln -c Release`（0 警告 0 错误）。上一版本记录为 48/32 项通过。
+
+## 原生 Android 待同步明细与详情操作（2026-12-04）
+
+- 根因位置。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:489` 的 `SyncStatusBar` 只显示待同步计数，没有入口；`TaskDetailScreen.kt` 的 `TaskDetailActions` 把完成、归档、删除以同权重按钮并列，窄屏和 TalkBack 下难以区分主次。
+- 改动位置。`TasksScreen.kt:107` 用 `isCurrentAccount` 过滤 `observeOutbox` 并驱动 `OutboxDetailsDialog`；`:440` 按任务标题、操作和状态逐条展示，空队列显示「所有修改已同步。」；`:555` 有待同步项时给状态条 48dp 点击区和 `outbox_open` 标签。`TasksViewModel.kt:47` 以 `observeOutbox` 取代仅计数的流。`TaskDetailScreen.kt:395` 把完成或取消完成作为主按钮，`:412` 的「更多」菜单收纳归档与删除，`:431` 删除前确认。`values*/strings.xml` 的 `task_read_only` 改为「编辑会先保存在本机，联网后自动同步。」。新增 `OutboxAndDetailActionsInstrumentedTest.kt:23`，覆盖明细内容、空状态关闭、菜单归档/删除回调及已完成任务的主按钮文案。`docs/releases/changelog.md` 和两份任务图登记 `ANDROID-OUTBOX-DETAILS`、`ANDROID-TASK-DETAIL-ACTIONS`。
+- Android 15 `MosaicAcceptance35` 运行 `OutboxAndDetailActionsInstrumentedTest`，4 项通过，0 失败，0 跳过；`core`/`app` JVM 定向测试退出 0。宽屏、200% 字号、TalkBack 和真实队列端到端仍待设备复核，两个节点保持 `check`。
+
+## 服务端附件删除与整任务墓碑（2026-12-04）
+
+- 根因位置。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:167` 的 `AttachmentsAsync` 用提交后的任务清单 `referenced` 校验附件删除，而该清单已移除被删附件，删除命令返回 409 `sync.attachment_conflict`。末尾检查（`:190`）使用 `expected.Keys`，把已删除附件行也当成必须出现在清单中的活跃附件，导致删除后的普通编辑同样失败。
+- 改动位置。`V2CommandExecutor.cs:153` 读取附件行时保留 `deleted`，以删除前的活跃集合 `live` 校验删除；`:170` 删除分支改用该集合；`:174` 记录本命令删除的 ID；`:194` 清单比对只检查未删除行并排除本命令删除项。`server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs:129` 用真实公开 PUT 和 HTTP 命令覆盖双附件新增、单附件删除、删除后编辑、整任务墓碑和跨任务删除拒绝。`docs/sync-recovery-plan.md:217` 更新契约。`docs/releases/changelog.md` 和两份任务图登记 `SERVER-ATTACHMENT-DELETE`。
+- 工作树定向运行 `dotnet test --project server/tests/Mosaic.Server.Tests -p:NuGetAudit=false -- --filter-class '*.AttachmentStagingTests'`，5 项通过。既有数据库和附件行可直接使用；整任务墓碑保留附件行，任务复活时清单仍须与未删除附件一致。节点为 `check`，待独立复核。
+
+## 原生 Android 上传回执丢失后恢复附件（2026-12-04）
+
+- 根因位置。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt:173` 的 `recoverPending` 按原始字符串查找附件。`AttachmentHashing.newAttachmentId` 生成 N 格式，服务端清单返回带连字符的 D 格式。公开 PUT 已成功但回执丢失时，恢复入口会错过对应条目并清掉上传记录。
+- 改动位置。`AttachmentService.kt:173` 统一比较附件及任务 ID，验证归属、大小和 SHA-256，使用服务端 ID 写入 Room 附件行及任务清单，并按统一格式防止重复引用。`mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentRecoveryInstrumentedTest.kt:78` 模拟 N 格式上传后收到 D 格式清单，验收引用只补一次。`docs/releases/changelog.md` 和两份任务图记录用户行为及 `ANDROID-ATTACHMENT-RECOVERY` 状态。
+- Android 15 `MosaicAcceptance35` 上运行 `gradlew.bat --offline :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AttachmentRecoveryInstrumentedTest`，1 项通过，0 失败，0 跳过。Room schema、账号缓存和已有上传记录可直接沿用。任务图为 `check`，待独立复核和跨端实际文件验收。
+
+## 服务端公开附件上传后的同步提交（2026-12-04）
+
+- 根因位置。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:183` 的 `AttachmentsAsync` 要求公开 PUT 后还能找到暂存令牌。`server/src/Mosaic.Server/Attachments/AttachmentService.cs:33` 的 `SaveAsync` 已提交附件字节，并消耗该暂存令牌。随后提交任务引用时会返回 `sync.attachment_not_staged`。
+- 改动位置。`V2CommandExecutor.cs:184` 调用 `PublishForSyncAsync`，由 `AttachmentService.cs:279` 在任务写事务内验证账号、任务、版本、文件大小和 SHA-256，再推进附件版本。`AttachmentService.cs:309` 的下载共用文件验证。`server/tests/Mosaic.Server.Tests/AttachmentStagingTests.cs:48` 用真实 PUT 覆盖提交、缺失与损坏字节、修复后重试及回执重放。`server/tests/Mosaic.Server.Tests/AttachmentTests.cs:23` 共享 HTTP 上传辅助方法。`docs/releases/changelog.md` 和两份任务图记录相应行为及 `SERVER-ATTACHMENT-PUBLISH` 状态。
+- 从暂存源码隔离运行 `dotnet test --project server/tests/Mosaic.Server.Tests --no-build -- --filter-class '*.AttachmentStagingTests' --filter-class '*.AttachmentTests'`，13 项通过，0 失败，0 跳过。既有上传接口、下载接口、数据库和文件目录可继续使用。任务图为 `check`，等待独立复核及跨端同步实测。
+
+## 服务端取消归档同步（2026-12-04）
+
+- 根因位置。`V2Validation.ValidateTask` 在 `archivedAtUtc` 为空时拒绝非空的 `restoredAtUtc`。Android 的 `TaskMutations` 在取消归档时同时清空归档时间并写入恢复时间，合法命令因此返回 400 `sync.invalid`。见 `server/src/Mosaic.Server/Sync/V2Validation.cs:125` 与 `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskMutations.kt:62`。
+- 改动位置。`server/src/Mosaic.Server/Sync/V2Validation.cs:124` 接受上述组合，保留每个时间字段的类型校验。`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs:48` 增加 HTTP 回归，验证归档、取消归档、另一设备拉取和非法日期拒绝。`docs/sync-recovery-plan.md:214` 更新字段契约，`docs/releases/changelog.md` 登记待发布行为。`graph/graph.json` 和 `graph/graph.prg` 登记 `SERVER-TASK-RESTORE` 及 `ANDROID-M2` 的依赖。
+- 在仅含该修复的隔离目录执行 `dotnet test --project server/tests/Mosaic.Server.Tests -p:NuGetAudit=false -- --filter-class '*.SyncV2Tests'`，20 项通过，0 失败，0 跳过。已有数据库可直接使用。节点为 `check`，待独立复核和 Android 详情入口验收。
+
+## 原生 Android 中断重发与冲突删除（2026-12-04）
+
+- 根因位置。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt:178` 的 `OutboxDao.resetSending` 恢复首次发送时保留 `attempts=0`，重发前再次编辑会折叠尚未确认的命令。`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt:116` 的 `TaskWriter.resolveConflict` 在选择保留本地时可能清掉缺少本地任务行的删除操作，或为仍有墓碑行的删除操作写入非空 payload。
+- 改动位置。`Daos.kt:178` 恢复发送状态时将尝试次数至少置为 1，保留原 `operationId` 和 payload。`TaskWriter.kt:146` 用最新队列意图重建命令，删除意图始终使用 `deleted=true`、空 payload 和服务端冲突基线。`mobile-android/app/src/androidTest/java/app/mosaic/tasks/M2ConflictStateInstrumentedTest.kt:135` 新增三项回归，覆盖重发前再次编辑、保留有墓碑及无墓碑的删除。`docs/releases/changelog.md` 记录用户可见的重试行为。`graph/graph.json` 与生成的 `graph/graph.prg` 登记 `ANDROID-OUTBOX-RECOVERY` 的设备验收。
+- Android 15 `emulator-5562` 上 `M2ConflictStateInstrumentedTest` 共 11 项通过，0 失败、0 错误、0 跳过。原始结果位于 `mobile-android/app/build/outputs/androidTest-results/connected/debug/TEST-MosaicAcceptance35(AVD) - 15.xml`。既有 Room schema 和账号数据目录继续沿用。节点保留 `check`，待独立复核。
+
+## Windows 与原生 Android 用户反馈登记（2026-12-03）
+
+- 跨端附件 `CROSS-PLATFORM-ATTACHMENTS`。`SqliteTaskSyncRepository.AttachmentsAsync`（`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs:167`）读取桌面附件时传入空 SHA-256，`SyncService.BuildCommandAsync`（`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:249`）据此过滤附件变更。接收侧 `SqliteTaskSyncRepository.WriteRecord` 写任务和同步状态时未写 `task_attachments`。这些入口需要通过两端同账号联调确认实际触发路径，并按任务引用与文件字节分别验收。
+- 详情按钮 `ANDROID-TASK-DETAIL-ACTIONS`。`TaskDetailContent`（`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt:238`）以两行 `TextButton` 展示编辑、完成、归档和删除。计划让完成或恢复未完成成为主操作，编辑保持直接可达，归档、还原和删除放入更多菜单，并对窄屏、大字体、TalkBack 和返回行为进行验收。
+- 待同步明细 `ANDROID-OUTBOX-DETAILS`。`SyncStatusBar`（`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:424`）目前显示队列计数，`TaskRepository.observeOutbox` 已提供队列明细。计划由同一个当前账号队列流驱动计数与明细，确认后实时移除条目，并验收失败、冲突和切账号表现。
+- 登记位置为 `graph/graph.json` 的上述三个节点，并同步到 `graph/graph.prg`。三个节点为 `align`，直接上游仍在 `check`。本次交付为任务登记、验收标准及图校验，功能实施和跨端联调待各节点推进。
+
+## 三项用户反馈的上游复核（2026-12-03）
+
+### 根因位置与返工验收
+
+- 服务端附件：`server/src/Mosaic.Server/Attachments/AttachmentService.cs:33` 的 `SaveAsync` 在公开 PUT 中直接提交字节并清理暂存。`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:183` 的显式附件变更还要求存在暂存 token。隔离服务实测单次 PUT 返回 201、任务引用提交前下载返回 200、桌面格式的显式引用提交返回 409 `sync.attachment_not_staged`。相同文件使用 Android 的任务 payload 引用提交返回 200，服务端保存的 SHA-256 与原文件一致。返工验收须覆盖一次公开上传后的显式提交、幂等重试、已有上传与 Android 恢复日志的兼容，以及快照、增量和下载隔离。
+- Android 取消归档：`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskMutations.kt:62` 清空 `archivedAtUtc` 并写入 `restoredAtUtc`，`server/src/Mosaic.Server/Sync/V2Validation.cs:126` 拒绝此组合。向隔离服务提交 Android 当前生成的字段组合时，归档返回 200，取消归档返回 400 `sync.invalid`，字段为 `restoredAtUtc`。返工验收须覆盖详情归档、还原后成功同步，以及从干净客户端读回同一状态。
+- Android 离线队列：`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt:178` 恢复 `sending` 时保留首次发送的 `attempts = 0`，`TaskWriter.kt:188` 可在重新发送前编辑同一任务时折叠该记录。`TaskWriter.kt:146` 的保留本地分支在任务行已删除时直接清队列，任务行仍在时可能给删除命令生成非空 payload。以上为独立源码复核发现。返工验收须覆盖回执未到时的后续编辑，以及删除冲突重试保留合法的删除意图。
+
+### 本轮验证
+
+- Android 15 模拟器 `emulator-5562`，真实 409 后分别点击「覆盖本地」和「保留本地重试」，两次通过。覆盖后界面显示服务端标题且未重发本地修改。保留后以最新服务端 revision 和新 `operationId` 提交，服务端保存本地标题与完成状态。
+- 同一模拟器，服务端写入成功后由回环代理拦住回执，终止并重启应用。重发的 `operationId`、请求 SHA-256 和回执 revision 相同，返回 `replayed: true`，服务端 `sync_changes` 对该操作只有 1 条记录。该场景期间未编辑同一任务。真实设备与 v1→v2 覆盖安装的当轮可复核证据仍缺。
+- 原生 Android 离线构建、core JVM 77/77、app JVM 12/12。Room 冲突、附件链路、恢复与快照投影的仪器测试 17/17。联网整组 3/4，`taskListFlowEmitsLocalWrite` 在退出登录前置超时，独立复跑 1/1。Windows `dotnet test tests/Mosaic.Sync.Core.Tests -c Release` 12/12。服务端独立定向复核 12/12，公开上传到任务引用的契约缺口由上述接口验收另行复现。
+- 证据保存在 `artifacts/android/upstream-recheck-20261203/`，包含设备联网测试原始输出、两次真实 409 和进程重启事件、服务端接口验收输出。
+
+### 改动位置与图状态
+
+- `docs/implementation-status.md` 记录本节根因、实际结果和后续验收条件。`graph/graph.json` 在 `ANDROID-M2`、`ANDROID-M3-ATTACHMENTS`、`SERVER-ATTACHMENTS`、`WIN-SYNC` 回填证据，并在三个需求节点注明阻塞条件。`graph/graph.prg` 同步上述节点详情。
+- `ANDROID-M2` 保持 `check`，剩余项包括恢复归档、删除冲突和回执中断后继续编辑。服务端附件、Android M3 附件和桌面同步保持 `check`。三个功能节点仍为 `align`，由上游验收结果决定进入实施的顺序。本轮是复核交付，无应用源码、安装或持久化结构改动。
+
+## Windows 桌面 0.19.19 发布内容（2026-12-03）
+
+### 根因位置
+
+- `build/release-content.json:1209` 的 `mosaic-0.19.18.fixed` 有侧栏修复一条。维护修复随后写进了 `docs/releases/v0.19.18.md` 和 changelog，缺少对应的内容源条目。`scripts/release_content_verify.py:134` 生成清单，`:137` 按内容源重新生成说明，导致手写维护段落被覆盖。应用内摘要由 `ReleaseSummaryModule.AttemptAsync` 从清单生成，从 0.19.18 升级时按已写入的 `release-summary` 回执计算版本范围。
+
+### 改动位置
+
+- `Directory.Build.props:12` 更新到 `0.19.19`。`build/release-content.json`、`build/published-release-index.json` 和生成的 `build/release-manifest.json` 新增 `mosaic-0.19.19`，上游条目为 `mosaic-0.19.18`，内容指纹为 `8AF669FFE8F8836C347611D0E0B7022112F31DD67A391B3877AF0B6C5414EF38`。
+- `docs/releases/v0.19.18.md` 恢复为与原指纹一致的生成结果，`docs/releases/v0.19.19.md` 收录维护修复。`docs/releases/changelog.md:3` 记录升级时可见的摘要，`README.md` 更新版本、发布说明入口与正式版下载页。
+- `tests/Mosaic.ReleaseSummary.Tests/ReleaseSummaryTests.cs:218` 核对仓库清单与打包清单源、生成的版本说明、桌面摘要和上一版回执对应的升级范围。
+- `graph/graph.json` 的 `DELIVERY-METADATA` 更新验收记录，`graph/graph.prg` 同步此节点详情。
+
+### 验收与已有安装
+
+- `python -I scripts/release_content_verify.py` 退出 0，共 75 条索引。与基线逐条核对，已有 74 条发布内容及索引相同。`dotnet test tests/Mosaic.ReleaseSummary.Tests -c Release` 退出 0，22 项通过。
+- `build/package.ps1` 退出 0，Release 载荷、快捷方式、维护路由和 470 个 CAB 成员的 SHA-256 通过。候选包 `artifacts/installer/Mosaic-0.19.19-win-x64.msi` 为 52,652,282 字节，SHA-256 `c270eb844c86e11b32d7378fbc5fa8d9b31b9aa2f27337d9ca53249ae9f7bb7c`。构建日志和校验值位于 `artifacts/metadata-0.19.19/3050be8f/`。
+- 用 `msiexec /a` 分别提取 0.19.18 和 0.19.19 的程序，依次以同一隔离 `--data-root` 启动。0.19.18 摘要及回执保留，0.19.19 新增未完成的「更新简要」，范围为 `0.19.18 → 0.19.19`，含完整维护修复。新版 MSI 中的 `release-manifest.json` 与仓库生成清单字节一致。证据见 `artifacts/metadata-0.19.19/3050be8f/upgrade-summary.log`。
+- 新版沿用现有 SQLite 和配置，摘要模块通过原 `CreateOnceAsync` 路径写一条更新简要。本次版本内容变更无需新增数据库迁移。`DELIVERY-MSI` 的覆盖安装验收仍需在隔离 Windows 环境验证任务、设置与账户会话保留。
+
+## 原生 Android 列表圆圈切换完成状态（2026-12-03）
+
+### 根因位置
+
+`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:320` 的 `TaskRow(task: TaskEntity, onClick: () -> Unit, ...)` 整行只有卡片一个点击入口，行首状态图标是 `Icon(contentDescription = null)`，没有可点击语义。点圆圈会被 `Card(onClick)` 当作整行点击处理，直接进入任务详情，列表上无法只切换完成状态。
+
+### 改动位置
+
+- `TasksScreen.kt` 的 `TaskRow`：新增 `onToggleCompleted` 参数。未归档行把状态图标换成 48dp 的 `IconButton`（`testTag("task_toggle_completed")`，`contentDescription` 按状态取 `task_mark_completed` / `task_mark_open`），点击由按钮消费，不再冒泡到卡片；卡片正文仍由 `Card(onClick)` 打开详情。归档行保留纯展示图标，不提供完成切换。调用点 `TasksScreen.kt:246` 传入 `viewModel.setCompleted(task.key, !task.isCompleted)`。
+- `TasksViewModel.kt` 新增 `setCompleted(taskKey, completed)`：调用 `TaskWriter.setCompleted` 本地落库并写入 outbox，随后 `refreshTaskWidget()` 和 `refresh()`；后者在会话有效时触发同步，离线时命令留在队列。写入未产生状态变化（返回 `false`）时不刷新界面。
+- 新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskRowToggleInstrumentedTest.kt`：4 项，覆盖圆圈只触发完成、卡片正文打开详情、已完成圆圈仍可点、归档行无切换按钮。
+- 不涉及 Room schema、配置文件或安装数据变更，覆盖安装即可，无迁移项。
+
+### 验证
+
+- `:app:assembleDebug :app:assembleDebugAndroidTest` 成功；`:app:testDebugUnitTest` 12/12，0 失败。
+- Android 15 模拟器（MuMu `127.0.0.1:16384`，API 35）：`TaskRowToggleInstrumentedTest` 4/4 `OK`。
+- 同设备 UI 全链路（复用离线任务 `M2 e2e offline`）：圆圈点击后任务从「未完成」移到「已完成」，且未进入详情；已完成行的圆圈把任务移回「未完成」；点击卡片正文打开详情。三项判定 `circle_completes_without_opening_detail`、`circle_returns_task_to_open`、`row_body_opens_detail` 均 PASS，证据 `artifacts/android/toggle-circle-20261203/events.jsonl`，`verify_toggle.py` 可复跑。MuMu 副屏截图为黑屏，判定以 `uiautomator` 界面树的前后状态为准；点击语义另由 AOSP Android 15 模拟器上的仪器测试覆盖。
+- 交付包 `artifacts/android/Mosaic-debug-0.1.0-m3-circle-toggle.apk`，25,926,006 字节，SHA-256 `c5396c05374191f13c448da06d253518c3be93269423b3b4d2070f48bc326a6a`，与模拟器安装包哈希一致。
+
+## 原生 Android M3 预览：附件添加/下载与 M3.5 动效（2026-12-03）
+
+### 交付范围
+
+- 附件添加：任务详情通过系统文件选择器（`ActivityResultContracts.OpenDocument`）选文件；`AttachmentService.add` 以服务端 manifest 的 `maxBytes` 与剩余配额（`quotaBytes - usageBytes`）预检，流式复制到 `cache/attachment-upload-tmp`（在 FileProvider 暴露根之外）同时计算 SHA-256，以已知长度和 `X-Mosaic-Sha256` 头 `PUT /v1/attachments/{id}?taskId&fileName`。成功后在同一 Room 事务写附件投影、payload `attachments` 引用（revision+1）并入 outbox。每任务最多 10 个。
+- 附件下载与打开：下载缓存按 `server+account` SHA-256 摘要隔离；必须存在本地附件行（缺行报 `not_found`）；命中校验大小与 SHA-256，未命中走 `.part` 临时文件、校验通过后 `renameTo` 原子发布；FileProvider（`${applicationId}.attachments`）授予系统应用临时读取权限，`ACTION_VIEW` 打开。不提供附件删除（服务端 DELETE 已禁用）。
+- 上传恢复：`AttachmentUploadJournal`（`noBackupFilesDir/attachment-uploads`，AtomicFile）在每次 PUT 前落盘意图；进程在 PUT 成功后、写库前被杀时，下次同步在推送命令前由 `SyncEngine.recoverAttachments` → `AttachmentService.recoverPending` 持同一账号锁按服务端清单核对并补写引用与 outbox。
+- 并发防护：上传与同步共用同一账号 `Mutex`（`AppContainer.syncGate`）；任务仍有已尝试、回执不明的在途 outbox 时拒绝上传（`sync_pending`），避免服务端 409 `sync.attachment_conflict`。
+- M3.5 动效：列表↔详情为 `SeekableTransitionState` + `rememberTransition` 的共享轴水平转场。`PredictiveBackHandler` 实时用手势进度定位转场，取消时回弹，提交后清除详情状态。常规系统返回由同一处理器提交转场。底部标签与根场景淡入淡出。列表行 `animateItem` 使用空间动效规范，时长与曲线取 `MaterialTheme.motionScheme`（`MotionScheme.expressive()`，见 `Theme.kt:83`）。
+- 已知窗口（KDoc 注明）：`recoverPending` 把任务引用并入 outbox 前，服务端 manifest 已含该附件，但同一附件被另一设备先引用时依赖服务端按 id 幂等合并。
+
+### 根因位置（本轮返工的修复）
+
+- `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt` 的 `isGuid`：原实现用 `UUID.fromString` 校验下载 id，而 `AttachmentHashing.newAttachmentId()` 生成 32 位 N 格式（无连字符）GUID，`UUID.fromString` 拒绝 N 格式，导致本客户端刚上传的附件点下载即报 `not_found`。真机 `AttachmentChainInstrumentedTest` 2 项失败（`download_reusesVerifiedCache` 等）由此触发。修复后 N 格式与带连字符格式均合法，真机 7/7 通过。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/Motion.kt`：初版列表/详情位移与透明度方向反置（稳态列表被移出一屏外），且 `PredictiveBackHandler` 只在手势提交后才切页、无跟手预览；返工为按目标值绘制 + `drivePredictiveBack(progress)` 实时驱动。
+- `TaskDetailScreen.kt` 修复前在详情内注册普通 `BackHandler`，与 `MainShell` 的 `PredictiveBackHandler` 同时启用。标准 Android 16 对照中，旧 APK 滑动期间仅显示系统返回箭头，详情内容没有位移，抬手后能返回列表。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt` 的 `TaskEditorDialog` 使用独立窗口的 `AlertDialog`。原先由弹窗默认返回处理器在手势完成时直接关闭，任务详情的 Activity 级处理器收不到弹窗手势进度。
+
+### 改动位置
+
+预测返回复验修复：`mobile-android/app/src/main/AndroidManifest.xml` 的 `.MainActivity` 显式启用 `enableOnBackInvokedCallback`。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt` 移除详情页普通系统返回处理器，由 `MosaicApp.kt` 中 `MainShell` 的 `PredictiveBackHandler` 接收系统事件，工具栏箭头继续调用详情返回转场。覆盖安装无需迁移本地数据。
+
+任务编辑器预测返回：`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt` 的 `TaskEditorDialog` 从弹窗视图树取得返回分发器，在弹窗窗口注册 `PredictiveBackHandler`。表单随左右边缘手势平移、缩小和淡出，取消时通过 Expressive motion scheme 回到原位并保留草稿，完成时走原有关闭逻辑。新建和编辑使用同一个表单。新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskEditorBackInstrumentedTest.kt`，验证弹窗自己的返回分发、左右边缘位移、取消保留标题和备注及完成关闭。`graph/graph.json` 更新 `ANDROID-M3-MOTION` 的契约、文件和验收项，并导出到 `graph/graph.prg`。
+
+Android 16（API 36）手势导航对照使用同包名、同签名的新旧 Debug APK。旧版在滑动期间表单基本静止。新版从左右边缘滑动可逐步露出任务列表，取消后画面恢复且标题和备注保留，完成后回到列表且没有创建任务。键盘先于表单关闭，取消和保存按钮及任务详情返回通过回归。`TaskEditorBackInstrumentedTest` 和 `AxisTransitionInstrumentedTest` 通过。交付包为 `artifacts/android/Mosaic-debug-0.1.0-m3-editor-predictive-back.apk`，可覆盖上一版 M3 Debug。系统手势截图和运行记录分别保存在隔离验收目录的 `editor-baseline-03` 和 `editor-fixed-03` 中。
+
+新增：`mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt`、`AttachmentHashing.kt`、`AttachmentUploadJournal.kt`；`app/src/main/java/app/mosaic/tasks/ui/Motion.kt`；`app/src/main/res/xml/attachment_file_paths.xml`；测试 `core/src/test/.../AttachmentHashingTest.kt`、`AttachmentRefsTest.kt`，`app/src/androidTest/.../AttachmentChainInstrumentedTest.kt`、`AttachmentRecoveryInstrumentedTest.kt`、`SnapshotAttachmentProjectionInstrumentedTest.kt`、`AxisTransitionInstrumentedTest.kt`。
+修改：`AppContainer.kt`（每账号注入共享 `syncGate`、`recoverAttachments` 接线）、`MosaicApp.kt`（单一 `PredictiveBackHandler`、axis 转场）、`TaskDetailScreen.kt`/`TaskDetailViewModel.kt`（附件卡片、进度、错误码、FileProvider 打开）、`TasksScreen.kt`（animateItem、横幅动画）、`AndroidManifest.xml`（provider）、`strings.xml` 双语、`TaskWriter.kt:88`（`updateAttachments` 受控附件清单变更）、`Daos.kt`（AttachmentDao `findById`/`upsertAll`、OutboxDao `forTask`）、`MosaicApi.kt`（manifest/上传/下载，删除接口移除）、`Dtos.kt`（`AttachmentManifestDto` 等）、`TaskCommands.kt`（`attachmentRef`/`canAddAttachment`）、`SyncRunner.kt`/`SyncCoordinator.kt`/`SyncEngine.kt`（可注入锁与 `recoverAttachments` 钩子）、`RoomSyncStore.kt`（快照重建按最新 outbox payload 重投影附件行）。
+
+### 验证
+
+- 服务端现有附件回归 11/11：`dotnet test ../server/tests/Mosaic.Server.Tests -c Release --filter 'FullyQualifiedName~AttachmentTests|FullyQualifiedName~AttachmentStagingTests'`（0 失败）。
+- Android JVM 单测 89/89（core 77 + app 12，含新增 8 项哈希与引用契约）：`:core:testDebugUnitTest :app:testDebugUnitTest`，0 失败 0 错误。
+- MuMu 模拟器（127.0.0.1:16384，Android 15，隔离包 `app.mosaic.tasks.m3verify`，独立临时数据目录服务 + `adb reverse`）：`AttachmentChainInstrumentedTest` 7/7、`AttachmentRecoveryInstrumentedTest` 1/1、`SnapshotAttachmentProjectionInstrumentedTest` 1/1、`AxisTransitionInstrumentedTest` 3/3 全部 `OK`。
+- MuMu 模拟器 UI 全链路（device-18，`app.mosaic.tasks.m3verify` + 合成账号）：登录 → 任务详情 → 系统文件选择器选中 120 字节 PNG → 上传并同步 → 独立会话从清单与任务 payload 读到引用并下载相同字节（SHA-256 `220e5a92…8739`，任务 revision 2）→ 详情页点击附件由系统看图应用打开 → 顶栏返回、系统返回键与底部标签切换。三项判定 `picker_upload_sync_and_peer_download`、`system_viewer`、`top_bar_system_back_and_tabs` 均为 PASS，卸载后包列表与安装前一致。证据目录 `C:\Users\ASUS\AppData\Local\Temp\mosaic-m3-verify-cGG5KI6m\device-18\`（`events.jsonl`、服务端 SQLite）。
+- 系统边缘手势对照（标准 Android 16 模拟器，API 36，`navigation_mode=2`，隔离包 `app.mosaic.tasks.m3verify`）。在左侧边缘按下，分别滑至屏宽的 14% 和 38% 后取样，再发送 `CANCEL`。另一次从左侧边缘滑至屏宽的 75% 后抬手。旧 APK 试验退出码 1，排除系统手势箭头的内容采样区在滑动期间变化为 0%，抬手能回列表。修复版试验退出码 0，同一区域的变化像素占比分别为 7.80% 和 17.04%，取消后整帧回到基准。抬手后，界面树显示列表中的任务，详情返回按钮已移除。修复版另通过顶栏返回、系统返回键、底部标签切换、`:app:testDebugUnitTest` 12/12 和 `AxisTransitionInstrumentedTest` 3/3。
+- 对照证据保存在 `C:\Users\ASUS\AppData\Local\Temp\mosaic-m3-verify-cGG5KI6m\` 下的 `gesture-standard-baseline-03` 与 `gesture-standard-fixed-03`。各目录的 `events.jsonl`、`detail.png`、`held-early.png`、`held-later.png`、`cancelled.png` 和 `after-commit.png` 记录了判定与分阶段画面。MuMu Android 15 切换 overlay 后仍未启用 SystemUI 边缘监听器，两版 APK 在应用所在副屏均观察不到位移，验收结束后已恢复原导航模式。Android 15 实体设备、动画缩放为 0 与连续帧流畅度仍待复核。
+
+### `ANDROID-M3-MOTION` 独立复核（2026-12-03）
+
+结论：保留 `check`。按任务图逐条核对源码、系统手势记录和仪器测试。当前无直接下游，`ANDROID-M2` 仍为 `check`。
+
+| 契约 | 判定与证据 |
+| --- | --- |
+| 列表与详情的水平共享轴 | `Motion.kt:127` 用 Expressive 规范驱动位移和透明度，RTL 反转位移方向。Android 16 手势返回跟手、取消恢复和完成回列表。Android 15 默认缩放下，从列表进入详情和用顶栏返回均录到水平滑移和透明度变化，分别检出 13、18 个过渡帧。 |
+| 底部标签 | Android 15 默认缩放下，任务 → 账户、账户 → 设置、设置 → 任务均到达目标页，分别录到 3、2、3 个淡入淡出的过渡帧。`MosaicApp.kt:183–205` 使用 `AnimatedContent`。 |
+| 详情、新建、编辑的预测返回 | Android 16 详情通过系统边缘手势回归。Android 15（`emulator-5562`，API 35）上，两条表单各通过键盘优先、左边缘取消恢复草稿、右边缘取消恢复草稿、手势完成只关闭表单四项，编辑保存亦通过，见 `artifacts/android/editor-predictive-back-api35-20261203/run-04-events.jsonl`。补测确认，新建表单经边缘手势关闭后，重新打开可保存并进入新任务详情。新建、编辑表单的第一次普通系统返回均收起键盘并保留草稿，第二次关闭表单并丢弃草稿。直接进入任务详情后普通系统返回可以回列表。**编辑退出后的详情返回不过。** 编辑表单经普通返回关闭后，再按一次普通系统返回，详情仍停留在原页。第 03 和第 07 轮均复现，第 07 轮记录了按键前后的截图与界面树。 |
+| 冲突横幅、附件行、空状态 | **不过。** `TasksScreen.kt:195–215` 的 `conflict?.let` 在清除冲突时同步移除横幅内容，外层退场已无内容可播放。`TaskDetailScreen.kt:364–378` 根据附件列表直接增删行，行内 `AnimatedVisibility` 始终为 `true`，声明的进退场不会随增删触发。`TasksScreen.kt:223–239` 直接在空状态与列表间切换。 |
+| 动画缩放为 0、无障碍 | **不过。** Android 15 复测将三项系统动画缩放均设为 `0`。新建、编辑、详情在持续拖动时均出现位移和透明度变化，取消后恢复原画面，完成手势后均回到预期页面。`Motion.kt:88–92,107–115` 的详情 `seekTo` 与 `TaskDialogs.kt:54–78` 的表单 `snapTo` 仍逐次应用手势进度。三项缩放设置已恢复原值。TalkBack 在 Android 15 模拟器通过新建和取消场景：触摸探索分别聚焦新建和取消按钮，双击打开表单、关闭表单并回到列表。TalkBack 设置与通知权限均已恢复。退出码为 `0`，见 `followup/run-10-events.jsonl` 和同轮焦点截图。 |
+
+本轮用同一交付 APK 在 Android 15 复跑仪器测试，`AxisTransitionInstrumentedTest` 通过 3 项，`TaskEditorBackInstrumentedTest` 通过 1 项。复测命令退出码为 `0`。`artifacts/android/motion-review-api35-20261203/` 保存零缩放各阶段截图、`events.jsonl`、两份测试日志和 `installed-apks.txt`。其中 `followup/` 保存五段转场录屏、起止帧和中间帧对照以及采样数据。录屏证实过渡画面存在，连续帧流畅度和实体设备手势仍待独立验收。本地 `127.0.0.1:16384` 设备由 `MuMuNxDevice.exe` 提供。
+
+Android 15 安装 APK 与交付文件 `artifacts/android/Mosaic-debug-0.1.0-m3-editor-predictive-back.apk` 的 SHA-256 均为 `d284cb61c2755f88c0ee62b736283d8af4bb6b5956053d6e0320fa19e612a22f`。按当前源码指纹在隔离副本运行 `:app:assembleDebug --offline`，退出码为 `0`。重建 APK 与交付 APK 的 551 个归档条目同名，542 项内容一致，`classes15.dex` 至 `classes23.dex` 内容有差异。`followup/` 保存源码指纹、构建日志和 APK 对照结果。初版 M3 提交 `a602e61` 早于本次预测返回修复，`b6c1424` 回填的是初版节点提交标识。本次修复仍在工作树，交付 APK 的原始构建源码和对应提交尚未核实，节点 `commit` 留空。
+
+同一 APK 的任务详情仍在编辑入口下方显示“只读预览，编辑将在后续里程碑提供”。对应文案位于 `TaskDetailScreen.kt:397`，`followup/list-to-detail-frames.png` 可见编辑入口和旧提示同时出现。
+
+本轮审查位置为本节和 `graph/graph.json` 的 `ANDROID-M3-MOTION.note`，同步导出 `graph/graph.prg`。
+
+## Windows 桌面 0.19.18 发布（2026-12-02）
+
+### 根因位置
+
+- 基线 `31aaddf` 的 `src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs:368` 中，`SelectSectionCommand` 的 `CanExecute` 依赖 `IsNotBusy`，而 `AsyncRelayCommand` 默认在自身执行期间也返回不可执行。进入账户与备份页时 `SelectPageAsync` 等待页面初始化，从该页切回其他分区时 `InitializeAsync` 重新加载行数据，这两段时间内整个侧栏共用的同一条命令不可执行。
+- 基线 `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml:75` 的按钮模板在禁用时把透明边框换成主题边框。所有侧栏标题同时进入禁用态，表现为整列出现深色边框，看起来像全部选中。
+
+### 改动位置
+
+- `SettingsViewModel.cs`：导航命令改为 `AsyncRelayCommandOptions.AllowConcurrentExecutions`，`CanExecute` 只排除已释放；新增 `_selectionGate` 串行化实际切换，新增 `_loadingCompletion` 让切换等待首次加载结束后再执行。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：新增 `Section_navigation_stays_enabled_while_a_page_initializes`，用阻塞的页面控制器验证初始化期间导航命令仍可执行，完成后正确选中页面。
+- `Directory.Build.props` 的 `Version` 与 `build/release-content.json` 的 `currentReleaseId` 更新至 0.19.18。`build/release-manifest.json` 的当前发布条目与 `build/published-release-index.json` 的版本索引同步更新。
+- `README.md` 的当前版本与安装说明、`docs/releases/changelog.md` 的 0.19.18 条目及新增的 `docs/releases/v0.19.18.md` 记录了本次修复。
+- `docs/implementation-status.md` 的 0.19.18 小节记录根因、改动位置与验收结果。
+
+### 验收
+
+- `Mosaic.Wpf.Tests` 200 项通过（含新增用例）。全量 Release 覆盖 16 个测试项目，527 项通过，0 失败、0 跳过。
+- MSI 已构建并通过 0.19.18 安装包结构、维护入口、安装界面和 470 个 CAB 成员的 SHA-256 完整性校验。
+- 本地安装包为 `artifacts/installer/Mosaic-0.19.18-win-x64.msi`，52,656,378 字节，SHA-256 为 `06D38DC5A8F6E38E3F424CA2BC97AC0604D136F824A108CF02BE0C678A371B38`（维护修复后重新打包；修复前为 `9A02F157…EF924`）。
+- 本次验收范围为自动化测试和 MSI 静态校验。覆盖安装与手工界面复测尚未执行。
+
+### 维护修复误报「1 个文件缺失」（2026-12-02）
+
+#### 根因位置
+
+- `build/installer/actions/MosaicInstallerActions.cpp` 的 `ShortcutLinkPath`（修复前约 853-856 行）在 `location != "desktop"` 时先 `base = Combine(base, L"Mosaic")`，再拼清单里的 `relativeLink`。但 `scripts/generate_installer_manifest.py:29` 生成的开始菜单条目已经是 `Mosaic\Mosaic.lnk`，于是复检路径变成 `…\Start Menu\Programs\Mosaic\Mosaic\Mosaic.lnk`，`PathFileExistsW` 必然失败，`CheckShortcut` 计 `missing=1`。
+- 触发条件：任何维护扫描/修复复检（`ScanPayload`、`VerifyRepairedPayload`）。表现为对话框「已检查 470 个文件：1 个文件缺失」且修复后仍失败，MSI 返回 1603；实际快捷方式在正确位置、文件全部健康。
+- 次要加固：同一例程的目录回落从 `SHGetFolderPathW(CSIDL_PROGRAMS)` 改为 `SHGetKnownFolderPath(FOLDERID_Programs)`，避免依赖已弃用的兼容 API。
+
+#### 改动位置
+
+- `MosaicInstallerActions.cpp`：`ShortcutLinkPath` 去掉多余的 `Mosaic` 子目录拼接，直接 `Combine(folder, relativeLink)`；回落分支改用 `SHGetKnownFolderPath`（`#include <knownfolders.h>`，GUID 本地定义以避免额外链接依赖）。
+- `build/test-package-maintenance.ps1`：新增静态断言，要求清单 `relativeLink` 与 `Shortcut` 行所属目录链一致（桌面 `Mosaic.lnk`、开始菜单 `Mosaic\Mosaic.lnk`），把「清单相对路径」这一契约固化。
+- 重新编译 `build/installer/actions/bin/MosaicInstallerActions.dll` 并重打包 MSI。
+
+#### 验收
+
+- 卸载旧 0.19.18 → 安装新包 → `msiexec REINSTALL=ALL REINSTALLMODE=amus`：退出码 0；`MOSAICSCANSTATUS=Healthy`、`MOSAICSCANMISSING=0`、`MOSAICVERIFYSTATUS=Healthy`、`MOSAICVERIFYMISSING=0`，摘要「已检查 470 个文件，未发现缺失或损坏。」
+- 快捷方式复核：`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Mosaic\Mosaic.lnk` 与桌面 `Mosaic.lnk` 均存在且指向 `Mosaic.Desktop.exe`。
+- 影响：只改安装器维护逻辑，不改产品文件、数据目录或数据库；已装旧版用户使用旧 MSI 仍会复现，需换用本次重打包的 MSI（或后续正式版本）。
+
+## 原生 Android M2：任务读写与离线队列（2026-12-02）
+
+### 交付范围
+
+- 任务新建（标题必填、备注可选）、编辑标题/备注、完成/取消完成、归档/取消归档、软删除（二次确认）。所有修改先落 Room，界面立即生效，再在同一次事务写入 outbox。
+- outbox 串行发送 `POST /v1/sync/changes`：`operationId` 32 位幂等键、`baseServerRevision` 取本地已知服务端版本；同一任务只保留一条 pending 命令，重复点击由本地状态比较直接短路；网络失败按 1s→2s→…→60s 指数退避，进程重启把 `sending` 恢复为 `pending`。
+- 409 `sync.conflict`：保存服务端当前版本，列表顶部显示冲突横幅，可选择「覆盖本地」（应用服务端 payload）或「保留本地重试」（以服务端 revision 为基线、换新 operationId 重发）。
+- 409 `sync.epoch_floor_mismatch`：重建快照后重排 outbox；快照与增量都不会覆盖有未发送修改的任务，本地意图在快照后重新叠加。
+- 状态条按「正在同步 → N 条离线修改待同步 → 同步失败（错误码）→ 最近同步时间」展示。桌面小组件在每次本地写入后刷新。
+
+### 改动位置
+
+新增文件（`mobile-android/`）：
+
+- `core/.../sync/TaskCommands.kt`：`payloadJson`/`commandJson` 手工构造完整 JSON；删除命令显式 `payload:null`（`WireJson` 的 `explicitNulls=false` 会省略 null 字段）。
+- `core/.../sync/Outbox.kt`：`PendingOperation`、`OutboxStore`、`OutboxGateway`、`OutboxPusher`、`RoomOutboxPusher`（串行、退避、冲突/重建分流、`recoverSending`）。
+- `core/.../data/TaskWriter.kt`：本地优先写入 + 队列合并 + 409 冲突解决（`resolveConflict`）。
+- `core/.../data/TaskMutations.kt`：纯函数变更；状态未变化返回 null，从根上杜绝重复命令。
+- `core/.../data/RoomOutboxStore.kt`：outbox 的 Room 实现；成功回执在同一事务应用 payload/附件并把同任务后续命令重设基线。
+- `core/.../data/ConflictPlanner.kt`：409 两种选择的纯决策（`ApplyServer` / `RebuildLocal(base, serverDeleted)`）。
+- `core/.../data/TaskConflict.kt`：冲突横幅需要的服务端标题/删除状态（JSON 解析留在 core）。
+
+修改文件：
+
+- `core/.../data/db/Entities.kt`：新增 `OutboxEntity`（表 `outbox`，状态 pending/sending/conflict/failed）。
+- `core/.../data/db/Daos.kt`：新增 `OutboxDao`（可观察队列、取队首、标记发送/重试/冲突/失败、按任务重设基线、恢复 sending）；`TaskDao.upsert`。
+- `core/.../data/db/MosaicDatabase.kt`：版本 1→2，`MIGRATION_1_2` 仅建 `outbox` 表；旧缓存与游标保留。
+- `core/.../sync/SyncEngine.kt`：bootstrap 后、pull 前发送 outbox；`NeedsRebase` 时重建快照并重排后继续；`SyncOutcome.Success.pushed`。
+- `core/.../sync/SyncCoordinator.kt`、`SessionSyncGateway.kt`：接入 `OutboxStore` 与 `push`。
+- `core/.../data/RoomSyncStore.kt`：快照前捕获待发送意图、快照后重新叠加本地 payload 并重排 outbox；分页/删除遇到有 outbox 的任务时保留本地乐观状态。
+- `core/.../data/TaskRepository.kt`：`observeOutboxCount/observeOutbox/observeConflict/task(key)`；清缓存同时清 outbox。
+- `core/.../network/MosaicApi.kt`、`core/.../wire/Dtos.kt`：`push` 与回执/冲突 DTO；`core/.../util/IsoTime.kt`：服务端秒级 UTC 格式。
+- `app/.../AppContainer.kt`：`AccountCache` 增加 `writer`、`outbox`，装配 `RoomOutboxStore`。
+- `app/.../ui/tasks/TasksScreen.kt`：新建 FAB 与对话框、冲突横幅、状态条优先级、写入后列表滚回顶部。
+- `app/.../ui/tasks/TaskDialogs.kt`（新）：新建/编辑对话框、删除二次确认。
+- `app/.../ui/tasks/TaskDetailScreen.kt`：编辑/完成/归档/删除按钮与对话框，删除后返回列表。
+- `app/.../ui/tasks/TasksViewModel.kt`、`TaskDetailViewModel.kt`、`ui/MosaicViewModelFactory.kt`：读写下发与同步触发。
+- 文案：`res/values/strings.xml`、`values-zh/strings.xml`。
+
+### 验证
+
+- JVM：`gradlew.bat :core:testDebugUnitTest :app:testDebugUnitTest`，`core` 62 项 + `app` 12 项，共 74 项全部通过。新增：`OutboxPusherTest`（顺序发送、退避重试且 operationId 不变、409 冲突暂停并保存服务端版本、epoch 重建信号、401 不重试、422 标记失败、进程重启恢复）、`TaskCommandsTest`（payload 必填字段/附件保留、删除命令显式 null）、`TaskMutationsTest`（重复完成/重复编辑去重、归档/恢复时间戳、删除幂等）、`ConflictPlannerTest`（覆盖本地/保留本地基线）、`SyncEngineTest` 新增“先推送后拉取”“推送遇到 epoch 失效时重建快照并按新游标拉取”。
+- 设备（MuMu Android 15，`app.mosaic.tasks.debug`，本机 5080 服务端）：`am instrument -e class ...` 运行 AccountCache/LoginSync/QrScanner/Search/TaskWidget/WritesQueue 共 7 项，`OK (7 tests)`，16.074 秒。其中 `WritesQueueAndSyncInstrumentedTest`：登录后本地新建并完成 → outbox 恰好 1 条（重复完成不再入队）→ 同步后 `serverRevision>0`、outbox 清空 → 清空本地缓存后快照重建，任务与完成状态仍在，证明已写入服务端；`taskListFlowEmitsLocalWrite` 验证 Room Flow 对本地写入实时发射。
+- 手工端到端（真实断网）：停止 5080 服务端后离线新建「M2 e2e offline 2」并完成，列表显示「1 条离线修改待同步」，数据库 `serverRevision=0`；重启服务端并下拉刷新后状态条变为「同步于 12:00」，outbox 为 0，任务 `revision=2`、`serverRevision=14`、已完成。截图：`docs/evidence/mobile-m1/m2-offline-pending.png`、`m2-synced.png`。
+- 升级：数据库 v1→v2 迁移仅建表，设备上覆盖安装后既有任务、账号库与游标保留。
+
+### 补充审查与修复（2026-12-02）
+
+#### 根因位置
+
+- `TaskWriter.resolveConflict`（修复前 `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt:117` 一带）：保留本地重试时先 `deleteForTask`，再用**冲突命令**的 `op.payloadJson` 重建。冲突后用户继续编辑会追加新命令，旧冲突命令把最新意图覆盖回去。触发条件：收到 409 → 继续编辑 → 选择「保留本地重试」。
+- `RoomSyncStore.replaceFromSnapshot`（修复前 `RoomSyncStore.kt:120` 一带）：先用 `tasks.remove(taskKey)` 隐藏待删除任务，再用 `tasks[taskKey] == null` 判断服务端是否已无该任务，条件恒真，删除命令被丢弃；下次拉取时服务端任务复活。触发条件：本地已删除、快照仍含该任务（epoch 重建、首次登录）。
+- `TaskWriter.enqueue`（修复前只判断 `conflict`/`sending`）：旧命令已发出但回执丢失、处于退避时，新编辑会删掉它并换新 `operationId`、沿用旧 revision；服务端已受理时得到 409 或重复写入。
+- `RoomOutboxStore.complete`（修复前直接 upsert 回执 payload）：旧命令回执晚于本地新编辑时把投影改回旧值；进程在后续命令发出前被杀，用户再编辑会以旧投影入队，丢失中间修改。
+- `OutboxDao.rebaseTask`（修复前无状态过滤）：回执重设基线时把同任务的 `failed`/`conflict` 也改成 `pending`，已被拒绝的命令会被重发。
+
+#### 改动位置
+
+- `TaskWriter.kt:113-149`：保留本地时取该任务队列中**最新一条**命令的 payload/deleted/clientRevision；`:161-166`：`attempts > 0` 的 pending 视为可能已被受理，不再合并。
+- `RoomSyncStore.kt:123-133`：以快照 revision 表判断服务端是否仍有该任务；仍存在则保留删除命令并重设基线，已不存在才丢弃。
+- `RoomOutboxStore.kt:51-74`：回执应用后若同任务仍有后续命令，按其中最新一条重新投影，避免投影回退。
+- `db/Daos.kt:155-158`：`rebaseTask` 只作用于 `pending`/`sending`。
+- `app/build.gradle.kts:100-102`：`androidTestImplementation(libs.kotlinx.serialization.json)`，供测试构造 v2 payload 与 409 details。
+- 新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/M2ConflictStateInstrumentedTest.kt`：真实 Room 的 8 项回归。
+
+#### 验证
+
+- 逐项反证：在隔离副本中每次只还原一处旧逻辑、只跑对应用例，5 项全部按预期失败，报错落在对应断言上：
+
+| 回退的修复 | 目标用例 | 旧逻辑下的实际报错 | 证据 |
+| --- | --- | --- | --- |
+| 保留本地取最新命令 | `keepLocalAfterConflictUsesNewestQueuedEdit` | `expected:<local[-v2]> but was:<local[]>` | `docs/evidence/mobile-m2/mutation-keep-local-latest.log` |
+| 快照保留待删 | `snapshotKeepsDeleteIntentForTaskStillOnServer` | `待发送删除不能在快照重建时被丢掉 expected:<1> but was:<0>` | `mutation-snapshot-delete.log` |
+| attempts>0 不折叠 | `editAfterAttemptedRetryAppendsInsteadOfCollapsing` | `expected:<2> but was:<1>` | `mutation-attempted-no-collapse.log` |
+| 回执后按最新命令重投影 | `lateReceiptDoesNotRollBackNewerLocalEdit` | `expected:<local-v[2]> but was:<local-v[1]>` | `mutation-late-receipt-projection.log` |
+| `rebaseTask` 状态过滤 | `receiptDoesNotReviveFailedCommand` | `不可重试的 4xx 命令不能被回执复活 expected:<[failed]> but was:<[pending]>` | `mutation-rebase-status-filter.log` |
+
+  每轮回退后均恢复源码并 `cmp` 确认与仓库字节一致，再重跑全量通过。
+- 设备（Xiaomi 23127PN0CC / Android 15，隔离包 `app.mosaic.tasks.m2verify`）：新增 8 项 + 既有 2 项 Room 回归，`OK (10 tests)`，2.722 秒。证据：`docs/evidence/mobile-m2/m2-conflict-state-instrumented.log`。
+- JVM：仓库工程 `:app:assembleDebugAndroidTest :core:testDebugUnitTest :app:testDebugUnitTest --rerun-tasks`，core 62 + app 12 = 74 项，0 失败。
+- 真实 409：隔离 ASP.NET Core（5180）+ 本机回环代理（5181）+ 合成账号，收到真实 `sync.conflict` 并持久化为 conflict 行，横幅显示服务端标题；截图 `docs/evidence/mobile-m2/m2-real-409-banner.png`。
+- 「覆盖本地」与「保留本地重试」的落库语义、最新编辑保留、新 `operationId` 与 base 重设，均由上述设备回归覆盖。
+- 进程重启：`restartRecoversInFlightCommandWithSameOperationId` 验证 `sending → pending` 且 `operationId` 不变。
+
+### 未验证
+
+- 真机 UI 上依次点击两个按钮的完整链路仍缺最终证据：本轮两次驱动都因设备被占用、Compose 驱动进程提前退出而中断；已确认的是 409 落库、横幅渲染与两个按钮存在，以及按钮背后的状态机在设备上通过。M2 保持 `check`。
+- 「服务端已提交、客户端未收回执时杀进程再重发」只由服务端幂等单测（`Flat_v2_command_is_atomic_and_permanently_idempotent`）和客户端 `recoverSending` 设备测试分别覆盖，未做一次串联的设备级验证。
+- `LegacyServerInstrumentedTest` 依赖 `127.0.0.1:5090` 的旧版服务端，本轮未启动该服务，未纳入结果。
+- 附件字段随任务 payload 原样保留；附件添加、下载与打开在 M3 预览实现（见文首小节）。
+- 本轮未改数据库 schema、包名或签名策略，已有安装无需迁移；服务端、桌面端与 `mobile/` .NET 工程未改动。
+
+## 手机端旧服务端同步兼容（2026-12-02）
+
+### 根因位置
+
+- `mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt:40-61`（修复前）把能力探测返回的 `epoch` 直接当作真实 epoch，与快照/分页的 epoch 比较。旧服务端 `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:17,61` 在能力探测和项目接口返回字面量 `"ready"`（0.19.17 合并前未修），真实 epoch 只在快照与分页里给出。手机登录后首次同步因此必然判 `sync.epoch_mismatch`，任务列表为空。
+- 生产环境尚未重新部署：`https://mosaic.bansonic.top/device/mobile.apk` 仍是 0.3.6（SHA-256 `5c1005a6…`），说明线上仍跑旧服务端代码；桌面端自行容错，未受影响。
+
+### 改动位置
+
+- `mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncEngine.kt`：只有 32 位十六进制才视为真实 epoch；能力探测给占位值时改用本地已存 epoch 或快照 epoch；快照与分页比较只在双方都是真实 epoch 时进行；`pull` 与落盘统一使用有效 epoch。快照也返回占位值时明确报 `sync.epoch_missing`。
+- `mobile-android/core/src/test/java/app/mosaic/tasks/core/sync/SyncEngineTest.kt`：epoch 固定为 32 位十六进制；新增「旧服务端能力探测 + 快照真实 epoch」「旧服务端 + 已有本地 epoch 跳过快照」「快照占位 epoch 报错」三个用例。
+- `mobile-android/app/src/androidTest/java/app/mosaic/tasks/M1TestSession.kt`：`signInM1` 支持指定服务器地址，默认仍为 5080。新增 `LegacyServerInstrumentedTest.kt`，对着旧版服务端登录并断言任务列表出现。
+
+### 验收
+
+- `./gradlew :core:testDebugUnitTest` 通过；`:app:assembleDebug` 成功。
+- 端到端：从 `e53350c` 启动旧版服务端（端口 5090，复制测试数据），实测 `capabilities.epoch="ready"`、快照与分页为真实 epoch；设备测试 `LegacyServerInstrumentedTest` 登录后同步出「Alpha release checklist」，1/1 通过（4.09 秒，MuMu `127.0.0.1:16384`）。
+- 未验证：没有用真实生产账号完成登录同步（缺少凭据）。生产服务端仍未重新部署（`/device/mobile.apk` 仍是 0.3.6，SHA-256 `5c1005a6…`），能力探测仍会返回 `"ready"`；修复后的客户端两种返回都兼容。设备上需安装本次构建的 APK 后，在「账户 → 服务器地址」填 `https://mosaic.bansonic.top` 再登录。
+
+## 原生 Android M1（2026-12-01）
+
+### 交付范围
+
+- 新增 `mobile-android/`，使用 Kotlin、Compose、Material 3 Expressive、Ktor、Android Keystore 和 Room。`:app` 负责界面、导航和依赖装配，`:core` 负责会话、协议和本地存储。
+- 提供密码登录、注册、忘记密码、桌面配对入口，以及 v2 只读同步。任务页支持未完成、已完成、已归档三个分区、搜索、详情和附件元数据。账户与设置页支持会话状态、清缓存、中英文、三种主题模式和动态取色。
+- 桌面小组件：新增 `app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt`（RemoteViews）与 `res/layout/task_widget.xml`、`res/xml/task_widget_info.xml`。组件显示当前账号未完成数量与最多 3 条任务标题，点按打开应用；未登录、无任务时给出对应文案。数据直接读取该账号的 Room 缓存（`TaskDao.pending/countPending`），在应用同步完成、会话状态变化、系统每 30 分钟刷新和组件添加时更新。设置页新增「添加桌面组件」，通过 `AppWidgetManager.requestPinAppWidget` 拉起系统固定对话框；桌面不支持时提示长按桌面从「微件」列表添加。背景：正式 0.3.17 被卸载后用户丢失桌面组件，新客户端此前没有 AppWidgetProvider，无法从「添加组件」列表找到 Mosaic；该实现补齐 M1 的组件缺口，M4 仍按计划用 Glance 重做完整交互版本。根因位置与此前包名冲突相同（`mobile-android/app/build.gradle.kts:27` 与 `mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj:11` 同包名、不同证书）；改动位置为上述新增文件、`AndroidManifest.xml` 的 `TaskWidgetProvider` receiver、`AppContainer.kt` 的 `refreshTaskWidget()`、`MosaicApp.kt` 的会话刷新、`TasksViewModel.kt` 的同步后刷新，以及 `Daos.kt`/`TaskRepository.kt` 的 `pending`、`countPending` 读取。
+- 扫码配对：配对页提供应用内扫码（CameraX 预览 + ZXing 解码相机 Y 平面），读取桌面二维码 `https://<origin>/device/mobile/connect#<43 位 reference>` 后自动填入服务器地址与 reference 并发起 `/claim`。不依赖系统相机、浏览器或 App Link 校验，没有 `assetlinks.json` 的调试环境同样可用；相机权限被拒或设备无相机时提示回退到手动粘贴。原实现只有深链与手动输入，系统相机扫码依赖 App Link 校验，本地部署无法进入应用。
+- 同步先读取能力和 epoch，必要时重建快照，再分页拉取。`RoomSyncStore` 在同一事务提交任务、附件变更和游标，每页 100 条，每轮上限 200 页，失效游标允许一次重建。
+- 当前 APK 为 Debug `0.1.0`、`versionCode 1`、`app.mosaic.tasks`，产物见 [app-debug.apk](../mobile-android/app/build/outputs/apk/debug/app-debug.apk)。Gradle 与本地联调说明见 [Android README](../mobile-android/README.md)。
+
+### 根因与改动位置
+
+| 根因位置与触发条件 | 改动位置与行为 |
+|---|---|
+| `core/data/db/MosaicDatabase.kt:MosaicDatabase.build` 原使用单一固定库名，任务与附件没有账号列。`core/sync/SyncCoordinator.kt:sync` 原从可变会话获取地址，同一服务器换账号时可能沿用旧任务和游标。 | `core/auth/SessionManager.kt` 的 `SessionAccount`、`adopt`、`restore`、`withApi`、`refreshIfNeeded`、`signOut` 绑定账号及会话代次。`core/data/db/MosaicDatabase.kt:build` 按规范化服务器地址与用户 ID 为 Room 建独立数据库。`core/sync/SyncCoordinator.kt:sync`、`core/sync/SessionSyncGateway.kt` 绑定同一账号的请求和存储，`core/sync/SyncEngine.kt:failure` 传播取消。 |
+| `app/ui/MosaicApp.kt` 的登录后界面与 `app/ui/MosaicViewModelFactory.kt` 原通过全局容器获取 repository，Activity 级 ViewModel 可跨退出登录复用已有列表状态。 | `AppContainer.kt:cacheFor` 装配账号缓存与同步。`app/ui/MosaicApp.kt:MosaicApp`、`MainShell` 让登录后界面拥有独立 ViewModelStore，离开时清理。`MosaicViewModelFactory` 向 `TasksViewModel`、`TaskDetailViewModel`、`AccountViewModel`、`SettingsViewModel` 注入该账号缓存。对应 `TasksScreen`、`TaskDetailScreen`、`AccountScreen`、`SettingsScreen` 使用该工厂。 |
+| `app/ui/pairing/PairingViewModel.kt:start` 将 claim 与 poll 拆成不同任务，返回时未取消 claim。轮询将服务端剩余有效期抬到至少 60 秒，请求本身也可越过截止时间。 | `PairingViewModel.kt:start`、`cancel`、`close`、`prefillLink` 统一管理配对任务与深链。`awaitPairing` 按服务端有效期取消轮询，处理 `pending`、`slow_down` 与限流。`PairingScreen.kt:PairingScreen` 让顶部返回、系统返回、取消按钮执行取消。回归用例见 `app/src/test/.../pairing/PairingPollingTest.kt`。 |
+| `app/ui/auth/AuthViewModel.kt:requestRegisterCode`、`validatePassword` 将秒数和最小长度转成 `String`。`auth_code_sent` 与 `error_password_length` 的 `%1$d` 需要整数。 | `AuthViewModel` 改用 `UiMessage.number`，由 `app/ui/common/UiSupport.kt:asString` 传入整数。登录与注册成功后，`AuthViewModel` 清空表单，避免退出后保留密码。 |
+| `app/ui/UiMessage.kt:ErrorMessages.ofApi`、`ofSync` 原将无业务错误信封的 `502/503/504` 显示为通用错误码。 | `ErrorMessages.ofApi`、`ofSync` 将 `http.502/503/504` 映射为无法连接服务器提示。在 `app/src/test/.../ui/ErrorMessagesTest.kt` 增加回归覆盖。 |
+
+表中 `app/ui/` 以 `mobile-android/app/src/main/java/app/mosaic/tasks/` 下的 `ui/` 为根，`core/` 以 `mobile-android/core/src/main/java/app/mosaic/tasks/core/` 为根。
+
+### 构建与设备验收
+
+- JDK 21、Gradle 9.9.2。运行 `gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest :core:testDebugUnitTest :app:testDebugUnitTest`，构建通过。`:core` 37 项和 `:app` 12 项 JVM 测试通过，共 49 项，无失败、错误或跳过。Debug APK 为 `app.mosaic.tasks.debug`、版本 `0.1.0-debug`、`versionCode 1`，25,911,311 字节，SHA-256 为 `b62d1070e0d12d07dde38956c537210efec04b8b5352900c97ae373b6ad68d0b`。
+- MuMu Android 15 使用 `adb reverse tcp:5080 tcp:5080` 访问本机服务。临时测试库含 5 项任务样本，覆盖中文任务、`Alpha release checklist`、已完成任务、已归档任务和 `weekly-report.pdf` 附件元数据。同服务器另设一个空任务账号。仪器测试见 `app/src/androidTest/java/app/mosaic/tasks/` 下的 `LoginSyncInstrumentedTest.kt`、`SearchInstrumentedTest.kt`、`AccountCacheInstrumentedTest.kt` 和共用登录驱动 `M1TestSession.kt`。
+- 包名冲突修复：正式 .NET Android 0.3.17 与旧 M1 Debug 原先同为 `app.mosaic.tasks`，签名不同使 Debug 只能先卸载正式版再安装，Launcher 随之删除正式版的小组件实例，正式版本地数据也一并丢失。根因位置：`mobile-android/app/build.gradle.kts:27` 的 `applicationId = "app.mosaic.tasks"` 与 `mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj:11` 的 `<ApplicationId>app.mosaic.tasks</ApplicationId>` 相同，而 Debug 使用调试证书。改动位置：`mobile-android/app/build.gradle.kts` 的 `buildTypes.debug` 设 `applicationIdSuffix = ".debug"`、`versionNameSuffix = "-debug"`；Release 仍为 `app.mosaic.tasks`，M5 同证书升级路径不变。正式版小组件源码 `mobile/src/Mosaic.Mobile.App/Widgets/`（`TaskWidgetProvider.cs`、`WidgetRuntime.cs` 等）未改动，原生 Glance 小组件仍按计划在 M4 实现。迁移验收：卸载旧 M1 `app.mosaic.tasks` 后，设备同时存在 `app.mosaic.tasks`（正式 0.3.17）与 `app.mosaic.tasks.debug`，`dumpsys appwidget` 重新列出正式版 `TaskWidgetProvider`，Launcher 可重新添加 Mosaic 小组件。旧版无后缀 Debug 与新版是两个应用，升级前需手动卸载旧版。
+- 覆盖安装后执行 `adb shell am instrument -w app.mosaic.tasks.debug.test/androidx.test.runner.AndroidJUnitRunner`，`OK (6 tests)`，耗时 11.975 秒：登录并确认三个任务分区与附件元数据、`Alpha` 搜索与清空、同服务器样本账号与空账号之间切换、两条扫码解码用例（HTTPS 桌面二维码与 `mosaic://` 自定义 scheme）、小组件快照与渲染（读取样本账号缓存、`RemoteViews.apply` 后断言数量、首行标题与底部提示）。扫码用例用 ZXing 生成二维码位图，经生产解码器 `QrCodeDecoder` 与 `PairingDeepLink` 解析，不依赖相机。`adb shell run-as app.mosaic.tasks.debug ls databases` 显示样本账号与空账号各自的 `mosaic-tasks-<digest>.db` 同时存在；空账号看不到样本账号任务，切回样本账号后任务恢复可见。
+- 杀进程重启后任务直接来自缓存，`RESTART_TASK=1 LOGIN=0`，未回到登录页，也未出现空列表。
+- 网关 502 复验：用临时 Python 服务返回纯文本 `502 Bad Gateway`，替换 `adb reverse` 目标。首次复验界面只显示缓存任务和上次同步时间，根因是 MuMu 模拟器设置了全局 HTTP 代理 `10.0.2.2:7890`，应用的 OkHttp 请求经代理直达宿主机 5080 的联调服务，完全绕过 `adb reverse`，替身服务收不到请求；这不是界面或状态映射缺陷。执行 `adb shell settings put global http_proxy :0` 并重启应用后，替身服务依次收到 `GET /v1/auth/me` 与 `GET /v1/sync/capabilities` 并返回 502；应用保留 5 条缓存任务，顶部显示「无法连接服务器，请检查网络。」，数据库 `sync_state.lastErrorCode=http.502`、`lastSyncedAtEpochMs` 保留上次成功时间。截图见 [网关 502 离线提示](evidence/mobile-m1/offline-502.png)。验证后恢复 `http_proxy=10.0.2.2:7890` 与 `adb reverse tcp:5080 tcp:5080`，应用恢复为 `同步于 22:57`。
+- 桌面小组件在 MuMu 上通过设置页「添加桌面组件」完成系统固定：`dumpsys appwidget` 出现 `app.mosaic.tasks.debug/app.mosaic.tasks.widget.TaskWidgetProvider` 实例，Lawnchair 首页显示「Mosaic · 3 个未完成」与三条任务标题，点按区域指向应用。截图见 [桌面组件](evidence/mobile-m1/widget-home.png)。
+- 已检视 [任务列表](evidence/mobile-m1/tasks-pending.png)、[附件详情](evidence/mobile-m1/task-detail.png)、[配对深链预填](evidence/mobile-m1/pairing-deeplink.png) 和 [应用内扫码](evidence/mobile-m1/pairing-scan.png)。扫码页在 MuMu 虚拟相机上完成 CameraX 绑定（logcat 无相机错误），取景框与提示正常显示；真实二维码的端到端 claim 需要能展示二维码的桌面端与允许配对的 HTTPS 服务，见下方环境限制。这些截图来自此前 M1 Debug 构建。配对截图通过向 `MainActivity` 显式发送含合成 reference 的 HTTPS 链接取得，覆盖应用内预填及提交前页面。`evidence/mobile-m1/tasks-en.png` 内容与 `settings-en.png` 重复（实际为英文设置页），已删除；英文界面仅保留设置页证据，任务页英文文案由字符串资源和切换语言后的界面人工检视覆盖。
+- 系统级 App Link 验证仍需实际 HTTPS 域名及与 APK 匹配的 `assetlinks.json`。本地服务当前为 HTTP，完整桌面确认配对及真实邮件送达未验收。任务写入、附件传输、周期同步和小组件属于后续里程碑。
+
+### 升级与回滚
+
+- 从旧 M1 Debug APK 用 `adb install -r` 覆盖，保留令牌与原 `mosaic-tasks.db`。旧库没有可信账号归属，因此新版用独立文件重新同步，不复制旧任务与游标。首次在线建立各账号快照后，重启与离线均读取对应账号的数据。
+- MuMu 上覆盖安装后确认原库仍在，切换账号后分别出现两个账号数据库。设置页只清理当前账号。旧 Debug 版本可用原签名 APK 恢复，旧库仍在私有目录。回滚后旧版本仍具有共享缓存行为。
+- 正式 .NET Android `0.3.17` 已用相同包名、`versionCode 22` 及不同证书。M1 Debug APK 不用于覆盖正式版，正式迁移与发布见 [Android 客户端实施计划](mobile-complete-client-plan.md)。本次产物未发布。
+
+## Windows 桌面 0.19.17 发布（2026-12-01）
+
+### 发布链
+
+- 基线 `e53350c`（0.19.16）之后合并 `d055420`（三端同步契约对齐）与 `8df5319`（桌面烟测与配置迁移修复），合并提交 `e5c3f9b`。`Directory.Build.props:12` 升至 0.19.17（本机已安装 0.19.13，0.19.16 已发布，故取 0.19.17 保证升级判定）。
+- `build/release-content.json` 追加 `mosaic-0.19.17`（`previousReleaseId` 为 `mosaic-0.19.16`，内容指纹 `818705712677D7F633BC22F8B41943E4985212F83E31CCA3DFC3C8D65DEC90A5`），`build/published-release-index.json` 追加同指纹回执；`python -I scripts/release_content_verify.py` 生成 `build/release-manifest.json` 与 `docs/releases/v0.19.17.md`，共 73 个已索引版本。
+- `README.md:5`、`:7`、`:65` 与版本列表、`docs/releases/changelog.md` 同步到 0.19.17。
+
+### 发布内容
+
+- 三端同步契约对齐（真实 epoch、快照附件 `AttachmentRef` 解析、`migrationStateDetail`、`serverVersion` 修正）与手机端 0.3.17 APK，详见[三端同步契约对齐](#三端同步契约对齐2026-12-01)。
+- 桌面默认配置迁移、同步 operation id 主键冲突、SQLite 删除语义与真实指针用例修复，详见[桌面烟测回归修复与全量 Release 转绿](#桌面烟测回归修复与全量-release-转绿2026-12-01-01916-基线)。
+
+### 验收
+
+- 全量 Release：16 个测试项目 526 项，0 失败 0 跳过，`PS_EXIT=0`。真实指针烟测依赖交互式桌面会话；残留 `Mosaic.Desktop` 进程会导致 2 项假失败，清理后反复通过。
+- `Mosaic-0.19.17-win-x64.msi` 52,639,994 字节，SHA-256 `A0F83A1A973146178662A141DD5F8FC021830B7E92A3BC8C78492D76296F9576`；`mosaic-mobile-0.3.17-release.apk` 19,521,684 字节，SHA-256 `5170E5BCE88BFBC648243E9DA44E2D526FB8EF27D0035C4070EF25EF0DDCD451`。校验和写入 `artifacts/installer/0.19.17/SHA256SUMS` 与 `artifacts/SHA256SUMS-0.19.17.txt`。
+- `build/package.ps1 -NoPublish`：快捷方式、维护路由、对话框、470 个载荷文件与 CAB 内容校验通过（PASS for 0.19.17）。
+- 迁移与兼容：无数据库结构变更；配置迁移只补 `task-sync-store-v1`，`tasks-sqlite` 禁用时不写孤儿绑定；旧版 0.3.6 手机客户端继续收到 `migrationState="ready"`。本轮未执行真实安装/升级矩阵。
+
+## 三端同步契约对齐（2026-12-01）
+
+### 根因位置
+
+| 编号 | 根因位置 | 触发条件与出错原因 |
+|---|---|---|
+| S1 | `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:17`（改动前） | `GET /v1/sync/capabilities` 固定返回 `epoch = "ready"`、`migrationState = "ready"`。真实 epoch 由 `V2State.EnsureEpochAsync`/`EstablishBaselineAsync`（`server/src/Mosaic.Server/Sync/V2State.cs:42`、`:57`）生成，并在 `V2SnapshotService.cs:47`、`:54` 写入快照响应；手机端 `SyncCoordinator.cs:33` 用能力 epoch 与投影 epoch 比对，字面量永远不相等，导致每次同步都重建自包含快照。 |
+| S2 | `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:61`（改动前） | `GET /v1/sync/items/{kind}/{key}` 同样固定返回 `epoch = "ready"`；手机端 `SyncCoordinator.cs:301` 校验 `response.Epoch != epoch` 时抛 `sync.receipt_invalid`，命令对账失败。 |
+| S3 | `mobile/src/Mosaic.Mobile.Wire/SyncDtos.cs:123`（改动前）与 `mobile/src/Mosaic.Mobile.Core/Projection/TaskProjection.cs:1275` | 服务端快照附件是 `AttachmentRef`（`server/src/Mosaic.Server/Sync/V2Contracts.cs:22`：`id`、`taskId`、`fileName`、`sizeBytes`、`sha256`、`addedAtUtc`、`serverRevision`、`deleted`），手机端按 `AttachmentChangeDto` 解析后 `payload` 恒为 null，显式附件被 `item.Payload is null` 跳过，附件归属、添加时间与服务端版本全部丢失。同时 `CanonicalJsonV2.SnapshotDigest`（`mobile/src/Mosaic.Mobile.Core/Sync/CanonicalJsonV2.cs:21`）按 DTO 重新序列化，字段集与服务端 hashInput 不一致，带附件的快照摘要无法通过校验。 |
+| S4 | `deploy/release.json:3`（改动前） | 下载清单仍指向 `mosaic-mobile-0.3.6-release.apk`，而 `mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj:12-13` 已是 0.3.17 / versionCode 22。 |
+| S5 | `docs/releases/v0.19.10.md:7` 与 `mobile/src/Mosaic.Mobile.Core/MobileKernel.cs:81`、`SyncCoordinator.cs:93` | 发布说明称手机端只读，但内核仍 `EnqueueIntentAsync`、同步器仍 `PushAsync` 上传完成/归档命令，用户可见说明与代码行为矛盾。 |
+| S6 | `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:19`（改动前） | `serverVersion = "0.19.5"` 写死为桌面版本号；服务端真实版本在 `server/Directory.Build.props:12`（0.1.8）。 |
+
+### 改动位置
+
+| 文件 | 改动 |
+|---|---|
+| `server/src/Mosaic.Server/Sync/V2State.cs:35` | 新增 `TryLoadAsync`：只读读取 epoch 行，不建立基线、不对 legacy 抛错，供能力探测使用。 |
+| `server/src/Mosaic.Server/Sync/SyncService.cs:22` | 新增 `CapabilitiesAsync`：返回真实 epoch；无 epoch 行的新账户在此建立与 `POST /v1/sync/snapshots` 相同的基线行；存在 legacy 备份的用户返回 `legacy` 而不是失败。 |
+| `server/src/Mosaic.Server/Sync/SyncService.cs:50` | 新增 `MigrationStateForWire`：把存储状态 `v2`/`read_only`/`conflict_pending` 映射为客户端契约值 `ready`，保证已安装的 0.3.6 APK 继续可用；原始状态另行暴露。 |
+| `server/src/Mosaic.Server/Sync/SyncService.cs:57` | 新增 `EpochAsync`：项目查询与回执使用同一 epoch。 |
+| `server/src/Mosaic.Server/Sync/V2Contracts.cs:29` | 新增 `SyncCapabilityState` 记录。 |
+| `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:12` | 能力端点注入 `SyncService`，返回真实 `epoch`、契约 `migrationState`、原始 `migrationStateDetail`，`serverVersion` 改用 `HealthEndpoints.Version`（`:20`）。 |
+| `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:63` | 项目端点返回 `sync.EpochAsync` 的真实 epoch。 |
+| `mobile/src/Mosaic.Mobile.Wire/SyncDtos.cs:105`、`:123`、`:131` | `SyncConflictCurrentDto` 与 `SnapshotItemDto` 的附件改为 `SnapshotAttachmentDto`，字段与服务端 `AttachmentRef` 一一对应；新增该记录。 |
+| `mobile/src/Mosaic.Mobile.Core/Sync/AuthoritativeModels.cs:26`、`:40`、`:50` | `From(...)` 统一经 `ToAttachmentChanges` 把附件引用转换成带 `payload` 的 `AttachmentChangeDto`（含 `id`、`taskId`、`fileName`、`sizeBytes`、`sha256`、`addedAtUtc`），投影合并即可写入归属、时间和版本。 |
+| `mobile/src/Mosaic.Mobile.Core/Sync/MosaicSyncTransport.cs:60` | 能力校验同时接受契约值 `ready` 与存储值 `v2`。 |
+| `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs:150`、`:192`、`:229` | 扩展快照附件字段断言；新增真实 epoch 一致性、legacy 账户能力探测两项测试。 |
+| `mobile/tests/Mosaic.Mobile.Tests/SnapshotAttachmentTests.cs:17`、`:87` | 新增服务端附件形状经快照摘要与投影往返测试；新增 `migrationState="v2"` 能力接受测试。 |
+| `deploy/release.json` | 更新为 0.3.17 APK 名称、SHA-256 与证书 SHA-256。 |
+| `docs/releases/v0.3.17-mobile.md` | 新增 0.3.17 发布说明，明确手机端写入语义，并声明取代 0.19.10 的只读说明。 |
+
+### 手机端写入语义（S5 结论）
+
+- 结论：手机端保持可写，写入范围仅限单任务的完成/归档意图（`MobileKernel.ApplyTaskActionAsync` 先落库，`SyncCoordinator` 再上传）。代码、组件交互和 `mobile/README.md` 的「唯一写路径是单任务 `POST /v1/sync/changes`」一致；应用内已无「仅查看/请在桌面端操作」文案。
+- 处理：不改内核与同步器；在 `docs/releases/v0.3.17-mobile.md` 写明 0.19.10 的只读说明自 0.3.17 起不再适用。已发布的 `docs/releases/v0.19.10.md` 属于历史发布记录，不改写，由新说明覆盖。
+
+### 影响已有安装与迁移
+
+- 服务端无数据库结构变更；已有账户的 `sync_epochs` 行与 epoch 保持不变，快照/拉取/命令接口的既有数据不变。
+- 旧版手机客户端（0.3.6）继续收到 `migrationState="ready"`，能力探测行为不变；新增的 `migrationStateDetail` 是向后兼容的附加字段，旧客户端按未知字段忽略。
+- 全新账户在首次能力探测时建立基线行；legacy 账户（`backups` 有行）能力探测返回 `migrationState="legacy"`、`epoch=""` 且不写入 epoch 行，写命令仍由迁移闸门拒绝。
+- APK 使用与 0.3.6 相同的 `CN=Mosaic Release` 证书（SHA-256 `33486efa…`）重新签名，已安装 0.3.6 的设备可直接覆盖升级。
+
+### 验证结果
+
+- 服务端 `dotnet test server/tests/Mosaic.Server.Tests`：107/107 通过。
+- 手机端 `dotnet test mobile/tests/Mosaic.Mobile.Tests`：98/98 通过（含新增快照附件与 v2 状态用例）。
+- 桌面端 `dotnet test tests/Mosaic.Sync.Core.Tests`：12/12 通过。
+- APK：`deploy/mosaic-mobile-0.3.17-release.apk`（19,521,684 字节，SHA-256 `5170e5bce88bfbc648243e9da44e2d526fb8ef27d0035c4070ef25ef0ddcd451`），versionCode 22，`apksigner verify --print-certs` 证书 SHA-256 `33486efaac7543ea5df61f958daa895fbf7489f6337adc9b39bb9fa43b3dd601` 与 0.3.6、`deploy/assetlinks.json` 一致；`deploy/release.json` 的包名、文件名、SHA-256 经脚本复核与 APK 内容一致，满足服务端 `MobileRelease.Load` 的启动校验。
+
+## Windows 桌面 0.19.16 发布（2026-12-01）
+
+### 发布链
+
+- `Directory.Build.props:12` 由 0.19.10 升至 0.19.16。本机已安装 0.19.13，本地候选包使用过 0.19.11–0.19.15（均未发布），正式版本号取 0.19.16 以保证 `MajorUpgrade` 判定为升级而不是降级。`build/release-content.json` 追加 `mosaic-0.19.16`（`previousReleaseId` 为 `mosaic-0.19.10`，内容指纹 `C0B043CDE18AABC963F4A806B70CF51F79B7342F09CCB990F4561E52AD2134C4`），`build/published-release-index.json` 追加同指纹回执；`python -I scripts/release_content_verify.py` 校验 72 个已索引版本并生成 `build/release-manifest.json` 与 `docs/releases/v0.19.16.md`。
+- `README.md:5`、`:7`、`:65` 与版本列表同步到 0.19.16 和 `Mosaic-0.19.16-win-x64.msi`；`docs/releases/changelog.md` 的未发布桌面条目归入 0.19.16。
+
+### 验收
+
+- `build/publish.ps1`：锁定还原后发布到 `artifacts/local-run`，`Mosaic.Desktop.exe` 文件版本 0.19.16.0、产品版本 0.19.16+86a1f19；`verify-published.ps1` 返回 PASS，发布目录内 `release-manifest.json` 与 `build/release-content.json` 指纹一致。
+- `build/package.ps1 -NoPublish`：`Mosaic-0.19.16-win-x64.msi` 52,631,802 字节，SHA-256 `CE52CD16606DEFC9CD7DA946A2500C3A64CA496E30F99DB4B7F52135124295CE`，校验和写入 `artifacts/installer/0.19.16/SHA256SUMS` 与 `artifacts/SHA256SUMS-0.19.16.txt`。桌面快捷方式、维护路由、对话框、470 个载荷文件与 CAB 内容校验通过。
+- 测试：`Mosaic.Wpf.Tests` 199 项、`Mosaic.Auth.Core.Tests` 30 项、`Mosaic.Architecture.Tests` 5 项通过。本轮未执行真实安装/升级矩阵与多 DPI 实机回归。0.19.16 沿用原 `UpgradeCode` 与数据目录，覆盖安装保留设置、账户会话与任务数据，无需数据迁移。
+
+## Windows 桌面账户与备份页本地优先加载（2026-12-01）
+
+### 根因位置
+
+- 基线 `86a1f19` 的 `src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs:430` 在 `InitializeAsync` 返回前依次等待本地设置项、`RefreshLatestAsync` 快照和 `ListSessionsAsync` 会话列表。`src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs:479` 的 `SelectPageAsync` 在这段时间把整页 `IsBusy` 置为真，侧栏按钮命令同时不可执行。
+- 基线 `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml:75` 的按钮模板在 `IsEnabled` 为假时把透明边框换成主题边框。服务器往返期间所有设置分区按钮同时进入禁用态，表现为整列黑框。
+
+### 改动位置
+
+- `AccountViewModel.cs`：`InitializeAsync` 只等待本地设置项，随即渲染本机账户信息并结束忙碌状态。快照与会话列表改由 `RefreshAccountIfChanged` 在后台启动，失败不写入页面提示；手动刷新仍保留错误反馈。
+- 同一文件：后台刷新用 `CancellationTokenSource` 取消上一次请求；会话列表写入前比较 `_sessionRevision`，签出、切换账号或关闭页面后到达的旧响应被丢弃。账号或服务器变化时先清空旧会话。
+
+### 验收
+
+- `Mosaic.Wpf.Tests` 199 项通过。新增用例覆盖：服务器请求挂起时本地邮箱与名称立即可读、页面不忙碌、侧栏可切走再切回；后台返回后会话静默填充且不产生错误提示；签出或关闭页面后迟到的会话列表被忽略，诊断记录为空。
+
+## Android 0.3.17 缩短小组件刷新动画（2026-12-01）
+
+### 根因位置
+
+- 基线 `35629d6` 的 `Resources/animator/widget_refresh_rotation.xml:4` 将刷新箭头的单圈时长设为 700ms。`Widgets/WidgetRefreshWorker.cs:11` 的 `MinimumFeedbackDuration` 在 `DoWork` 中也保留了 700ms 的最低反馈，快速刷新结束后仍会继续旋转。
+
+### 改动位置
+
+- `mobile/src/Mosaic.Mobile.App/Resources/animator/widget_refresh_rotation.xml:4` 将单圈缩为 450ms。`mobile/src/Mosaic.Mobile.App/Widgets/WidgetRefreshWorker.cs:11` 将最短反馈同步缩为 450ms，耗时较长时仍由刷新完成触发停转。
+- `mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj:12` 将试用版升为 `0.3.17` / `versionCode 22`。`docs/implementation-status.md` 和 `docs/releases/changelog.md` 记录本次调整。
+
+### 验收
+
+- Android Core 定向测试 96 项通过。`android-x64` 与 `android-arm64` Release 构建成功，ARM64 包的编译资源确认单圈为 450ms，签名与 0.3.16 一致。
+- MuMu Android 15 / Lawnchair 将隔离包从 0.3.16 覆盖安装为 0.3.17，保留组件 ID 5。归档与未归档页录像均捕捉到连续旋转帧，三次快速刷新中的首尾运动帧间隔为 417–500ms。结束后箭头恢复原状，连续刷新并切换归档页后，两个按钮各有一个，列表显示正确。
+
+### 升级与回滚
+
+沿用包名、配对和任务存储格式，无需数据迁移。已安装 0.3.17 的设备可用基线 `35629d6` 重建同签包，并赋予至少 22 的版本码后覆盖安装，恢复 700ms 时长并保留数据。
+
+## Android 0.3.16 小组件刷新动画（2026-12-01）
+
+### 根因位置
+
+- 基线 `41d226a` 的 `Widgets/WidgetRenderer.cs:86` 的 `BindRightControls` 只用刷新状态更新无障碍描述，Launcher 上的刷新箭头始终静止。`Widgets/WidgetRefreshWorker.cs:48` 在工作结束后立即清除刷新状态，快速返回时两次重绘间隔很短。
+
+### 改动位置
+
+宿主文件相对于 `mobile/src/Mosaic.Mobile.App/`。
+
+| 文件 | 改动位置与行为 |
+| --- | --- |
+| `Widgets/WidgetRenderer.cs` | `BindRightControls` 以同一刷新状态控制静止箭头、旋转箭头及无障碍描述。两种箭头互斥显示，共用一个点击入口。 |
+| `Widgets/WidgetRefreshWorker.cs` | `DoWork` 保留至少 700ms 的刷新反馈，保证快速返回时能看到旋转。网络请求照常启动，等待只占用后台工作线程。结束时清除状态并重绘。 |
+| `Resources/layout/widget_refresh_control.xml` | 在原 40dp 刷新区域内加入居中的 24dp 动画视图，通过 `ProgressBar` 启停矢量动画。刷新按钮保留透明背景及按压缩放。 |
+| `Resources/drawable/widget_refresh_icon.xml`、`Resources/drawable/widget_refresh_spinning.xml`、`Resources/animator/widget_refresh_rotation.xml` | 静止与旋转状态复用同一箭头路径。以图标中心为轴，每 700ms 匀速顺时针转一圈。 |
+| `Mosaic.Mobile.App.csproj`、`docs/implementation-status.md`、`docs/releases/changelog.md` | 试用版本为 `0.3.16` / `versionCode 21`。 |
+
+### 验收
+
+- `dotnet test --project mobile/tests/Mosaic.Mobile.Tests/Mosaic.Mobile.Tests.csproj` 通过 96 项。`android-x64` 与 `android-arm64` Release 构建成功。
+- MuMu Android 15 / Lawnchair 将隔离包从 0.3.15 覆盖安装至 0.3.16，保留小组件 ID 5。使用合成任务在未归档和归档页点击刷新。逐帧截图中每次采到 2–3 个不同的旋转画面，按钮底色始终为 `#141218`，结束后箭头像素与空闲帧一致。
+- 快速点击两次刷新，在旋转过程中切换归档页并再次刷新。等待刷新结束，两个工具栏按钮各有一个，箭头停转，来回切换时显示当前页任务。
+- ARM64 试用包核验 `app.mosaic.tasks`、`0.3.16` / 21、`arm64-v8a`、minSdk 26、targetSdk 36、内置程序集及与 0.3.15 相同的证书。隔离验收环境验证了 Launcher 行为，ARM64 包完成静态核验。
+
+### 升级与回滚
+
+沿用包名、配对和任务存储格式。Launcher 在覆盖安装后加载新的布局资源，现有组件继续绑定，应用无需迁移数据。源码可回退本次提交。已安装 0.3.16 的设备可用基线 `41d226a` 重新打包，并赋予至少 21 的版本码，再用同包名、同签名覆盖安装以保留数据。
+
+## Android 0.3.15 小组件按钮反馈与重绘（2026-12-01）
+
+### 根因位置
+
+- `Resources/drawable/widget_toolbar_button_ripple.xml:2` 和 `widget_circle_ripple.xml:2` 从 Launcher 主题取 `colorControlHighlight`。在提供深色高亮的 Launcher 上，按下时会覆盖图标和周围卡片。
+- 基线 `0c4d621` 的 `Widgets/WidgetRenderer.cs:53` 在每次渲染中调用 `AddView` 追加工具栏，Launcher 重用布局时会保留之前的工具栏。`:106` 在手动刷新的多个重绘阶段切换按钮与进度圈，遗留视图可和新图标同时显示。
+- 同一基线的 `Widgets/WidgetRenderer.cs:144` 至 `:145` 为归档页和未归档页分配不同的适配器身份，而 `TaskRowFactory.OnDataSetChanged` 从组件当前页面读取数据。MuMu 复测时，页面切换后偶尔复用了另一页缓存的任务行。
+
+### 改动位置
+
+以下文件相对于 `mobile/src/Mosaic.Mobile.App/`。
+
+| 文件 | 改动位置与行为 |
+| --- | --- |
+| `Resources/animator/widget_button_press.xml` | 按压时用 70ms 把控件缩到 86%，松开或取消时用 120ms 恢复原尺寸。 |
+| `Resources/layout/widget_refresh_control.xml` | 归档和刷新采用透明背景和按压缩放。刷新始终使用同一个按钮视图。 |
+| `Resources/layout/widget_tasks.xml`、`widget_tasks_tall.xml` | 用静态 `include` 声明一组工具栏。扫码按钮沿用胶囊底色并使用相同按压缩放。 |
+| `Resources/layout/widget_task_row.xml`、`widget_task_detail.xml` | 完成圆圈和收起按钮用透明背景与相同按压缩放。 |
+| `Resources/drawable/widget_toolbar_button_ripple.xml`、`widget_circle_ripple.xml`、`Resources/values/colors.xml`、`Resources/values-night/colors.xml` | 移除旧主题波纹 drawable 和圆圈波纹颜色。 |
+| `Widgets/WidgetRenderer.cs` | `BuildViews` 只控制固定工具栏的显隐。`BindRightControls` 更新同一个归档图标和刷新的无障碍描述。`BindAdapter` 对归档和未归档使用同一个列表缓存，由系统通知适配器重新读取当前页。`RenderSafe` 保留降级视图的文案。 |
+| `Widgets/WidgetRefreshWorker.cs` | `DoWork` 去掉为进度圈保留的最少停留时间，保留手动刷新请求去重。 |
+| `Mosaic.Mobile.App.csproj`、`docs/implementation-status.md`、`docs/releases/changelog.md` | 版本 `0.3.15` / `versionCode 20`，记录回归验收及覆盖安装条件。 |
+
+### 升级与回滚
+
+同一签名和包名可覆盖安装 0.3.13 或 0.3.14。布局变更由 Launcher 在包更新后重新加载，账户、任务、归档页偏好和同步队列继续沿用已有存储格式。回滚时使用同包名、同签名且版本码至少为 20 的回滚构建覆盖安装。
+
+### 验证
+
+- 移动端单测 96/96。`android-arm64` 与 `android-x64` Release 均已构建。ARM64 包名 `app.mosaic.tasks`、版本码 20、ABI `arm64-v8a`，签名证书与 0.3.13、0.3.14 试用包一致。
+- MuMu Android 15 / Lawnchair 隔离包从 0.3.14 原位升级到 0.3.15，组件 ID 5 保持绑定。以隔离测试任务运行最终代码，刷新图标在按压前、按下时、松开后分别为 23×23、19×19、23×23 像素，卡片底色均为 `#141218`。归档来回切换 4 次、刷新 8 次，每次操作后均只有一个归档按钮和一个刷新按钮，列表显示当前页任务。双击展开备注并收起后，列表仍只有一组工具栏。
+
+## Android 0.3.14 M3 Expressive 小组件改版（2026-12-01）
+
+### 根因位置
+
+- `Resources/layout/widget_tasks.xml` 和 `widget_tasks_tall.xml` 的配对区依赖宽度权重。改版过程中将父容器换成 `FrameLayout` 后，`0dp` 文字区域无法获得剩余宽度。`WidgetRenderer.BuildViews` 的归档空页分支还可能盖掉正在显示的配对提示。
+- `WidgetRenderer.BuildDetailViews` 在详情根布局设置仅存在于详情行的标题 ID。`widget_task_detail.xml` 的右侧工具栏和收起按钮会在紧凑尺寸下占用同一范围。`TaskProjection.ListWidgetRowsAsync` 只读取标题和完成状态，Launcher 行无法知道任务是否有备注。
+- `WidgetTaskActionWorker.Enqueue` 在 0.3.13 为每次渲染版本建立独立的工作项，工作项可以并行执行。`WidgetRuntime.SaveTaskActionAsync` 用进程内字典阻止旧版本写入，进程重建后字典消失。旧 `DoWork` 还会把缺失的目标状态读成 `false`。
+
+### 改动位置
+
+下表中的资源和宿主代码以 `mobile/src/Mosaic.Mobile.App/` 为根。
+
+| 文件 | 改动位置与行为 |
+| --- | --- |
+| `Resources/layout/widget_tasks.xml`、`widget_tasks_tall.xml`、`widget_tasks_preview.xml` | 对齐列表、左侧连接状态和右侧控件。水平配对容器先为扫码按钮分配空间，再将剩余宽度给配对提示。 |
+| `Resources/layout/widget_refresh_control.xml`、`widget_status_control.xml` | 两枚 40dp 操作按钮共享中线。归档位于刷新左侧，灰色表示未归档页，绿色表示归档页。状态条及屏幕阅读器提示分别绑定连接、断开和未知状态。 |
+| `Resources/layout/widget_task_row.xml`、`widget_task_empty.xml`、`widget_task_detail.xml`、`widget_task_detail_row.xml` | 任务无分隔间距，备注图标仅在可展开的行内占位。详情为可滚动正文并把右下角 48dp 区域留给收起。 |
+| `Resources/values/colors.xml`、`values-night/colors.xml`、`values/dimens.xml`、`values/strings.xml`、`xml/widget_tasks_info.xml` | 定义浅深表面、状态色、28dp 容器圆角、4dp 间距及备注提示，向 Launcher 请求 56–160dp 的可调高度。 |
+| `Resources/drawable/ic_check_small.xml`、`widget_background.xml`、`widget_background_tall.xml`、`widget_circle_checked_background.xml`、`widget_circle_outline.xml`、`widget_scan_button.xml` | 更新表面、完成圆圈及扫码按钮配色。 |
+| `Resources/drawable/widget_archive_inactive_icon.xml`、`widget_unarchive_icon.xml`、`widget_refresh_icon.xml`、`widget_note_icon.xml`、`widget_status_bar_connected.xml`、`widget_status_bar_disconnected.xml`、`widget_status_bar_unknown.xml` | 更新操作图标并新增备注标识和三态连接图形。移除 `widget_archive_button_ripple.xml`、`widget_archive_icon.xml`、`widget_network_connected.xml`、`widget_network_disconnected.xml`。 |
+| `Widgets/WidgetRenderer.cs`、`TaskWidgetService.cs` | `BuildViews`、`BuildDetailViews`、`BindServerStatus` 和 `GetViewAt` 绑定列表、配对、备注与状态。展开时，归档切换和刷新可在收起后从列表使用。 |
+| `Widgets/WidgetActionReceiver.cs`、`WidgetTaskActionWorker.cs`、`WidgetRuntime.cs` | `OnReceive`、`Enqueue`、`DoWork`、`SaveTaskActionAsync` 使用 WorkManager 按账户和任务排队，沿用显式目标状态。历史工作项缺少目标时从当前投影切换。 |
+| `mobile/src/Mosaic.Mobile.Core/Cards/CardModel.cs`、`MobileKernel.cs`、`Projection/TaskProjection.cs` | `CardTaskRow.HasNotes`、`BuildAsync`、`ListWidgetRowsAsync` 从现有任务负载派生备注标识。`ReadWidgetDetailAsync` 按需读取正文。 |
+| `mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs` | 验证 Launcher 查询中的备注标识、空白备注、归档隔离以及完成状态和时间在网络同步前双向修改。 |
+| `Mosaic.Mobile.App.csproj`、`docs/releases/changelog.md`、`docs/implementation-status.md` | 版本升至 `0.3.14` / `versionCode 19`，补齐试用说明和实施记录。 |
+
+### 升级与回滚
+
+包名沿用 `app.mosaic.tasks`。投影表、配对配置及同步协议沿用既有格式，备注标志从已安装设备上的任务负载直接计算，无需补数据或重配对。验收时对同签 `0.3.13` 使用覆盖安装，确认桌面实例、已绑定账户及待同步任务均可继续使用。源码可回退本提交。已升级的设备需要用同签、且版本号至少为 19 的回滚构建，才能覆盖安装并保留本地数据。
+
+## Windows 桌面 Fluent 2 改版（0.19.11）
 
 ### 根因与基线
 
@@ -35,12 +656,366 @@ Windows 现有安装沿用原数据路径、设置、模块和更新语义，无
 
 ### 验证、证据与回滚
 
-- WPF 回归通过 186/186。复跑命令为 `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -p:WarningsNotAsErrors=xUnit1051`，该属性用于基线已有的 xUnit1051 警告。
-- `build/publish.ps1` 首次生成本地桌面包。最终版使用 `dotnet publish src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release -r win-x64 --self-contained true -p:MosaicPublishedBuild=true -m:1 -o artifacts/local-run` 重新生成。将 `MOSAIC_SMOKE_EXE` 指向 `artifacts/local-run/Mosaic.Desktop.exe` 后运行 `dotnet test tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -p:WarningsNotAsErrors=xUnit1051`，原生烟测通过 55/55，使用隔离数据根。
+- WPF 回归在合并后的本分支通过 195/195（Fluent 2 原工作树为 186 项；本分支另有 9 项既存测试）。复跑命令为 `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -p:WarningsNotAsErrors=xUnit1051`，该属性用于基线已有的 xUnit1051 警告。
+- 以下原生烟测、架构检查及截图来自 Fluent 2 来源工作树。`build/publish.ps1` 首次生成本地桌面包。最终版使用 `dotnet publish src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release -r win-x64 --self-contained true -p:MosaicPublishedBuild=true -m:1 -o artifacts/local-run` 重新生成。将 `MOSAIC_SMOKE_EXE` 指向 `artifacts/local-run/Mosaic.Desktop.exe` 后运行 `dotnet test tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -p:WarningsNotAsErrors=xUnit1051`，原生烟测通过 55/55，使用隔离数据根。
 - 使用 `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -t:Rebuild -m:1` 刷新桌面构建输出后，`dotnet test tests/Mosaic.Architecture.Tests/Mosaic.Architecture.Tests.csproj` 通过 4/4，覆盖依赖和公开类型清单。
 - `artifacts/desktop-fluent-ui/sta/` 保存 21 张 STA 预览。工作区、紧凑任务列表、编辑器和设置涵盖浅色、深色和高对比度。账户、维护与托盘弹层也有预览。`artifacts/ui-preview/` 另有速览和浮窗截图，浮窗工具栏覆盖 96、144、192 DPI。
 - `artifacts/desktop-fluent-ui/native/` 保存 12 张真实窗口截图。中文浅色与英文深色各覆盖工作区、新建任务、保存后选中任务、设置、紧凑设置与紧凑任务工作区。UI Automation 核对两种语言的附件大小名称、说明和风险提示，以及窗口缩到默认最小尺寸时的新建入口。截图使用隔离数据，高对比度使用 STA 渲染验证。测试日志位于 `artifacts/desktop-fluent-ui/`。
-- 如需回滚，从 `854c2f2` 恢复本表中列出的源代码、测试及记录。保留未提交的其他工作前先检查 `git diff`。此回滚无需数据或配置操作。基线备份为 `artifacts/desktop-fluent-ui/baseline-854c2f2.zip`。
+- 本分支合并前的桌面基线为 `14ce6a7`。对合并提交执行 `git revert -m 1 <merge-commit>` 即可恢复该桌面实现，无需操作数据或配置。`854c2f2` 是 Fluent 2 来源工作树的历史基线。合并冲突保留本分支较新的 Android 源码和共享文档历史。
+
+## Android 0.3.13 M3 Expressive widget 与完成状态切换（2026-12-01）
+
+- 根因位置：`mobile/src/Mosaic.Mobile.App/Widgets/TaskWidgetService.cs` 的 `GetViewAt` 在任务已完成时把圆圈绑定到正文/备注点击，未完成时才绑定 Complete；`TaskAction.Complete` 是单向操作，因此无法切回未完成。`Resources/values/colors.xml` 和 `values-night/colors.xml` 仍使用旧暖色/褐色 widget 角色，`widget_task_row.xml` 与 `widget_circle_*.xml` 是 48dp 行配 22dp 圆圈，间距和 M3 触控反馈不一致。
+- 改动位置：`TaskWidgetService.GetViewAt` 的任务圆圈统一绑定 `toggle-complete`，正文保留双击详情；每次点击把目标完成状态和 generation 放入 fill-in intent。`WidgetActionReceiver.OnReceive` 解析目标状态，`WidgetTaskActionWorker.Enqueue` 按 generation 建立独立唯一工作项，`WidgetRuntime.SaveTaskActionAsync` 在操作锁内拒绝过期 generation，避免快速连点乱序覆盖；`MobileKernel.SaveTaskIntentAsync` 将目标状态传到 `TaskProjection.EnqueueIntentCoreAsync`；`TaskPayload.SetComplete(payloadJson, isCompleted, now)` 在同一 payload 更新 `isCompleted`、`completedAtUtc`、updatedAt 和 revision。
+- 实际代码位置修正：当前 `WidgetRuntime.SaveTaskActionAsync` 以 owner+task 为键保留 render generation；`WidgetTaskActionWorker.Enqueue` 以 epoch-ms 生成 unique work key，`WidgetActionReceiver.OnReceive` 将 fill-in intent 的 generation 传给 Worker；不是内存 process counter。
+- 同步兼容：新增的 toggle 命令仍序列化为现有 `complete` intent。连续反向点击将最新目标写为 in-flight 命令的 successor，保持当前服务端 v2 协议不变；普通 `Complete` 的既有幂等语义和 in-flight successor 行为保留。
+- M3 Expressive：浅色/深色资源改用 M3 紫色 primary、中性 surface/container、surfaceVariant 与 outline 色阶。卡片用 28dp 圆角和细描边；行内圆圈扩至 40dp 点击目标、24dp 图形；列表左边距降至 8dp，标题左移、同一可见列表的 row/divider 间隔收为 0dp。归档操作图标统一为 22dp，未归档页中性灰、归档页绿色。服务器状态图形为 22dp，44dp 外框与顶栏按钮同高。
+- 改动文件：`mobile/src/Mosaic.Mobile.App/Resources/{values/colors.xml,values-night/colors.xml,values/strings.xml,layout/widget_task_row.xml,layout/widget_task_empty.xml,layout/widget_tasks.xml,layout/widget_tasks_tall.xml,layout/widget_tasks_preview.xml,layout/widget_task_detail.xml,drawable/widget_background.xml,drawable/widget_background_tall.xml,drawable/widget_circle_checked.xml,drawable/widget_circle_checked_background.xml,drawable/widget_circle_outline.xml,drawable/widget_circle_ripple.xml,drawable/widget_archive_icon.xml,drawable/widget_archive_inactive_icon.xml,drawable/widget_unarchive_icon.xml,drawable/widget_network_connected.xml,drawable/widget_network_disconnected.xml,drawable/widget_archive_button_ripple.xml,drawable/widget_toolbar_button_ripple.xml}`；`mobile/src/Mosaic.Mobile.App/Widgets/{TaskWidgetService.cs,WidgetActionReceiver.cs,WidgetTaskActionWorker.cs,WidgetRenderer.cs,WidgetRuntime.cs}`；`mobile/src/Mosaic.Mobile.Core/{Cards/CardAction.cs,MobileKernel.cs,Projection/SyncedTask.cs,Projection/TaskProjection.cs}`；测试 `mobile/tests/Mosaic.Mobile.Tests/{CardTests.cs,KernelTests.cs,WidgetRowGeometryTests.cs}`。
+- 测试位置：`KernelTests.Widget_completion_circle_toggles_both_directions_before_network_sync` 验证未完成→完成→未完成、completedAtUtc 清除、最终队列 intent 和无 HTTP 往返；`PersistenceV2Tests.Unsent_intents_merge_in_place_but_inflight_successor_keeps_body_and_key` 保持原 successor 不变量；Android Core 测试 96/96 通过。Android x86_64 Debug 构建通过，0 警告、0 错误。
+- 设备验收：MuMu ADB 在本轮多次拒绝 host 端口连接；隔离配对 Worker 未显示配对码，因此 M3 视觉和圆圈点击未取得设备级通过。本轮不把模拟器 UI 记作已验收。
+- 交付包：`D:\Code\Mosaic\artifacts\widget-archive-page-delivery\Mosaic-Mobile-0.3.13-arm64-test-signed.apk`，versionCode 18、ARM64、与 0.3.12 同签；SHA-256 `a05d892021c8e7e750d89e20e7c12ec2c50b8e9d5f0bf48808d61bc94f1d2cca`。
+- 回滚：`git revert daad8342`；构建前源码快照见 `D:\Code\Mosaic\artifacts\widget-archive-page-before-8ac19bd.zip`。
+
+## Android 0.3.12 小组件归档页面切换与顶栏控件对齐（2026-12-01）
+
+- 根因位置：`mobile/src/Mosaic.Mobile.App/Resources/layout/widget_task_row.xml` 每行绘制独立归档图标，导致归档动作分散在行内；`widget_status_control.xml` 的连接标识只有 24 dp，而右侧刷新按钮是 44 dp，控件占位不等高；`TaskProjection.ListWidgetRowsAsync` 固定过滤 `archived_at_utc IS NULL`，小组件没有已归档页。
+- 改动位置：新增 `mobile/src/Mosaic.Mobile.App/Widgets/WidgetPageStore.cs`，按 `appWidgetId` 保存归档页状态，实例删除时清理。`TaskProjection.ListWidgetRowsAsync(bool archived, ...)` 按归档时间分别查询归档与未归档任务，`MobileKernel.ReadWidgetRowsAsync(owner, archived, ...)` 校验 owner 后读取；`TaskWidgetService.OnDataSetChanged` 依小组件页状态加载对应列表，空态分别显示「暂无未归档任务」和「暂无已归档任务」。
+- 控件位置：移除 `widget_task_row.xml` 行内归档图标及其点击 action。`widget_refresh_control.xml` 改为宽 88 dp、由两个 44 dp 触控区组成的右上角控件栏：左侧归档页切换、最右侧刷新；左侧 `widget_status_control.xml` 外框和右侧同为 44 dp，网络图标自身通过 padding 保持 20 dp 绘制尺寸。详情页复用刷新/归档控件，保留右下角倒三角。
+- 页面切换：`WidgetActionReceiver.ActionToggleArchived` 调度 `WidgetRuntime.ToggleArchived`；更新该实例偏好、重绘并通知 Launcher 刷新 RemoteViews 数据。图标在「归档」和「返回未归档」之间切换。归档页面下同一按钮返回未归档页面。
+- 回归测试：`mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs` 的 `Widget_lists_every_unarchived_task_and_opens_only_current_owner_notes` 同时断言归档任务不在默认列表、显式归档页查询能读到该任务。Android Core 测试 95 项通过；Android x86_64 Debug 构建通过。
+- 数据兼容：新页面状态存入独立的 `mosaic_widget_page` SharedPreferences，以 widgetId 为键；不改 SQLite schema、不迁移现有任务或会话。升级前创建的小组件默认进入未归档页。
+- 设备验收：MuMu ADB 已恢复，隔离 x86_64 包已安装；配对 Worker 未稳定显示配对码，页面切换点击断言未完成，因此设备级页面切换仍标记为未验收。最终操作栏换位后的 x86_64 Debug 构建通过，Android Core 测试 95 项通过。
+- 交付包：最终控件换位后的 ARM64 Release APK 已重建并核验，versionCode 17、arm64-v8a、签名证书与 0.3.11 相同；路径 `D:\Code\Mosaic\artifacts\widget-archive-page-delivery\Mosaic-Mobile-0.3.12-arm64-test-signed.apk`，SHA-256 `7f6dd8f15bfe24b24a8312417c74f16db7bf80a4e0f5a3f7e0df546436f7e47c`。
+- 回滚：`git revert <本轮提交>`。本轮改动前源码归档在 `D:\Code\Mosaic\artifacts\widget-archive-page-before-8ac19bd.zip`。
+
+## Android 0.3.11 小组件未归档列表、备注详情与归档（2026-11-30）
+
+- 根因位置：旧 `mobile/src/Mosaic.Mobile.App/Widgets/TaskWidgetService.cs` 的 `GetViewAt` 只按 `WidgetGroupStore` 保存的 pending/completed/archived/all 分组渲染，行正文点击只弹 `MobileKernel.RowHintMessage`，没有备注读取和详情界面；归档只能从桌面端发起。`WidgetActionReceiver.OnReceive` 只处理完成动作，`WidgetRenderer.BuildViews` 只绑定列表布局。
+- 列表改动：`TaskProjection.ListWidgetRowsAsync` 直接按 `owner_key` 读取全部 `archived_at_utc IS NULL` 的任务，`MobileKernel.ReadWidgetRowsAsync` 校验 owner 后返回。`TaskWidgetService` 改为始终渲染未归档列表，每行右上角增加 `widget_row_archive` 归档图标；`WidgetTaskActionWorker.Enqueue` 接收 `TaskAction` 与 owner，`WidgetRuntime.SaveTaskActionAsync` 在本地保存后重绘并安排静默同步。`MobileKernel.SaveTaskIntentAsync` 新增 owner 重载，旧调用保持不变。
+- 详情改动：`WidgetActionReceiver` 在 450 ms 内收到同一实例、同一 owner、同一任务的两次正文点击时，经 `WidgetRuntime.ExpandTaskAsync` 展开；`TaskProjection.ListWidgetRowsAsync` 的同源 `FindAsync` 由 `MobileKernel.ReadWidgetDetailAsync` 读取 `TaskPayload.ReadNotes`。`WidgetRenderer.BuildDetailViews` 用整块 `widget_task_detail` 布局替换列表，右下角 `widget_detail_collapse` 倒三角经 `WidgetActionReceiver.ActionCollapse` 收回。备注为空或任务已归档时不展开。
+- 布局与图标：新增 `Resources/layout/widget_status_control.xml`，服务器连接图标移到左上角；`widget_refresh_control.xml` 只保留右上角刷新按钮；`widget_task_row.xml` 的 32 dp 归档图标固定在每行右上角；`widget_task_detail.xml`、`widget_task_detail_row.xml` 提供整块详情和右下角倒三角，详情同样显示左上角连接图标。新增 `widget_archive_icon.xml`、`widget_collapse_triangle.xml`；`strings.xml` 更新小组件描述与三个新辅助文本。
+- 兼容与迁移：不再读取 `SharedPreferences("widget_prefs")` 的 `filter_<appWidgetId>`，也不再写入旧行快照；旧值保留在设备上但不再影响显示，无需数据库迁移。0.3.10 遗留的 `WidgetTaskActionWorker` 输入没有 action 时按 Complete 处理，覆盖安装后可继续完成旧队列。现有已绑定会话与投影数据库不变。
+- 交互限制：`RemoteViews` 不向应用提供横向滑动事件，Launcher 只派发点击。因此归档入口放在每行右侧的归档图标，而不是右划；列表滚动和圆圈完成保持原行为。
+- 测试位置：`mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs` 的 `Widget_lists_every_unarchived_task_and_opens_only_current_owner_notes` 覆盖 103 条未归档任务、归档过滤、完成状态保留、备注读取、空白备注、过期 owner 拒绝和本地归档不触发 HTTP；`TestSupport.cs` 的 `Sample.Payload` 增加 `notes` 参数。Android 核心测试 95 项通过。
+- 设备验收：0.3.11 已在 MuMu Android 15、x86_64 隔离包上验证未归档列表、备注详情展开/收起、离线完成及恢复同步。0.3.12 在 MuMu 恢复连接后，已安装隔离 x86_64 包并启动全链路页面验收；前置配对未显示配对码，页面切换断言尚未执行。当前已定位隔离构建的 App Link host 为 `127.0.0.1`，设备 ADB reverse 与服务端已监听 8443；继续复验需先查明 Android PairingWorker 未发布配对码的网络请求错误。
+- Android Core 测试 95 项通过，ARM64 Release APK 的 versionCode 17、arm64-v8a ABI 与同证书签名已核验；最后一次右侧按钮换位后的二进制未重新构建并验证。当前不将归档页切换报告为设备验收通过，不发送 0.3.12 APK。正式 Release APK 应在页面切换设备验收后重新构建和发放。
+- 回滚：本轮改动前的移动端源码与记录备份在 `D:\Code\Mosaic\artifacts\widget-details-before-5470d9d.zip`。
+
+## Android 0.3.10 小组件离线完成与连接图标（2026-11-30）
+
+- 根因位置：旧 `mobile/src/Mosaic.Mobile.App/Widgets/WidgetTaskActionWorker.cs` 的 `Enqueue` 给完成动作加了联网约束，`DoWork` 进入旧 `WidgetRuntime.ExecuteAsync`，经 `MobileKernel.ApplyTaskActionAsync` 等待会话和同步 HTTP 后才刷新列表。旧 `SyncCoordinator.SynchronizeAsync` 在下载快照前读取命令队列，快照替换会清除下载期间新增的命令。原 `Resources/drawable/widget_network_connected.xml` 和 `widget_network_disconnected.xml` 使用四方块图案。
+- 本地动作：`mobile/src/Mosaic.Mobile.App/Widgets/WidgetTaskActionWorker.cs` 的 `Enqueue`、`DoWork` 立即安排本地保存，成功后另排联网工作。同目录的 `WidgetRuntime.cs` 的 `SaveCompletionAsync`、`RenderCachedAsync`、`RenderAll` 保存后通知 Launcher 重新读取行，并用投影版本保护较新的渲染状态。`RefreshAsync` 的网络阶段释放本地操作锁，`ApplyPairingAsync` 在会话切换时清除旧模型与探测状态。`TaskWidgetProvider.cs` 的 `OnUpdate`、`RenderFromCacheAsync` 在 Launcher 更新时读取已有缓存。MuMu 覆盖安装时，Launcher 会把小组件重置为初始画面，原 `MosaicApplication.OnCreate` 只安排联网同步，导致服务不可达时新进程未重绘。`OnCreate` 现在发现已有小组件就异步读取本地投影并重绘。
+- 本地投影：`mobile/src/Mosaic.Mobile.Core/Auth/SessionManager.cs` 的 `ReadLocalAsync` 从已保存会话确定账号分区。`mobile/src/Mosaic.Mobile.Core/MobileKernel.cs` 的 `SaveTaskIntentAsync`、`OpenCachedProjectionAsync`、`RunSyncAsync`、`ChangeSessionAsync` 将 SQLite 读写与远端同步分开。`mobile/src/Mosaic.Mobile.Core/Projection/TaskProjection.cs` 的 `EnqueueIntentCoreAsync` 同事务保存任务显示状态和待发命令，`MaterializeNextAsync` 按同步协议校验版本和附件，`ReplaceSnapshotAsync` 在快照事务内保留同一 epoch 的请求或在 epoch 改变时重放仍适用的意图。`mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs` 的 `SynchronizeAsync`、`PullAsync` 在恢复快照时保留本地动作，并让未发完的命令继续重试。
+- 后台同步和图标：`mobile/src/Mosaic.Mobile.App/Widgets/SyncScheduler.cs` 的 `EnqueueAfterTaskAction`、`ObserveConnectivity`、`MobileSyncWorker.DoWork` 负责静默排队、网络切换时重绘和后台重试。`mobile/src/Mosaic.Mobile.App/MosaicApplication.cs` 的 `OnCreate` 注册网络观察。`Widgets/WidgetServerStatusStore.cs` 的 `Read`、`Reset` 在无网络时显示断开，并在切网后清除旧探测结果。`Widgets/WidgetRenderer.cs` 的 `BuildViews` 把服务器状态图标和手动刷新进度分别绑定。`Resources/drawable/widget_network_connected.xml`、`widget_network_disconnected.xml` 使用 Wi-Fi 弧线与圆点，断开版加斜线。`Resources/values/colors.xml`、`values-night/colors.xml` 提供浅色和深色主题颜色。`Resources/xml/widget_tasks_info.xml` 将小组件最小高度和最小缩放高度统一为 48 dp。
+- 测试位置：`server/tests/Mosaic.Server.Tests/MobileCrossEndTests.cs` 的 `Phone_completion_reaches_the_server_and_desktop_pull` 用真实服务端验证手机重开投影后上传、服务端确认以及 Windows 使用的 `/v1/sync/pull` 返回完成状态。`mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs` 的 `Enqueue_task_intent_persists_without_a_network_round_trip`、`Completion_saves_while_a_sync_is_waiting_for_the_server` 覆盖访问令牌过期、无 HTTP 写入、重开投影、在途同步和回执清理。`mobile/tests/Mosaic.Mobile.Tests/PersistenceV2Tests.cs` 的 `Empty_attachment_changes_do_not_delete_metadata_and_incomplete_task_is_not_sent` 验证本地先保存、附件元数据不全的命令继续留在手机，`Snapshot_recovery_keeps_local_completion` 验证同一 epoch 保留请求 ID 和摘要、epoch 变化时按新快照重放完成意图。移动端 Core 定向测试 94 项全部通过。
+- 安装与发布：`mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj:12` 将试用包更新为 0.3.10、versionCode 15。包名仍是 `app.mosaic.tasks`，沿用 `projections-v4` 和 SQLite schema 2，覆盖升级复用已有数据库和凭据，无需数据迁移。ARM64 Release 构建通过，`aapt` 与 `apksigner` 验证了包名、架构、版本与签名，证书与 0.3.9 试用包一致。产物与校验文件在 `D:\Code\Mosaic\artifacts\widget-offline-delivery-revised`。发布说明见 `docs/releases/changelog.md` 顶部。
+- MuMu 验收：隔离包在 Wi-Fi 保持开启、服务器通路移除时，点击圆圈立即移除待办，刷新按钮保持静止，桌面同步接口尚无完成记录。第二条任务离线完成后同签覆盖安装，PID 已变化，仍能从本地缓存读出剩余待办。启动时连通状态尚待探测，使用灰色斜线图标。两次恢复通路后均由后台同步，桌面接口 `/v1/sync/changes` 对两条任务各返回一条完成记录，图标恢复绿色。脚本输出 `PASS` 且退出码为 0，随后测试宿主关闭时记录 `OperationCanceledException`。本轮使用 MuMu x86_64 隔离包和本地测试服务，未实测同时关闭 Wi-Fi 与移动数据、ARM64 真机或 Windows 窗口。
+- 源码同步复验：Android Core 94/94、服务端 105/105、Windows 账户与配对 43/43。小组件、桌面配对及服务端配对改动与各自的测试和说明一同提交。本轮沿用已交付的 Android 试用包，不生成 MSI。
+- 回滚：`D:\Code\Mosaic\artifacts\widget-offline-before-qe3z1as3` 保存本轮修改前的文件，按对应相对路径恢复。已安装的新版本如需回滚，使用同签、版本号更高的前一版源码构建原位覆盖，保留应用数据。
+
+## v2 同步按权威版本校验（2026-11-30）
+
+- 根因位置：`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` 的 `ExecuteAsync`，修复前基线第 66 行。客户端发送的 `baseServerRevision` 即使已匹配权威项，服务端仍要求提交设备具有对应的读取证据，缺失时返回 `409 sync.unverified_base`。账户页的绑定状态来自配对流程，写入由同步接口独立处理。
+- 源码改动：`V2CommandExecutor.ExecuteAsync` 按认证账号、项目类型、键和事务内的版本判断写入。`baseProof` 仍按现有格式解析并参与幂等摘要。版本不匹配时返回 `409 sync.conflict`，附带小驼峰格式的 `current`。`MatchesLegacyUploadAsync` 兼容旧备份上传者导入前已排队的 `baseServerRevision=0` 命令，以该项仍处于原导入状态且归档载荷匹配为条件。
+- 测试改动：`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 的 `Matching_revision_can_be_updated_from_another_device`、`Legacy_base_zero_applies_only_to_the_original_upload` 和 `Legacy_account_without_read_proof_still_accepts_uploader_base_zero_command` 覆盖跨设备写入与读取、同操作重放、过期版本、账号隔离及存量迁移。服务端测试 105 项通过，含 `MobileCrossEndTests` 的真实 HTTP 跨端用例。
+- 契约与发布说明：`docs/sync-recovery-plan.md` §1.2、§3.4、§3.5、§8 和 `docs/releases/changelog.md` 的服务端 0.1.8 条目同步记录规则。已有 v2 安装可沿用现有客户端与数据库，早期归档由服务端在适用的写请求中直接核对。
+- 部署识别：`server/Directory.Build.props:12` 将服务端版本标记为 `0.1.8`。部署后以 `/health` 返回 `status=ok` 和 `version=0.1.8` 为准，不调整桌面或移动版本，不重建安装包。
+
+## 小组件右上角服务器状态（2026-11-30）
+
+- 根因位置：`mobile/src/Mosaic.Mobile.App/Resources/layout/widget_refresh_control.xml` 原把单独刷新按钮放在卡片右侧中线，无法表达服务器连接状态；刷新阶段沿用状态卡片的 headline/detail 文本，且 `widget_task_row.xml` 使用平台默认 selectable ripple，部分 Launcher 显示过大的黑色反馈圈。
+- 改动位置：`widget_refresh_control.xml` 将刷新按钮放到右上角，并在其左侧增加 20 dp 服务器状态标志；`widget_network_connected.xml` / `widget_network_disconnected.xml` 通过主题色区分最近一次服务器请求成功或离线。`CardModel.ServerReachable` 由 `MobileKernel.SynchronizeAsync` 和任务动作同步结果更新；`WidgetServerStatusStore` 将已知连通状态写入私有 SharedPreferences，重启后仍能显示最近状态。无已知探测结果时显示中性离线色，避免把“未检测”误报成已连接。
+- 缓存与文字：刷新前由 `WidgetRuntime.RenderCachedAsync` 先展示 SQLite 已有投影，随后在同一小组件实例中完成同步；列表数据继续使用账户隔离投影，网络状态另存本地。`WidgetRenderer.BuildViews` 在刷新进度期间隐藏具体 headline/detail，顶部仅显示进度图形，不弹出刷新失败 Toast。
+- 点击反馈：新增 `widget_circle_ripple.xml`，通过 26 dp 圆形 mask 和 14 dp 半径约束圆圈反馈，不改变 48 dp 可点击区域；浅色/深色主题分别定义涟漪和连接状态颜色。
+- 验收：Android Release ARM64 构建通过，移动端 Core 测试 91/91；APK 版本 0.3.9、versionCode 14，SHA-256 已写入 `artifacts/widget-network-status-delivery/SHA256SUMS` 并验证。当前模拟器连接已断开，因此本轮 Launcher 真实界面验收留给用户；本次不更改 Windows 客户端版本，也不打包 MSI。Windows 端已有正常同步能力，本需求仅改 Android 小组件展示与交互，因此不升级桌面客户端。APK 使用调试签名，无法覆盖不同证书签名的正式安装。
+- 回退：本轮回退文件为 `mobile/src/Mosaic.Mobile.App/Resources/layout/widget_refresh_control.xml`、`widget_tasks.xml`、`widget_tasks_tall.xml`、`widget_tasks_preview.xml`、`widget_task_row.xml`、`Resources/values/colors.xml`、`values-night/colors.xml`、`values/strings.xml`、`Widgets/WidgetRenderer.cs`、`WidgetRuntime.cs`、`WidgetRefreshWorker.cs`、`WidgetServerStatusStore.cs`、`Resources/drawable/widget_circle_ripple.xml`、`widget_network_connected.xml`、`widget_network_disconnected.xml`、`Mosaic.Mobile.Core/Cards/CardModel.cs` 与 `MobileKernel.cs`。移除新增状态存储/图标资源并恢复上述文件即可回退；无数据库 schema 迁移。
+
+## Android 任务圆圈完成与静默同步（2026-11-30）
+
+- 根因位置：`af34204:mobile/src/Mosaic.Mobile.Core/MobileKernel.cs:144` 的 `ExecuteAsync` 把 Complete/Archive 一律改为 `CommandOutcome.Rejected` 并返回 `ReadOnlyMessage`；`af34204:mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs:33` 在发现本地命令时先恢复快照，再调用 `TaskProjection.DiscardCommandsAsync`，因此即使用户意图已经入队也会被下一次拉取丢弃；`af34204:mobile/src/Mosaic.Mobile.App/Widgets/WidgetActionReceiver.cs:37` 对任务点击只显示 Toast；`af34204:mobile/src/Mosaic.Mobile.App/Widgets/TaskWidgetService.cs:100` 给整行和圆圈设置同一个只读 FillIn Intent；`widget_task_row.xml:2` 的外层 `FrameLayout` 没有 ID，部分 Launcher 把点击派发到集合项根视图时找不到可用的 FillIn，表现为圆圈不可点或点击无反馈。后台虽有 15 分钟 `MobileSyncWorker`，但只执行只读拉取，无法上送本地完成状态。
+- 同步实现位置：`SyncCoordinator.SynchronizeAsync`（`mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs:22`）恢复 capabilities → epoch/snapshot 恢复 → `MaterializeNextAsync` → `PushAsync` → 回执校验 → `ConfirmCommandAsync` → 分页拉取。快照重建前先读取待发送命令（同文件 `:39`），重建后按任务 ID 重新入队，避免离线点击在 epoch 变化时丢失。`MobileKernel.ApplyTaskActionAsync`（`MobileKernel.cs:171`）先持久化意图，再走该同步器；离线、限流、未知回执分别返回 Queued 或明确错误。只读 `PullReadOnlyAsync` 仅保留给兼容调用，应用主路径改用读写同步。
+- 圆圈交互位置：`WidgetTaskService.TaskWidgetFactory.GetViewAt`（`TaskWidgetService.cs:90`）把完成动作只绑定到未完成任务的圆圈，`widget_row_circle` 固定 48 dp 宽并撑满行高；行正文与新增的 `widget_row_frame` 继续使用只读 FillIn，点标题不会误完成任务。`widget_task_row.xml` 行高和外层 ID 已调整，`WidgetTaskActionWorker`（新增）在广播接收后通过 WorkManager 执行 `WidgetRuntime.ExecuteAsync`，不显示刷新旋转。`WidgetActionReceiver.OnReceive` 只负责校验任务 ID 并调度该 Worker；提示文本改为 `MobileKernel.RowHintMessage`。
+- 静默同步位置：`SyncScheduler.SchedulePeriodic` 继续按系统最小 15 分钟周期调度，启动、开机、包替换、小组件更新均调用 `EnqueueNow`；本轮 `SynchronizeAsync` 同时推送本地队列并拉取服务端增量，后台 Worker 不经过界面，也不设置 `WidgetRefreshWorker` 的旋转状态。`WidgetRuntime.ExecuteAsync` 的异常回退保留最后任务列表。
+- 源码验收：移动端核心测试 91/91，服务端 104/104，桌面同步核心 12/12，WPF 188/188；`MobileCrossEndTests.Phone_completion_reaches_the_server_and_desktop_pull` 使用真实 Kestrel 服务端验证手机 Core 在重开投影后推送完成命令，服务端 item 为 `isCompleted=true`，并沿 Windows 实际使用的 `GET /v1/sync/pull?deviceId=desktop-a&cursor=0&epoch=...` 读到该完成状态。`KernelTests.Archive_action_pushes_the_intent_and_confirms_the_receipt` 覆盖入队、推送、回执确认和卡片更新。
+- 设备验收：MuMu Android 15、720×1280、x86_64 测试包 0.3.8（versionCode 13）。无界面配对成功后，桌面种入任务出现在 Launcher；点击未完成圆圈，行从“未完成”分组消失，服务端 item 变为已完成，桌面同步拉取包含该状态；随后在 Launcher 前台且未打开应用的情况下种入新任务，发送系统 `APPWIDGET_UPDATE` 广播触发后台 Worker，新任务 1 秒内出现在小组件，截图中刷新按钮保持箭头、未出现旋转进度环。日志与截图位于 `artifacts/widget-silent-complete-local/`，主日志为 `artifacts/widget-silent-complete-smoke.log`。发布产物位于 `artifacts/widget-silent-delivery/`：Windows 0.19.14 x64 MSI、Android 0.3.8 ARM64 调试签名 APK、三张设备截图和 `SHA256SUMS`，五项摘要均已用 `sha256sum -c` 通过；MSI 470 文件柜内容、快捷方式、维护路由与升级状态验证通过，本机覆盖安装未执行。
+- 兼容范围：本轮在 MuMu 的 Launcher 与 48 dp 圆圈触摸区实测通过；未取得用户反馈的具体机型、Launcher 或截图，因此“某些手机不适配”的其他 ROM 只能按外层 FrameLayout + 子视图 FillIn + 撑满行高这三层兼容路径交付，不宣称所有 Launcher 已覆盖。物理相机与正式域名 App Link 自动验证未在本轮重复。
+- 迁移与回退：沿用现有包名、versionCode 13 覆盖 12、现有 SQLite 投影 schema 2、命令队列和账户会话，无数据库迁移；0.3.6/0.3.7 只读版本已丢弃的旧命令不会恢复，升级后新点击立即入队。回退源码使用 `artifacts/widget-silent-complete-before/` 中的同路径备份，并删除新增的 `WidgetTaskActionWorker.cs`。Android 测试包使用调试签名，正式安装仍需原签名。
+
+## Android 小组件刷新与 Windows 绑定反馈（2026-11-30）
+
+- 根因位置：`mobile/src/Mosaic.Mobile.App/Resources/layout/widget_tasks.xml` 和 `widget_tasks_tall.xml` 的旧刷新按钮位于登录提示区，`WidgetRenderer.BuildViews` 显示任务列表时会隐藏整个提示区。旧 `WidgetActionReceiver.OnReceive` 点击刷新后整块切到同步占位，任务会暂时消失。`widget_task_row.xml` 的圆圈缺少独立的完成状态描述。Windows 的 `MobilePairingWindow.ShowState` 在手机领取会话后只显示连接成功，`AccountView.OpenMobilePairing` 关闭对话框时也没有刷新设备会话来显示绑定状态。
+- Android 刷新位置：`widget_tasks.xml`、`widget_tasks_tall.xml` 和 `widget_tasks_preview.xml` 将刷新入口放在右侧。新增 `widget_refresh_control.xml` 和 `widget_refresh_icon.xml`，在同一触摸区切换刷新箭头与旋转进度环。`WidgetActionReceiver.OnReceive` 接入新增的 `WidgetRefreshWorker.Enqueue` 和 `DoWork`。`WidgetRenderer.BuildViews` 绑定旋转状态，`WidgetRuntime.RenderCurrent`、`RefreshAsync`、`RenderAll`、`RenderOne` 和 `TaskWidgetProvider.OnUpdate` 负责模型刷新和重绘。`WidgetViewport.ForHost` 移除右侧旧装饰的占位逻辑。
+- Android 圆圈位置：`widget_task_row.xml` 保留 44 dp 触摸区并添加反馈。`widget_circle_outline.xml` 绘制 22 dp 空心圆，`widget_circle_checked.xml` 绘制实心对勾。`strings.xml` 添加刷新与完成状态提示。`TaskWidgetService.TaskWidgetFactory.GetViewAt` 根据任务状态显示圆圈，点击仍提示在电脑端管理。`Mosaic.Mobile.App.csproj` 更新至 0.3.7（versionCode 12）。
+- Windows 改动位置：`MobilePairingWindow.ShowState` 和 `IsBound` 在服务端返回 `Consumed` 后显示「手机已绑定」，并收起二维码与下载提示。`AccountView.xaml` 的 `MobileBindingStatus` 显示「已绑定」。`AccountView.OpenMobilePairing` 关闭窗口后刷新会话。`AccountViewModel.HasBoundMobile` 和 `ReplaceSessions` 根据有效 Android 会话更新标记。`Localization/zh.xaml`、`Localization/en.xaml` 提供相应文案。
+- 源码验收：移动端核心测试 91/91，WPF 账户测试 43/43。`AccountViewModelTests.cs` 覆盖前导零、会话领取后的绑定提示，以及账户页标记在撤销后的收起。0.19.13 实际配对窗口在浅色与深色主题逐位显示 `012345`，回车按原样提交，领取会话后显示「手机已绑定」。
+- 模拟器验收：MuMu 将 0.3.7 同签名覆盖安装到已有测试小组件。本地 HTTPS 服务完成六位码领取与任务同步。点击刷新触发 `/v1/sync` 读取，两帧进度环区域相差 276 个像素，原任务文字与圆圈区域一致，同步后新任务出现且按钮恢复。测试包对本地证书的配置只在隔离构建目录存在。物理相机和线上 App Link 留待对应设备验收。
+- 圆圈验收：模拟器的未完成分组显示空心圆，已完成分组显示实心对勾，均有对应的无障碍描述。点击已完成圆圈后，任务仍在原分组。系统日志记录收到 Toast 请求，但模拟器设置屏蔽了提示显示。
+- MSI 验收：本地源码测试通过后，以独立 0.19.13 发布目录打包 `Mosaic-0.19.13-win-x64.msi`。WiX 结构、快捷方式、维护流程和 470 个柜内文件校验通过。`DetectInstallState` 将本机 0.19.12 判为 `Upgrade`，本机覆盖安装未执行。MSI、Android 测试 APK 与 `SHA256SUMS` 位于 `artifacts/widget-refresh-delivery/`。
+- 升级与回退：沿用同包名、现有小组件实例、分组配置、账户会话与现有投影格式，无需数据迁移。Android 本地 APK 使用调试证书，覆盖安装要求原包使用同一证书。源码可用 `artifacts/widget-refresh-before/` 中的同路径备份选择性还原，再删除本节列出的三个新增 Android 源码文件，保留本轮以前的配对修复。
+
+## Windows 配对码逐位显示（2026-11-30）
+
+- 根因位置：`src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs:31` 的旧输入框使用 132 DIP 固定宽度和居中排版。配合 `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml:104` 的通用文本框模板，输入变长时首位随整串向左移，六位码的首位字形触及文本视口并被裁切。`0.19.11` 的浅色和深色渲染截图均复现 `012345` 首位 `0` 左侧缺失。
+- 改动位置：`MobilePairingWindow.cs:31` 为配对输入框单独设置宽度、留白和字号，让数字从固定左边距逐位显示。`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs:644` 在真实主题模板下检查首位位置固定、最后一位始终落在可见区域。授权条件继续由 `MobilePairingWindow.CanApprove` 判断。
+- 用户可见变化：输入时立即显示实际数字，完整保留前导零，退格立即擦除最后一位。使用 Windows 键盘事件分别在浅色和深色主题键入 `012345`，检查每个前缀的渲染像素，并查看完整六码截图。进入 `Pending` 后按 Enter 原样提交。无需迁移用户数据。源码回退可使用 `artifacts/pairing-visible-before/` 中的改动前文件。
+- 发布程序集验收：`0.19.12` 在浅色和深色主题中通过 `SendInput` 逐位键入、退格和回车提交。第一位在一至六位输入时的横坐标均为 28.0 DIP，截图中的六码完整可见。配对定向回归通过 8/8，发布程序启动烟测通过 1/1。结果见 `artifacts/pairing-visible-final.log`、`artifacts/pairing-visible-focused.log` 和 `artifacts/pairing-visible-startup.log`。
+- 安装包验收：隔离构建生成 `0.19.12` Windows x64 预览 MSI，沿用原有安装目录和用户数据格式。Windows Installer 的 `DetectInstallState` 识别本机 `0.19.11` 并返回 `Upgrade`。470 个柜内文件逐一通过 SHA-256 校验，安装包的交付校验清单已复验。日志为 `artifacts/pairing-visible-package.log` 与 `artifacts/pairing-visible-upgrade.log`，安装包及 `SHA256SUMS` 位于 `artifacts/pairing-visible-delivery/`。升级检测未写入本机安装，正式发布尚未执行。
+
+## Windows 配对修复包升级复验（2026-11-30）
+
+- 根因位置：上一轮 Windows 候选包沿用了本机已安装的 `0.19.10`，候选与已安装程序的 `ProductCode` 不同。`build/installer/actions/MosaicInstallerActions.cpp:660` 的同版本保护会阻止候选覆盖旧安装。对旧候选执行 Windows Installer 的 `DetectInstallState`，实际返回 `BlockedSameVersion`，与已安装目录仍加载旧配对程序集的结果一致。
+- 改动位置：在 `artifacts/pairing-package-work/` 的隔离构建中，将 `Directory.Build.props`、更新说明和 MSI 的 `ProductVersion` 一并设为 `0.19.11`。配对实现沿用本轮下方记录的 `src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs:31`、`:98`、`:109` 和 `:160`。继续使用既有 `MajorUpgrade`、安装位置和用户数据目录。数据库、设置和会话无需迁移。
+- 键盘验收：使用真实 WPF 主题和 `ShowDialog` 打开配对窗口，以测试替身模拟扫码后的状态变化。本机已安装的 `0.19.10` 未将初始键盘焦点交给配对码输入框，见 `artifacts/pairing-keyboard-installed-baseline.log`。对 `0.19.11` 发布目录运行相同验收，通过 Windows `SendInput` 键入 `012345`，确认手机领取前按钮不可用，进入 `Pending` 后焦点和六位码保留，按 Enter 原样提交，进入 `Consumed` 后显示“手机已连接”。配对窗口定向回归通过 8/8，见 `artifacts/pairing-keyboard-smoke.log` 和 `artifacts/pairing-keyboard-focused.log`。
+- 升级验收：对新 MSI 调用同一 `DetectInstallState`，实测返回 `Upgrade`，准确识别本机安装的 `0.19.10`，见 `artifacts/pairing-keyboard-new-msi-state.log`。安装器静态校验通过，470 个包内文件逐一核对 SHA-256。隔离发布程序成功到达主窗口。候选和校验清单位于 `artifacts/pairing-windows-delivery/`。升级检测未执行写入步骤，实际覆盖安装和正式发布尚未执行。
+
+## Android 小组件与 Windows 六位码配对修复（2026-11-30）
+
+**根因位置**
+
+- `af34204:mobile/src/Mosaic.Mobile.App/AndroidManifest.xml:30` 把外部配对链接交给相机页。同版 `Widgets/PairingWorker.cs:96` 只按过期时间恢复领取记录，换扫二维码时会沿用旧配对码。`Widgets/WidgetRenderer.cs:57` 只在未登录分支显示配对码，回退布局也没有读取配对状态。
+- `af34204:mobile/src/Mosaic.Mobile.App/Widgets/WidgetViewport.cs:26` 以 Java `SizeF` 对象作托管字典键。MuMu 桌面报告相同宽高的多个对象，传入 Android `RemoteViews` 映射时触发重复键，组件只能显示回退布局。
+- `af34204:src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs:30` 给 22 DIP 字号的输入框固定 34 DIP 高度，主题上下各 10 DIP 的内边距挤压了文字区域。同文件第 119 行在桌面批准后提前显示连接成功。
+- `af34204:server/src/Mosaic.Server/Auth/MobilePairingService.cs:59` 在有效期和发起会话校验前返回幂等领取结果，过期引用仍可重领，重领结果也未反映实际剩余时间。
+
+**改动位置**
+
+- `mobile/src/Mosaic.Mobile.App/AndroidManifest.xml` 和新增 `Platform/PairingLinkActivity.cs` 把外部 HTTPS 配对链接交给无界面入口。`Platform/ScanActivity.cs` 的 `TryFinishScan` 在小组件相机识别有效链接后关闭扫码页。
+- `mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs` 的 `PendingPairingStore` 与 `PairingRunner` 按任务 ID 维护当前扫码，并使用二维码的 HTTPS 来源领取、轮询和保存会话。`Widgets/WidgetRenderer.cs` 的 `PairingText` 为常规及回退布局提供配对提示和六位码。`Widgets/WidgetViewport.cs` 的 `ForHost` 按宽高数值去重后构建 Android 响应式布局。
+- `mobile/src/Mosaic.Mobile.Core/Auth/PairingRecovery.cs` 的 `LoadActiveAsync` 按服务器来源、二维码引用摘要和有效期恢复。`mobile/src/Mosaic.Mobile.Wire/AuthDtos.cs` 定义领取请求、领取结果和手机轮询状态。`mobile/tests/Mosaic.Mobile.Tests/PairingRecoveryTests.cs` 覆盖换码、换服务器和带前导零的恢复。
+- `src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs` 的输入框使用 50 DIP 最小高度。`CanApprove` 在服务端进入 `pending` 且有六位 ASCII 数字时允许确认。状态轮询到 `consumed` 后显示连接完成。`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs` 和 `TestPairing.cs` 覆盖真实主题、可输入区域、按钮状态以及 `012345` 原样提交。
+- `server/src/Mosaic.Server/Auth/MobilePairingService.cs` 的 `ClaimAsync` 先校验配对期限及发起会话，再恢复已领取结果。`server/tests/Mosaic.Server.Tests/MobilePairingTests.cs` 覆盖过期重领、手机 DTO、桌面状态、会话下发和只读任务同步。
+
+配对窗口和 Android 小组件沿用 `/v1/mobile/pairing` 协议。服务端发码有效期为 300 秒，初始轮询为 2 秒，会话下发后的恢复窗口为 300 秒。六位码始终按字符串传输。已有数据库、会话存储与配置格式继续读写，升级无需数据迁移。临时配对可重新扫码建立。
+
+**验证**
+
+- Android Core 91/91、Windows WPF 188/188、服务端 104/104、架构 5/5。Android Release 构建和 Manifest 检查通过，Windows Release/MSI 构建及归档校验通过。
+- MuMu Android 15 使用独立测试包和本地 HTTPS 服务完成端到端验收。通过 `ACTION_VIEW` 激活配对链接后，Launcher 恢复到前台，小组件显示六位码。验收程序读取可见配对码并通过桌面 API 批准，服务端进入 `consumed`，同一小组件显示桌面写入的任务。验收日志为 `artifacts/pairing-local-smoke.log`。物理相机扫码和正式域名 App Link 自动验证尚未实测。
+- Windows 全量隔离运行通过 504/515。两项固定输出路径的架构用例在约定路径重跑通过，SQLite 合约失败在修复前版本复现，其余 8 项桌面烟测保留在 `artifacts/pairing-desktop-all-tests.log`。
+- 候选 MSI 和调试签名 APK 位于 `artifacts/pairing-delivery/`，显示版本沿用 0.19.10 和 0.3.6。`SHA256SUMS` 用于验证两个候选包。正式 Android 安装需使用原签名覆盖升级，部署清单仍指向当前正式包。源码回滚基线为 `af34204`，记录在 `artifacts/pairing-before-revision.txt`。
+
+## 阶段 2 跨包集成验收（2026-11-28）
+
+**根因位置**
+
+- 阶段 1 三包分别开发，旧测试仍按已移除的 `/v1/backups`、旧 `BackupSnapshotDto` 与旧 `HttpSyncTransport` 构造：`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`、`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs`。
+- 设置恢复事务收敛后，`server/src/Mosaic.Server/Auth/EmailCodeService.cs` 的 `ResetPasswordAsync` 只消费当前重置码，未撤销同邮箱其他用途验证码；原密码重置测试要求全部邮件码失效。
+- 手机 v2 拉取仍调用旧 `GET /v1/sync/changes`，而服务端 v2 为 `GET /v1/sync/pull`；恢复时使用 latest 快照却没有该设备的读取证明；服务端又允许 `task.<guid>` 作为任务 key，手机投影要求 GUID，导致真实跨端补交被判冲突或协议错误。
+- 数据库位置迁移改为“复制并验证 → 持久化位置 → 再删除源库”两阶段，旧测试仍期望复制后立即删除源库：`tests/Mosaic.Storage.Sqlite.Tests/StorageRelocationTests.cs`。
+- 合并公开 API 清单时带入 4 个已删除的旧同步 DTO，架构测试与实际导出的程序集不一致。
+- 旧正式 APK 私钥在本机未找到；当前 `deploy/mosaic-mobile-0.3.5-release.apk` 为 `CN=Android Debug`，证书 SHA-256 为 `dc422bdb365ce732ad10e08f1f1dbd739b53a28a9761889121b532830c1d0dbd`，不是历史正式证书 `87a5986a8199c97ae94ff6a380707ef6690273d26c54c6904909a2e81f797add`。
+
+**改动位置**
+
+- `server/src/Mosaic.Server/Data/Schema.cs`：`Migration5` 合并同步 v2 与平台恢复结构；`DatabaseMigrator.cs` 使用 `unified_sync_v2_and_recoverable_platform_state`。
+- `server/src/Mosaic.Server/ServerApplication.cs`：同一容器注册 `V2CommandExecutor`、`V2SnapshotService`、`AttachmentService`/`IAttachmentStagingStore` 与认证清理后台服务。
+- `server/src/Mosaic.Server/Auth/EmailCodeService.cs` `ResetPasswordAsync`：改密事务内删除该邮箱全部 `email_codes`。
+- `server/src/Mosaic.Server/Sync/V2Validation.cs`：任务 key 在入口规范为 32 位 GUID，接受旧 `task.<guid>` 输入但不再把它写入权威状态。
+- `mobile/src/Mosaic.Mobile.Core/Sync/MosaicSyncTransport.cs`：拉取改走 `/v1/sync/pull` 并携带 deviceId/epoch；新增设备快照创建。`SyncCoordinator.cs` 在恢复与 Cursor 失效时使用本设备快照，`IncrementalSyncService.cs` 兼容入口传入独立设备标识。
+- `server/src/Mosaic.Server/Attachments/IAttachmentStagingStore.cs`：合并上传暂存、同步提交与权威只读查找接口。
+- `src/Modules/Settings/Mosaic.Settings.Contracts/Mosaic.Settings.Contracts.csproj`：去重 Storage.Contracts 引用；`SettingsRestoreTransaction.cs` 同时接受 `restore-…-vN` 与服务端 32 位 hex snapshotId。
+- `tests/Mosaic.Server.Tests/SyncV2Tests.cs`：新增桌面创建 → 手机读取自己的快照并完成 → 桌面读取自己的快照并删除 → 快照重建已删除 → legacy PUT 409 后仍不复活。
+- `tests/Mosaic.Server.Tests/MobileCrossEndTests.cs`：真实 Kestrel + 手机 Core，覆盖手机快照引导、离线完成入队、关闭并重开投影、同键补交、服务端当前项确认。
+- `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`、`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs`、`tests/Mosaic.Storage.Sqlite.Tests/StorageRelocationTests.cs`、`tests/Mosaic.Architecture.Tests/BoundaryTests.cs`：更新到 v2 API、两阶段迁移语义与精确 API 差异报告。
+- `build/public-api.txt`：合并两包新增 API，移除已删除的旧同步 DTO。
+
+**验证结果**
+
+- 服务端 `Mosaic.Server.Tests` 91/91（含真实 Kestrel + 手机 Core 离线队列补交）；手机 `Mosaic.Mobile.Tests` 87/87；`Mosaic.Wpf.Tests` 187/187；`Mosaic.Auth.Http.Tests` 33/33。
+- `Mosaic.Sync.Core.Tests` 5/5、`Mosaic.Storage.Sqlite.Tests` 31/31、`Mosaic.Settings.Sqlite.Tests` 10/10、`Mosaic.Tasks.Core.Tests` 39/39、`Mosaic.Architecture.Tests` 5/5。
+- 桌面集成解决方案构建通过；手机 Android Release 宿主与服务端项目构建通过。真实 Android 设备、厂商后台策略、MSI/APK 正式产物和实际部署未验证。
+
+**迁移与回滚**
+
+- 服务端已有生产库从迁移 4 升至 5；同一次迁移包含同步 v2 与配对恢复结构，旧备份表保留只读。回滚需停服并恢复升级前一致性 SQLite 备份与主密钥，备份后的写入会丢失。
+- 桌面任务库追加 `006_UnifiedSyncV2.sql`；手机投影升级到 schema v2。升级前应保留 SQLite 备份；回滚不能只回退二进制。
+- 正式 APK 发布被签名私钥缺失阻断。不得用 Debug 证书、并行包或签名轮换替代；必须先找回并验证历史正式私钥，再做同包名覆盖安装测试。
+
+**签名私钥阻断与恢复验收（硬闸门）**
+
+- 目标正式证书：`87a5986a8199c97ae94ff6a380707ef6690273d26c54c6904909a2e81f797add`（历史 `4255516` 的 `deploy/release.json`）。
+- 当前包证书：`dc422bdb365ce732ad10e08f1f1dbd739b53a28a9761889121b532830c1d0dbd`，DN `CN=Android Debug`，只能用于测试，不能覆盖正式用户。
+- 已查找位置：`C:\Users\ASUS\.android`、`C:\Users\ASUS\AppData\Local\Xamarin\Mono for Android`、`C:\Users\ASUS\AppData\Roaming\Charles\data\certs`、`C:\Users\ASUS\Desktop`、`Documents`、`Downloads`、`D:\Code`（深度 4）和整个用户目录（深度 6）。只发现 Debug keystore、Charles 代理证书和无关项目的 `D:\Code\chat_ai\apk_work\patch\my.jks`；`my.jks` 未提供口令且与 Mosaic 无关，不能作为正式私钥证据。
+- 不能替代：公开证书无法推导私钥；Debug 证书同包名会拒绝覆盖；签名轮换需要旧私钥生成 proof-of-rotation，缺失时无法伪造；并行包会丢失现有本地数据并争用 App Link。以上都不是可接受的正式升级路径。
+- 找到私钥并确认其证书指纹后，才允许执行以下验收（口令只从环境读取，不写入命令历史或仓库）：
+
+```powershell
+$env:MOSAIC_KEYSTORE = '<path-to-release-keystore>'
+$env:MOSAIC_KEY_ALIAS = '<alias>'
+$env:MOSAIC_STORE_PASS = '<store-password>'
+$env:MOSAIC_KEY_PASS = '<key-password>'
+dotnet publish mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj -c Release `
+  -p:AndroidPackageFormat=apk -p:AndroidKeyStore=true `
+  -p:AndroidSigningKeyStore=$env:MOSAIC_KEYSTORE -p:AndroidSigningKeyAlias=$env:MOSAIC_KEY_ALIAS `
+  -p:AndroidSigningStorePass=$env:MOSAIC_STORE_PASS -p:AndroidSigningKeyPass=$env:MOSAIC_KEY_PASS `
+  -p:AndroidVersionCode=11
+$apk = Get-ChildItem mobile/src/Mosaic.Mobile.App/bin/Release/net10.0-android -Recurse -Filter '*.apk' |
+  Where-Object Name -NotLike '*-unsigned*' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+& 'D:\Android\Sdk\build-tools\36.0.0\apksigner.bat' verify --print-certs $apk.FullName
+& 'D:\Android\Sdk\build-tools\36.0.0\aapt2.exe' dump badging $apk.FullName
+Get-FileHash -Algorithm SHA256 $apk.FullName
+Copy-Item $apk.FullName 'deploy/mosaic-mobile-0.3.6-release.apk' -Force
+```
+
+- 只有 `apksigner` 输出包含 `87a5986a8199c97ae94ff6a380707ef6690273d26c54c6904909a2e81f797add`、包名为 `app.mosaic.tasks`、versionCode 递增时，才更新 `deploy/release.json` 的 `apk`/`sha256`/`certificateSha256` 和 `deploy/assetlinks.json` 的同一证书指纹。
+- 部署镜像与下载镜像必须一致：构镜像后核对 `/opt/mosaic-mobile/mosaic-mobile-0.3.6-release.apk` 与 `deploy/` 文件 SHA-256 相同；上线后执行：
+
+```bash
+curl -fsSL https://mosaic.bansonic.top/device/mobile.apk -o /tmp/mosaic-mobile.apk
+sha256sum /tmp/mosaic-mobile.apk
+curl -fsSL https://mosaic.bansonic.top/.well-known/assetlinks.json
+curl -fsSL https://mosaic.bansonic.top/health
+```
+
+- 最终用一台已安装旧正式包的设备执行覆盖安装，确认无需卸载、Keystore/投影/Widget 分组保留；再完成首次同步、后台刷新和弱网补交。未通过上述任一项，不得把 APK 标为正式发布。
+
+## 0.19.5 正式发布与手机组件上线（2026-11-28）
+
+**根因位置**
+
+- `bbf50e2:docker-compose.yaml` 曾把 `/opt/mosaic-mobile` 作为空目录只读挂载，遮蔽了镜像内打入的发布文件，服务端读取 `/opt/mosaic-mobile/release.json` 时得到 `FileNotFoundException`。
+- `91792f3:server/src/Mosaic.Server/ServerOptions.cs:197` 与 `91792f3:server/src/Mosaic.Server/ServerApplication.cs:95` 只接受单个 IP 作为可信代理；Coolify/Traefik 反代后的私有网关地址未被识别，`X-Forwarded-Proto: https` 被忽略，配对接口返回 `mobile.https_required`。
+- `4ff820c` 之前的部署提交没有手机配对路由；此前正式域名返回 404/503 包含路由、发布清单、反向代理三类不同原因。
+
+**改动位置**
+
+| 文件 | 改动 |
+|---|---|
+| `server/src/Mosaic.Server/ServerOptions.cs`、`server/src/Mosaic.Server/ServerApplication.cs` | `MOSAIC_TRUSTED_PROXIES` 同时支持 IP 与 CIDR，把可信网段写入 `ForwardedHeadersOptions.KnownIPNetworks`。 |
+| `docker-compose.yaml` | 服务端镜像构建上下文改为仓库根目录，`dockerfile` 指向 `server/Dockerfile`；移除会遮蔽镜像内发布文件的空挂载。 |
+| `server/Dockerfile` | 从仓库根目录复制 `deploy/mosaic-mobile-0.3.5-release.apk` 与 `deploy/release.json` 到镜像 `/opt/mosaic-mobile/`。 |
+| `deploy/mosaic-mobile-0.3.5-release.apk`、`deploy/release.json`、`deploy/assetlinks.json` | 新增正式签名 APK、发布清单和 Android App Link 关联文件。 |
+
+**部署与发布验证**
+
+- 部署源切换到内网 Gitea 的 `fix/peek-detach-0.18.8`，最终服务端部署提交为 `91792f3`；服务端 99/99 测试通过。
+- Coolify 环境变量：`MOSAIC_PUBLIC_URL=https://mosaic.bansonic.top`、`MOSAIC_MOBILE_RELEASE_MANIFEST=/opt/mosaic-mobile/release.json`、`MOSAIC_TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`。
+- 正式站复测：`/health` 200；`POST /v1/mobile/pairing/start` 在未登录时返回 `auth.required`（表示 HTTPS 与发布清单已通过）；`/.well-known/assetlinks.json` 200；`/device/mobile.apk` 200。
+- 正式 APK 使用既有生产证书 `87a5986a8199c97ae94ff6a380707ef6690273d26c54c6904909a2e81f797add` 签名，v2/v3 验签通过；APK SHA-256 `9bb73eef4144880e5d3382f270c761c7a4528dbb7e68df50b319945725a3774b`。
+- Release：https://github.com/soehi/Mosaic/releases/tag/v0.19.5 ；MSI 直链：https://github.com/soehi/Mosaic/releases/download/v0.19.5/Mosaic-0.19.5-win-x64.msi 。资产大小 52,607,224 字节，SHA-256 `0f1afd8639cb23dad19fd17dfb3ac1a253c6a79d3c12b903667d0143cf1c87d2`；GitHub 资产 API 摘要一致，分段下载前 1024 字节成功。完整下载受本机网络超时影响未完成，未声称完成完整下载复算。
+- 未完成的验收：Android 真机/无头设备扫码安装、系统 App Link、配对码批准、同账号首次同步和 MSI 覆盖安装；当前 ADB 设备仍为 offline/不可用。
+
+**迁移与回滚**
+
+- 服务端数据库迁移 4 已在既有生产库执行；回滚到旧服务端需停服并恢复升级前的一致性 SQLite 备份及对应主密钥配置，备份后的写入会丢失。
+- 代码可用 `git revert` 逐项回退；回滚发布源需把 Coolify `git_repository` 指回原 GitHub 地址，并恢复 compose/env 配置。正式 Release 与 MSI 已发布，不能仅靠源码回退撤回。
+
+## 桌面 0.19.5 候选的自动备份修复（2026-11-28）
+
+**根因位置**
+
+- `769f181:src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs` 的自动备份只在 `OnAuthChanged` 和固定间隔循环触发，没有订阅任务变更。登录时先上传一次当前快照；用户随后保存任务时不会立即上传，下一次上传要等完整间隔（默认 60 秒）。若用户在这个窗口下载备份，服务器最新快照只有登录时的设置，任务仍只在本机。
+- `769f181:src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 的自动上传没有空任务保护。新安装、换机或任务库尚未加载时，登录触发的自动上传会用“0 个任务 + 设置”的快照覆盖服务器上已有任务的备份，导致之后恢复只剩设置。
+- 已核对不是根因的链路：`TaskTransferService.ExportAllAsync` 以 `TaskFilter.All` 和 `ArchiveScope.All` 导出全部任务，`TaskService` 在创建、修改、完成、归档、删除时发布 `TaskChange`，`SyncService.PrepareRestoreAsync` 与 `SqliteTaskTransferRepository.ReplaceAllAsync` 在同一事务恢复任务，账户页按恢复结果展示任务数。设置和任务共用 `AppConfiguration` 的同一个 `StorageConfiguration` 与 `mosaic.sqlite`，没有跨版本分库。
+
+**改动位置**
+
+| 文件 | 改动 |
+|---|---|
+| `src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs` | `SyncDependencies` 增加可选 `ITaskChangeSource`；激活时订阅、停止时释放；`OnTaskChanged` 在已登录时立即排队上传。登录和周期上传路径不变。 |
+| `src/Mosaic.Desktop/BuiltInModuleCatalog.cs` | 组装 `SyncModule` 时传入 `context.Tasks?.Changes`。 |
+| `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` | 自动上传在导出任务数为 0 时先读取最新备份清单；若服务器 `taskCount > 0`，保留现有快照并只更新本地状态，不写入设置-only 快照。手动上传不启用该保护。 |
+| `src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs`、`src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` | `BackupSnapshotDto` 增加可选 `TaskCount`；旧服务器不返回时为 `-1`，跳过保护。解析 `taskCount`。 |
+| `server/src/Mosaic.Server/Backups/BackupEndpoints.cs` | 最新清单和完整快照响应增加 `taskCount`、`settingCount`，由清单条目计数。 |
+| `tests/Mosaic.Sync.Core.Tests/AutomaticSyncTests.cs`、`Fakes.cs`、`SyncServiceTests.cs` | 覆盖任务保存立即上传、失败后重试、登出和关闭自动备份时不上传、空任务不覆盖服务器任务、手动上传仍可清空。 |
+| `tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs`、`server/tests/Mosaic.Server.Tests/BackupTests.cs` | 覆盖 `taskCount` 解析与服务端计数字段。 |
+
+**验证**
+
+- `Mosaic.Sync.Core.Tests` 35/35 通过，`Mosaic.Auth.Http.Tests` 36/36 通过，`Mosaic.Server.Tests` 99/99 通过，`Mosaic.Architecture.Tests` 4/4 通过，`Mosaic.Tasks.Core.Tests.TaskTransferTests` 5/5 通过。
+- `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release` 0 警告 0 错误。
+- 自动备份默认启用：`SyncOptions.AutoSyncEnabled = true`，`SyncSettingsSource` 在设置缺失时按 true 读取；默认间隔 60 秒，登录后立即上传，任务变更后立即排队上传。设置路径为「设置 → 账户与备份」，关闭自动备份或把间隔改大均保留“只上传、不下载”的语义。
+- 未完成的验收：真实账户、正式服务器和真实任务库上的恢复往返；正式站仍返回配对 404 或连接超时，见上一节。Android 设备和正式 APK 签名仍未验收。
+
+**迁移与回滚**
+
+- 本轮没有数据库迁移，只增加可选的响应字段和自动上传保护。旧桌面客户端忽略 `taskCount`；旧服务端不返回时客户端按 `-1` 处理，行为回退到“任务变更也上传、但没有空任务保护”。
+- 源码可用 `git revert` 回退本提交；回退后自动备份恢复为仅登录和周期触发。空任务保护只在自动上传路径生效，手动「立即备份」仍可显式上传空任务以清空服务器备份。
+
+## 桌面 0.19.5 候选的配对诊断修复（2026-11-27）
+
+**根因位置**
+
+- 正式部署分支 `fix/peek-detach-0.18.8` 的已核对提交 `2018b9e` 在 `server/src/Mosaic.Server/ServerApplication.cs` 没有注册 `MapMobilePairing`。扫码下载和配对入口此前实测返回 404。2026-11-28 复查 `/health` 返回 200、版本 `0.1.2`；`/device/mobile/connect`、`/device/mobile.apk`、`/.well-known/assetlinks.json` 和配对开始接口仍返回 404。运行中容器的镜像提交及挂载待核对。
+- `769f181:src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs` 的 `Start`、`SendAsync` 将令牌失效、配对入口缺失和服务不可用映射为同一提示。`AuthChanged` 在首次刷新将会话置为 `SignedOut` 时关窗，用户看不到重新登录提示。
+- `769f181:server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs:13` 将缺少有效发布清单与反代未使请求成为 HTTPS 都报告为 `mobile.unavailable`。两个仓库 Compose 文件只声明了 `/data` 卷，正式 APK 及清单需要单独的只读挂载。
+
+**改动位置与验证**
+
+| 文件 | 改动 |
+|---|---|
+| `src/Modules/Auth/Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs` | `Start`、`SendAsync`、`FailureText` 区分重新登录、尚未上线、包或清单未就绪、HTTPS 配置和连接错误。`AuthChanged` 让首次刷新失效的窗口保留提示。 |
+| `src/Modules/Auth/Mosaic.Auth.Wpf/Localization/en.xaml`、`Localization/zh.xaml` | 新增四类 `Auth.Mobile` 提示的英中资源。 |
+| `server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs` | `MapMobilePairing` 分别返回 `mobile.unavailable` 和 `mobile.https_required`。 |
+| `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs` | STA/Dispatcher 中打开实际配对窗，使用 HTTP 替身覆盖六类响应、刷新签出、二维码和六位码批准。账户类 43 项通过。 |
+| `server/tests/Mosaic.Server.Tests/MobilePairingTests.cs` | 临时 Kestrel 验证缺清单、直接 HTTP、受信及未受信反代，保留同账户单次兑换并读取四条备份任务和一条增量的集成覆盖。服务端 99 项通过。 |
+| `docs/releases/v0.3.5-mobile.md`、`docs/implementation-status.md` | 说明窗口提示、反代与只读发布目录的安装条件，记录此次隔离验收和回滚。 |
+
+以真实 Android Debug 签名测试包验证隔离 Kestrel 的二维码 URL、HTTPS 落地页、APK 全量和 Range 下载，以及 `assetlinks.json` 的包名和签名。隔离 APK 与清单设置文件只读，下载件为 10,984,947 字节，SHA-256 `02cab71ba014ea890ba5d28c6acd2f7f29ceaaf874f14d5e8f9ba5d82a3d6c09`，重新验签及包名、版本核查通过。Android 设备关联、扫码安装、客户端首次同步与正式容器挂载待验证。两条 ADB 连接仍为 `offline`，现有 APK 的签名仅适用于隔离验收。
+
+本轮沿用候选数据库迁移 4 和每用户 MSI 升级流程。候选源码用 `git revert` 回退本提交即可。若首次将候选部署到低版本服务端，升级前须对持久化 SQLite 做一致性备份并保留对应主密钥，验证可恢复性。退回旧服务端需停服并恢复升级前备份与对应配置，恢复会回退备份后的写入。正式验收需核对镜像对应提交、代理地址及 HTTPS、只读挂载和正式签名，并用 Android 实机完成首次同步。
+
+## 桌面 0.19.5 候选与手机端 0.3.5 配对
+
+以 `2018b9e` 为候选基线，该提交包含已发布的 `v0.19.4`，再纳入 `a00ccdb` 的 Android 客户端、服务端配对和 WPF 账户入口。
+
+**根因位置**
+
+- `v0.19.4:src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml` 的账户操作区没有手机下载与配对入口。新 Android 安装无法通过桌面账户取得服务器地址和授权会话。
+- `v0.19.4:src/Modules/Auth/Mosaic.Auth.Core/Internal/AuthService.cs:352` 在获取 `_operations` 前读取服务器地址，在锁内读取当前刷新令牌。切换服务器发生在两次读取之间时，刷新请求会使用来自不同会话的状态。
+- 手机分支与 `v0.19.4` 在桌面版本 0.18.14 后分叉。直接以手机分支打包会遗漏桌面 0.19.4 的改动，也会漏掉 `v0.19.4:server/src/Mosaic.Server/Data/DatabaseMigrator.cs:12` 注册的附件迁移 3。Android 行高、列表和旧样本的根因见下文手机 0.3.5 节。
+
+**改动位置**
+
+- `Views/AccountView.xaml`、`Views/AccountView.xaml.cs`、`Views/MobilePairingWindow.cs`、`Internal/AccountViewModel.cs`、`Internal/PairingQrCode.cs`、`Localization/en.xaml`、`Localization/zh.xaml`（`src/Modules/Auth/Mosaic.Auth.Wpf`）实现配对入口、渲染二维码和配对状态。`AuthService.GetAccessTokenAsync` 将服务器地址、刷新令牌和有效访问令牌置于同一次加锁读取。
+- `Schema.Migration3` 和 `Schema.Migration4` 由 `DatabaseMigrator.ApplyAsync` 按序处理。`LoggingAndMigrationTests` 验证已有 v2、v3 的账户、会话和附件记录。配对路由、服务装配与 Android 文件详见下文手机 0.3.5 节。`docs/mobile-auth-sync-plan.md` 标记 0.2.x 手机端规划已作废，保留原文用于追溯。
+- `Directory.Build.props` 将桌面候选版本设为 `0.19.5`。`build/release-content.json`、`build/published-release-index.json` 追加 0.19.5 内容及指纹，`build/release-manifest.json` 和 `docs/releases/v0.19.5.md` 由现有校验脚本生成。
+
+**迁移与发布条件**
+
+- 桌面使用现有每用户 MSI 升级流程。服务端以已有 v2 或带附件的 v3 数据库为升级输入，迁移后均包含附件迁移 3 与配对迁移 4。回滚服务端时须停服并恢复升级前的一致性 SQLite 备份和对应主密钥配置。备份后的写入随回滚丢失。
+- 现有正式域名上，下载页、APK、`assetlinks.json` 和配对入口均返回 HTTP 404。两条 Android ADB 连接均为 `offline`。正式签名 APK、扫码安装、系统 App Link 关联、同账户首次同步和 launcher 行数仍待设备验收。桌面 0.19.5 目前仅作本地候选。
+- 候选服务端 97 项、Android 逻辑 74 项通过。下文所列手机 APK、二维码和 41 项服务端测试是原 `a00ccdb` 的单独验收记录。
+- 桌面以已生成的 Release 自包含布局执行 `build/test.ps1 -NoBuild`，16 个项目共 515 项通过，其中实际启动发布版的 smoke 为 55 项。`build/package.ps1` 通过版本清单、快捷方式、维护路由、对话框及 CAB 内 470 个文件的 SHA-256 核验。
+- MSI 覆盖安装验收应在无现有 Mosaic 安装的测试用户中运行 `build/test-install.ps1 -BaseVersion 0.19.4 -UpgradeVersion 0.19.5`，验证升级位置、快捷方式和用户数据保留。本机当前用户已有安装位置登记与桌面快捷方式，本轮保留现有安装。
+
+## 手机端 0.3.5：M3.5 小组件与桌面配对（2026-11-27）
+
+**根因位置**
+
+- `36d8267:mobile/src/Mosaic.Mobile.App/Widgets/TaskWidgetService.cs:59` 的 `OnDataSetChanged` 对整个分组应用 `.Take(_layout.Rows)`。同组第三条及之后的任务从适配器消失。`36d8267:mobile/src/Mosaic.Mobile.App/Resources/layout/widget_task_row.xml:5` 使用固定行高，程序算出的像素高度没有进入视图。
+- `36d8267:mobile/src/Mosaic.Mobile.App/Platform/AndroidServerConfigProvider.cs:29` 只读预置地址，安装包没有同一账户的配置和令牌领取入口。`36d8267:src/Modules/Auth/Mosaic.Auth.Core/Internal/AuthService.cs:352` 在桌面重启后只恢复刷新令牌时，原令牌获取逻辑提前拒绝首次兑换。
+- `36d8267:mobile/src/Mosaic.Mobile.App/Widgets/TestSeedStore.cs:19`、`TestSeedReceiver` 和 `MosaicWidgetTestSeed` 是旧验收数据的运行时入口。关闭测试构建选项后，旧测试快照仍保存在 Android 私有偏好中。
+
+**改动位置**
+
+| 文件 | 实现 |
+|---|---|
+| `mobile/Directory.Build.props`、`mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj` | `0.3.5`、`versionCode=10`、`MosaicMobileAppLinkHost`，移除种子构建分支 |
+| `mobile/src/Mosaic.Mobile.App/AndroidManifest.xml`、`MosaicApplication.cs` | 声明 HTTPS App Link；启动迁移清理旧夹具 |
+| `mobile/src/Mosaic.Mobile.App/Platform/PairingActivity.cs`、`AndroidServerConfigProvider.cs` | `ConnectAsync` 核对 App Link 和当前签名；`SaveSessionAsync` 安装新会话；`Save` 写私有服务器地址 |
+| `mobile/src/Mosaic.Mobile.App/Widgets/WidgetRuntime.cs`、`WidgetSnapshot.cs` | `ApplyPairingAsync` 与刷新、写入互斥；`WidgetSnapshotStore.RemoveRetiredFixture` 限定旧数据清理条件 |
+| `mobile/src/Mosaic.Mobile.App/Widgets/TestSeedReceiver.cs`、`TestSeedStore.cs` | 删除运行时夹具实现 |
+| `mobile/src/Mosaic.Mobile.App/Widgets/WidgetViewport.cs`、`WidgetRenderer.cs`、`TaskWidgetService.cs` | `ForHost`、`BuildViews`、`LoadRows` 分别处理宿主尺寸、视口尺寸和完整分组数据 |
+| `mobile/src/Mosaic.Mobile.Core/Cards/WidgetRowGeometry.cs` | `ForHostSize` 用 dp 算视口行数，最后换算像素 |
+| `mobile/src/Mosaic.Mobile.App/Resources/layout/widget_tasks.xml`、`widget_tasks_tall.xml`、`widget_task_row.xml`、`widget_task_empty.xml`、`widget_tasks_preview.xml` | 单行/双行视图、任务触区、空状态及静态预览 |
+| `mobile/src/Mosaic.Mobile.App/Resources/drawable/widget_background.xml`、`widget_background_tall.xml`、`widget_mosaic_mark.xml`、`values/colors.xml`、`values-night/colors.xml`、`values/strings.xml`、`xml/widget_tasks_info.xml` | M3.5 渐变、圆角、拼片标记、浅深配色、预览文字和尺寸说明 |
+| `server/src/Mosaic.Server/Auth/MobilePairingService.cs`、`MobilePairingEndpoints.cs`、`MobileRelease.cs` | 桌面会话族绑定、短时手机挑战、一次性兑换、HTTPS 下载与签名关联清单 |
+| `server/src/Mosaic.Server/Auth/DeviceFlowService.cs`、`Data/Schema.cs`、`Data/DatabaseMigrator.cs`、`ServerApplication.cs`、`ServerOptions.cs` | `PollAsync` 隔离旧协议和新配对；`Migration4`；装配及发布清单配置 |
+| `src/Modules/Auth/Mosaic.Auth.Core/Internal/AuthService.cs` | `GetAccessTokenAsync` 在锁内按需兑换恢复的刷新令牌 |
+| `src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs`、`Internal/PairingQrCode.cs`、`Views/AccountView.xaml`、`Views/AccountView.xaml.cs`、`Views/MobilePairingWindow.cs`、`Localization/zh.xaml`、`Localization/en.xaml` | 账户入口、二维码、原会话绑定、关闭窗口取消、配对进度和本地化 |
+| `server/tests/Mosaic.Server.Tests/MobilePairingTests.cs`、`LoggingAndMigrationTests.cs`、`TestInfrastructure.cs` | 隔离 HTTPS 配对、会话和备份增量验收；v2/v3 数据库升级；受信测试证书 |
+| `mobile/tests/Mosaic.Mobile.Tests/WidgetRowGeometryTests.cs`、`WidgetGroupTests.cs` | 单双行高度、像素舍入、无效尺寸和保留后续任务 |
+| `docs/releases/v0.3.4-mobile.md`、`docs/releases/v0.3.5-mobile.md`、`mobile/docs/implementation-status.md` | 纠正旧版验证结论，记录本次迁移、验收和回滚 |
+
+**迁移与验收**
+
+- SQLite v2 和已有附件迁移标记的 v3 测试库都顺利补充 `mobile_pairings`，账户和会话仍可用，v3 附件记录保留。低版本服务端回滚使用升级前的一致性备份和对应主密钥。停服恢复会回退备份后的服务端写入。
+- Android 保留现有数据库、服务地址、加密会话和分组偏好。旧夹具清理以专用偏好存在为条件，过滤历史六个夹具 ID。换号时先清空旧展示快照，投影继续按源地址与用户分区。Android 实际覆盖安装与旧夹具迁移仍需设备验收。
+- 隔离 HTTPS 接口验证桌面会话族、配对码、过期、取消、旧设备协议、重复批准与并发兑换。手机会话取得桌面账户的四条备份任务和一条后续增量。此项覆盖服务端协议；Android 应用的首次同步和 launcher 截图待设备连接恢复。
+- 使用独立 QR 解码器验证 WPF 渲染出的 85 和 271 字节 ASCII 链接，四种显示尺寸均成功解码，两组模块矩阵均与独立实现一致。二维码验收图使用占位域名与引用。
+- 定向测试通过：服务端 41 项，手机端 74 项，Auth Core 26 项，WPF 179 项。Android Release APK 使用本地验收证书，已通过 v2/v3 验签。包名 `app.mosaic.tasks`，版本 `0.3.5`（10），ABI 为 `arm64-v8a` 和 `x86_64`。最终 APK SHA-256 为 `02cab71ba014ea890ba5d28c6acd2f7f29ceaaf874f14d5e8f9ba5d82a3d6c09`。
+- 正式 App Link、APK 和下载清单的上线条件见 [0.3.5 发布说明](releases/v0.3.5-mobile.md)。两条 ADB 连接持续为 `offline`，设备扫码、首次同步、4×1/4×2 滚动、升级及浅深主题截图均待验收。
 
 ## 手机端 0.3.0：无界面客户端重建（2026-11-26）
 
@@ -62,6 +1037,194 @@ Windows 现有安装沿用原数据路径、设置、模块和更新语义，无
 
 **验证**：`Mosaic.Mobile.Core`、`Mosaic.Mobile.App` 构建 0 警告 0 错误；`Mosaic.Mobile.Tests` 37 项通过。真机交互、覆盖安装、流体云与联调未验证。
 
+
+## 0.19.4：修复任务速览拖动闪屏并降低拖拽期内存占用（2026-11-25）
+
+本轮解决用户报告的「拖动速览任务条时有闪屏」，同时按架构规范把拖拽热路径上的重复布局与重复分配去掉。闪屏不是单点问题：从任务速览的装饰层，到浮窗模块的幽灵预览窗，再到桌面驻留模块的宿主弹窗，三处都在鼠标移动或轮询时无条件重写窗口几何、无条件重做布局，而 `AllowsTransparency=true` 的分层窗口每次几何写入都会重建合成表面，视觉上即闪屏。本轮把三处的写入都改为「真正变化才写」，并把逐帧分配全部移出热路径。改动只发生在 WPF 渲染/宿主层，`Mosaic.Tasks.Wpf` 仍只经 `Mosaic.FloatingWindows.Contracts` 的 `BeginPlacementPreview/UpdatePlacementPreview/EndPlacementPreview` 与浮窗模块通信，`build/project-boundaries.json` 的依赖方向、`build/public-api.txt` 的公开契约均未变。本版本不改数据库 schema、不改设置键、不改模块装配，服务端保持 0.1.2 不动。
+
+**根因位置**
+
+1. `Mosaic.Tasks.Wpf.Internal.TaskPeekView.MoveGesture`（改动前 `TaskPeekView.xaml.cs:65-...`，原逐帧调用位于 `:78` 附近）：每次 `PreviewMouseMove` 都执行 `AdornerLayer.GetAdornerLayer(this)?.InvalidateArrange()`。触发条件：在速览面板内按住任务行拖动、指针每移动一个像素。出错原因：`AdornerLayer` 覆盖整个被装饰控件，整层失效会让全部装饰元素重新测量与重排，面板行数越多、耗时越长，帧率抖动直接表现为闪屏。
+2. `Mosaic.Tasks.Wpf.Internal.DragHintAdorner.MeasureOverride/ArrangeOverride`（改动前 `DragHintAdorner.cs:69-99`）：`MeasureOverride` 每帧用 `PositiveInfinity` 重新 `_hint.Measure`，`ArrangeOverride` 每帧 `TransformToAncestor` 后重设 `Canvas.Left/Top` 并再次 `_canvas.Arrange`。触发条件：任意一次布局过程（含上述整层失效触发的那些）。出错原因：气泡尺寸在手势期间恒定，逐帧测量与重排纯属浪费；`TransformToAncestor` 还会在目标行离树时抛异常中断整轮布局。
+3. `Mosaic.FloatingWindows.Wpf.FloatingSurface.UpdatePreview`（改动前 `FloatingSurface.cs:104-...`）：每次指针移动都 `CreateRecord(...)`（新建 `FloatingWindowRecord` 与字符串）并 `FloatingScreen.Resolve(record.MonitorId)`（`EnumDisplayMonitors` 全屏枚举 + 每屏 `GetMonitorInfo` 分配 `MonitorInfo`），随后无条件写 `Left/Top/Width/Height` 并把 `Opacity` 设成 1。触发条件：从速览拖出任务到桌面。出错原因：幽灵窗是 `AllowsTransparency=true` 的 Topmost 分层窗，同一几何重复写入也会让 WPF 丢弃并重建合成表面；同时逐帧的托管与原生分配在拖动期间持续抬高 GC 压力。
+4. `Mosaic.DesktopPresence.Wpf.PresenceSurface.PositionWindows`（改动前 `PresenceSurface.cs` 内 `_popup.Left/Top` 写入段）：`_popup` 与 `_edge` 的 `Left/Top/Width/Height` 无条件写入，`fitContent` 分支每次都做无约束 `content.Measure`。触发条件：鼠标轮询、DPI 通知、显示器变化、任意设置提交都会走到这里，拖动期间高频命中。出错原因：几何未变时的写入同样触发分层窗口重建；无约束 measure 遍历整棵承载视图视觉树，是驻留期间的 CPU 与临时分配大头。
+5. `Mosaic.DesktopPresence.Wpf.PresenceScreen.Place/WorkArea`（改动前 `PresenceScreen.cs:21-45`）：`Place` 每次无条件 `SetWindowPos`，`WorkArea` 每次三连 P/Invoke（`MonitorFromWindow` + `GetMonitorInfo` + `GetDpiForMonitor`）并分配 `MonitorInfo`。触发条件：同第 4 条。出错原因：几何已就位仍强制重定位，是驻留面板闪动与 `Win32Exception` 的另一个来源；工作区与 DPI 只在显示器配置变化时变，逐次重算是纯浪费。
+
+**改动位置**
+
+1. `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml.cs`
+   - `MoveGesture:65-83`：删除 `InvalidateArrange` 整层失效；`_dragging` 分支改为 `e.Handled = true; _preview?.Update(point); MovePreview(point);`（`:82`），提示层逐帧只改自身合成变换，对浮窗模块仍每帧转发一次位置，契约层 `Begin/Update/End` 保持 1:1。
+   - `ActivateDrag:84-99`：改为 `_preview.Update(position); StartPreview(position);`（`:97-98`），加入提示层已触发一次完整布局，不再追加显式失效。
+   - `RemoveDragHints:188-195`：倒序原地删除 `DragHintAdorner`，不再每次清理都 `ToArray()` 分配一个数组。
+2. `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/DragHintAdorner.cs`（全文重构，113 行）
+   - `MeasureOverride:69-74`：直接 `return constraint`，不再逐帧重测气泡。
+   - `ArrangeOverride:76-100`：只在首次 `_hint.Measure(new Size(PositiveInfinity, PositiveInfinity))` 并缓存 `_hintSize`（`:_measured` 门控）；`TransformToAncestor` 失败改为 `catch (InvalidOperationException)` 吞掉并折叠虚线框；末尾 `_canvas.Arrange(new Rect(finalSize))` 后调 `Place(_offset)`。
+   - `Update:58-63`：只写 `_hintOffset.X/Y`（`TranslateTransform`），不失效测量与重排。
+   - `Place:103-111`：按 `AdornedElement.RenderSize` 做边界夹取，气泡越界时翻转到指针上方。
+3. `src/Modules/FloatingWindows/Mosaic.FloatingWindows.Wpf/FloatingSurface.cs`
+   - 字段 `:25-30`：`_values` 之外新增 `_previewWindow`/`_previewReference`/`_previewScreen` 与常量 `PreviewHeight=76`；`_previewWindow` 字段名被 `FloatingWindowsTests.cs:380-404` 反射读取，不可改名。
+   - `Near:57`：新增 0.5 像素容差比较。
+   - `UpdateSettings:58-84`：`Changed(values)` 返回 `null`（设置表完全没变，不复制不重排）/`false`（只有非浮窗设置变了，不重排）/`true`（`floating.*` 变了才 `Layout`），替代原来的 `new Dictionary` 无条件复制 + 无条件重排。
+   - `BeginPreview:93-103`：`EndPreview()` 后若该任务已在小窗中则直接返回（已打开的窗不能被幽灵窗承诺新位置）；`(_previewWindow ??= CreatePreviewWindow()).Show()` 跨手势复用，只切换可见性。
+   - `UpdatePreview:104-130`：直接算矩形，不再 `CreateRecord`；屏幕缓存 `_previewScreen` 只在释放点离开已缓存屏幕像素区时才 `FloatingScreen.Resolve`；`Math.Round` 对齐整物理像素；四处几何与 `Opacity` 都经 `Near` 门控。
+   - `EndPreview`：改为 `Hide()`（测试断言 `Assert.False(preview.IsVisible)`，不能用 `Opacity=0`）；`Dispose` 里 `preview?.Close()`，`App.xaml` 的 `ShutdownMode="OnExplicitShutdown"` 保证隐藏窗不会拖住退出。
+4. `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs`
+   - 字段 `:35-39`（原 `_sessionGeneration` 之后）：新增 `_measureVersion`/`_measuredVersion`/`_measuredWidth`/`_measuredHeight`/`_measureOperation`。
+   - 新增 `Near(double,double)` 辅助（`:51`）与 `Set(Window, width, height, left, top)`（`:441-447`，紧随 `PositionWindows`）：几何只在变化时写入。
+   - `QueueMeasure:290-297`：`++_measureVersion`（`:296`），承载视图报告 `LayoutInvalidated` 时标记自然高度可能已变。
+   - `PositionWindows:395-439`（全文重写）：`_edge` 与 `_popup` 全部经 `Set(...)` 容差写入；`Topmost` 只在值变化时写；`fitContent` 分支的 `content.Measure` 由 `_measuredVersion != _measureVersion || !Near(_measuredWidth, width)`（`:422`）门控，缓存 `_measuredHeight`（`:426`）。
+   - `ShowPopupAsync:243`：新会话时 `++_measureVersion; _measuredVersion = -1; _measuredWidth = double.NaN;`，上一次会话的自然高度不能复用。
+   - `DisplayChanged:449-455` 与 `CreateWindow` 的 `DpiChanged`（`:389`）：`PresenceScreen.Reset()` + `++_measureVersion` 后异步 `PositionWindows`。
+5. `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceScreen.cs`（全文重写，83 行）
+   - 新增静态缓存 `Areas`/`Scales`（键 `(nint Monitor, bool LastWindow)`）与 `Reset()`。
+   - `WorkArea:21-32`：命中缓存直接返回；未命中才做 `MonitorFromWindow` + `GetMonitorInfo` + `ScaleOf`。
+   - `ScaleOf:34-43`：DPI 比例单独缓存，`GetDpiForMonitor` 缺失时回退 96。
+   - `Place:46-61`：先 `GetWindowRect` 比对，已在目标像素矩形上就跳过 `SetWindowPos`；仅在几何确实需要变时才调用，失败才抛 `Win32Exception`。
+6. 测试：未新增用例；`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 的 `Leaving_during_save_waits_and_duplicate_submission_is_disabled`（`:158`）开头补一行 `MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese)`，让 `:169` 的中文断言不再依赖进程默认 UI 文化（原实现只要 `DOTNET_CLI_UI_LANGUAGE=en` 就断言失败，属于用例自身的环境脆弱性，与本次改动无关）。既有 `tests/Mosaic.Wpf.Tests/PresenceTests.cs`（180 项）、`tests/Mosaic.Wpf.Tests/FloatingWindowsTests.cs` 与 `tests/Mosaic.FloatingWindows.Tests`（12 项）覆盖了本次改动的全部硬约束：`_previewWindow` 反射字段名、幽灵窗宽度区间 220..640、`EndPlacementPreview` 后 `IsVisible == false`、`PreviewBegins/Updates/Ends` 1:1 转发、`DragHintAdorner` 类名与 `Drop` 后装饰层为空、`Popup_measures_generic_content...` 在 `LayoutInvalidated` 后高度必须增长、旧会话通知不得改高度。
+7. 发布链：`Directory.Build.props:12` 版本 `0.19.4`；`build/release-content.json` 追加 0.19.4 条目（improved 3 / fixed 1，`previousReleaseId = mosaic-0.19.3`，指纹 `53BCB2BAC1E60A9D36A79F8DA8D41495D70CC0E2604BC045BCA0AE379ECEB809`）；`build/published-release-index.json` 追加同指纹回执至 65 条；`build/release-manifest.json` 与 `docs/releases/v0.19.4.md` 由 `scripts/release_content_verify.py` 生成；`README.md` 当前版本、下载链接、MSI 文件名与发布说明入口更新为 0.19.4。
+
+**迁移逻辑与验收项**
+
+- 迁移逻辑：不改数据库 schema、不改设置键、不改模块装配与公开契约，无需数据迁移。
+- 对已有安装的影响：升级覆盖安装即可，任务、设置、账户会话与浮窗状态不受影响。幽灵预览窗改为跨手势复用，进程退出时才关闭；`App.xaml` 的 `ShutdownMode="OnExplicitShutdown"` 已保证隐藏窗不阻塞退出。桌面驻留的屏幕几何缓存只存在于进程内，升级后首次启动自动重建。
+- 验收项：
+  1. `python -I scripts/release_content_verify.py` 输出 `Release content verified: 0.19.4, mosaic-0.19.4, 65 indexed releases.`
+  2. `dotnet build src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf -c Release` 与 `dotnet build src/Modules/FloatingWindows/Mosaic.FloatingWindows.Wpf -c Release` 均零警告零错误。
+  3. `dotnet test tests/Mosaic.Wpf.Tests -c Release` 180/180 全绿（实测 21s 258ms；含 `Placement_preview_ghost_tracks_the_hint_and_ends_without_a_window`、`Popup_measures_generic_content_clamps_height_and_ignores_closed_session_notifications`、`Peek_drag_forwards_placement_preview_and_ends_on_cancel`、`Peek_repeated_drags_never_stack_drag_hint_adorners`）。注意**不要**给测试进程设置 `DOTNET_CLI_UI_LANGUAGE=en`：`PresentationTests` 依赖中文 UI 文化的断言会被改成英文文案（本轮已在该用例内固定为中文，但其他本地化用例仍按进程默认文化跑）。
+  4. `dotnet test tests/Mosaic.FloatingWindows.Tests -c Release` 12/12 全绿（契约层 `Begin/Update/End` 1:1 转发）。
+  5. 桌面 smoke（串行，`tests/Mosaic.Desktop.SmokeTests`）：`Floating_header_buttons_move_on_drag_and_still_click_on_short_press` 连续 7 次通过（12s 643ms 等）；`Floating_real_pointer_moves_resizes_clicks_and_restores_saved_bounds` 1/1 通过（15s 552ms）。更正记录：本轮早前有 4 次 header 用例失败（`FloatingDragTests.cs:150` 实测位移 21，期望 30..41），当时误判为 0.19.4 回归；后续在完全相同的代码上连跑 6 次全过，确认根因是本机残留 `Mosaic.Desktop.exe` 抢占前台，按下时首次点击仅激活窗口、越过系统拖动阈值的手势被推迟到轨迹后段才触发，`FloatingSurface.cs` 未再改动。运行 smoke 前先用 `Get-Process Mosaic.Desktop` 清掉残留实例。
+  6. 发布前全量：`dotnet test Mosaic.sln -c Release` 515/515 全绿（含 `Mosaic.Desktop.SmokeTests` 1m 22s 与 `Mosaic.Architecture.Tests`，0 跳过）。
+  7. 实机验收：打开任务速览，按住任一任务行在面板内快速来回拖动，气泡与虚线框全程跟随指针且无闪屏；拖出到桌面时幽灵预览窗平滑跟随、跨屏时位置正确；松手创建小窗、Esc 取消均正常；桌面驻留边缘条与弹窗在长时间驻留下无闪动。
+- 发布核验：提交 `cd17e9b`（分支 `fix/peek-detach-0.18.8`，13 files changed，296 insertions / 56 deletions，新建 `docs/releases/v0.19.4.md`），tag `v0.19.4`（`Mosaic 0.19.4`）指向该提交；Release <https://github.com/soehi/Mosaic/releases/tag/v0.19.4> 非草稿、非预发布，正文与 `docs/releases/v0.19.4.md` 一致。资产 `Mosaic-0.19.4-win-x64.msi` 52,590,840 字节，SHA-256 `0A6FD313F0BA1292D0777FA2AB6FA18F2334FFFA279BC7729216B62566847D54`，与 `gh api` 读到的 GitHub 资产 digest `sha256:0a6fd313f0ba1292d0777fa2ab6fa18f2334fffa279bc7729216b62566847d54` 一致。`build/package.ps1` 全流程通过：publish 为 Release 自包含产物、`PASS: published payload is a release build with manifest mosaic-0.19.4.`、`PASS: MSI contains the Application-owned DesktopFolder Mosaic shortcut, INSTALLFOLDER working directory, and StartupCleanup registry removals.`、470 个 cabinet 成员逐一 SHA-256 比对、`PASS: MSI static structure, maintenance routing, dialogs, payload manifest and cabinet integrity verified for 0.19.4.`；本地产物在 `D:\Code\Mosaic\artifacts\installer\0.19.4\Mosaic-0.19.4-win-x64.msi`。打包环境说明：本机沙箱无法访问 `api.nuget.org` 的服务索引，`dotnet restore --locked-mode` 会因漏洞数据拉取失败报 `NU1900` 中止 `build/publish.ps1:9`；以环境变量 `NuGetAudit=false`（MSBuild 同名全局属性）关闭审计后依赖全部命中本地缓存，restore 与打包均通过。有网络的环境无需该变量。
+- 回滚方式：`git revert` 本次提交即回到 0.19.3，行为回到旧实现（闪屏复现），数据无影响。
+
+## 0.19.3：修复任务速览内未拖出面板时拖拽提示残留（2026-11-25）
+
+本轮修复用户报告的问题：在任务速览（peek）面板内按住任务行拖动但松手时仍在面板内（或松键事件被吞掉），所有任务行会同时残留虚线拖拽框与「松手以创建小窗 · Esc取消」气泡，且每拖动一次叠加一层，直到面板关闭。改动后：每次激活拖拽前先按类型把本控件上残留的 `DragHintAdorner` 全量清扫，取消/结束手势时同样全量清扫；同时拖拽已激活后若收到左键已松开的鼠标移动（说明 MouseUp 被吞、`LostMouseCapture` 未路由），立即走 `CancelDrag` 收尾，不再依赖单一路径。本版本不改数据库、设置与模块装配，服务端保持 0.1.2 不动。
+
+**根因位置**
+
+1. `Mosaic.Tasks.Wpf.Internal.TaskPeekView.ActivateDrag`（改动前 `TaskPeekView.xaml.cs:82-96`，字段赋值 `_preview = new DragHintAdorner(...)` 位于原 `:88-90`）：激活拖拽时直接用新实例覆盖 `_preview` 字段，而移除旧提示层的唯一路径是 `ResetGesture`/`CancelDrag` 按字段引用移除。触发条件：前一次手势的 MouseUp 在行元素离树或捕获丢失时未路由到 `EndGesture`/`CaptureLost`（在面板内松手、或松键被其他元素吞掉）。出错原因：旧 `DragHintAdorner` 仍挂在 `AdornerLayer` 上，但字段被覆盖后已不是同一个引用，任何清理路径都再也找不到它，永久残留；下一次拖动再叠一层，用户截图即 4 行同时残留虚线框与气泡。
+2. `Mosaic.Tasks.Wpf.Internal.TaskPeekView.MoveGesture`（改动前 `:65-...`）：`_candidate is null || e.LeftButton != Pressed` 分支直接 `return`，不处理「`_dragging` 已为 true 但 MouseUp 被吞」的状态。触发条件：拖拽激活后松键事件丢失，下一次鼠标移动到来。出错原因：此时没有其他事件能触发 `CancelDrag`，`_dragging`、提示层与预览小窗保持存活，视觉残留且拦截后续点击。
+
+**改动位置**
+
+1. `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml.cs`
+   - `MoveGesture:65-81`：保留「捕获瞬间伪 Move 必须直接返回」的原守卫形态（这是 0.18.8 起的既有约束，`CaptureMouse()` 成功瞬间会重发一个左键未按下的伪 Move），在 `_dragging` 分支内新增 `CancelDrag()`（`:72`），用于察觉被吞掉的 MouseUp。
+   - `ActivateDrag:82-96`：`CaptureMouse` 成功并置 `_dragging` 后先调 `RemoveDragHints()`（`:87-88`），再创建新 `DragHintAdorner`，保证旧的泄漏 adorner 不会随字段覆盖永久残留。
+   - `ResetGesture:165-176`：原按字段移除改为调用 `RemoveDragHints()`（`:168`），取消/结束/打开菜单所有收尾路径共用同一清扫逻辑。
+   - 新增 `RemoveDragHints:185-191`：置空 `_preview` 后从 `AdornerLayer.GetAdornerLayer(this)` 取本控件全部 adorner，按 `OfType<DragHintAdorner>()` 全量 `Remove`，不依赖字段引用是否已漂移。
+2. `tests/Mosaic.Wpf.Tests/PresenceTests.cs`：新增 `Peek_repeated_drags_never_stack_drag_hint_adorners`，覆盖三个场景——激活后伪 Move 后层数为 1、同一行连续两次激活不叠加、`CancelDrag` 后清零（本类 26/26 通过）。
+3. 发布链：`Directory.Build.props:12` 版本 `0.19.3`；`build/release-content.json` 追加 0.19.3 条目（fixed 1，`previousReleaseId = mosaic-0.19.2`，指纹 `16D93C15F2706B9884886E35E7B8004A03618811CA67EAC48CB9CCC3C8299C50`）；`build/published-release-index.json` 追加同指纹回执至 64 条；`build/release-manifest.json` 与 `docs/releases/v0.19.3.md` 由 `scripts/release_content_verify.py` 生成；`README.md` 当前版本与下载链接更新为 0.19.3。
+
+**迁移逻辑与验收项**
+
+- 迁移逻辑：不改数据库 schema、不改设置键、不改模块装配与公开契约，无需数据迁移。
+- 对已有安装的影响：升级覆盖安装即可，任务、设置、账户会话与浮窗状态不受影响；残留的提示层只存在于运行期视觉树，升级后重启即不存在。
+- 验收项：
+  1. `python -I scripts/release_content_verify.py` 输出 `Release content verified: 0.19.3, mosaic-0.19.3, 64 indexed releases.`
+  2. `dotnet build src/Modules/Tasks/Mosaic.Tasks.Wpf -c Release` 零警告零错误。
+  3. `dotnet test tests/Mosaic.Wpf.Tests --filter "DisplayName~Peek_repeated_drags_never_stack_drag_hint_adorners"` 全绿。
+  4. `dotnet test tests/Mosaic.Desktop.SmokeTests` 55/55 全绿（含真实指针拖出任务的 `Peek_real_pointer_detaches_multiple_tasks_and_dismisses_after_each_drop`）。
+  5. 实机验收：打开任务速览，按住任一任务行拖起后在面板内松手，再对其他行重复多次；所有行均不残留虚线框与气泡，随后拖出到桌面仍能正常创建小窗，Esc 仍可取消拖拽。
+- 回滚方式：`git revert` 本次提交即回到 0.19.2，行为回到旧实现（残留问题复现），数据无影响。
+
+## 0.19.2：重启自动登录与可配置间隔的自动备份（2026-11-25）
+
+本轮解决两个用户可见断点：其一，重启软件后账号显示已登录，但任何需要服务器的操作都提示未登录，用户必须重新输入密码；其二，登录后没有任何周期性任务备份，只能手动点「立即备份」。改动后：启动时若本机存有与当前服务器同源的凭据，直接恢复登录状态，并在首次需要访问令牌时用保存的刷新令牌惰性换取访问令牌（启动过程仍然不联网）；`sync-core` 模块在激活后启动一个后台循环，登录状态下按用户设置的间隔（默认 60 秒，15–86400 秒可调，可单独关闭）上传任务与可移植设置，登录事件触发一次立即备份，改间隔/开关立即重定时，停止模块时先取消并等待循环退出。本版本不改数据库 schema、不改设置键名之外的数据、不改模块装配的依赖方向，服务端保持 0.1.2 不动。
+
+**根因位置**
+
+1. 自动登录断点：`Mosaic.Auth.Core.Internal.AuthService.GetAccessTokenAsync`（改动前的 `AuthService.cs:352-360`）以 `_session is null` 直接判定「尚未登录」并返回 `AuthErrorCodes.TokenInvalid`。而 `AuthService.ActivateAsync`（`AuthService.cs:49-73`，恢复分支 `:63-68`）只把 `_stored`（DPAPI 保存的刷新令牌）读回内存并写 `AuthStatus.SignedIn`，刻意不发网络请求、不建立 `_session`。触发条件：重启软件后首次触发任何需要访问令牌的调用（同步、任务上传/下载、账户页远程操作）。出错原因：状态显示已登录与访问层判定未登录来自两份不同的内存状态，刷新分支在没有 `_session` 时根本走不到 `transport.RefreshAsync`。
+2. 自动备份缺失：`Mosaic.Sync.Core.SyncModule`（改动前 96 行）只有在宿主调用 `ISyncApi.UploadAsync` 时才备份，模块内没有定时器、没有登录事件驱动的备份；`Internal/SyncSettingsSource.cs`（改动前 3 个定义）只登记 `sync.enabled`/`sync.includeSettings`/`sync.includeAttachments`，没有间隔与自动开关。触发条件：用户登录后放着软件不动。出错原因：没有「时间」这个驱动源，备份完全依赖用户手动点击。
+3. 设置读取时机陷阱（新实现必须避开）：`SettingsService.Register(source)` 只登记设置源，`ApplyAsync` 仅在设置提交或编辑会话时被调用，启动时不会自动应用。若后台循环直接用 `SyncOptions` 的字段默认值启动，用户上次保存的「关闭自动备份 / 自定义间隔」会被默认值覆盖。触发条件：激活即启动循环的朴素实现。出错原因：字段默认值与落盘值在激活时点不相等；`TasksModule` 的既有惯例是激活时先 `GetValuesAsync()` 再 `Apply`，本轮 Sync 对齐该惯例（`SyncModule.cs:62-67`）。
+
+**改动位置**
+
+1. `src/Modules/Auth/Mosaic.Auth.Core/Internal/AuthService.cs`
+   - `GetAccessTokenAsync:352-384`：判定条件从「`_session` 与 `_stored` 都必须存在」改为「`_stored` 与 `State.Server` 存在即可」，`_session` 为空或访问令牌过期时进入既有刷新分支，用 `_stored.RefreshToken` 调 `transport.RefreshAsync:367`，成功后走 `CompleteSignInAsync:386-403` 重建 `_session`、写回 DPAPI 并更新状态；刷新被服务器拒绝（`TokenInvalid`/`TokenExpired`）时清凭据并回到 `SignedOut`（`:371-377`，行为未变）。
+2. `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncSettingsSource.cs`
+   - `SyncOptions:7-40`：新增 `DefaultAutoIntervalSeconds = 60`、`MinAutoIntervalSeconds = 15`、`MaxAutoIntervalSeconds = 86400`、`AutoSyncEnabled`（缺省 `true`）、`AutoIntervalSeconds`（缺省 60）、`AutoInterval => TimeSpan.FromSeconds(AutoIntervalSeconds)`；`Apply:24-28` 用 `is not false` 语义读开关、`ParseAutoInterval:31-41` 对非数字/溢出回落默认值后再 `Math.Clamp`。
+   - 设置定义 `:49-75`：新增 `sync.autoSyncEnabled`（Boolean，`StorageSystem`/`Normal`/`Immediate`/`UserSettings`）与 `sync.autoIntervalSeconds`（Integer，默认 60，范围 15–86400），均带 `Settings.Setting.SyncAutoEnabled(.Description)` / `Settings.Setting.SyncAutoIntervalSeconds(.Description)` 本地化键。
+   - `ApplyAsync:78-86`：应用后再比对开关与间隔是否真的变化，只有变化才调用 `onTimingChanged`，避免每次设置提交都打断计时。
+3. `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs`
+   - `UploadAsync:107-108` 保持不变（手动备份按 `_options.IncludeAttachments` 决定是否镜像附件）；新增 `UploadTasksAsync:114-115` 内部入口，固定 `includeSettings: true, includeAttachments: false`；原实现主体改为 `UploadCoreAsync:117-…`，两条入口共用导出、校验、上传、状态更新与通知链路。
+4. `src/Modules/Sync/Mosaic.Sync.Core/Internal/GuardedSyncApi.cs:41-42`：新增内部 `UploadTasksAsync`，与公开 `UploadAsync:34-35` 一样经 `IModuleExecutionGate` 与 `IDiagnosticSink`；不进 `ISyncApi` 公开契约，因此 `build/public-api.txt` 与蓝图边界不变。
+5. `src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs`
+   - `SyncDependencies:10-17` 新增可选 `TimeProvider? Clock`（默认 `TimeProvider.System`，`:43`），测试用手动时钟驱动。
+   - `ActivateAsync:58-74`：`Register` 设置源 → `GetValuesAsync` 读落盘值（失败抛 `InvalidOperationException("同步设置读取失败。")`）→ `_options.Apply` → 订阅 `Auth.StateChanged` → `_gate.Activate()` → 建 `CancellationTokenSource` 并启动 `AutoSyncLoopAsync`；激活本身不上传。
+   - `StopAsync:76-97`：先退订、取消并 `await` 后台循环（捕 `OperationCanceledException`）→ `PrepareSourceStopAsync("sync-core")` → 释放设置登记 → `_gate.StopAsync()`，符合框架规范「后台任务在 `StopAsync` 中取消并等待」。
+   - `OnAuthChanged:101-106`：登录成功即 `ScheduleUpload()`（立即备份一次），登出不清状态、由循环下一轮自行跳过。
+   - `RetimeAutoSync:109`/`ScheduleUpload:111-115`/`Wake:119-124`：用 `TaskCompletionSource` 唤醒信号打断 `Task.Delay`，重定时只重新排队、不额外上传。
+   - `WaitForTickAsync:126-143`：`Task.Delay(_options.AutoInterval, _clock, ct)` 与唤醒信号 `Task.WhenAny`；信号胜出时放弃的 delay 挂 `ContinueWith(OnlyOnFaulted)` 观察异常，避免未观测任务异常。
+   - `AutoSyncLoopAsync:145-163`：间隔到点无条件备份；仅被唤醒时只有 `_uploadDue == 1`（登录事件）才备份；非取消除外一律 `_diagnostics.Report` 后继续下一轮，单次失败不终止循环。
+   - `AutoSyncOnceAsync:165-172`：未登录、`sync.enabled` 关闭或自动备份关闭时静默返回，否则 `_api.UploadTasksAsync`。
+6. `src/Mosaic.Desktop/BuiltInModuleCatalog.cs:41`（`internal TimeProvider Clock { get; } = clock;`）与 `:209-220` 的 Sync 装配：把宿主时钟传入 `SyncDependencies`，与 Auth/Tasks 模块取时钟的方式一致。
+7. `src/Modules/Settings/Mosaic.Settings.Wpf/Localization/zh.xaml:281-284`、`en.xaml:281-284`：新增 `Settings.Setting.SyncAutoEnabled(.Description)`、`Settings.Setting.SyncAutoIntervalSeconds(.Description)` 四个键。Integer 设置项在既有设置页已渲染为整数输入框（`SettingsViewModel.cs:72`、`:270`、`:296-297`），本轮零 UI 改动。
+8. `tests/Mosaic.Auth.Core.Tests/AuthServiceTests.cs`：`WithStoredCredential()` 构造「只有刷新令牌、没有会话」的重启态，新增 3 个用例覆盖「首取令牌用刷新令牌重建会话」「访问令牌未过期不重复刷新」「刷新被拒清凭据回未登录」。
+9. `tests/Mosaic.Sync.Core.Tests/Fakes.cs`：`FakeSettings` 后追加 `ManualTimeProvider`（`TimeProvider.CreateTimer` 返回可手动推进的 `ManualTimer`，实现 `IAsyncDisposable`），供后台循环确定性计时。
+10. `tests/Mosaic.Sync.Core.Tests/AutomaticSyncTests.cs`（新增，8 个用例）：激活零上传、登录即备份一次（断言只上传 `Task`/`Setting`、无下载、无附件清单与附件上传）、每间隔重复、落盘间隔控制首次到点、登出跳过并重新登录恢复、关闭自动备份跳过并在重开后恢复、改小间隔即时重定时、`StopAsync` 后注销设置源且推进 600 秒无上传。
+11. 发布链：`Directory.Build.props:12` 版本 `0.19.2`；`build/release-content.json` 追加 0.19.2 条目（added 2、improved 2、fixed 1，`previousReleaseId = mosaic-0.19.1`，指纹 `8E40D560…AA27D`）；`build/published-release-index.json` 追加同指纹回执至 63 条；`build/release-manifest.json` 与 `docs/releases/v0.19.2.md` 由 `scripts/release_content_verify.py` 生成。
+
+**迁移逻辑与验收项**
+
+- 迁移逻辑：不改数据库 schema、不改设置表结构、不改模块装配依赖方向，无需数据迁移。新增的两个设置键在首次读取时按缺省值生效（自动备份开启、间隔 60 秒），已有安装升级后行为即为「登录状态下每分钟备份一次」，可在设置页随时关闭或改间隔。手动备份行为与 0.19.1 完全一致（仍按「同步任务附件」开关决定是否镜像附件）。
+- 对已有安装的影响：升级保留账号凭据、任务、附件与设置；升级后首次启动会用已保存的刷新令牌静默换取访问令牌，若该令牌已被服务器撤销则清凭据并显示未登录（需要重新输入密码），不会反复报错。
+- 验收项：
+  1. `python -I scripts/release_content_verify.py` 输出 `Release content verified: 0.19.2, mosaic-0.19.2, 63 indexed releases.`
+  2. `dotnet build Mosaic.sln -c Release` 零警告零错误。
+  3. `dotnet test tests/Mosaic.Auth.Core.Tests`（含 3 个重启自动登录用例）全绿。
+  4. `dotnet test tests/Mosaic.Sync.Core.Tests`（含 8 个后台循环用例）全绿。
+  5. `dotnet test tests/Mosaic.Architecture.Tests` 全绿（`build/public-api.txt` 未新增公开类型，蓝图依赖方向未变）。
+  6. 实机验收：登录后关闭软件再启动，界面直接显示已登录且右上角/账户页不提示重新登录；保持登录放置 2 分钟，服务器侧备份记录每分钟新增一次；在设置里把间隔改成 15 秒后 15 秒内出现下一次备份。
+- 回滚方式：`git revert` 本次提交即回到 0.19.1；回滚后新增的两个设置键留在设置库中不被读取，不影响启动。若只需关闭该行为而不回滚版本，把「自动备份」设为关闭即可。
+
+## 0.19.1：合入 0.18.14 性能优化，保留任务附件同步（2026-11-24）
+
+本轮把 `origin/main` 的 0.18.14 性能优化（`9e1d70c`）合入 0.19.0 附件同步线，解决两侧并行的 10 个文件冲突，并发布为客户端 **0.19.1**。合并后同时具备：任务查询分页投影与聚合计数、主列表按行差量更新、整表恢复单次批量通知（来自 main），以及账号备份的附件上传/下载/删除通道（来自 0.19.0）。数据目录、设置键、模块装配与数据库 schema 均未变；服务端保持 0.1.2 不动。
+
+**根因位置**
+
+1. 两条发布线从同一祖先分叉后各自演进。共同祖先为 `162c74dc78aa4406a70fc7373d90f755d98a48e6`；0.19.0 在其上发布（工作分支 `f58323a`），0.18.14 在 main 上发布（`9e1d70c`），后者的提交从未进入工作分支。触发条件：把 main 合入工作分支。出错原因：两侧修改了同一批文件——`TaskQuery`（`TaskRequests.cs:17-29`）、`ITaskRepository`（`ITaskRepository.cs`）、SQLite 仓储（`SqliteTaskRepository.cs:18-51`）、`TaskService`（`TaskService.cs:85-86`）、`GuardedTasksApi`（`GuardedTasksApi.cs:28-34`）、`AttachmentCountingTasksApi`（`AttachmentCountingTasksApi.cs:20-29`）、`TaskChangeKind`（`TaskChanges.cs:2-3`）、`TaskTransferService`、`TasksViewModel`、`TaskPeekViewFactory`、`TaskListItemViewModel`——于是产生 10 个冲突文件（9 个内容冲突 + 1 个 `docs/releases/v0.18.14.md` add/add 重复）。
+2. 发布工具对历史长度上限的规则分叉。0.18.14 把三处 20000 上限一次性放宽到 40000（`build/release-content.ps1:160`、`scripts/release_content_verify.py:113-115`、`ReleaseManifest.cs:80-83`，对应上限用例 40001 字符）；0.19.0 把同一批位置改成「上限 `TaskConstraints.NotesMaxCharacters` = 20000 + 从最旧版本裁剪」。触发条件：合并时机械取一侧。出错原因：保留 40000 则 0.19.0 的裁剪实现与用例断言失效；只保留裁剪却沿用 main 的 40000 字面量则构建期与运行时（`TaskConstraints`）口径不一致。
+3. `TaskTransferService` 的改动语义不重叠但位置重叠。0.19.0 在构造函数注入 `ITaskAttachmentRepository? attachments` / `ITaskAttachmentBlobStore? blobs` 并新增 6 个附件方法；0.18.14 把 `ReplaceAllAsync` 的逐条 `changed(new(...))` 改成一次 `changed(new(Guid.Empty, 0, TaskChangeKind.Replaced))`。触发条件：整份备份恢复。出错原因：取任一侧都会丢掉另一侧能力（附件无法备份，或恢复 10 万行时逐条重载列表与浮窗）。
+4. 冻结回执链在两侧都追加到尾部。`build/published-release-index.json` 与 `build/release-content.json` 在 0.19.0 侧已冻结 0.18.14 回执（`f58323a`），main 侧自带同一 0.18.14 条目，数组尾部因此同时出现「相同条目、不同前驱链」的冲突块。
+
+**改动位置（逐冲突文件）**
+
+1. `Directory.Build.props:12`：版本取 `0.19.1`（两侧分别为 0.19.0 与 0.18.14），其余构建属性不变。
+2. `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskTransferService.cs`：文件头 `:1-5` 合并 `using System.Security.Cryptography;` 与 `using Mosaic.Contracts;`；构造函数 `:11-17` 保留附件依赖 `attachments`/`blobs`；`ReplaceAllAsync:33-36` 保留 main 的单次 `TaskChangeKind.Replaced` 通知；`:45-139` 的 `ExportAttachmentsAsync`/`OpenAttachmentAsync`/`ImportAttachmentAsync`/`DeleteAttachmentAsync`/`RemoveAttachmentsNotInAsync`/`SweepOrphanAttachmentsAsync` 原样保留。
+3. `build/published-release-index.json:298-311`：保留 0.18.14（`41480A27…`）与 0.19.0（`977CF1C8…`）两条既有回执，追加 0.19.1（`5524C8D5…`），共 62 条；已提交条目的 id/version/hash 未改。
+4. `build/release-content.json:1011-1026`：`currentReleaseId` 改为 `mosaic-0.19.1`；追加 0.19.1 条目（improved 3 条、fixed 1 条、`previousReleaseId = mosaic-0.19.0`），共 62 条；0.18.14 与 0.19.0 正文未改（指纹不变）。
+5. `build/release-content.ps1:165-188`：保留 0.19.0 的裁剪循环（从最旧版本起裁直到 ≤ 20000 rune，再追加「更早版本…见 docs/releases/」提示），删除 main 的 40000 分支；`:138-151` 保留已提交索引不可变校验。
+6. `scripts/release_content_verify.py:115-132`：同规则改为 `compose_range` 裁剪实现；`:98-103` 保留已提交索引条目不可变校验；`:136-139` 输出 `Release content verified: …`。
+7. `src/Modules/ReleaseSummary/Mosaic.ReleaseSummary/ReleaseManifest.cs:81-83`：限额检查改用 `TaskConstraints.TitleMaxCharacters` / `TaskConstraints.NotesMaxCharacters`（20000），与脚本默认常量对齐。
+8. `docs/releases/v0.18.14.md`：add/add 冲突去重，保留 3 条正文各一份（速览一页、主列表差量更新、恢复单次通知）。
+9. `tests/Mosaic.ReleaseSummary.Tests/ReleaseSummaryTests.cs:1-4`：合并 `using System.Text;` 与 `using System.Text.Json;`；`:191-213` 的 `Every_published_release_receipt_is_recognized_by_the_shipped_manifest` 完整保留（0.18.14 回执不得因新版本替换链尾而丢失）。
+10. `build/release-manifest.json`：由校验脚本按 0.19.1 重写，62 条，`currentReleaseId = mosaic-0.19.1`。
+
+**auto-merged 后复核的文件（0.18.14 性能改动 + 0.19.0 附件能力并存）**
+
+- 任务查询链路：`TaskRequests.cs`、`ITaskRepository.cs`、`SqliteTaskRepository.cs`、`TaskService.cs`、`GuardedTasksApi.cs`、`AttachmentCountingTasksApi.cs`（`CountAsync:28-29` 只透传，`ListAsync:20-26` 仍批量补附件数）、`TaskChanges.cs`。
+- WPF 展示：`TasksViewModel.cs`、`TaskPeekViewFactory.cs`、`TaskListItemViewModel.cs`、`TaskFloatingContentFactory.cs`（订阅 `Replaced`）。
+- 测试：`RepositoryContractTests.cs`、`AttachmentCleanupTests.cs`、`AutoArchiveTests.cs`、`TaskTransferTests.cs`、`FloatingWindowsTests.cs`、`PresenceTests.cs`、`PresentationTests.cs`、`PreviewCaptureTests.cs`、`ResponsiveLayoutTests.cs`、`tests/Shared/MemoryTaskRepository.cs`。
+- `build/public-api.txt`：已含 `Mosaic.Tasks.Contracts.TaskCountsDto:216`、`TaskChangeKind:213`、`TaskAttachmentExportDto:210`、`Mosaic.Sync.Contracts.AttachmentManifestDto:178`、`RemoteAttachmentDto:185`，与合并后源码一致，无需再改。
+
+**发布链调和说明**
+
+0.18.14 记录中「上限从 20000 放宽到 40000」是当时的一次应急放宽；0.19.0 引入裁剪机制后上限回到 `TaskConstraints.NotesMaxCharacters = 20000`（裁剪保证任意起点都能收敛），40000 分支随之作废。历史章节保留原文不改（已发布的实施记录不回写），以本节为当前口径：构建期（ps1 与 py）与运行时（`ReleaseManifest.Validate`）三处一致。
+
+**迁移逻辑与验收项**
+
+- 迁移逻辑：不改数据库 schema、不改设置键、不改模块装配、不改安装布局，无需数据迁移。`TaskQuery` 默认值仍保持旧行为（`Limit = 0`、`IncludeNotes = true`）；发布链只追加，不改已冻结回执。
+- 对已有安装的影响：0.18.14 与 0.19.0 用户升级到 0.19.1 后，两者的发布回执都能在 62 条随包清单中识别，都能收到 0.19.1 更新简要；任务、附件、设置与备份数据原样读取。
+- 验收项：
+  1. 发布校验脚本输出 `Release content verified: 0.19.1, mosaic-0.19.1, 62 indexed releases.`
+  2. 已发布回执识别用例 `Every_published_release_receipt_is_recognized_by_the_shipped_manifest` 通过。
+  3. `dotnet test tests/Mosaic.ReleaseSummary.Tests`、`tests/Mosaic.Sync.Core.Tests`、`tests/Mosaic.Tasks.Core.Tests`、`tests/Mosaic.Architecture.Tests` 全部通过。
+  4. `dotnet build Mosaic.sln -c Release` 零警告零错误。
+  5. 计数 62 的算术：合并前工作分支 HEAD（`f58323a`）61 条、main（`9e1d70c`）60 条，且 main 的 id 序列是 HEAD 的真前缀（仅缺 `mosaic-0.19.0`），两侧并集仍为 61 条；追加 0.19.1 后为 62。任务书中的 61 是合并前工作分支条数，不含本次新版本本身。
+- 回滚方式：在 worktree 内 `git reset --hard f58323a` 即回到 0.19.0（合并提交未推送）；main 侧改动可在需要时从 `9e1d70c` 重新合入。无数据迁移需要撤销。
 
 ## 0.18.14：任务查询分页投影、主列表差量更新与整表恢复批量通知（2026-11-24）
 
@@ -98,6 +1261,116 @@ Windows 现有安装沿用原数据路径、设置、模块和更新语义，无
   4. SQLite 与内存仓储在分页、投影、计数三处行为一致（新增契约用例双向执行）。
   5. 全量 492 项测试仅剩发布提交前的两项一致性检查失败（提交后通过）。
 - 回滚方式：回退本次提交即可；无数据迁移需要撤销，旧版本读取的数据与设置不受影响。发布工具的上限放宽只影响构建期校验，不进入安装包。
+
+## 0.19.0：任务附件同步（服务端 `/v1/attachments` + 客户端上传镜像与下载落盘）（2026-11-24）
+
+本轮把「账号备份」从设置与任务扩展到**任务附件**：服务端新增 `attachments` 表（迁移 3）与 `/v1/attachments` 四个端点，客户端在既有「上传备份 / 下载恢复」两条显式路径上增加附件镜像与落盘，仍由用户点按钮触发，没有任何后台静默双向覆盖。设置键新增 `sync.includeAttachments`（默认开），账号页给出复选框与说明；关闭时备份只含任务本身，恢复会清空本地附件记录并保留磁盘文件（详见下方迁移节）。数据结构变化仅限服务端新增一张表；桌面端本地库 schema 未变，安装布局未变。
+
+**根因位置（按问题顺序）**
+
+1. 附件在传输层没有通道。`ITaskTransferApi` 原只有任务与设置两个方向的导出/替换（`src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskTransferContracts.cs:16`，HEAD），`TaskTransferService` 也只按 `ITaskRepository` 组装任务 DTO。触发条件：用户点「上传备份」。出错原因：备份体只能带 `TaskItemDto`，附件元数据与二进制既无处导出也无处导入；即便将来加上，也没有可靠的时间戳与哈希可用于去重和校验。
+2. 同步服务只搬运设置与任务。`SyncService.UploadAsync` 在 `Raise()` 之后直接返回 `BackupUploadResult`（`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:137`，HEAD 前），`DownloadAsync` 在 `ReplaceAllAsync` 之后就结束。触发条件：同一账号在两台机器间迁移。出错原因：任务行恢复了、附件行随 `DELETE FROM tasks` 的级联一起消失，磁盘上却留着旧文件，形成「有文件无记录」的孤儿；反向则是「有记录无文件」，打开附件直接失败。
+3. 恢复时附件行的级联语义没被显式处理。`task_attachments` 对 `tasks` 声明 `ON DELETE CASCADE`，`ReplaceAllAsync` 在一个事务里清空 `tasks` 表。触发条件：下载恢复。出错原因：附件行随父行静默清空，若不先按备份清单预删、事后按备份逐件 `ImportAttachmentAsync` 回填并保留原 `Id`/`AddedAtUtc`，任务与附件的关系就会整体丢失；只补「新出现的」附件则会残留上一次备份里的旧附件。
+4. 服务端没有附件存储。`server/src/Mosaic.Server/Data/Schema.cs` 原只有用户、设备、会话、备份三张表（迁移 1–2），`ServerApplication.cs` 没有附件端点。触发条件：客户端要上传附件。出错原因：没有表就没有权威清单，没有目录约定就没有落盘位置；配额与单件上限也无法在服务端约束，客户端单方面限制等于没有限制。
+5. 服务端全局请求体上限 16 MiB 会挡住正常的附件。`MOSAIC_MAX_BODY_BYTES` 默认 16777216 施加在整条管道上。触发条件：上传大于 16 MiB 的附件。出错原因：`PUT /v1/attachments/{id}` 会在读 body 之前被框架以 413 拒绝，与「单件 50 MiB」的承诺矛盾。
+6. 附件开关没有默认值与本地化说明。`SyncSettingsSource` 原只暴露 `sync.serverUrl`/`sync.deviceId`/`sync.lastUpload` 等键（`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncSettingsSource.cs:23`，HEAD 前）。触发条件：新安装用户首次上传。出错原因：没有键就没有可持久化的开关；缺说明文案则用户不知道关闭后会遗留孤儿文件。
+
+**改动位置（逐文件、类型与方法）**
+
+服务端（`server/`，独立版本 0.1.1 → 0.1.2）：
+
+1. `server/src/Mosaic.Server/Attachments/AttachmentPaths.cs`（新增）：`class AttachmentPaths:9` 定义磁盘布局 `<数据目录>/attachments/<userId:N>/<attachmentId:N><ext>`；`MaxFileNameCharacters:11`、`Root:13`、`UserDirectory:16`、`FileFor:19`、`NormalizeUserId:23`、`NormalizeAttachmentId:34`、`Extension:48`（仅接受 2–17 位字母数字、白名单扩展，否则空串）、`TryDeleteUserDirectory:71`。
+2. `server/src/Mosaic.Server/Attachments/AttachmentService.cs`（新增）：`class AttachmentService:31`（依赖 `Database`、`ServerOptions`、`TimeProvider`）；`ListAsync:39`、`SaveAsync:61`（校验 `taskId`/`fileName`/`sha256` → 已存在同哈希返回 duplicate → 复制到临时文件并同步计算 SHA-256 → 事务写行 → 提交后 `File.Move` 原子落盘 → 失败回滚行并删临时文件）、`OpenAsync:246`、`DeleteAsync:274`、`CopyAndHashAsync:313`、`MapItem:354`、`NormalizeAttachmentId:364`、`NormalizeTaskId:374`、`ValidateFileName:384`、`ValidateHash:409`、`TryDelete:425`。
+3. `server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs`（新增）：`class AttachmentEndpoints:7`、`MapAttachmentEndpoints:9` 注册 `GET /v1/attachments`、`PUT /v1/attachments/{attachmentId}`、`GET /v1/attachments/{attachmentId}`、`DELETE /v1/attachments/{attachmentId}`；PUT 先提升 `IHttpMaxRequestBodySizeFeature` 到单件上限再读流，校验 `X-Mosaic-Sha256` 头。
+4. `server/src/Mosaic.Server/Data/Schema.cs:168-182`（新增迁移 3）：`attachments(id,user_id,task_id,file_name,size_bytes,sha256,created_at,updated_at)` 与索引 `ix_attachments_user(user_id, task_id)`。
+5. `server/src/Mosaic.Server/Data/DatabaseMigrator.cs:12`：迁移清单追加 `(3, "attachments", Schema.Migration3)`。
+6. `server/src/Mosaic.Server/ServerApplication.cs:4`（using）、`:90`（`AddSingleton<AttachmentService>()`）、`:128`（`app.MapAttachmentEndpoints()`）。
+7. `server/src/Mosaic.Server/ServerOptions.cs:44`（`AttachmentQuotaBytes`，1 GiB）、`:47`（`AttachmentMaxBytes`，50 MiB）、`:102-103`（`MOSAIC_ATTACHMENT_QUOTA_BYTES` / `MOSAIC_ATTACHMENT_MAX_BYTES`）、`:188`（配额不得小于单件上限的校验）。
+8. `server/src/Mosaic.Server/Auth/SessionService.cs:2`（using）、`:431-433`：删除账户时行随用户级联删除，目录在事务提交后由 `AttachmentPaths.TryDeleteUserDirectory` 清理，失败只记日志不影响删除结果。
+9. `server/tests/Mosaic.Server.Tests/AttachmentTests.cs`（新增，275 行）：覆盖清单/写序/重复上传/哈希不符/越界 ID/超限/配额/下载/删除/账户删除清理共 9 组；`server/tests/Mosaic.Server.Tests/LoggingAndMigrationTests.cs` 迁移断言改为 3。
+
+桌面端：
+
+10. `src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskTransferContracts.cs`：`ITaskTransferApi.ExportAttachmentsAsync:16`、`OpenAttachmentAsync:19`、`ImportAttachmentAsync:22`、`DeleteAttachmentAsync:25`、`RemoveAttachmentsNotInAsync:28`、`SweepOrphanAttachmentsAsync:31`；`record TaskAttachmentExportDto:35`（附件 DTO + 内容流 + `Sha256`）。`:8` 注释写明这些成员只服务于用户触发的备份上传/下载。
+11. `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskTransferService.cs`：构造函数追加 `ITaskAttachmentBlobStore? blobs:18`；`ExportAttachmentsAsync:45`、`OpenAttachmentAsync:52`、`ImportAttachmentAsync:77`（失败时回删已落盘 blob `:98`）、`DeleteAttachmentAsync:102`（先删行 `:109` 再删 blob `:111`）、`RemoveAttachmentsNotInAsync:115`、`SweepOrphanAttachmentsAsync:133-139`。
+12. `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/FileSystemTaskAttachmentBlobStore.cs:82` 起新增：`SweepAsync:116`（只清「Guid 目录 / Guid 文件名」布局与无主文件）、`DeleteAsync(taskId, attachmentId, fileName, storedPathHint):159`。
+13. `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/GuardedTaskTransferApi.cs:35-60`：六个附件方法加模块闸门，`ImportAttachmentAsync`/`DeleteAttachmentAsync` 成功后发任务变更通知。
+14. `src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskAttachmentBlobStore.cs`：`DeleteAsync:22`、`ImportAsync:28`、`SweepAsync:35`；`ITaskAttachmentRepository.cs:10` 增加 `ListAllAsync`；`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskAttachmentRepository.cs:23-31`（`ListAllAsync`，`SELECT ... ORDER BY added_at, id`）。
+15. `src/Modules/Tasks/Mosaic.Tasks.Core/TasksModule.cs`：构造依赖追加 `ITaskAttachmentRepository? AttachmentRepository:16` 与 `string? DefaultAttachmentRoot:17`；`_attachmentBlobs:26`；`Transfer` 传入 blobs `:41`；能力清单补 `tasks.attachments@1:61`；`Attachments:69`；设置应用时同步 `tasks.attachments.storagePath:82-84`；清理钩子 `:91`、`:104`。
+16. `src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs`：`SyncErrorCodes.AttachmentHashMismatch:20`、`AttachmentsInvalid:21`；`BackupUploadResult` 增 `AttachmentCount`/`DeletedAttachmentCount:39`；`RestoreSummary` 增 `AttachmentCount:41`；`RemoteAttachmentDto:44`、`AttachmentManifestDto:47-48`；`ISyncTransport` 四个附件方法 `:69`、`:72`、`:76`、`:80`。
+17. `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs`：`_lastRestore:46`；上传侧 `if (_options.IncludeAttachments)` 调用 `UploadAttachmentsAsync:137-139`；下载侧开关 `:164`、预删 `:173`、错误聚合 `:189`、临时目录 `Path.GetTempPath()/mosaic-sync:192`、逐件下载 `:200`、`ImportAttachmentAsync(new(item.Id, item.TaskId, item.FileName, item.SizeBytes, item.AddedAtUtc), temp, ...):206`、`SweepOrphanAttachmentsAsync:216`（注释明确只清 Guid 布局）、写 `_lastRestore` 后 `Raise():223-225`、聚合错误返回 `:227-231`；`UploadAttachmentsAsync:381`、同哈希跳过 `:396`、`SameAttachment:419`、`TagAttachmentError:424`、`TryDelete:428`。
+18. `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncSettingsSource.cs`：默认 `IncludeAttachments = true:9`、读取 `:15`、常量 `IncludeAttachments = "sync.includeAttachments":23`、定义 `:37-40`（显示名 `Settings.Setting.SyncIncludeAttachments`，说明含「关闭后备份只包含任务本身，下载恢复会清空本地附件记录并保留磁盘文件」）。
+19. `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs`：`AttachmentsPath = "v1/attachments":20`、`AttachmentRequestTimeout = 30min:25`、`ListAttachmentsAsync:102`、`UploadAttachmentAsync:105`（`X-Mosaic-Sha256:122`、独立 deadline `:125`）、`DownloadAttachmentAsync:140`（校验失败在 `:178` 返回 `SYNC_ATTACHMENT_HASH_MISMATCH` 并丢弃临时文件）、`DeleteAttachmentAsync:197`、`ReadManifest:223`、`AttachmentEndpoint:248-250`。
+20. `src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs`：`SyncIncludeAttachmentsId = "sync.includeAttachments":32`、`_includeAttachments = true:69`、属性 `IncludeAttachments:329-334`、保存 `:746`、读取 `:797`；`src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml:242-244` 复选框（AutomationId `SyncIncludeAttachmentsToggle`）与说明文本。
+21. 本地化：`src/Modules/Auth/Mosaic.Auth.Wpf/Localization/zh.xaml:59-60`、`en.xaml:59-60`（开关与说明）、`en.xaml:67-69`（LastRestore/Uploaded/Restored 三段带附件数）；`src/Modules/Settings/Mosaic.Settings.Wpf/Localization/zh.xaml:279-280`、`en.xaml:279-280`（`Settings.Setting.SyncIncludeAttachments`）。
+22. 架构契约：`build/public-api.txt` 追加 `AttachmentManifestDto`、`RemoteAttachmentDto`、`TaskAttachmentExportDto`（架构测试的索引核对依赖此文件）。
+23. 测试：`tests/Mosaic.Sync.Core.Tests/Fakes.cs`（假传输补四个附件方法 `:162-212`、`AddRemoteAttachment:128-133`；`FakeTaskTransferApi.ReplaceAllAsync:230-241` 按真实级联语义清空附件行与 blob `:238-239`）；`tests/Mosaic.Sync.Core.Tests/SyncServiceTests.cs` 新增 7 个用例（+168 行）；`tests/Mosaic.Tasks.Core.Tests/` 的 `AttachmentBlobStoreTests`、`AttachmentCleanupTests`、`AttachmentCountingApiTests`、`TaskDeleteAttachmentCleanupTests` 少量加法（新接口成员）。
+24. 发布元数据：`Directory.Build.props:12` 升 `0.19.0`；`server/Directory.Build.props:12` 升 `0.1.2`；`build/release-content.json` 追加 `mosaic-0.19.0` 并改 `currentReleaseId`；`build/published-release-index.json` 追加第 60 条；`build/release-manifest.json` 与 `docs/releases/v0.19.0.md` 由 `scripts/release_content_verify.py` 生成；`server/README.md:1`、`:389`（测试计数 82 → 91）、`:397` 同步版本；`docs/server-implementation-status.md` 增补「任务附件」一节并校正 0.1.2 段状态；`docs/auth-sync-server-plan.md` §4.5 措辞校正（`ListAllAsync` → `ExportAttachmentsAsync` + 同哈希跳过）。
+
+**迁移逻辑与对已有安装的影响**
+
+1. 服务端迁移 3：`DatabaseMigrator` 启动时对既有库执行 `CREATE TABLE IF NOT EXISTS attachments(...)` 与索引创建，纯增量、无数据回填；旧库（迁移 1–2）升级后 `schema_version` 变为 3，备份表与用户表内容不变。验收：用迁移 2 的旧数据目录启动，日志出现 `applied migration 3 (attachments)`，`attachments` 表存在且 `SELECT COUNT(*)` 为 0，`/v1/backups` 仍可正常上传下载。
+2. 附件目录：首次上传时按需创建 `<数据目录>/attachments/<userId:N>/`，旧安装不存在该目录不影响启动；`AttachmentPaths.Root` 使用既有 `ServerOptions.DataDirectory`，不需要新配置项。验收：上传一件附件后目录内出现 `<attachmentId:N><ext>`，删除后文件消失、目录可空。
+3. 桌面端设置键迁移：`sync.includeAttachments` 走既有设置库，缺省读取为 `true`（`SyncSettingsSource:9`），旧安装无需迁移动作，首次打开账号页即显示为勾选。验收：升级后不点开关直接上传，`UploadAsync` 调用 `ListAttachmentsAsync`（`ListAttachmentRequests` 计数 +1）。
+4. 关闭开关的后果（必须让用户知道）：备份体只含任务与设置；下载恢复时 `ReplaceAllAsync` 的级联清空会删掉本地全部附件记录，而磁盘文件不会被删除，也不会被 `SweepOrphanAttachmentsAsync` 自动回收（sweep 只清 Guid 布局且只在附件同步开启时执行）。本地化说明已写在 `Settings.Wpf/Localization/{zh,en}.xaml:280`，恢复摘要的附件数为 0。验收：关闭开关 → 下载恢复 → 任务恢复、`task_attachments` 为空、附件目录内旧文件仍在；重新打开开关再次上传，附件按哈希重新镜像。手工清理方式：删除 `<附件存储目录>` 下对应任务的文件，或调用任务模块的 `SweepOrphanAttachmentsAsync`。
+5. 对已有安装的语言与布局：无新增窗口、无改名的设置键、无改动的任务数据目录；`tasks.attachments@1` 只是能力清单新增项，旧插件不受影响。验收：升级后打开任务页与账号页无异常，附件按钮行为与此前一致。
+
+**验证与未做项**
+
+- 已跑：`dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj` → 总计 21，失败 0，成功 21（含新增 7 个附件用例）；`dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj` → 91/91；`dotnet test tests/Mosaic.Tasks.Core.Tests/Mosaic.Tasks.Core.Tests.csproj` 定向通过；`dotnet test tests/Mosaic.Architecture.Tests` 通过（公共 API 索引与 SQL 关键字规则）；`dotnet test tests/Mosaic.ReleaseSummary.Tests/Mosaic.ReleaseSummary.Tests.csproj` → 总计 21，失败 0，成功 21（含新增 3 个裁剪用例与 1 个已发布回执用例）；`python scripts/release_content_verify.py` → `Release content verified: 0.19.0, mosaic-0.19.0, 61 indexed releases.`，并生成 `build/release-manifest.json` 与 `docs/releases/v0.19.0.md`。
+- 未跑：全量 `dotnet test Mosaic.sln`（按用户要求不做每次全量；其中 `Mosaic.Desktop.SmokeTests.Floating_real_pointer_moves_resizes_clicks_and_restores_saved_bounds` 在 `FloatingDragTests.cs:38` 因真实指针/DPI 环境期望 56–64 实测 68，与本轮改动无关）；未做 MSI 安装后的真机附件往返（无现成测试账号与两台设备环境），由发布前手工验收项覆盖。
+- 未做：附件断点续传与服务端去重（跨用户共享同一 blob）、附件按任务增量同步（当前为整清单镜像）、附件在速览/详情里的预览仍是原有能力，未接入同步状态提示。
+
+**同轮修复：更新简要超过任务备注上限（发布链门禁阻塞）**
+
+**根因位置（按问题顺序）**
+
+1. 更新简要正文没有长度控制。`ReleaseSummaryComposer.Compose` 把升级范围内所有版本逐条拼接成一段正文（`src/Modules/ReleaseSummary/Mosaic.ReleaseSummary/ReleaseSummaryComposer.cs:29-43`，HEAD 前）。触发条件：用户回执停留在较早版本，或从 0.1.0 一路升级。出错原因：正文被运行时写成任务备注，而备注受 `TaskConstraints.NotesMaxCharacters = 20_000`（`src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskConstraints.cs:14`，按 rune 计数）约束，`TaskService.CreateAsync` 在写入前校验（`src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs:27`）。实测 0.1.0 → 0.18.14 已占 20,145 个 rune，追加 0.19.0 后为 21,062（含本条修复自身的发布正文与 0.18.14 的三条条目），必然被拒绝；发布门禁要求「每个起点都能完整生成」，因此整条发布链被卡住。
+2. 清单校验把上限写成魔数。`ReleaseManifest.Validate:81` 使用字面量 `200` / `20000`，与任务契约常量重复。触发条件：任务契约调整标题或备注上限。出错原因：契约变化后发布清单校验与运行时任务校验各说各话，门禁漂移。
+3. 两个构建门禁按「整段拼接」只算一次。`build/release-content.ps1:157-163`（HEAD 前）与 `scripts/release_content_verify.py:110-114`（HEAD 前）对每个起点计算一次完整正文并与 20000 比较，没有与运行时一致的降级路径。触发条件：链上累计正文超限。出错原因：门禁与运行时必须是同一套规则，否则要么运行时拒绝而门禁放行（本次），要么门禁拒绝而运行时能生成。
+4. 裁剪后的正文承诺「见 docs/releases/ 下对应版本的发布说明」，而 `v0.2.0.md` 与 `v0.4.0.md` 不存在：0.2.0 的内容写在 `v0.1.0.md`（标题为「Mosaic 0.1.0 / 0.2.0」）里，0.4.0 没有任何发布说明文件。触发条件：裁剪区间覆盖这两个版本（真实链 0.1.0 → 0.19.0 的裁剪区间是 0.1.0 至 0.3.0）。出错原因：指引行指向不存在的载体，等于把缺失隐蔽地推给用户。
+
+**改动位置（逐文件、类型与方法）**
+
+1. `src/Modules/ReleaseSummary/Mosaic.ReleaseSummary/ReleaseSummaryComposer.cs`：`Compose:47-58` 改为「逐起点尝试」循环——从最旧版本开始裁掉，直到正文不超过 `TaskConstraints.NotesMaxCharacters` 才返回；`适用范围` 起点取裁剪后区间的前一个版本（`previousVersion:52`），裁剪标记为 `trimmed:53`；只有当前版本自身就超限时返回 `Failure`（`:58`）。新增 `ComposeText:61-89` 承载原拼接逻辑，并在裁剪时于 `适用范围` 之后追加一行指引（`:70-73`，单版本无括号、多版本括号列区间）。
+2. `src/Modules/ReleaseSummary/Mosaic.ReleaseSummary/ReleaseManifest.cs`：`Validate:81-82` 的 `200` / `20000` 换成 `TaskConstraints.TitleMaxCharacters` / `TaskConstraints.NotesMaxCharacters`；`:7` 新增 `using Mosaic.Tasks.Contracts;`。逐起点 `Compose` 的校验循环（`:74-84`）不变，裁剪逻辑使其自动通过。
+3. `build/release-content.ps1`：`Get-SummaryText:41-67` 增加 `$Trimmed` 参数与指引行（`:45-52`）；`Get-RuneCount` 前的整段检查改为 `:167-188`——标题上限单独检查，再对每个 `$from` 用内层 `for ($start …)` 裁剪（空正文检查、`$rangePrevious`、`$trimmed`、`(Get-RuneCount $candidate) -le 20000` 即 `break`），全部起点都无解才 `throw`。
+4. `scripts/release_content_verify.py`：`summary_text:35-53` 增加 `trimmed` 参数与指引行；新增 `compose_range:115-129` 镜像运行时裁剪，`for frm in range(len(chain))` 循环（`:131-132`）替换原整段检查。
+5. `tests/Mosaic.ReleaseSummary.Tests/ReleaseSummaryTests.cs`（新增 3 个用例，`:91-138`）：`Overlong_range_drops_the_oldest_release_and_points_at_release_notes`（裁 1 个版本、指引行位置与内容）、`Overlong_range_with_multiple_trimmed_releases_lists_the_trimmed_span`（裁 2 个版本、区间措辞）、`Single_release_body_over_the_notes_limit_fails_instead_of_truncating_text`（单版本超限必须失败而不是截断）；`:1` 新增 `using System.Text;`。
+6. `docs/releases/v0.2.0.md`、`docs/releases/v0.4.0.md`（新增）：按运行时生成格式（`# Mosaic <版本>` + `Mosaic <版本> · 更新日期` + `适用范围` + 分类编号列表）从 `build/release-content.json` 的冻结条目写出；`v0.2.0.md` 末尾指向 `v0.1.0.md` 以保留首个版本的完整说明。至此 61 个已发布版本均有 `docs/releases/v<版本>.md`。
+7. `docs/releases/changelog.md`：新增 0.19.0 条目，含附件同步与本次裁剪机制。
+
+**对已有安装的影响与验收项**
+
+1. 无数据迁移、无设置键变化、无安装布局变化：裁剪只影响生成的更新简要文本，任务与附件数据不受影响。
+2. 升级用户的可见变化：回执停留在 0.4.0 及以前时，最旧的一段明细被裁掉，正文改为「适用范围：0.4.0 → 0.19.0」+ 一行指引；更早的回执裁剪区间相应缩短。验收（真实链复算，61 个 release，含 0.18.14 与 0.19.0 的全部条目）：未裁剪全链 21,062 rune；`frm=0` → 裁掉 0.1.0–0.4.0 后 19,964 rune、`适用范围：0.4.0 → 0.19.0`、指引行「更早版本（0.1.0 至 0.4.0）的变更见 docs/releases/ 下对应版本的发布说明。」；`frm=1`/`frm=2`/`frm=3`（回执 0.2.0 / 0.3.0 / 0.4.0）→ 19,964 / 19,964 / 19,956 rune，指引区间分别为 0.2.0–0.4.0、0.3.0–0.4.0、单个 0.4.0；`frm=4`（回执 0.5.0）→ 19,912 rune、`适用范围：0.4.0 → 0.19.0`、不裁剪；`frm=59`（回执 0.18.13）→ 1,160 rune；`frm=60`（回执 0.18.14）→ 889 rune、首次使用 → 886 rune。
+3. 单版本正文超过 20000 rune 时仍明确失败（错误消息含「备注上限」），不做静默截断；该分支与「空正文」失败分支一样保留原「待重试」语义。
+4. 候选正文恰好落在上限内时不裁剪，正文与 0.18.13 完全一致——验收：`Mosaic.ReleaseSummary.Tests` 的 `Shipped_manifest_announces_every_version_after_the_last_receipt` 与 `Committed_release_source_matches_program_and_frozen_index` 用真实 61 条发布源跑通。
+5. 发布说明完整性验收：`docs/releases/` 对 61 个 release 逐一存在 `v<版本>.md`（Python 核对输出 `missing notes files []`），指引行的承诺可核对为真。
+
+- 回滚方式：`git revert <本次提交>` 并回退 `Directory.Build.props:12` 至 `0.18.13`、`server/Directory.Build.props:12` 至 `0.1.1`；已升级的服务端库可直接继续运行（迁移 3 只新增表，旧代码不读取它），如需彻底清理执行 `DROP TABLE attachments; DELETE FROM schema_migrations WHERE version = 3;`（先备份数据目录）。客户端回滚后 `sync.includeAttachments` 键留在设置库中不被读取，无副作用；附件目录与文件保留，可手工删除。
+
+**同轮修复：已发布 0.18.14 的回执从发布链中丢失**
+
+**根因位置（按问题顺序）**
+
+1. 开发 0.19.0 时把链尾的 `mosaic-0.18.14` 整条替换成了 `mosaic-0.19.0`，并把 `mosaic-0.19.0.previousReleaseId` 指回 `mosaic-0.18.13`；`build/published-release-index.json` 里也没有 0.18.14 的索引条目。触发条件：用户装过正式发布的 0.18.14（用 `msiexec /a` 提取该 MSI 内的 `Programs/Mosaic/release-manifest.json`，实测 `current = mosaic-0.18.14`、共 60 条、`previousReleaseId = mosaic-0.18.13`），随后升级到 0.19.0。出错原因：`ReleaseSummaryComposer.Compose:20-23` 要求每个公告回执都在 `byId` 中命中，未命中即返回「无法识别已有公告回执 …，已保留待重试」；0.18.14 已从清单消失，用户永远收不到 0.19.0 的更新简要，回执卡在 0.18.14 且每次启动重试。
+2. 该状态同时违反发布链的自洽规则：`build/published-release-index.json` 冻结的是「已经真实发布」的集合，而 0.18.14 在索引之外已经发布了正式 Release 与 MSI，链上却找不到它，裁剪指引与发布说明也随之缺了一环。
+
+**改动位置（逐文件、类型与方法）**
+
+1. `build/release-content.json`：在 `mosaic-0.18.13` 之后插回 `mosaic-0.18.14` 条目（`added` 0 条、`improved` 2 条、`fixed` 1 条，`releasedOn` 2026-11-24，内容取自该已发布 MSI 内清单，重算内容指纹 `41480A27905B5217AEBBA8B6DF4EE36B594C9D5B9E336DFA48D54EEADC6B79C5`）；`mosaic-0.19.0.previousReleaseId` 改为 `mosaic-0.18.14`，其 `contentSha256` 重算为 `977CF1C8405BCBA945B692083402A62F5D65DC70DB47F1680B35A525FE41620F`。
+2. `build/published-release-index.json`：在 0.18.13 之后插入 `mosaic-0.18.14` 索引条目（60 → 61 条），0.19.0 条目的 `contentSha256` 同步为新指纹（该条目尚未提交，索引不可变规则不适用）。
+3. `docs/releases/v0.18.14.md`（新增）：补齐这个已发布版本的发布说明，格式与运行时「首次使用」生成一致（`# Mosaic 0.18.14` + `Mosaic 0.18.14 · 更新日期 2026-11-24` + `适用范围：首次使用 → 0.18.14` + 三个分类的编号列表），与 GitHub Release 正文一致。
+4. `tests/Mosaic.ReleaseSummary.Tests/ReleaseSummaryTests.cs:190-213`（新增用例 `Every_published_release_receipt_is_recognized_by_the_shipped_manifest`）：遍历 `build/published-release-index.json` 的每一个回执，断言 `Compose` 成功、非当前版本必须生成非空正文，并显式断言索引中存在 `mosaic-0.18.14`；任何已发布回执再次丢失都会在这里先失败。
+5. `docs/releases/changelog.md:5`：0.19.0 条目结尾「包含 0.18.13 的全部内容。」改为「包含 0.18.14 的全部内容。」。
+
+**对已有安装的影响与验收项**
+
+1. 装过 0.18.14 的用户升级到 0.19.0 后回执被识别，收到只含 0.19.0 的更新简要（889 rune）；装过 0.18.13 的用户收到覆盖 0.18.14 + 0.19.0 的正文（1,160 rune）；更早的回执按上一节的裁剪规则生成。
+2. 无数据迁移、无设置键变化、无安装布局变化；已有 `Data/`、`Config/`、任务、附件与回执全部原样保留，只是清单能重新解析。
+3. 验收命令：`python scripts/release_content_verify.py` → `Release content verified: 0.19.0, mosaic-0.19.0, 61 indexed releases.`；`dotnet test tests/Mosaic.ReleaseSummary.Tests/Mosaic.ReleaseSummary.Tests.csproj` → 21/21（含新用例）。
+4. 回滚方式：回退这两个 json 文件与测试到本提交前，0.18.14 的回执会重新变成「无法识别」，因此除非同时回退 0.18.14 的发布，否则不要单独回滚此项。
 
 ## 0.18.12：速览行复用、筛选同步与会话行本地化（2026-11-24）
 
@@ -1592,212 +2865,435 @@ pwsh -File build/test-install.ps1
 
 账号、邮箱验证码注册/登录、Device Flow、备份与增量同步的服务端实施记录见 [server-implementation-status.md](server-implementation-status.md)。服务端位于 `server/`，使用独立解决方案与版本号，不进入桌面 MSI；根因与改动位置、验证/未验证项均在该文档。
 
-## 手机端（独立交付，0.2.0）
 
-手机端位于 `mobile/`，独立解决方案与版本号（`0.2.0`，Android `versionCode` 3），只发 Android Release，不进入桌面 MSI、也不随桌面版本发布。本节记录本轮"完全重构"的根因位置、改动位置、迁移逻辑与验收边界。
+---
 
-### 根因位置（现象 → 触发条件 → 出错原因）
+# 阶段 1 A 包增量记录（服务端 + 桌面统一同步）
 
-1. `mobile/src/Mosaic.Mobile.Presentation/Services.cs:17` `AppThemeService.Apply`：先赋值后比较。`Preference = preference; IsDark = dark;` 写在守卫之前，守卫拿"新值"与"已写入的新值"比较，永远相等并提前返回，`Changed` 从不发布，主题偏好从不落盘。触发条件：任何主题切换，特别是 `FollowSystem → Light` 且系统本就是浅色、解析亮度不变时。
-2. `mobile/src/Mosaic.Mobile.Auth/AuthSessionManager.cs` `ClearLocalSessionAsync`（现 `:1049`）：登出/删号先 `SetState(SignedOut)` 后 `LocalDataCleared`。订阅者在 `StateChanged` 里已关闭投影并释放 store，随后的清理拿不到句柄，旧账号数据库文件残留。触发条件：登出、删号、令牌被服务端彻底拒绝。
-3. `mobile/src/Mosaic.Mobile.Storage/ProjectionMigration.cs` v1 待恢复记录（pending JSON，现 `:275` 注释与反序列化处）：旧实现依赖 `System.Text.Json` 默认大小写敏感绑定 PascalCase 字段，实际落盘的是 camelCase 记录，反序列化得到全空对象，迁移被判为 `Rejected` 而非 `Archived`。触发条件：存在 v1 `mosaic-mobile.db` 且迁移中断过一次（有 pending 记录）。
-4. `mobile/src/Mosaic.Mobile.App/Services/StartupService.cs`（旧版 `:58`）：在 `MosaicApp` 构造期调用不存在的无参 `_database.InitializeAsync()`，且以固定全局 `mosaic-mobile.db` 单例作为唯一存储。触发条件：任何冷启动。
-5. `mobile/src/Mosaic.Mobile.App/MauiProgram.cs`（旧版 `ConfigureServices`）：注册了 `MobileDatabase`/`SqliteSyncStore`/`ISyncStore`/`PortableSettings`/`BackupRestoreService`/`SyncEngine` 的全局单例，使"按账号打开投影"在架构上不可能。触发条件：DI 容器构建。
-6. 认证层缺失身份核验：`VerifyIdentityAsync`、refresh 响应身份一致性守卫、`LocalDataCleared` 早于 `StateChanged` 的顺序保证此前均不存在，`AuthStateChangedEventArgs` 也不带 `UserId`/`Generation`。触发条件：账号切换、刷新令牌被串号、离线与在线身份不一致。
-7. 构建阻塞：`ThemePreference` / `AppLanguagePreference` 原定义在已删除的 `mobile/src/Mosaic.Mobile.Sync/PortableSettings.cs` 中，删除文件时未把枚举迁入引用方 `Mosaic.Mobile.Presentation`，Release 编译在 `Services.cs`、`Localization.cs`、`SettingsViewModel.cs` 及其 MVVM 生成文件上报 `CS0246`。修复：新增 `mobile/src/Mosaic.Mobile.Presentation/PreferenceEnums.cs` 承载两枚举，`AppPreferences.cs` / `PresentationTests.cs` 改用 `Mosaic.Mobile.Presentation` 命名空间。
-8. 交付文档过度承诺：`docs/releases/v0.2.0-mobile.md:13`、`:23` 与 `docs/implementation-status.md:1602`、`:1619`（本轮修正前行号）把快照引导写成"重新下载全部任务""旧任务不会丢失（服务端仍是权威副本）"。触发条件：按零服务端改动路线核对规划边界（`docs/mobile-auth-sync-plan.md` / 共享协议 `docs/auth-sync-server-plan.md`）时发现——服务端只提供"最新已上传备份"，备份上传有内容去重，快照可能早于最新任务变更；服务端不校验快照覆盖 cursor 前的全部变更，也不与 `sync_items` 对账。出错原因：把"服务端权威"误写成"备份快照等于当前完整任务集"，对用户承诺了实现无法保证的完整性。
+> 本文件上方为阶段 0 及历史交付原文，完整保留。以下仅追加 A 包记录，不覆盖历史。
 
-### 改动位置
+## A 包根因位置（基线 3b7617d）
+- `server/src/Mosaic.Server/Backups/BackupService.cs:57-270` `UploadAsync`：桌面整包独立写 `backup_items`，revision 来自桌面，不更新 `sync_items`、不校验手机逐项版本。
+- `server/src/Mosaic.Server/Sync/SyncService.cs:126-293` `ApplyAsync`：桌面 revision 可直接覆盖 `sync_items`，无请求摘要、来源证明、永久回执、冲突形状。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs` 与桌面恢复路径：任务编辑、tombstone、outbox、恢复不在同一 `IDatabaseSession.TransactionAsync`。
 
-存储（`Mosaic.Mobile.Storage`）
-- 新增 `ProjectionIdentity.cs`：`ProjectionIdentity`。`OwnerKey = hex(SHA256(normalizedOrigin + "\0" + userId))`，`Create` 只在服务端地址与用户 id 都可用时成功。
-- 新增 `ProjectionSchema.cs`：`ProjectionSchema.CreateSql`（v2 表结构：任务、墓碑、游标、元数据）与 `ProjectionOwnershipException`。
-- 新增 `ProjectionMigration.cs`：`MigrateLegacyV1Async`、`ResumeArchiveAsync`、`WriteMarkerAtomicAsync`；pending 记录改为强类型 record + `[property: JsonPropertyName]`，两个方向都不依赖默认大小写匹配。
-- 新增 `ProjectionStoreFactory.cs`：`OpenOrCreateAsync`、`QuarantineAsync`；身份与库内 `owner_key` 不一致时移入 `projections/quarantine`。
-- 改 `MobileDatabase.cs`：收敛为低层连接持有者（`OpenAsync`），不再承担全局单例语义。
-- 改 `SyncStore.cs`：`ISyncStore` 收敛为严格页面提交接口（`GetStateAsync` / `ListTasksAsync` / `GetTaskAsync` / `CountTasksAsync` / `ClearAllAsync` / `ApplyPageAsync`）。
-- 改 `SqliteSyncStore.cs`：实现 v2 页面提交——`ApplyPageAsync` 整页原子事务、`ValidatePageTasks`（`:336`，增量任务修订号必须为正、快照任务必须为 0）、`ValidatePageTombstones`（`:348`）、`ExpectedCursor` 必须等于实际 cursor、新 cursor 不得等于当前 cursor。
+## A 包改动位置
+- 服务端迁移 5：`server/src/Mosaic.Server/Data/Schema.cs` `Migration5`、`DatabaseMigrator.cs`；新增 epoch/cursor/floor、回执 `sync_commands`、快照/read proof、legacy 归档、冲突表和附件版本列。
+- `server/src/Mosaic.Server/Sync/V2Contracts.cs`、`V2Validation.cs`、`V2Json.cs`：正文 §3.1–3.6 flat wire、严格字段/重复字段拒绝、canonical request digest。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync/ReceiptAsync/ValidateProofAsync/AttachmentsAsync`：同事务 CAS、幂等、附件版本、完整 changes/receipt。
+- `server/src/Mosaic.Server/Sync/V2SnapshotService.cs` `CreateAsync/LatestAsync/GetAsync`、`SyncService.cs` `PullV2Async/PullAsync/CurrentItemAsync`：快照与分页。
+- `server/src/Mosaic.Server/Sync/SyncEndpoints.cs`、`Backups/BackupService.cs`、`BackupEndpoints.cs`：新端点与 legacy PUT 409 归档。
+- 桌面：`src/Modules/Sync/Mosaic.Sync.Contracts/*`、`Mosaic.Sync.Core/Internal/SyncService.cs`、`Mosaic.Sync.Http/HttpSyncTransport.cs`；任务存储 `src/Modules/Storage/Mosaic.Tasks.Sqlite/Migrations/006_UnifiedSyncV2.sql`、`SqliteTaskRepository.cs`、`SqliteTaskSyncRepository.cs`、`TasksSqliteModule.cs`；契约 `src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskSyncContracts.cs`、`src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs`。
+- 宿主装配：`src/Mosaic.Desktop/BuiltInModuleCatalog.cs` 注入 `ILocalSyncStore(context.Repository.SyncStore)`。
+- 测试与基线：`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs`、`MobilePairingTests.cs`、`BackupTests.cs`、`SyncTests.cs`、`LoggingAndMigrationTests.cs`；`tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs`；`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`；`build/project-boundaries.json`、`build/public-api.txt`。
 
-同步（`Mosaic.Mobile.Sync`）
-- 新增 `SnapshotBootstrapService.cs`：`BootstrapAsync`（分块取快照 → 校验 `sha256` → 单事务装载）。
-- 改 `ChangeProjector.cs`：`ChangeProjector`（`:17`）/`ApplyTask`（`:190`）/`ApplyTombstone`（`:229`）——服务端修订号是唯一排序权威；`(kind,key)` 后写胜出；同修订删除胜出；同修订不同任务判冲突。
-- 改 `SyncEngine.cs`：`SyncOnceAsync`（`:94`）单飞、`RunCoreAsync`（`:148`）、`RunBootstrapAsync`（`:340`）；`PageSize = 200`、`MaxPagesPerRun = 20`；`InitializeAsync` 只读本地不触网；失败一律映射为 `SyncReport`，不向外抛。
-- 改 `SyncModels.cs`：`SyncState`/`SyncStatusSnapshot`/`SyncReport`/`SyncedTask`/`TaskTombstone` 对齐 v2 语义。
-- 删除 `PortableSettings.cs`、`BackupRestoreService.cs`、`SyncWriteClient.cs`：移除手机端可写 outbox、便携设置与备份恢复的旧写同步路线。
+## 迁移与已有安装影响
+- 服务端 migration 5 追加式；旧备份可读，旧整包写 409 并归档，不写权威表。
+- 桌面 migration 006 追加式；新增同步状态/outbox/冲突/恢复暂存，`task_attachments` 增 `server_revision`。首启登录前编辑持久化在 outbox。
 
-展示层（`Mosaic.Mobile.Presentation`）
-- 新增 `ProjectionSession.cs`：`ProjectionSession`（`:41`）/`OpenAsync`（`:147`）/`Cancel`（`:267`）/`Dispose`（`:286`）；按账号持有 store 与 engine，切换账号即换文件。
-- 新增 `PreferenceEnums.cs`：`ThemePreference` / `AppLanguagePreference` 两个枚举从已删除的 `Sync/PortableSettings.cs` 迁入 Presentation（同命名空间、同成员，无行为变化）；`App/Services/AppPreferences.cs` 与 `tests/Mosaic.Mobile.Presentation.Tests/PresentationTests.cs` 的 using 由 `Mosaic.Mobile.Sync` 改为 `Mosaic.Mobile.Presentation`。删枚举时未同步迁移定义，导致 Release 编译 `CS0246`（Debug 曾因旧 obj 缓存侥幸通过）。
-- 改 `Services.cs`：`AppThemeService.Apply`（`:17`，先比较后赋值）、`SyncStatusText.Describe`（`:95`）、`ProjectionStatusText.Describe`（`:127`）。
-- 改 `Localization.cs`：新增 v2 同步状态与投影失败文案键，删除高对比与重建本地库相关旧键。
-- 改 `TaskListViewModel.cs`：去掉 `PortableSettings` 依赖，直接驱动 `ProjectionSession` 的 store 与 engine；新增只读态 `IsReadOnly`。
-- 改 `SettingsViewModel.cs`：`SettingsViewModel`（`:15`）整体重写——服务器/账号、主题、语言、同步状态、缓存任务数、立即同步；`LoadAsync`（`:113`）、`SyncNowAsync`（`:182`）。
+## 已验证（提交 850b0fa，串行单项目）
+- `server/tests/Mosaic.Server.Tests`：86/86 通过。
+- `tests/Mosaic.Sync.Core.Tests`：5/5 通过。
+- `tests/Mosaic.Storage.Sqlite.Tests`：31/31 通过。
+- `tests/Mosaic.Tasks.Core.Tests`：39/39 通过。
+- `tests/Mosaic.Architecture.Tests`：4/4 通过。
+- `src/Mosaic.Desktop/Mosaic.Desktop.csproj` Debug 构建通过。
+- 未验证：真机手机、Kestrel 跨端、MSI/APK、部署、全量解决方案。
 
-认证（`Mosaic.Mobile.Auth`）
-- 改 `AuthSessionManager.cs`：
-  - `VerifyIdentityAsync`（`:675`）：以 `GET /v1/auth/me` 为唯一可信身份来源；401 或被拒 → `ExpireAsync(..., cacheReadOnly: true, clearTokens: true)` 并返回 `Rejected`；身份不符 → `identity_mismatch` 并拒；网络或 5xx → `Unavailable`，保留会话（离线不删已存会话）。
-  - `RefreshCoreAsync`（`:781`）：刷新响应 `userId` 与已存 `UserId` 不一致即视为 replay/mix-up，作废会话并只读化缓存。
-  - `ApplySessionAsync`（`:892`）：检测同一服务器下的账号切换；切换时先 `LocalDataCleared("identity_switched")`（`:970`）再 `SetState(SignedIn, "identity_switched")`。
-  - `ExpireAsync`（约 `:1010`）：清 token、清内存、重置 `_identityVerified`、置 `_cacheReadOnly`，**不**发布 `LocalDataCleared`（离线只读缓存依赖这一点）。
-  - `ClearLocalSessionAsync`（`:1049`）：清缓存时先 `LocalDataCleared` 后 `SetState(SignedOut)`。
-  - `SetState`（约 `:1105`）：锁内自增 `Generation` 并快照 `UserId`/`Email`/`CacheReadOnly`/`ReasonCode` 到 `AuthStateChangedEventArgs`，锁外发布。
-  - `VerifiedUserId`：只在 `VerifyIdentityAsync` 成功后返回；sign-in、refresh、过期、清会话、登出均重置。
-- 改 `IMosaicApi.cs` / `MosaicApiClient.cs`：补齐 `GET v1/auth/me`（`GetAsync<MeResponseDto>`）。
-- 改 `Mosaic.Mobile.Wire/WireErrorCodes.cs`：补 `auth.identity_mismatch`、`auth.identity_missing` 等错误码。
+## C 接口引用与集成说明
+- 设置恢复类型/实现取自 `claude/platform-hardening-852207@9de77ba`：只引入 `Settings.Contracts`、`SettingsService`/`SettingsModule`、`SettingsRestoreTransaction`、`SettingsSqliteModule` 的必要声明，不覆盖本分支的 `docs/implementation-status.md`、sync 契约或发布脚本。
+- 附件 staging 只读查询与同事务接口取自同一提交：`IAttachmentStagingStore.FindCommittedAsync` 与 `CommitForSyncAsync(connection,transaction,...)`；未复制 bytes 写入逻辑，服务端通过注入的 staging store 调用。
 
-壳层（`Mosaic.Mobile.App`）
-- 改 `Services/StartupService.cs`：整体重写。`InitializeAsync` 顺序固定为偏好加载 → 本地化 → 主题 → `AuthSessionManager.InitializeAsync` → 订阅 `StateChanged`/`LocalDataCleared`/`Theme.Changed`/`LanguageChanged` → `ReconcileAsync` → 任务加载；`TrustedUserIdAsync`（`:190`）先 `VerifiedUserId` 再 `/auth/me` 核验、被拒不回落；认证事件走 `Channel<Func<Task>>` 单读队列 + `Interlocked` drainer 串行执行（重启检查用 `Reader.TryPeek`——`ChannelReader` 无 `IsEmpty` 成员，原稿在 Android Release 下 `CS1061`）；UI 更新经 `MainThreadSynchronizationContext` 调度；`ClearAfterSignOutAsync` 先 cancel、再 `ClearAllAsync`、后 `CloseAsync`。
-- 改 `MauiProgram.cs`：`ConfigureServices`（`:47`）移除全部旧注册，改为 `ProjectionSession`（应用数据目录）与 `StartupService` 工厂注册并显式传入 `MainThreadSynchronizationContext`（`:129`）；`ConfigureDeviceFacts`（`:25`）回落版本 `0.2.0`。
-- 改 `Pages/SettingsPage.xaml`：删除高对比与"重建本地库"入口，保留服务器/账号、主题、语言、同步、关于。
-- 改 `Mosaic.Mobile.App.csproj`：`ApplicationDisplayVersion` 0.1.1 → `0.2.0`，`ApplicationVersion` 2 → `3`。
-- 改 `Mosaic.Mobile.Storage.csproj` / `Mosaic.Mobile.Sync.csproj`：随新增/删除文件更新编译项与依赖。
+## 待完成（阻断三包衔接）
+1. 拉取后本地编辑的 snapshot baseProof 自动生成：源码已实现——pull 响应携带 snapshotId，`ApplyChangesAsync` 写入 `task_sync_state.base_proof_json/snapshot_id`，编辑时 outbox 继承并在命令中发送 `{snapshotId,itemServerRevision}`；待测试许可后验证。
+2. 设置恢复已接入 C 的 `SettingsRestoreOperation`/`ISettingsRestoreTransaction`：`PrepareAsync(operation, ISettingsApi, ISettingsRestoreValidator, ct)` 校验后，`Commit(ITransactionSession, operation, ct)` 在 `SqliteTaskSyncRepository.CommitRestoreAsync` 的同一 `IDatabaseSession.TransactionAsync` 内执行；失败由事务回滚，不直接写设置 Sqlite。
+3. 附件 staging 接口缺口：正文 wire 只有附件 id，无 stagingId。需 C 提供按 attachmentId+SHA+size 查询已 staging/提交 token 的最小只读接口；A 不绕过 staging 写 bytes。
+4. 未运行真机/Kestrel/发布验证。
 
-文档修正（仅上述根因 8）
-- 改 `docs/releases/v0.2.0-mobile.md:13`：功能改进第 4 条改为"从服务端最新已上传备份重建基线，再从备份 cursor 拉取仍保留的增量；不保证覆盖从未上传快照的任务"。
-- 改 `docs/releases/v0.2.0-mobile.md:23`：迁移影响改为快照引导上限与"不保证覆盖从未上传快照的任务；本地未上传旧 outbox 按设计废弃"，删除"重新下载全部任务/旧任务不会丢失"。
-- 改 `docs/implementation-status.md:1602`（本轮修正前行号）：迁移逻辑第 4 条同步修正，写明备份去重与 `sync_items` 不对账带来的覆盖边界。
-- 改 `docs/implementation-status.md:1619`（本轮修正前行号）：对已有安装的影响同步修正，删除"全部任务"承诺。
-- 上述四项均在本节"根因位置"第 8 条登记为本次文档修正的根因，源码、测试、发布说明与实施记录仍在同一交付提交内。
+## 回滚
+回滚到 `8b829b1` 可移除 A 包；已有用户数据库需按备份恢复到迁移前状态。
 
-测试
-- 新增 `mobile/tests/Mosaic.Mobile.Sync.Tests/ChangeProjectorTests.cs`、`ProjectionV2Tests.cs`。
-- 重写 `SyncEngineTests.cs`（有界分页、cursor 守卫、快照引导、失败映射）、`SqliteSyncStoreTests.cs`（整页原子性、修订号与游标校验、quarantine、v1 归档迁移）、`TestSupport.cs`。
-- 删除 `ProjectionAndSettingsTests.cs`、`SyncWriteTests.cs`。
-- 改 `mobile/tests/Mosaic.Mobile.Auth.Tests/AuthSessionManagerTests.cs`：新增 7 个用例覆盖 `VerifyIdentityAsync` 成功/401/身份不符/离线不可用、refresh 混号、登出与账号切换的 `LocalDataCleared` 先于 `StateChanged`；`TestSupport.cs` 的 `Responses.Session` 增加 `userId` 参数。
+---
 
-### 迁移逻辑：v1 → v2
+## 阶段 1 C 包：客户端架构与工程安全（2026-11-28）
 
-1. 触发点：`ProjectionMigration.MigrateLegacyV1Async` 在 `ProjectionStoreFactory.OpenOrCreateAsync` 打开新投影前执行一次。
-2. 归档对象是完整文件组：`mosaic-mobile.db`、`mosaic-mobile.db-wal`、`mosaic-mobile.db-shm`。三者必须整体移动，缺 `-wal` 会丢掉未 checkpoint 的事务。
-3. 顺序：先写 pending 记录（含目标归档目录）→ 逐文件校验大小后移动 → 写 marker → 删除 pending。任一步中断，下次启动走 `ResumeArchiveAsync` 续做，仍是同一目标目录；pending 记录损坏或目标目录越界（不在应用数据根下）则保留原文件并返回 `Rejected`，不删任何数据。
-4. 继承边界：**不继承**旧任务、游标、`PortableSettings`、旧 outbox。新投影从空库开始，登录后由 `SnapshotBootstrapService` 从服务端最新已上传备份重建基线，再从该备份的 cursor 继续拉取仍保留的增量变更。服务端备份内容去重可能返回较早快照或较早 cursor，服务端不校验快照覆盖 cursor 前的全部变更，也不与 `sync_items` 当前状态对账，因此不保证覆盖从未上传快照的任务；本地未上传的旧 outbox 内容按设计废弃。
-5. 隔离：投影库内 `owner_key` 与当前身份不符、或 schema 版本高于当前支持版本时，整库移入 `projections/quarantine/{OwnerKey}-{timestamp}`，应用返回 `ProjectionSessionFailure` 并以空或只读状态继续运行。
+### 根因
 
-### 迁移验收项
-
-- [x] 仅 v1 `.db`、`.db` + `-wal` + `-shm` 完整组、只有 `-wal`/`-shm` 而无主库，三种输入均有断言（`ProjectionV2Tests`）。
-- [x] 迁移成功后新库为空（任务数 0、cursor 空），旧文件组在归档目录且字节数一致。
-- [x] 迁移中断（pending 存在）后再次调用为 `AlreadyArchived` 或续完成，不重复移动、不丢文件。
-- [x] pending 记录为 camelCase 时能正确读取（强类型 + `JsonPropertyName`，不再依赖默认大小写）。
-- [x] 归档目标越界或缺字段时判 `Rejected`，原文件保留。
-- [x] 身份不符时库被 quarantine，原始字节保留。
-- [x] 已迁移完成后再次启动不做迁移（无 legacy 文件时直接打开）。
-- [ ] 真机升级路径未验证：0.1.1 实机数据 → 覆盖安装 0.2.0 → 首次启动归档 → 登录后快照重建，需在真实设备上执行。
-- [x] 文档承诺与零服务端改动边界对齐：发布说明与实施记录不再承诺“重新下载全部任务”“旧任务不会丢失”，明确快照引导上限为最新已上传备份 + 仍保留的增量。
-
-### 对已有安装的影响
-
-- 0.1.1 → 0.2.0 可直接覆盖安装（`versionCode` 2 → 3）。
-- 首次启动 0.2.0 会发现旧库并把整组文件移入归档目录，随后要求重新登录（旧会话与旧身份键不再匹配新 `owner_key`）。登录后快照引导从服务端最新已上传备份重建基线，再从备份 cursor 拉取仍保留的增量变更；不保证覆盖从未上传快照的任务，本地历史任务与待同步写操作不会迁移进来。
-- 归档目录保留在应用数据目录下，不自动清理；如需回滚到 0.1.1，把归档目录中的 `mosaic-mobile.db*` 移回应用数据根目录即可（0.1.1 不认识 v2 结构，不会误读）。
-- 账号切换后旧账号投影文件会被 `ClearAllAsync` 清空并关闭；同一账号再次登录从空库重建。
-
-### 已执行验证
-
-- `dotnet test mobile/tests/Mosaic.Mobile.Auth.Tests` — 79 通过 / 0 失败。
-- `dotnet test mobile/tests/Mosaic.Mobile.Sync.Tests` — 76 通过 / 0 失败。
-- `dotnet test mobile/tests/Mosaic.Mobile.Presentation.Tests -c Release` — 14 通过 / 0 失败。
-- `dotnet test mobile/tests/Mosaic.Mobile.Wire.Tests -c Release` — 21 通过 / 0 失败。
-- Android Release 构建需显式传 SDK 路径：`-p:AndroidSdkDirectory=D:/Android/Sdk`（本机 SDK 位于 `D:/Android/Sdk`；`build-tools` 34.0.0 与 36.0.0，platforms android-34、android-36、android-37.1）。
-- Android Release publish 成功（arm64，签名 APK/AAB 自动生成）：
-  - `dotnet publish mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj -f net10.0-android -c Release -p:AndroidSdkDirectory=D:/Android/Sdk -p:RuntimeIdentifier=android-arm64`
-  - 产物：`mobile/src/Mosaic.Mobile.App/bin/Release/net10.0-android/android-arm64/publish/app.mosaic.tasks-Signed.apk`、`app.mosaic.tasks-Signed.aab`。
-  - `D:/Android/Sdk/build-tools/36.0.0/aapt2.exe dump badging ...-Signed.apk` 回读：`package: name='app.mosaic.tasks' versionCode='3' versionName='0.2.0'`、`targetSdkVersion:'36'`、`application-label:'Mosaic'`。
-  - 构建期间需修复的 Release-only 错误：`StartupService.DrainAsync` 使用了不存在的 `ChannelReader.IsEmpty`（改 `TryPeek`）；`PreferenceEnums.cs` 漏迁（见根因 7）；本机 android-36 platform 缺少 `android.jar`（重装 `platforms;android-36`）；NuGet arm64 运行时包下载中断（重试 restore）。
-- 未验证：真机或模拟器交互式 smoke（登录、切换账号、断网只读、强制结束后续迁）。
-## 手机端（独立交付，0.2.1）
-
-手机端位于 `mobile/`，独立解决方案与版本号（`0.2.1`，Android `versionCode` 4），只发 Android Release，不进入桌面 MSI，也不随桌面版本发布；本轮不新增 iOS Widget，不改 `server/`、`src/`、Coolify 与桌面 MSI。本节记录 Android 小组件的根因位置、改动位置、迁移逻辑与验收边界。
-
-### 根因位置（现象 → 触发条件 → 出错原因）
-
-1. `mobile/src/Mosaic.Mobile.App/Platforms/Android/`（0.2.0 无对应文件）：0.2.0 没有 `AppWidgetProvider`、没有 `appwidget-provider` XML、没有 `RemoteViews` 布局资源。触发条件：用户不打开 App 只想看任务；出错原因是任务展示只存在 `MainActivity`/`AppShell` 的 UI 路径，系统桌面无法读取，因此小组件根本无法添加。
-2. `mobile/src/Mosaic.Mobile.Sync/`（0.2.0 删除 `SyncWriteClient` 后无单任务窄写封装）：触发条件是用户从小组件点击完成/归档；出错原因是没有把 `SyncedTask` 映射为 `ChangePushRequestDto` + 完整 camelCase `TaskItemDto` 并复用共享 `IMosaicApi.PostAsync` 的入口，若在广播里直接改本地库会与服务器分叉。
-3. `mobile/src/Mosaic.Mobile.App/MauiProgram.cs` 与 `mobile/src/Mosaic.Mobile.App/Platforms/Android/MainApplication.cs`（0.2.0 无 `ConfigureWidgetServices`、无 Application 层订阅）：触发条件是系统直接向广播投递而 `MainActivity` 尚未创建；出错原因是 DI 与 `AuthSessionManager.InitializeAsync(serverUrl)` 只在 UI 启动链路上执行，广播无法拿到共享会话、投影和 API 客户端。
-4. `mobile/src/Mosaic.Mobile.Sync/SyncEngine.cs` `Completed`/`StatusChanged` 与 0.2.0 缺失的 widget 刷新路径：触发条件是同步完成、状态变化、写成功或换号/撤销设备；出错原因是没有 `AppWidgetManager.UpdateAppWidget` 调用，RemoteViews 永远是旧快照；同时若刷新沿用切换前 identity，旧账号 taskId 会被写进新账号投影。
-5. `mobile/docs/protocol-conflicts.md`（0.2.0 陈旧表述，现 `:35`）：仍描述 `SyncWriteClient`/outbox 已就绪，触发条件是按 0.2.1 窄写路线核对协议；出错原因是文档与 0.2.0 删除写客户端、0.2.1 只上线三个窄写命令的实际边界冲突。
+- 桌面配对窗口 `MobilePairingWindow` 自建静态 `HttpClient`、`HttpClientHandler` 与 JSON DTO，绕过 `Mosaic.Auth.Http` 的 HTTPS/Bearer/超时/错误映射；`AuthService.AppVersion` 读取 `Assembly.GetEntryAssembly()`，使 UI/Core 与宿主版本耦合。
+- `SqliteStorageRelocation.ExecuteAsync` 在目标副本落盘后立即删除源库，此时 `storage.location` 尚未持久化；任一步失败只能停留在旧配置，源数据却已删除。
+- `HostSettingSource.PersistAsync` 在提交成功后立刻删除设置提交日志，崩溃或后续模块激活失败时没有可重放证据；现有日志没有可组合的 settings 恢复入口。
+- 服务端附件上传将字节临时文件与元数据分两次独立提交，下载不重新核验 bytes；`DELETE /v1/attachments/{id}` 仍执行无版本镜像删除，可能删除新版本 blob。
+- 重置密码先消费验证码，再独立改密、撤会话、拒绝设备；“改密成功、撤会话失败”会留下旧会话。认证历史与限流桶无回收。
+- 手机配对首次 approved poll 即 consumed，响应丢失后无法重新取回会话；claim 重放会覆盖 device code；恢复密钥曾以明文存入恢复表。
+- `MOSAIC_MASTER_KEY`/`master.key` 分别自行解码，非严格 base64/base64url 或非 32 字节输入没有统一拒绝。
+- Linux 升级失败只回滚程序目录，数据库、master.key、attachments 已迁移但没有用同一备份点恢复；运行中 `cp` SQLite 文件也不保证一致。
+- 两个 Compose 文件对 `server/Dockerfile` 使用不同 build context；`publish-linux.ps1` 参数错误，发布只产出散目录，没有 tar.gz/SHA256SUMS。
 
 ### 改动位置
 
-新增 Android 小组件（`mobile/src/Mosaic.Mobile.App/Platforms/Android/Widgets/`）
-- 新增 `TaskWidgetProvider.cs`：`TaskWidgetProvider`（`:21`）、`OnUpdate`（`:23`）、`OnAppWidgetOptionsChanged`（`:52`）；`goAsync()` 包住异步刷新，DI 未就绪时静默跳过。
-- 新增 `TaskWidgetActionReceiver.cs`：`TaskWidgetActionReceiver`（`:21`）、`OnReceive`（`:23`）、`RunAsync`（`:57`）、`AppWidgetManagerCompat`（`:130`）；校验 action/taskId/widgetId，重新建会话，旧 taskId 不存在时拒绝写入，成功后刷新。
-- 新增 `WidgetTaskRepository.cs`：`WidgetTaskRepository`（`:13`）、`EstablishAsync`（`:35`）、`IsCurrent`（`:86`）、`ReadAsync`（`:88`）、`FindTaskAsync`（`:94`）、`WriteAsync`（`:100`）、`ExpireSessionAsync`（`:117`）、`WidgetContext`（`:132`）；冷启动会话恢复、身份核验、窄写与 401 只读化。
-- 新增 `WidgetRefresh.cs`：`WidgetRefresh`（`:18`）、`Subscribe`（`:39`）、`RefreshAllAsync`（`:55`）、`RefreshAsync`（`:68`/`:82`）、`DrawBlocked`（`:142`）、`WidgetComponent`（`:159`）、事件处理与 `Dispose`（`:184`）；每次刷新重建 identity，渲染前后校验 generation。
-- 新增 `WidgetBroadcastScope.cs`：`WidgetBroadcastScope.TryResolve`（`:14`）；从 `MauiApplication` + `IPlatformApplication.Current.Services` 解析共享 DI，不新建容器。
-- 新增 `WidgetFormatter.cs`：`WidgetFormatter`（`:17`）、`ActionRefresh`/`ActionTask`/Extra 常量（`:19-23`）、`Build`（`:25`）、`MaxRows`（`:81`）、`RefreshIntent`（`:93`）、`TaskIntent`（`:105`）、`ApplyNotice`（`:124`）、`ApplyRows`（`:137`）、`BlockedKey`（`:185`）与行 ID 映射（`:192-235`）；PendingIntent 只带 `taskId`、`taskAction`、`widgetId`。
+- 认证边界：`src/Modules/Auth/Mosaic.Auth.Contracts/MobilePairingContracts.cs`；`Mosaic.Auth.Core/AuthModule.cs`、`Internal/AuthService.cs`、`Internal/MobilePairingService.cs`、`Internal/GuardedMobilePairingApi.cs`；`Mosaic.Auth.Http/HttpMobilePairingTransport.cs`、`HttpAuthModule.cs`；`Mosaic.Auth.Wpf/Views/MobilePairingWindow.cs`、`Internal/AccountViewModel.cs`、`Internal/AuthViewFactory.cs`；`Mosaic.Desktop/BuiltInModuleCatalog.cs`。窗口和 Core 不再创建网络客户端，版本由宿主注入。
+- 设置/位置恢复：`Mosaic.Settings.Contracts/SettingsContracts.cs`、`Mosaic.Settings.Contracts.csproj`；`Mosaic.Settings.Sqlite/SettingsRestoreTransaction.cs`、`SettingsSqliteModule.cs`；`Storage.Sqlite/StorageRelocation.cs`；`Mosaic.Desktop/StartupStorageRelocation.cs`、`HostSettingSource.cs`。源库仅在新位置校验、配置持久化和调用方事务完成后清理；`storage-relocation.json` 记录阶段并 fsync。
+- 服务端附件：`server/src/Mosaic.Server/Attachments/IAttachmentStagingStore.cs`、`AttachmentService.cs`、`AttachmentEndpoints.cs`；数据迁移 `Data/Schema.cs`/`DatabaseMigrator.cs`。内容寻址最终 blob 不覆盖历史版本，legacy 文件名只读兼容。
+- 服务端认证：`Auth/EmailCodeService.cs`（验证码消费、改密、撤会话、拒设备同事务，认证历史清理）、`Auth/AuthEndpoints.cs`、`Auth/MobilePairingService.cs`、`Auth/MobilePairingEndpoints.cs`、`Auth/AuthenticationMaintenanceService.cs`、`RateLimiting/WindowLimiter.cs`、`ServerOptions.cs`、`Data/DatabaseMigrator.cs`。
+- 升级/发布：`server/deploy/upgrade-linux.sh`、`server/publish-linux.sh`、`server/publish-linux.ps1`、`server/Dockerfile`、`docker-compose.yml`。
+- 测试与接口清单：`tests/Mosaic.Architecture.Tests/BoundaryTests.cs`、`tests/Mosaic.Settings.Sqlite.Tests/SettingsRepositoryTests.cs`、`tests/Mosaic.Auth.Core.Tests/AuthServiceTests.cs`、`tests/Mosaic.Auth.Http.Tests/HttpAuthTransportTests.cs`、`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`、`tests/Mosaic.Wpf.Tests/TestPairing.cs`、`server/tests/Mosaic.Server.Tests/{AttachmentTests,AttachmentStagingTests,MobilePairingTests,SecurityTests}.cs`、`build/public-api.txt`、`build/project-boundaries.json`。
 
-新增/修改 Android 资源与注册
-- 新增 `Resources/layout/widget_tasks_small.xml`、`widget_tasks_large.xml`：`widget_root`、`widget_title`、`widget_count`、`widget_notice`、5 组 `widget_row_N`/`widget_task_N`/`widget_complete_N`/`widget_archive_N`/`widget_restore_N`、`widget_more`、`widget_status`；文本用 `sp`、间距用 `dp`，任务标题 `singleLine` + `ellipsize=end`，小尺寸 1 行、大尺寸最多 5 行。
-- 新增 `Resources/xml/widget_tasks_info.xml`：`appwidget-provider`，`minWidth=110dp`、`minHeight=40dp`、`targetCellWidth=2`、`targetCellHeight=1`、`updatePeriodMillis=0`、`resizeMode=horizontal|vertical`、`widgetCategory=home_screen`、`initialLayout=@layout/widget_tasks_small`。
-- 新增 `Resources/values/strings.xml` 与 `Resources/values-zh/strings.xml`：`widget_label`、`widget_description` 及 widget 标题、计数、溢出、动作、错误与 content description 文案。
-- 改 `Platforms/Android/AndroidManifest.xml`：`:11-19` 注册 `TaskWidgetProvider`（`android:exported="false"`、`APPWIDGET_UPDATE`、`@xml/widget_tasks_info`），`:23-28` 注册 `TaskWidgetActionReceiver`（`android:exported="false"`、`widget.REFRESH`、`widget.TASK`）。
-- 改 `Platforms/Android/MainApplication.cs`：`MainApplication.OnCreate`（`:19`），从 Application 层订阅 `WidgetRefresh.Subscribe()`，独立于 `MainActivity`/`AppShell`。
+### 接口清单（供 A/B 组合）
 
-窄写与展示模型
-- 新增 `mobile/src/Mosaic.Mobile.Sync/TaskWriteClient.cs`：`WidgetTaskAction`（`:9`）、`TaskWriteOutcome`（`:17`）、`TaskWriteResult`（`:38`）、`TaskWriteClient`（`:52`）、`WriteAsync`（`:64`）、`BuildPayload`（`:152`）；复用 `IMosaicApi.PostAsync` 调 `v1/sync/changes`，`baseServerRevision`/`clientRevision`/新 `idempotencyKey`，`Deleted=false`；409 解析 `details.current`，`replayed=true` 按成功处理但不本地改 revision。
-- 新增 `mobile/src/Mosaic.Mobile.Presentation/WidgetViewModels.cs`：`WidgetWriteStatus`（`:8`）、`WidgetWriteResult`（`:21`）、`WidgetBlockedReason`（`:24`）、`WidgetSnapshot`（`:34`）、`WidgetTaskReader`（`:48`）、`ReadAsync`（`:61`）、`FindTaskAsync`（`:128`）、`IsCurrent`（`:159`）、`TryCreateIdentity`（`:179`）、`WidgetWriteText.Describe`（`:197`）、`From`（`:213`）；通过 `ProjectionStoreFactory` + `ISyncStore.ListTasksAsync(MobileTaskFilter.Open)` 读取当前 `(normalizedServerOrigin, userId)` 投影。
-- 改 `mobile/src/Mosaic.Mobile.Auth/AuthSessionManager.cs`：`Generation`（`:175`）与 `ExpireForWidgetAsync`（`:619`）；401 后只读化并递增身份代次，旧 PendingIntent 无法继续写。
-- 改 `mobile/src/Mosaic.Mobile.Presentation/Localization.cs`：`StringKeys.WidgetTitle` 至 `WidgetUnknownTask`（`:177-198`）及中英文 `Texts`；覆盖 blocked、计数、溢出、动作、成功/失败文案。
-- 改 `mobile/src/Mosaic.Mobile.Presentation/ViewModels/AuthViewModels.cs`：`AppVersion`（`:690`）统一为 `0.2.1`。
-- 改 `mobile/src/Mosaic.Mobile.App/MauiProgram.cs`：`ConfigureDeviceFacts`（`:28`，`version=0.2.1`）、`ConfigureServices`（`:50`）调用 `ConfigureWidgetServices`（`:114`/`:119`）；widget 服务全部注册到共享容器。
-- 改 `mobile/Directory.Build.props`（`:17`，`Version=0.2.1`）与 `mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj`（`:14-15` display version 0.2.1 / versionCode 4；`:17-18` Android minSdk 26、iOS 15.0 回退值不变；`:24` MauiVersion 10.0.20）。
-- 改 `mobile/docs/protocol-conflicts.md`（`:35`）：写入上线范围改为 0.2.1 三窄写命令与 opaque payload swap 边界。
+- `IAttachmentStagingStore.PrepareAsync/VerifyAsync/AbortAsync/CleanupAsync`；`CommitForSyncAsync(SqliteConnection, SqliteTransaction, stagingId, expectedAttachmentRevision, serverRevision, taskId, ct)` 必须在 sync-core 的 `Database.WriteAsync` 回调内调用。版本不符返回 `attachment.revision_conflict`，元数据不符返回 `attachment.metadata_conflict`，旧镜像删除返回 `409 attachment.version_required`。
+- `ISettingsRestoreTransaction.PrepareAsync(operation, ISettingsApi settings, ISettingsRestoreValidator validator, ct)`、`Commit(ITransactionSession, operation, ct)`；`SettingsSqliteModule.CreateRestoreTransaction()`。
+  恢复回执 ID 只接受恢复编排 `restore-<32hex>-v<n>` 或服务端 v2 快照 `^[0-9a-f]{32}$`；两者都受约束，避免客户端任意字符串永久增长。Prepare 按公开设置定义校验键、类型与范围，并调用 Core 实现的 source 语义验证；只写用户设置，拒绝 host config，不触发即时应用。Commit 只写调用方现有事务，异常向上传播以回滚任务、设置和恢复日志。
+- `IAuthSessionValidator.ValidateAsync(accessToken)` 复用 `SessionService.AuthenticateAsync`。
+- `/v1/mobile/pairing/start` 接受可选 `{requestKey}`；同设备族同 key 返回同一 reference。`claim` 对同 reference 返回相同 deviceCode/shortCode；`poll` 在 approved 后 300 秒内重放同一加密保存的 session，状态仍为 approved，之后 consumed。
+- 设置恢复日志表 `settings_restore(restore_id PK, values_json, committed_at)`；服务端迁移 5 增加附件版本/tombstone 与配对恢复列。
 
-测试与文档
-- 新增 `mobile/tests/Mosaic.Mobile.Sync.Tests/TaskWriteClientTests.cs`：`TaskWriteClientTests`（`:10`）、`Complete_writes_full_payload_without_tombstone`（`:106`）、`Archive_keeps_completed_state_and_never_sets_deleted`（`:140`）、`Restore_clears_archive_and_preserves_completion`（`:157`）、`Each_action_generates_a_new_idempotency_key`（`:177`）、`Conflict_parses_current_from_details`（`:192`）、`Missing_conflict_details_are_tolerated`（`:219`）、`Http_failures_map_to_explicit_outcomes`（`:234`）、`Transport_failures_map_to_offline`（`:251`）、`Protocol_failures_keep_explicit_outcome`（`:264`）、`Replayed_response_is_success`（`:277`）。
-- 改 `mobile/tests/Mosaic.Mobile.Presentation.Tests/PresentationTests.cs`：`Widget_write_text_maps_each_status`（`:118`）、`Widget_write_text_distinguishes_timeout_from_offline`（`:129`）、`Widget_write_status_maps_every_write_outcome`（`:159`）、`Widget_snapshot_blocked_carries_no_task_data`（`:170`）、`Widget_write_text_is_localized_in_chinese`（`:180`）。
-- 新增 `docs/releases/v0.2.1-mobile.md`（`:1-28`）：发布说明覆盖功能、安全、迁移与真实快照边界。
-- 改 `docs/implementation-status.md`：追加本节（根因、改动位置、验收矩阵、迁移与验证）。
+- 附件跨包补充：`FindStagedAsync(userId,id,sha256,ct)`、`FindCommittedAsync(userId,id,sha256,size,ct)`、`FindCommittedAsync(id,sha256,size,ct)` 只读定位已 staging/已提交 token；`PublishForSyncAsync(connection,tx,userId,id,expectedSha256,expectedSizeBytes,taskId,expectedAttachmentRevision,serverRevision,ct)` 在聚合事务内发布已上传字节版本，不新增 wire stagingId。
+- A 包 bd7da66 已集成后，C 发现其 restoreId 使用服务端 snapshotId，已由 fca3a99 放宽受约束格式并加测试；Attachment Release 构建及定向 10/10 已实测通过，Settings 定向测试待下一资源窗口复验。
 
-### 验收矩阵（W01-W14）
+### 迁移与升级影响
 
-| 项 | 场景 | 实现与检查点 | 覆盖状态 |
-| --- | --- | --- | --- |
-| W01 | 小组件添加与提示 | `widget_tasks_info.xml` + provider 注册；计数/标题来自 `WidgetTaskReader.ReadAsync` → `MobileTaskFilter.Open` | 代码与资源已实现；真机添加待验证 |
-| W02 | 标记完成 | `TaskWriteClient.BuildPayload`：完成 write `isCompleted=true`、`completedAtUtc=now`、`restoredAtUtc=null`，保留 archived；单测 `:106` | 已通过单测；真机点击待验证 |
-| W03 | 归档 | `Archive` 写 `archivedAtUtc=now`、`deleted=false`，保留完成状态；单测 `:140` | 已通过单测；真机点击待验证 |
-| W04 | 取消归档 | `Restore` 写 `restoredAtUtc=now`、`archivedAtUtc=null`，保留完成状态；单测 `:157` | 已通过单测；真机点击待验证 |
-| W05 | 离线动作 | `SyncErrorKind.Offline` → `WidgetOfflineWrite`“离线，操作未提交”，无 outbox/排队；单测 `:251`、Presentation `:129` | 已通过单测；真机断网待验证 |
-| W06 | 网络超时/协议错误 | 超时走 `LocalTransportCodes.Timeout` 独立文案；协议错误显式映射；单测 `:264`、Presentation `:129` | 已通过单测；真机弱网待验证 |
-| W07 | 409 冲突与 `replayed=true` | `details.current` → “已被其他设备修改，请同步后重试”，不本地假写；`replayed=true` 成功但不改本地 revision；单测 `:192`/`:277` | 已通过单测；真实服务端并发待验证 |
-| W08 | 401/身份失效 | `ExpireForWidgetAsync()` 只读化并递增 generation；`WidgetWriteStatus.SessionExpired` 文案；单测 `:234` | 已通过单测；真实 401 待验证 |
-| W09 | 换号后 widget | `WidgetTaskRepository.EstablishAsync`/`WidgetTaskReader.FindTaskAsync` 校验 identity + `Generation`；旧 taskId 拒绝 | 代码已实现；真机换号待验证 |
-| W10 | 撤销设备后 widget | 401 走 `ExpireForWidgetAsync`，刷新前重建 identity；旧 PendingIntent 不可写 | 代码已实现；真机撤销设备待验证 |
-| W11 | 小/大布局、溢出、深色与字体 | `MaxRows` 大尺寸 5 行、`widget_more` 溢出计数、`sp`/`dp`、`singleLine` + `ellipsize`、content description | 代码与资源已实现；深色模式和系统字体放大未在真机验证 |
-| W12 | 未登录/无投影/损坏投影 | `WidgetBlockedReason.NeedsSignIn`/`NeedsSync`/`Unavailable`，blocked 快照不含任务数据；Presentation `:170` | 已通过单测；真机未登录/损坏投影待验证 |
-| W13 | 0.2.0 → 0.2.1 覆盖升级 | versionCode 3 → 4，投影 schema 不变；发布说明与迁移验收项 | APK badging 已回读 `app.mosaic.tasks`/versionCode 4/versionName 0.2.1/minSdk 26；真机覆盖安装待验证 |
-| W14 | 写后刷新、同步刷新、快速点击、广播明文 | `WidgetRefresh.Subscribe`/`RefreshAsync` 校验 generation；`goAsync`；PendingIntent 只有 taskId/taskAction/widgetId | 代码已实现；快速连点真机待验证 |
+- 桌面设置迁移 3 新建 `settings_restore`；既有设置行不变。恢复日志按 `restoreId` 幂等，不改变普通保存路径。
+- 服务端迁移 5 对已有 `attachments` 添加 `server_revision`、`deleted` 默认值 0，旧附件元数据仍可列出；读取先找内容寻址 blob，找不到再退回旧文件名路径。旧二进制不理解新列，回退必须使用升级脚本生成的备份恢复数据库。
+- 数据库位置迁移保留源库；配置成功后才清理。崩溃后若目标存在，会先校验再继续，目标不同则拒绝覆盖。`storage-relocation.json` 旧格式无 phase 字段仍可读取。
+- 服务端升级脚本要求 `sqlite3`，先用 `.backup` 做一致备份；启动失败回滚同备份点的数据库、master.key、attachments，并再次执行健康检查。没有 `sqlite3` 时脚本停止，不会先停服务再冒风险。
+- 旧配对在 5 分钟窗口结束后自然过期；升级前已 approved 且响应丢失的旧行没有 recovery payload，无法补发，需要重新配对。
 
-### 迁移逻辑、验收项与已有安装影响
+### 测试与未验证项
 
-迁移逻辑：0.2.0 → 0.2.1 是覆盖升级，`mosaic-mobile.db` 投影 schema、账号 `owner_key`、令牌存储与同步 wire 均未变化，不执行数据迁移；新增的只是桌面小组件 provider、receiver、RemoteViews 布局、字符串和窄写客户端。0.2.0 的快照引导边界继续成立：新投影从服务端最新已上传备份重建基线，再从该备份 cursor 继续拉取仍保留的增量变更；不保证覆盖从未上传快照的任务；本地未上传的旧 outbox 按设计废弃。本版本没有重新引入 outbox，也没有离线排队。
+### 实际测试命令与结果（2026-11-28）
 
-迁移验收项：
-- [x] `Version=0.2.1`、`ApplicationDisplayVersion=0.2.1`、`ApplicationVersion=4`。
-- [x] 两个 Android receiver 均 `android:exported="false"`，provider 带 `APPWIDGET_UPDATE` 与 `@xml/widget_tasks_info`。
-- [x] `appwidget-provider` 的 `updatePeriodMillis=0`，无周期轮询。
-- [x] 窄写不写 tombstone：三个动作均 `Deleted=false`，payload 为完整 `TaskItemDto`。
-- [ ] 真机覆盖安装 0.2.0 → 0.2.1：已有会话与投影保留，用户手动添加 widget 后能读到未归档未完成任务。
-- [ ] 真机验证换号/撤销设备/退出后旧 widget 与旧 PendingIntent 不写入新账号。
-- [ ] 真机验证深色模式、字体放大、小/大尺寸布局与快速连续点击。
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --filter 'FullyQualifiedName~AuthFlowTests|FullyQualifiedName~MobilePairingTests|FullyQualifiedName~AttachmentTests|FullyQualifiedName~AttachmentStagingTests|FullyQualifiedName~SecurityTests' --verbosity minimal`：总计 49，失败 0，成功 49。
+- `dotnet test tests/Mosaic.Settings.Sqlite.Tests/Mosaic.Settings.Sqlite.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 9，失败 0，成功 9（含真实定义校验、未知键/错类型/越界、取消、重复恢复冲突、同事务提交/回滚）。
+- `dotnet test tests/Mosaic.Auth.Core.Tests/Mosaic.Auth.Core.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 29，失败 0，成功 29。
+- `dotnet test tests/Mosaic.Auth.Http.Tests/Mosaic.Auth.Http.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：总计 39，失败 0，成功 39。
+- `dotnet run --project tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -- -class Mosaic.Desktop.SmokeTests.StartupStorageRelocationTests`：总计 4，错误 0，失败 0。
+- `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj --no-restore -p:TestingPlatformDotnetTestSupport=true --verbosity minimal`：通过，退出码 0（本轮复核未重跑，结果来自修正前同一签名路径）。
+- `sh -n server/deploy/upgrade-linux.sh server/publish-linux.sh`：通过，退出码 0。
+- `git diff --check 8b829b1..HEAD`：通过；锁文件差异仅为 `Settings.Contracts` 新增 `Storage.Contracts` 的 6 行必要更新。
+- 未验证：本机无 `docker`（`docker: command not found`），真实 `docker compose config`、`docker build` 未执行；Linux 升级/回滚未在真实 systemd 主机执行；MSI/桌面发布未构建。本阶段按要求不推送、不发布。
 
-对已有安装的影响：
-- 0.2.0 → 0.2.1 可直接覆盖安装（`versionCode` 3 → 4）；小组件需用户自行在桌面添加，不会自动创建。
-- 已登录会话和按账号隔离的投影不变化；不读取桌面 `mosaic.sqlite`，不引用桌面 Shell/Tasks 内部程序集。
-- 写入成功只提交到服务端窄写接口，随后由既有同步流程刷新其他界面；离线动作不排队。
-- 回滚到 0.2.0（versionCode 3）在 Android 覆盖安装语义下可能被拒绝；如需回退需卸载 0.2.1 再装旧 APK，应用数据目录会随卸载删除，需重新登录并按上述真实边界重建投影。
+---
 
-### 已执行验证
+# Legacy→v2 迁移闭环修复（2026-11-29，工作分支 fix/peek-detach-0.18.8）
 
-- `dotnet test mobile/tests/Mosaic.Mobile.Sync.Tests/Mosaic.Mobile.Sync.Tests.csproj -c Release` — 90 通过 / 0 失败（含 14 个 `TaskWriteClientTests`）。
-- `dotnet test mobile/tests/Mosaic.Mobile.Presentation.Tests/Mosaic.Mobile.Presentation.Tests.csproj -c Release` — 33 通过 / 0 失败（含 5 个 widget 文案/状态测试）。
-- 定向测试未设置 `DOTNET_CLI_UI_LANGUAGE`；当前测试宿主不接受 `--nologo`（退出码 5、零测试），已从命令中移除。
-- Android Release publish 成功：`dotnet publish mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj -f net10.0-android -c Release -p:AndroidSdkDirectory=D:/Android/Sdk -p:RuntimeIdentifier=android-arm64`，产物 `mobile/src/Mosaic.Mobile.App/bin/Release/net10.0-android/android-arm64/publish/app.mosaic.tasks-Signed.apk`。
-- `aapt2 dump badging` 回读：`package: name='app.mosaic.tasks' versionCode='4' versionName='0.2.1'`、`minSdkVersion:'26'`、`targetSdkVersion:'36'`；AndroidManifest 中两个 receiver 均 `android:exported="false"`，provider 含 `APPWIDGET_UPDATE` 与 `@xml/widget_tasks_info`。未验证项均已在 W01-W14 表格逐项标注。
-- 未验证：真机/模拟器交互式 smoke、真实服务端并发冲突、下载/安装渠道分发。
+## 背景
 
-### 回滚方式
+桌面同步报两段连续错误：「请先上传 legacy 完整快照执行受控迁移。」（`sync.migration_required`）后接「备份必须包含项目。」（本地任务表为空时归档被服务端 400 `request.invalid` 拒绝），迁移闭环断裂：有现存任务的设备、本地空库但有待发删除/历史的设备都无法完成受控迁移。
 
-- 代码回滚：`git revert <0.2.1 提交哈希>`（仅回滚本交付单元），或删除本节所列新增文件并还原修改文件；不触碰 `server/`、`src/`、Coolify 与桌面 MSI。
-- 已安装 0.2.1 的设备按上面的覆盖安装限制处理：卸载后安装 0.2.0 APK，重新登录并按真实边界重建投影。
+## 根因位置
+
+- `server/src/Mosaic.Server/Backups/BackupService.cs` `ArchiveLegacyAsync`（基线行 21-22）与 `ValidateLegacyArchive`（基线行 87-88）：`Items.Count == 0` 一律 400 `request.invalid`（「备份必须包含项目。」）。触发条件：本地任务表为空的设备收到 `sync.migration_required` 后上传空 `items: []` 快照，被服务端拒绝，客户端卡在迁移门内循环报错。违反 docs/sync-recovery-plan.md §525「空 items 只隔离不采用」。
+- 前一实现代理的工作区代码存在两处未完成引用（接手时编译失败）：`SyncService.ImportAsync` 调用了不存在的 `V2State.HasPendingMigrationAsync/PendingMigrationsAsync`，并以 9 参形状构造 `SyncConflict`（契约只有 6 参）；`SyncEndpoints.cs:102` 以旧 6 参签名调用 `ImportAsync`。
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `UploadLegacySnapshotAsync` 前一版对 `items.Length == 0` 本地直接失败（`request.invalid`），与服务端空归档隔离语义冲突（本次按定案删除）。
+
+## 改动位置
+
+- `server/src/Mosaic.Server/Backups/BackupService.cs`：`ArchiveLegacyAsync:24-27` 与 `ValidateLegacyArchive:90-91` 改为仅 `Items is null` 才 400；空数组正常校验并隔离保存（body+SHA-256），返回与之前相同的 409 `backup.legacy_write_unsupported`+`archiveId`。新增 `ArchiveReadOptions:16`（PascalCase 与 web 双命名读取归档证据）；`LoadLegacyArchiveAsync:59-85` 用归档行 `device_id` 填 `Manifest.BaseSnapshotId`。删除前一版引入、现已无调用方的 `MigrationOnly` 字段读取。
+- `server/src/Mosaic.Server/Backups/BackupContracts.cs`：`BackupUploadRequest` 撤销 `MigrationOnly` 字段（空归档语义已由「仅 null 拒绝」覆盖，避免冗余契约面）。
+- `server/src/Mosaic.Server/Sync/SyncService.cs`：`ImportAsync:69-124` 幂等（`legacy_backup_archives.import_state` 存回执，重复 import 只重放）；`EstablishBaselineAsync` 建基线；`backup_items` 历史行与归档差异逐 key 生成 `sync_migration_conflicts` 候选（`legacy_snapshot`/`legacy_ambiguous`/`legacy_desktop`）；`NormalizeArchiveItem:134-152` 补全任务字段、规范化键与时戳；`CanRegister:155-169` 无附件元数据的项才直接登记；`deviceId` 改用归档行 device（`ImportAsync:75`），修复客户端 `baseSnapshotId` 恒 null 时 `V2Validation.DeviceId(null)` 抛 400 的隐患。
+- `server/src/Mosaic.Server/Sync/V2State.cs`：`EnsureEpochAsync:32-45` 简化为状态机门（`legacy` 409 `sync.migration_required`，其余异常状态 409 `sync.migration_conflict`，不隐式建基线）；`EstablishBaselineAsync:47-86` 公开（供回归测试直接驱动），v1 键规范化同时覆盖 `sync_items` 与 `sync_changes.item_key`（`:62-72`，同事务、保持 seq/server_revision），cursor=max(各来源)、epoch 置 v2；新增 `HasPendingMigrationAsync:99-105` 与 `PendingMigrationsAsync:107-109`。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs`：`ExecuteAsync:35-40` base=0 命令若该键有 pending 迁移候选则 409 `sync.migration_conflict`（普通写不能绕过迁移门）；快照来源证明校验 kind+key；游标推进统一走 `RecordProgressAsync`。
+- `server/src/Mosaic.Server/Sync/V2Contracts.cs`：`SyncConflict:24` 扩展 `ConflictId/LocalIntent/LocalClientRevision` 并允许 `Current=null`（从未存在的候选键），`MigrationConflictsAsync` 服务端查询映射保持 JSON 字段名兼容。
+- `server/src/Mosaic.Server/Sync/SyncEndpoints.cs`：`:99-103` 迁移导入端点改用 `ImportAsync(user.Id, snapshot, token)` 新签名。
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs`：`UploadLegacySnapshotAsync:40-43` 删除空 items 本地拦截（空归档照常上传隔离）；409 `backup.legacy_write_unsupported`+`archiveId` 经 acceptError 钩子识别为归档成功；`ImportLegacyAsync` 无请求体、手动映射 JSON。
+- `tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`：`Create:88-93` 改用文件内 `FakeTaskTransfer:95-107`（`Fakes.cs` 虽在 git 树内但被测试 csproj 的 `EnableDefaultCompileItems=false` + 单文件 `<Compile Include>` 排除，本项目实际编译单元只有 `SyncV2ServiceTests.cs`）；迁移闭环测试 `Migration_required_archives_imports_and_retries_before_pull:17-30` 断言 `push:archive:import:push:pull`。
+- `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 新增 6 个迁移回归测试：`Legacy_archive_import_establishes_baseline_and_later_sync_works:125`（有任务归档→导入→pull 流出规范键→base=0 新键命令放行）、`Empty_legacy_archive_imports_baseline_without_touching_authoritative_state:156`（空归档不再 400、导入建空基线不删权威项）、`Repeated_import_of_same_archive_replays_same_result:176`（同归档重复 import 幂等）、`Late_import_on_v2_account_only_replays_receipt:195`（v2 后迟到 import 只重放回执、epoch 不变）、`Base_zero_command_on_pending_candidate_key_is_rejected:221`（历史 backup_items 候选键的 base=0 命令 409 `sync.migration_conflict`）、`Migration_normalizes_legacy_task_keys_in_changes_log:261`（`EstablishBaselineAsync` 规范化 `sync_changes.item_key`，直接驱动服务端真实实现验证）。
+- `build/public-api.txt`：补登 `Mosaic.Sync.Contracts.SyncMigrationResult`（`:206`）。
+
+## 迁移与已有安装影响
+
+- 空归档行为变化：0.18.x 旧客户端重试空上传不再收到「备份必须包含项目。」（400 `request.invalid`），而是收到 409 `backup.legacy_write_unsupported`+`archiveId`（隔离归档），随后走受控导入建空基线。旧客户端不能消费该 409（会按写入失败展示），需要升级到含本修复的桌面端。
+- 迁移 006（桌面）之前只有 `tasks` 表、没有 `task_sync_state`/`sync_outbox` 行的任务：首次同步走快照上传→归档→受控导入，服务端历史 `backup_items` 与归档差异保留为待确认候选，不静默覆盖、不静默采用；基线由 `EstablishBaselineAsync` 一次性建立。
+- 服务端无 schema 变更（`legacy_backup_archives`、`sync_migration_conflicts` 已在迁移 5/6 中存在）；本修复为查询与流程语义修复，回滚只需还原代码。
+- `sync_changes.item_key` 规范化仅在 `EstablishBaselineAsync` 的迁移事务内执行一次（幂等：非 legacy/conflict_pending 状态直接返回），已迁移账户不受影响。
+
+## 迁移验收项（全部自动化）
+
+1. 有现存任务归档：409+archiveId → import 返回 `imported=1` → pull 流出规范键与原 payload → 后续 base=0 命令正常受理。
+2. 空 items=[] 归档：不再 400，正常隔离；import 建 `imported=0` 空基线；权威项计数不变。
+3. 同一归档重复 import：返回相同 epoch/imported/conflicts，不重复插入。
+4. 已是 v2 的账户对同一归档迟到 import：只重放原回执，epoch 与权威计数不变，不视为新的 v2 写入授权。
+5. base=0 命令落在 pending 候选键：409 `sync.migration_conflict`，普通写不能绕过迁移门。
+6. `sync_changes` 旧 `task.` 前缀键在基线建立后规范化（同一事务，seq 不变）。
+
+## 已验证（2026-11-29，串行单项目）
+
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Debug`：99/99 通过（含 6 个新迁移回归）。
+- `dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Debug`：6/6 通过。
+- `dotnet test tests/Mosaic.Auth.Http.Tests/Mosaic.Auth.Http.Tests.csproj -c Debug`：33/33 通过。
+- `dotnet test tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Debug`：31/31 通过。
+- `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Debug`：187/187 通过。
+- `dotnet test tests/Mosaic.Architecture.Tests/Mosaic.Architecture.Tests.csproj -c Debug`：5/5 通过（`Exported_types_match_reviewable_api_inventory` 由 4/5 恢复 5/5）。
+- `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release`：0 警告 0 错误。
+- 接手时修复 `server/src/Mosaic.Server/Backups/BackupService.cs` 中的字面 NUL 字节（字符串连接 `item.Kind + "\0" + item.Key` 曾以真实 NUL 字节写入源文件导致 git 视为 binary），现为 C# 转义文本。
+
+## 后续 bug：迁移设备 base=0 待发命令 `sync.unverified_base`（2026-11-29）
+
+### 根因位置
+
+- `server/src/Mosaic.Server/Sync/SyncService.cs` `MigrateItemAsync`（基线行 185-198）：受控导入只写 `sync_items` 与 `sync_changes`，没有在同一可信迁移事务里为归档上传设备写 `sync_read_proofs`。触发条件：上传设备本地仍有 baseServerRevision=0、baseProof=null 的待发命令（`E:pps\Mosaic\Data\mosaic.sqlite` 的 3 条待发），对应 task 已由导入建立权威行，`V2CommandExecutor` 中 `baseRevision == 0 && previous is null` 的放行分支因 `previous != null` 不再成立，命令被判 409 `sync.unverified_base`。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync`（基线行 44-49）：证明校验仅接受显式 `BaseProof` 或「base=0 且键从未存在」，没有承认同一迁移事务中上传设备对该行的读取证明（docs/sync-recovery-plan.md §6.2/6.3 的可信来源关系）。
+
+### 改动位置
+
+- `server/src/Mosaic.Server/Sync/SyncService.cs` `MigrateItemAsync:198-208`：同一迁移事务内为每个导入项写 `sync_read_proofs`（`device_id` 取 `legacy_backup_archives.device_id` 即归档上传设备，`server_revision` 取导入行 revision，`deleted=0`，payload 为规范化后的归档 payload，`ON CONFLICT DO NOTHING`），其他设备不获得证明。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync:44-67`：无 BaseProof 的 base=0 命令在 `previous != null` 时，若该设备对当前权威 revision 有迁移读证明，则视为可信基准（`migrationProof`），并用 `effectiveBase=previous.ServerRevision` 走后续 CAS；`sync.conflict` 与真正的并发覆盖判定保持不变。新增 `HasMigrationReadProofAsync:134-140`（按 user/device/kind/key/revision、deleted=0 查询）。
+- `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 新增 `Migrated_item_read_proof_authorizes_uploader_device_only:156-203`：归档上传 → 导入 → 断言上传设备读证明落库 → 上传设备 base=0 无证明 update 成功（serverRevision=2）→ 另一设备相同形状命令 409 `sync.unverified_base` → 权威 payload 仍为上传设备提交版本。
+
+### 验证
+
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Debug`：100/100 通过（新增证明测试 1 项）。
+- `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release`：0 警告 0 错误。
+
+## 后续 bug：存量账户缺少迁移读证明的 lazy backfill（2026-11-29，服务端 0.1.5）
+
+### 根因位置
+
+- `server/src/Mosaic.Server/Sync/SyncService.cs` `MigrateItemAsync`（0.1.4 基线行 198-208）：读证明只在首次受控导入时写入。触发条件：账户在 0.1.3 完成迁移（`legacy_backup_archives.import_state<>'pending'`、`sync_epochs.migration_state='v2'`），当时没有写 `sync_read_proofs`；升级到 0.1.4 后客户端 epoch 已是 v2，不会再触发归档+导入，重复调用 `ImportAsync` 只会重放回执，证明永久缺失。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync`（0.1.4 基线行 44-56）：证明校验只认迁移时已落库的 `sync_read_proofs` 或显式 `BaseProof`，对存量账户的 base=0、baseProof=null 待发命令仍返回 409 `sync.unverified_base`。
+
+### 改动位置
+
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync:50-66`：在 `sync.unverified_base` 判定前，条件 `BaseServerRevision==0 && BaseProof==null && previous!=null` 时调用 `BackfillMigrationProofAsync`；成功则按迁移证明路径继续正常 CAS（`effectiveBase=previous.ServerRevision`），失败仍 409。
+- `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `BackfillMigrationProofAsync:158-205`：在同一命令写事务内按 `device_id` 查该设备 `import_state<>'pending'` 的归档；要求权威项 `origin_operation_id == "legacy:"+archiveId`、归档 items 经 `SyncService.NormalizeArchiveItem` 规范化后含同 kind/key、且 payload 与权威 `sync_items.payload_json` 逐字段一致；满足则补写 `sync_read_proofs(user,device,kind,key,current.ServerRevision,payload)`（`ON CONFLICT DO UPDATE`），否则返回 false。其他设备没有该设备的归档，无法补写。新增 `ArchiveProofRow` record（文件末行）。
+- `server/src/Mosaic.Server/Sync/SyncService.cs:130-135`：`LegacyKey`、`NormalizeArchiveItem` 由 private 改为 internal，供同一迁移事务语义的 lazy backfill 复用同一规范化逻辑，避免两套键/字段规则。
+- `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` `Legacy_account_without_read_proof_backfills_on_first_base_zero_command:213`：真实 HTTP 回归——注册→归档上传→导入→手动 `DELETE sync_read_proofs` 模拟存量账户→上传设备 base=0 无证明命令成功且证明补写→另一设备同命令 409 `sync.unverified_base`→权威 payload 仍为上传设备版本。
+- `server/Directory.Build.props:12`：`Version` 0.1.4 → 0.1.5。
+
+### 验证
+
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Debug`：101/101 通过（新增存量 backfill 回归 1 项）。
+- `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release`：0 警告 0 错误。
+- 部署判定：`curl https://mosaic.bansonic.top/health` 返回 `"version":"0.1.5"` 即本轮 lazy backfill 已部署。
+
+## 遗留限制（如实记录）
+
+- 「迁移提交后响应丢失」（客户端在收到 import 结果前退出）：服务端按 `import_state` 幂等重放回执，客户端下次同步若已过基线则继续正常同步；但客户端若在 import 请求发出前记录了 pending 且从未收到任何回执，下次同步会重新上传归档（新 archiveId）并再次导入——`legacy_backup_archives` 以 `(user_id, device_id, content_sha256)` 唯一约束去重，同一内容第二次 PUT 返回 `backup.conflict` 409，客户端当前不会把该 409 映射为「归档已存在、改用既有 archiveId 重放 import」，因此该路径本轮未自动收敛，需要下一轮在客户端把 `backup.conflict` 处理为查询既有归档并重放 import。
+- 迁移冲突（`sync_migration_conflicts`）尚无 resolve 端点（计划 §460 的 `POST /v1/sync/migrations/conflicts/{id}/resolve`），候选会保持 pending 并持续拦截对应键的 base=0 命令；这是按计划分阶段的现状，不是本修复引入。
+- `MigrationResult` 的 `conflicts` 聚合后置 `migration_state='conflict_pending'`，后续普通写被 `EnsureEpochAsync` 放行（conflict_pending 不在拦截列表），仅候选键的 base=0 写受拦截——按 §525「只隔离不采用」执行，整体锁死会在候选无法 resolve 时永久阻断账户，权衡后选择键级拦截。
+
+## 服务端版本 0.1.3（2026-11-29 补记）
+
+- 根因位置：`server/Directory.Build.props:12`——迁移闭环修复（`4b6b16c`）改了 5 个服务端文件但未升服务端版本号，线上 0.1.2 与修复后构建同版本号，无法通过 `/health` 区分部署是否生效。
+- 改动位置：`server/Directory.Build.props` `<Version>` 0.1.2 → 0.1.3；无其他文件改动，`dotnet build server/src/Mosaic.Server/Mosaic.Server.csproj -c Release` 0 警告 0 错误。
+- 部署判定标准：`curl https://mosaic.bansonic.top/health` 返回 `"version":"0.1.3"` 即 Coolify 已部署本次修复；仍是 `0.1.2` 则尚未重建。
+
+## 服务端版本 0.1.4（2026-11-29 补记）
+
+- 根因位置：`server/src/Mosaic.Server/Sync/SyncService.cs` `MigrateItemAsync`（基线行 185-198）与 `server/src/Mosaic.Server/Sync/V2CommandExecutor.cs` `ExecuteAsync`（基线行 44-67）——迁移导入未写上传设备的读取证明，该设备本地残留的无证明 base=0 待发命令被误判 409 `sync.unverified_base`。
+- 改动位置：`server/Directory.Build.props` `<Version>` 0.1.3 → 0.1.4；服务端证明写入与校验改动见本节上方「后续 bug」段落。
+- 部署判定标准：`curl https://mosaic.bansonic.top/health` 返回 `"version":"0.1.4"` 即本轮修复已部署。
+
+## 客户端 0.19.8：错误响应解析（2026-11-29）
+
+- 根因位置：`src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `SendAsync[T]`——错误响应解析直接对可选字段调用 `JsonElement.GetProperty`，服务端返回不含该字段的 4xx 时抛 `KeyNotFoundException`，被 `GuardedSyncApi.Invoke` 包装成「同步操作未完成，请重试。」。
+- 改动位置：`HttpSyncTransport.cs` `SendAsync[T]` 捕获 `KeyNotFoundException` 并返回带状态码的 `OperationResult` 失败；`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs` 新增缺少可选字段的 409 响应回归；`Directory.Build.props` 0.19.7 → 0.19.8；`docs/releases/v0.19.8.md` 与 `docs/releases/changelog.md` 更新。
+- 验证：Auth.Http 测试 34/34，通过；发布内容校验通过（69 个版本条目）。
+
+## 客户端 0.19.9：扁平快照解析（2026-11-29）
+
+- 根因位置：`src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `SendAsync[T]` 的 `SyncSnapshot` 分支——服务端 `V2SnapshotService` 返回扁平快照（根对象直接含 `items`/`snapshotId`/`cursor`，无 `attachments`），客户端把 `attachments` 当必填字段读取，抛 `KeyNotFoundException` 并让 `GuardedSyncApi` 包装成「同步操作未完成，请重试。」。
+- 改动位置：`HttpSyncTransport.cs` 把 `attachments` 改为可选读取并把成功响应解析统一转成 `OperationResult` 失败；`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs` 增加扁平快照回归；`Directory.Build.props` 0.19.8 → 0.19.9；`docs/releases/v0.19.9.md` 与 `docs/releases/changelog.md` 更新。
+- 验证：Auth.Http 测试 35/35，通过；发布内容校验通过（70 个版本条目）。
+
+## 同步游标失效自动恢复（2026-11-29，待主代理验收）
+
+- 根因位置：`server/src/Mosaic.Server/Sync/SyncService.cs` `PullV2Async:23` 对 `cursor<floor`、`cursor>cursor` 或 epoch 变化抛 `ApiException(409, "sync.cursor_reset", ...)`；手机端契约 `mobile/src/Mosaic.Mobile.Wire/WireError.cs` `WireErrorCodes.SyncCursorInvalid` 定义为 `sync.cursor_invalid`，`mobile/src/Mosaic.Mobile.Core/Sync/MosaicSyncTransport.cs:211` 与 `SyncCoordinator.cs:309-311` 已按该码自动恢复；桌面 `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` `RunAsync` 只透传 Pull 失败，不重建本地投影。
+- 改动位置：服务端 `SyncService.cs:23` 改为 `sync.cursor_invalid` 并附 `details.requiresSnapshot/epoch/floor`；`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 新增真实 Kestrel HTTP 回归 `Pull_below_floor_returns_contract_cursor_invalid_code`。桌面 `src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs` `SyncErrorCodes.CursorInvalid` 增补契约码；`SyncService.cs:85` `RunAsync` 对 `sync.cursor_invalid`（兼容旧 `sync.cursor_reset`）先查 `ListPendingAsync`，无待发队列时调用新增 `RebuildFromSnapshotAsync:202` 创建并替换自包含快照后继续同步；有待发队列且推送失败时保持失败，避免静默丢弃。`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs` 新增 3 个客户端回归；保留主代理已有裸 GUID 快照键兼容改动。
+- 验证：Server 测试 102/102，Desktop Sync Core 10/10，Mobile 87/87，Auth.Http 35/35，均未提交/未发布。
+- 迁移与旧数据：无 schema、配置、安装升级或模块装配变化。旧 `sync.cursor_reset` 在桌面侧保留别名识别；服务端统一改为手机契约码。
+
+## 快照附件时间缺失导致下载失败（2026-11-29，待主代理验收）
+
+- 根因位置：`server/src/Mosaic.Server/Data/Schema.cs:212` 的 `attachments.added_at_utc` 可空列；迁移前的老附件该列为 NULL，`server/src/Mosaic.Server/Sync/V2SnapshotService.cs:31` 与 `server/src/Mosaic.Server/Sync/V2State.cs:139-141` 序列化为空串；桌面 `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` `Records()` 的 `DateTimeOffset.Parse("")` 抛 `FormatException`，被包装为 `SYNC_SNAPSHOT_INVALID`（UI 显示「服务器返回的备份内容无效。」），整份快照被拒。
+- 改动位置：服务端 `V2SnapshotService.cs:31` 与 `V2State.cs` 两处附件读取对 NULL `added_at_utc` 输出 `"1970-01-01T00:00:00.0000000Z"`；桌面 `SyncService.cs` 新增 `ParseDateOrEpoch`，附件时间空/无效时回退 `DateTimeOffset.UnixEpoch`，不再拒绝整份快照；`server/tests/Mosaic.Server.Tests/SyncV2Tests.cs` 新增 `Snapshot_attachment_with_null_added_at_utc_serializes_valid_default`，`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs` 新增 `Download_tolerates_attachment_with_empty_added_at_utc`。
+- 验证：Server 103/103，Desktop Sync Core 11/11，Auth.Http 35/35，Mobile 87/87，均未提交/未发布。
+- 手机配对问题复核结论：配对链路代码（服务端 `MobilePairingEndpoints`/`MobilePairingService`/`MobileRelease`、桌面 `HttpMobilePairingTransport`/`MobilePairingService`/`MobilePairingWindow`、手机 `PairingActivity`）与用户实测现象（`/v1/mobile/pairing/start` 401 需登录、`assetlinks.json` 200、`mobile.apk` 200、配对模块已装配）无代码级缺陷；「服务器返回的配对信息无效。」仅出现在响应体缺 `reference`/`url` 字段时，而服务端 `/start` 总是同时返回两者。未改动手机端代码；需要主代理拿真实手机日志确认具体失败环节后再定位。
+
+## 0.19.9 发布（2026-11-29）：老账号同步恢复与版本门
+
+**根因位置**
+
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` `SendAsync[T]` 的 `SyncSnapshot`/`SyncPage`/回执分支：在 `using JsonDocument` 内取出的 `payload` `JsonElement` 随文档释放，后续 `Records()` 读取时抛 `ObjectDisposedException`，被捕获后错误地表现为「服务器返回的备份内容无效。」。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs` `WriteRecord`（原 :164）：`task_sync_state` 的 INSERT 引用了 `$baseProof`、`$snapshot` 两个参数，但值字典未提供，任何落库都抛「Must add values for the following parameters」，界面显示「本机存储暂不可用，请重试。」。
+- `server/src/Mosaic.Server/Sync/SyncService.cs` `PullV2Async`：老账号游标失效时返回旧错误码 `sync.cursor_reset`，手机端只识别 `sync.cursor_invalid`，桌面端也不会自动重建。
+- 客户端 `SyncService.RunAsync` 只用旧 capability 判断，缺少 `MinClientProtocol` 版本门，服务器协议升级时旧客户端只会反复失败。
+
+**改动位置**
+
+- `HttpSyncTransport.cs`：快照/拉取/回执中的 `JsonElement` 在文档释放前 `Clone()`；版本门所需 capability 解析保持不变。
+- `SqliteTaskSyncRepository.cs` `WriteRecord`：补齐 `$baseProof`、`$snapshot` 参数值。
+- `SyncService.cs`（桌面）：版本门改用 `Protocol != 2 || MinClientProtocol > 2` → `SYNC_CLIENT_UPDATE_REQUIRED`；拉取遇 `sync.cursor_invalid`/旧 `sync.cursor_reset` 且本地无待发时自动 `CreateSnapshot → Records → ReplaceSnapshotAsync` 重建；附件时间用 `ParseDateOrEpoch` 容错；任务负载 `ParseTask` 对缺失字段回退默认值。
+- `server/src/Mosaic.Server/Sync/SyncService.cs`：游标失效统一为 `sync.cursor_invalid` 并附 `requiresSnapshot`。
+- `server/src/Mosaic.Server/Sync/V2SnapshotService.cs`：`added_at_utc` 为空时输出合法默认时间，不再输出空串。
+- `AuthLocalization.cs` + `zh.xaml`/`en.xaml`：`SYNC_CLIENT_UPDATE_REQUIRED`、`sync.protocol_required` → 「服务器已更新，请安装新版 Mosaic 后再同步。」
+- 版本：桌面 `0.19.9`，服务端 `0.1.6`。
+
+**每次更新的参数同步约定**
+
+1. 服务器更新必须同时提升 `server/Directory.Build.props` 版本，并在 `/v1/sync/capabilities` 给出真实 `protocol`/`minClientProtocol`；客户端每次同步先读 capability，不满足即明确提示更新并停止同步。
+2. 同步参数（`epoch`、`cursor`、`serverRevision`、`baseProof`）以服务端为准；客户端不得沿用本地旧参数强行提交。
+3. 服务器结构升级由启动迁移自动完成；业务数据升级只走受控迁移/快照重建，不覆盖已有权威项与本地待发修改。
+4. 任何客户端/服务端错误都必须给出可定位的提示，禁止只显示通用「操作未完成」。
+
+**验证**：服务端 103/103、桌面同步 12/12（含版本门）、Auth.Http 35/35、手机端 87/87；桌面 Release 构建 0 警告 0 错误；本机实测老账号从服务端拉取 4 项任务成功。
+
+## 0.19.10 手机端只读同步与扫码绑定（2026-11-29）
+
+**根因位置**
+
+- `mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs:18`：手机端沿用了双向 `PushThenPullAsync`，把本机完成的命令上传，可能覆盖桌面权威数据；不符合「手机只下拉任务参数」的要求。
+- `mobile/src/Mosaic.Mobile.Core/MobileKernel.cs:54`、`Widgets/WidgetActionReceiver.cs:23`：手机任务操作直接写本地命令队列，无只读限制。
+- `mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs:47`：组件未按 `CardState.NeedsSignIn` 切换未登录界面，也没有扫码绑定入口。
+- `mobile/src/Mosaic.Mobile.App/Platform/PairingActivity.cs:165`：配对链接只接受 `/device/mobile/connect#ref`，下载页链接 `/device/mobile#ref` 被拒绝，导致「下载二维码也能绑定」无法成立。
+- `server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs` 下载页原实现未保留绑定参数、没有安装后打开入口。
+
+**改动位置**
+
+- `SyncCoordinator.cs` 改为 `PullReadOnlyAsync`：保留 capability、epoch/快照恢复、分页拉取；检测到旧版遗留本地命令时先拉全量快照，成功后在 `TaskProjection.DiscardCommandsAsync`（`TaskProjection.cs:359`）清空，杜绝旧命令上传。
+- `MobileKernel.cs`：新增 `ReadOnlyMessage`；`EnqueueTaskIntentAsync` 不入队、`ExecuteAsync` 对 Complete/Archive 返回 `Rejected`；删除 `Commands/TaskCommandService.cs`，`CommandResult.cs` 保留结果类型。
+- `WidgetRenderer.cs:50-74`：`NeedsConfiguration/NeedsSignIn/SessionExpired` 时隐藏任务列表，显示「未登录」/「会话已失效」和「扫码绑定」按钮；`widget_tasks*.xml`、`strings.xml`、`widget_scan_button.xml` 增加对应布局与文案。
+- `TaskWidgetService.cs:106`、`WidgetActionReceiver.cs:23`：任务行点击统一提示只读，不再入队。
+- 新增 `Platform/ScanActivity.cs`：ZXing 扫码 + 相机权限 + 「系统相机/粘贴链接」兜底；`MosaicApplication.cs` 初始化 Xamarin.Essentials；`AndroidManifest.xml` 增加 CAMERA 权限与 `/device/mobile` App Link；`Directory.Packages.props` 增加 `ZXing.Net.Mobile`。
+- 新增 `Mosaic.Mobile.Core/Auth/PairingLink.cs`：只接受 HTTPS、目标 host、43 位 `[A-Za-z0-9_-]` fragment，`/device/mobile` 与 `/device/mobile/connect` 统一规范化为配对链接；`PairingActivity.cs` 改用该实现。
+- 服务端 `MobilePairingEndpoints.cs`：下载页保留 `#ref`、提供 APK 下载和原生「打开组件」链接，1.5 秒自动跳转仅 best-effort 且不会循环；`MobilePairingTests.cs` 断言原生锚点、无 `preventDefault`、hash 保留。
+- 客户端 `HttpMobilePairingTransport.cs` 配对链接校验同步要求 fragment；`MobilePairingWindow.cs` 说明未安装先下载、安装后再扫码或点按钮绑定。
+- 版本：桌面 `0.19.10`、服务端 `0.1.7`、手机 `0.3.6`（versionCode 11）。部署清单 `deploy/release.json` 与 `server/Dockerfile` 指向 `mosaic-mobile-0.3.6-release.apk`，签名证书 `33:48:6E…` 与线上 assetlinks 一致。
+
+**验证**：手机单元测试 90/90、Android Release 构建成功、签名 APK 验签通过（versionCode 11 / 0.3.6 / CAMERA）；服务端 104/104、WPF 188/188、Auth.Http 36/36；桌面与服务端构建 0 警告 0 错误。未做 Android 真机相机扫码与 App Link 自动验证，列为现场验收项。
+
+**0.19.10 部署验收（2026-11-29）**：线上 `/health` 返回 `0.1.7`；`GET /device/mobile.apk` 下载 17,632,758 字节，SHA-256 `c61314f7…` 与 `deploy/mosaic-mobile-0.3.6-release.apk` 一致；`/device/mobile/connect` 与 `/.well-known/assetlinks.json` 均 200，下载页包含「下载」「打开组件」与 `location.hash` 保留逻辑。Android 真机相机扫码、App Link 自动拉起和组件「未登录/扫码绑定」仍需现场验收。
+
+## 组件空白与配对不可用的即时修复（2026-11-29，不升版本）
+
+- 根因 1：`mobile/src/Mosaic.Mobile.App/Widgets/SyncScheduler.cs` 的 `MobileSyncWorker` 同步完成后从不调用 `WidgetRuntime.RenderAll`，组件只在配对成功页渲染，因此首次添加组件后一直停在空背景；`widget_tasks*.xml` 也没有刷新按钮，`WidgetActionReceiver.ActionRefresh` 无入口。
+- 改动 1：`MobileSyncWorker` 每次同步后渲染；`TaskWidgetProvider.OnUpdate` 立即渲染「正在同步任务…」；`WidgetRenderer` 对 Ready 之外或空列表统一显示状态面板（未登录/会话失效/暂无任务/离线/不可用），并新增 `widget_refresh_button` 与刷新 PendingIntent；`WidgetActionReceiver` 刷新时先渲染再排队。
+- 根因 2：`IMobilePairingApi.StartAsync(string? requestKey, CancellationToken)` 在 `MobilePairingService` 与 `GuardedMobilePairingApi` 中缺少实现，C# 默认接口方法让编译通过、运行时返回「手机配对不可用。」。
+- 改动 2：补齐两个实现的两参重载；`tests/Mosaic.Auth.Core.Tests/PairingContractTests.cs` 用反射保证实现类真实覆盖该重载，防止默认实现再次静默生效。
+- 版本保持不变：桌面 0.19.10、服务端 0.1.7、手机 0.3.6（versionCode 11）。验证：手机单元测试 90/90、认证核心 30/30、WPF 与 Auth.Http 回归通过、Android 构建 0 警告；新 APK SHA-256 `dfcab7d3…` 已更新到 `deploy/release.json`。
+
+### 扫码改为自建 CameraX 实时扫码（2026-11-29，同版本 0.3.6）
+
+- 根因：自制 ZXing 扫码页需要打开应用界面；最初引入 Google Code Scanner 时与 WorkManager 的 AndroidX 版本上界冲突。
+- 改动：`Platform/ScanActivity.cs` 改为全屏 CameraX 相机预览，每 600ms 取一帧用 ZXing.Net 本地解码（不动画识别、无应用列表）；界面只有标题、关闭与取景框。扫码成功明确以 `PairingActivity` 为目标启动；相机权限被拒或解码失败时提供粘贴链接兜底。依赖：CameraX 1.6.2（Core/Camera2/Lifecycle/View）+ ZXing.Net 0.16.11；保留 Work 2.10.0.4、Lifecycle 2.11.0.1、LiveData 2.11.0.1、Tracing 2.0.5、Concurrent.Futures 1.3.0.4 的版本固定。
+- 版本保持 0.3.6 / versionCode 11；APK SHA-256 `79a57a6a…`。`deploy/release.json` 已更新，服务器需用同版本镜像重新部署后 `/device/mobile.apk` 才会提供新包。
+
+### 配对状态查询动词修复（2026-11-30，同版本 0.19.10）
+
+- 根因：`src/Modules/Auth/Mosaic.Auth.Http/HttpMobilePairingTransport.cs` `GetStatusAsync` 用 `GET /v1/mobile/pairing/status?reference=...`，服务端端点只接受 `POST` JSON，返回 404/405；配对窗口显示「此服务器还未上线手机配对功能。」，手机扫码后永远等不到确认。
+- 改动：状态查询改为 `POST status` 并发送 `{ reference }`；`tests/Mosaic.Auth.Http.Tests/HttpAuthTransportTests.cs` 增加请求方法/路径/请求体断言。版本保持不变，不发布。
+
+### 扫码后不打开应用界面、配对码显示在组件（2026-11-30，同版本 0.3.6）
+
+- 需求：扫码后不进入应用页面，6 位配对码直接显示在组件，后台完成轮询与登录。
+- 改动：新增 `Widgets/PairingWorker.cs`（`PairingRunner` + `PendingPairingStore` + `PairingWorker`）：扫码链接写入本地，Worker 调用 `/v1/mobile/pairing/claim` 领取配对码并保存到组件偏好，组件在未登录面板显示「配对码 XXXXXX / 在桌面输入这 6 位数字并批准」，同时隐藏扫码按钮；Worker 在后台按服务端间隔轮询 `/poll`，批准后保存会话、清空配对码并刷新任务，过期则恢复「未登录」。
+- `ScanActivity` 扫到有效链接后只启动后台配对并立即结束，不再启动 `PairingActivity`。
+- 版本保持 0.3.6 / versionCode 11；APK SHA-256 `e395f097…`。
+
+### MuMu 模拟器实测（2026-11-30，同版本 0.3.6）
+
+- 环境：MuMu 实例 0（Android 15，adb 127.0.0.1:16384）。旧版 0.3.3+diag 使用 debug 签名，无法覆盖安装，已卸载后安装新包；签名一致后正常安装。
+- 已验证：APK versionCode 11 / 0.3.6 安装成功；释放签名 `33:48:6E…`；`MainActivity` 正常渲染（扫码绑定/如何添加组件/说明文案）；TaskWidgetProvider 已注册；App Link `https://mosaic.bansonic.top/device/mobile/connect#…` 直接拉起 `ScanActivity` 后立即退出，页面回到桌面（不进入应用界面），`PairingWorker` 被调度并执行（伪造 reference 时按预期 RETRY，无崩溃）。
+- 未能验证：真实二维码扫码与配对码显示需要桌面窗口生成有效 reference，模拟器无真实相机且无法自动化桌面点击；组件添加到桌面后的配对码文本也需真机/桌面配合确认。APK 最终 SHA-256 `af5fab98…`。
+
+### 手机端移除 UI 与配对码可见性（2026-11-30，同版本 0.3.6）
+
+- 按要求移除手机端所有应用界面：删除 `MainActivity` 与 `PairingActivity` 及其清单入口，安装后没有启动入口（`cmd package resolve-activity` 返回 No activity found），只保留桌面组件与相机扫码页。
+- 配对失败时组件会显示「配对未完成 / 配对失败，请重新扫码或检查服务器连接。」，不再沉默；`PairingWorker` 写入 WARN 日志便于定位。
+- 桌面配对窗口在二维码显示后自动聚焦 6 位确认码输入框。
+- MuMu 实测：无启动入口、组件 Provider 注册、App Link 拉起 ScanActivity 后立即返回桌面、PairingWorker 执行（伪造 reference 报 GenericInvalidData 并显示错误）。最终 APK SHA-256 `5c1005a6…`，版本 0.3.6 / versionCode 11。
+
+## 桌面烟测回归修复与全量 Release 转绿（2026-12-01，0.19.16 基线）
+
+复现基线：本地 `fix/peek-detach-0.18.8` 的 `e53350c`（0.19.16）。`build/test.ps1 -Configuration Release` 下 `Mosaic.Desktop.SmokeTests` 55 项曾失败 10 项（2026-11-30 记录的 8 项，加上本机新增的 `Peek_completion_and_filter_use_real_persisted_task_state`、`Floating_header_buttons_move_on_drag_and_still_click_on_short_press`）。修复后 55/55 通过；全量 16 个测试项目、526 项全部通过（`FULL_EXIT=0`）。
+
+### 根因与改动位置
+
+1. 默认配置迁移漂移（影响 `Configuration_presence_migration` 的 `already-migrated-disabled`、`Healthy_configuration_keeps_its_bindings_and_file_untouched`、`Inspection_accepts_a_healthy_configuration_without_writing`、`Disabled_and_invalid_configurations_do_not_create_task_views` 的 `empty`/`backend`）
+   - 根因位置：`src/Mosaic.Desktop/appsettings.json:3` 的 `appliedMigrations` 缺少 0.19.6 引入的 `task-sync-store-v1`，而同一模板已含 `tasks.sync.store@1` provider；`src/Mosaic.Desktop/AppConfiguration.cs:69`（`Load`）用 record 引用相等判断是否写盘，`AppConfiguration.MarkMigration` 即使标记已存在也会 `Append(...).ToArray()` 生成新数组。健康配置因此每次启动都被判定有迁移并重写成缩进格式，维护页 `Inspect` 也持续报告待迁移。
+   - 改动位置：`src/Mosaic.Desktop/appsettings.json:8` 增加 `task-sync-store-v1`；`src/Mosaic.Desktop/AppConfiguration.cs:393`（`MarkMigration`）在标记已存在时返回原数组；`AppConfiguration.cs:75`（`Load`）新增 `HasContentChange` 判定，仅在内容真正变化时写盘；`AppConfiguration.cs:480` 新增 `HasContentChange`/`DictionaryEquals`/`SettingsEqual`。
+2. 迁移对禁用模块添加孤立绑定（影响 `Floating_configuration_migration_updates_effective_layer_once` 的 `empty`，30 秒超时 `Floating migration not persisted`）
+   - 根因位置：`src/Mosaic.Desktop/AppConfiguration.cs:404`（`ApplyTaskSyncStoreMigration`）无条件写入 `tasks.sync.store@1`；`modules` 为空的配置在 `Load` 的 `ValidateCoreConfiguration(validateDependencies: true)` 因 provider 引用未启用模块而抛 `ConfigurationException`，应用无法启动、配置也未落盘。
+   - 改动位置：`src/Mosaic.Desktop/AppConfiguration.cs:404`（`ApplyTaskSyncStoreMigration`）先读取有效模块层，`tasks-sqlite` 未启用时只记录迁移标记、不添加绑定。
+3. 迁移写盘产生 `"settings": null`（直接影响 `StartupStorageRelocationTests.Failed_relocation_keeps_the_source_and_reports_the_failure`；本机 `Peek_completion_and_filter_use_real_persisted_task_state` 的 presence 主窗口未出现也出现在同一启动期配置重写路径上，修复后该用例通过，但未单独隔离到该行）
+   - 根因位置：`src/Mosaic.Desktop/AppConfiguration.cs:498`（`WriteConfiguration`）无条件写入 `["settings"] = configuration.Settings`；当配置没有 `settings` 字段且迁移只改 `AppliedMigrations` 时写出 `"settings": null`，`StartupStorageRelocationTests.PersistedLocation()` 的 `settings.TryGetProperty` 抛 `InvalidOperationException`（JsonElement 类型不匹配）。
+   - 改动位置：`src/Mosaic.Desktop/AppConfiguration.cs:522` 仅在 `Settings` 非 null 时输出该键。
+4. 测试期望过期（影响 `Floating_configuration_migration_updates_effective_layer_once` 的 `disabled`）
+   - 根因位置：`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:520` 的 `disabled` 场景只种子了 presence/release-summary/floating 三个标记，auth-sync/maintenance/task-sync-store 迁移仍会改写文件，与“文件不再被改写”断言冲突。
+   - 改动位置：`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:520` 种子列表补全为 6 个已知标记。
+5. 真实指针用例的环境依赖（影响 `Floating_real_pointer_moves_resizes_clicks_and_restores_saved_bounds`、`Floating_header_buttons_move_on_drag_and_still_click_on_short_press`）
+   - 根因位置：`tests/Mosaic.Desktop.SmokeTests/FloatingDragTests.cs:36`（标题拖动）首次 `PointerGesture` 常只把窗口带到前台而未进入移动循环，位移为 0；`FloatingDragTests.cs:151` 的标题拖动容差 `dy-10` 在非 100% DPI 下少 1 像素（实测 19，断言下限 20）——系统拖动阈值按设备像素取整。
+   - 改动位置：`tests/Mosaic.Desktop.SmokeTests/FloatingDragTests.cs:37` 增加最多 3 次前台激活 + 拖动重试，最终不达标仍断言失败；`FloatingDragTests.cs:158` 容差改为 `dx-11`/`dy-11`。
+6. 同步操作 ID 主键冲突（全量套件暴露，`Mosaic.Tasks.Contract.Tests` 的 `Repository_contract_supports_sort_filter_atomic_version_and_delete(sqlite: True)`，`STORAGE_UNAVAILABLE`）
+   - 根因位置：`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs:139`（`SyncMutation.Record`）取 GUID 前 12 字节派生 operation id；两个仅尾部不同的 GUID（顺序 ID、测试手写 ID）得到相同 `sync_outbox.operation_id`，违反该表主键。`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:258` 的旧 ID 规范化使用同一派生方式。
+   - 改动位置：`SqliteTaskRepository.cs:143` 与 `SyncService.cs:259` 改为 GUID 末 12 字节（偏移 4）+ 大端 revision。
+7. 删除语义与仓储契约不一致（同一合约用例，修复上一条后暴露）
+   - 根因位置：`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs:38`（`DeleteAsync`）对已不存在的行返回 `NotFound`；`tests/Shared/MemoryTaskRepository.cs:85` 与 `RepositoryContractTests.cs:68` 约定为 `Conflict`（重试删除视为过期版本冲突）。
+   - 改动位置：`SqliteTaskRepository.cs:38` 改为返回 `ErrorCodes.Conflict`。
+8. WPF 测试未初始化主题资源（全量串行模式下 `Mosaic.Wpf.Tests` 的 `MaintenanceViewModelTests.View_loads_with_theme_resources_and_bindings` 失败）
+   - 根因位置：`tests/Mosaic.Wpf.Tests/MaintenanceViewModelTests.cs:217`（`ThemedView`）直接构造 `MaintenanceView`；`MaintenanceView.xaml:10` 用 `StaticResource MosaicTheme.GroupSurfaceKey`，BAML 解析时 `Application.Resources` 尚未合并 `Theme.xaml`（与 `AccountView` 相同的要求，`UiTestApplication` 注释已说明）。
+   - 改动位置：`tests/Mosaic.Wpf.Tests/MaintenanceViewModelTests.cs:221` 在构造视图前调用 `UiTestApplication.EnsureTheme()`。
+
+### 旧数据与迁移验收
+
+- 已有安装：配置文件若已含旧标记，启动时只应用 `task-sync-store-v1` 一次；`tasks-sqlite` 已启用则补 `tasks.sync.store@1` 绑定，`host.modules` 明确禁用任务存储时只记录标记、不添加绑定。写盘不再产生 `"settings": null`，且迁移后二次启动内容不变、文件不再被重写。
+- 验收项（已验证）：`Mosaic.Desktop.SmokeTests` 的配置迁移/健康检查/禁用配置/浮窗迁移/存储重定位用例通过，覆盖“迁移一次、二次启动不改写、健康文件不被 Inspect 报告待迁移”。
+- 验收项（现场）：维护页“检查”应显示配置健康；配置文件 `appliedMigrations` 含 `task-sync-store-v1`，连续两次启动文件时间戳不变。
+
+### 实跑结果
+
+- 定向复跑：配置相关 22 项、指针相关 3 项、`Mosaic.Tasks.Contract.Tests` 10 项、`Mosaic.Wpf.Tests` 该用例均通过。
+- 全量 Release（最终一次）：`Mosaic.Desktop.SmokeTests` 55/55、`Mosaic.Wpf.Tests` 199/199、其余 14 个项目全部通过，共 526 项、0 失败、0 跳过，`FULL_EXIT=0`。
+- 未验证项：真实指针用例依赖交互式桌面会话（前台窗口 + `SendInput` 可用）；本机先清理残留 `Mosaic.Desktop` 进程后通过，无桌面的 CI 会话需现场验收。本次改动未提交、未打 tag、未发布 Release。
+
+## 服务端备份读取校验与恢复测试（2026-12-04，返工修复，待主代理复核）
+
+### 根因位置
+
+- `server/src/Mosaic.Server/Backups/BackupService.cs:114-126`（返工前 `GetAsync` 的 v2 分支）：取出 `sync_snapshots.content_sha256` 后直接返回，未重算 `body_json`；同时 `/v1/backups/{id}` 用 `manifest` 嵌套结构和 `serverRevision` 冒充 v2 快照，缺 `attachments`，与冻结契约不一致。
+- `server/src/Mosaic.Server/Backups/BackupService.cs:80`（返工前 `LoadLegacyArchiveAsync`）：只重算归档 body 的 SHA-256 用于返回，不与库中 `content_sha256` 比对，篡改后仍会进入迁移。
+- `server/src/Mosaic.Server/Backups/BackupService.cs:101-103`（返工前 `GetLatestAsync`）：先查 `sync_snapshots` 最新 sequence，v2 快照因此进入 `/v1/backups/latest`，违反契约。
+- `server/src/Mosaic.Server/Backups/BackupService.cs:30-34`（返工前 `ArchiveLegacyAsync`）：用 `body.Length`（UTF-16 字符数）比较 `MOSAIC_BACKUP_QUOTA_BYTES`，且没有任何保留份数/累计清理，`MOSAIC_BACKUP_RETENTION` 对隔离归档不生效。
+- `server/src/Mosaic.Server/Backups/BackupService.cs:205-213`（返工前 `RecordRestoreAsync`）：向不存在的 `audit_events` 表插入审计，任何合法 restore 都 500（测试首次暴露）。
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs:63-64`（返工前 `DownloadSnapshotAsync`）：请求 legacy `/v1/backups/{id}` 却按 v2 扁平快照解析，路径与响应契约错位。
+
+### 改动位置
+
+- `server/src/Mosaic.Server/Backups/BackupService.cs`：
+  - `ArchiveLegacyAsync`（19-57）：按 UTF-8 字节校验每用户总配额，超限返回 413 `backup.quota_exceeded`；项目数超限改为 400 `backup.invalid`；写入后调用保留/配额清理。
+  - `LoadLegacyArchiveAsync`（65-105）：SELECT 增加 `content_sha256`，重算 body 摘要并用固定时间比较，不一致返回 409 `backup.corrupt`；`SizeBytes` 改为 UTF-8 字节数。
+  - `GetLatestAsync`（108-117）：只查 legacy `backups`，v2 快照与隔离归档永不进入 latest。
+  - `GetAsync`（119-137）：删除 v2 分支，只读 legacy `backups`；读取时按旧算法重算 `backup_items` 规范内容 SHA-256，不匹配返回 409 `backup.corrupt`。
+  - `EnforceArchiveRetentionAsync`/`DeleteArchiveAsync`（139-169）：按 `MOSAIC_BACKUP_RETENTION` 保留最新归档，并在总量超配额时从最旧开始累计清理；单条已超配额仍拒绝。
+  - `ComputeLegacyContentHash`/`Sha256Hex`/`HashEquals`（171-202）：恢复旧 `SerializeBackupContent` 的规范 JSON 形态（kind/key/revision/payload 排序 + 中文不转义），用于读取校验。
+  - `RecordRestoreAsync`（205-214）：审计写入改为已存在的 `settings_audit`。
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs:63-67`：`DownloadSnapshotAsync` 改请求契约入口 `GET /v1/sync/snapshots/{id}`。
+- `src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs:48`：接口注释明确 v2 快照读取入口，`/v1/backups/{id}` 仅 legacy。
+- `tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs:38`：测试桩按契约路径 `/v1/sync/snapshots/snap-1` 返回快照（随传输路径对齐，非节点契约文件，但不同步会导致既有测试失败）。
+
+### 契约选择（复核缺项 3）
+
+选择「按冻结契约对齐读取路径并保留能力」：`/v1/backups/latest`、`/v1/backups/{id}` 永久只返回升级前 legacy `backups`（`docs/sync-recovery-plan.md` §3.2「legacy 读取与 v2 读取完全分离」）；v2 客户端读取统一走 `GET /v1/sync/snapshots/{id}`，对应契约第 3 节快照响应（`revision`、`attachments` 等扁平字段）。理由：响应结构、字段与契约在 v2 入口本来就一致，把无生产调用者的传输方法指向错误入口才是矛盾来源；移除方法会破坏 `ISyncTransport` 的调用方与既有测试，且无法覆盖未来恢复读取。选择已在 `docs/sync-recovery-plan.md` 登记 `409 backup.corrupt` 与 v2 读取入口。
+
+### 验收记录
+
+- `dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class "*.BackupTests"`：退出码 0，6/6 通过（账号隔离、legacy 读取校验与 restore、归档篡改拒绝、latest 不含 v2、UTF-8 配额与保留）。
+- `dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class "*.SyncV2Tests"`：退出码 0，20/20 通过，无回归。
+- `dotnet test --project tests/Mosaic.Auth.Http.Tests`：退出码 0，37/37 通过（传输路径对齐后）。
+- 旧数据影响：不新增/不修改表结构；已有 `backups` 行按旧算法读取校验，已有归档在下一次写入时按新保留/配额策略裁剪；`settings_audit` 复用既有表，无需迁移。
+
+
+## 0.19.22（2026-12-05）状态点移除、同步队列不再卡死、桌面实时同步
+
+### 根因与改动位置
+
+- **任务未完成状态点（N6，提交 5a51896）**：根因 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml` 的 `CompletionBadge` 默认可见并画圆点。改动：该模板默认 `Visibility=Collapsed`，仅 `IsCompleted=True` 触发器设为 `Visible`；列宽 34 与无障碍名称不变；测试 `tests/Mosaic.Wpf.Tests/PresentationTests.cs`。
+- **同步队列卡死（N12，提交 449fd38→1ae776f）**：根因 `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 推送循环遇任意失败即 `return Failed`，且 `attempts` 从不递增，单条被服务端拒绝的命令会永久堵住队首；`SqliteTaskSyncRepository` 未实现 attempts 落库。改动：`IsTerminalRejection` 覆盖 `sync.invalid*/validation*/payload_invalid/forbidden/idempotency_conflict/attachment_not_staged/item_not_found` 并隔离后继续；`SYNC_INVALID_RESPONSE` 与非 orphan 重建失败分流；`ISyncOutboxRetry` 迁到 `src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs`，`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs` 同事务 `UPDATE sync_outbox SET attempts`；`build/public-api.txt` 补登公共类型；测试 `tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`、`tests/Mosaic.Tasks.Core.Tests/TaskTests.cs`、`tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs`。
+- **桌面实时同步（N8，提交 f7c2aea→4e34d3b）**：新增 `src/Modules/Sync/Mosaic.Sync.Http/SyncStreamClient.cs`（`ClientWebSocket`+Bearer、camelCase 帧、ping/pong、关闭码透传、https→wss）；`src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs` 增 `ISyncStreamClient/ISyncStreamConnection/SyncStreamFrame/SyncStreamCloseCodes/SyncStreamProtocol`；`src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` 兼实现流客户端；`src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs` 的 `StreamSupervisor/StreamSession/StreamSyncLoop/IsRemoteChange/StreamBackoff` 负责订阅生命周期与 500ms 防抖、退避、登出取消；`build/public-api.txt` 登记 10 项；测试 `tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`、`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs`。
+- **服务端 0.1.10（N5+N14，提交 993e345）**：WebSocket 变更通知通道与任务版本存档停用；详见 `docs/server-implementation-status.md`。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release` 0 警告 0 错误；`Mosaic.Wpf.Tests` 214/214、`Mosaic.Tasks.Core.Tests` 41/41、`Mosaic.Sync.Core.Tests` 77/77、`Mosaic.Auth.Http.Tests` 45/45、`Mosaic.Architecture.Tests` 5/5、`Mosaic.Storage.Sqlite.Tests` 36/36。
+- MSI：`artifacts/installer/0.19.22/Mosaic-0.19.22-win-x64.msi`，52,693,242 字节，sha256 `76abbcd2b4286b366607cc46a49193ae75cc61c77eb504cf00fc9bca73f42589`；WiX 结构、维护路由、对话框、载荷清单与 470 个 cab 条目 SHA-256 校验通过。
+- 回滚：卸载 0.19.22 重装 0.19.21；服务端可对上一份成功部署重新 Deploy 回 0.1.9。

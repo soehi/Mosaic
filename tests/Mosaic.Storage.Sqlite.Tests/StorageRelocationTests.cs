@@ -103,6 +103,14 @@ public sealed class StorageRelocationTests
         var executed = await SqliteStorageRelocation.ExecuteAsync(plan.Value);
 
         Assert.True(executed.IsSuccess);
+        Assert.True(File.Exists(layout.DatabasePath));
+
+        Assert.False(SqliteStorageRelocation.CompleteSourceRemovalAsync(
+            plan.Value.SourceDatabasePath, plan.Value.TargetDatabasePath, targetWasPersisted: false, keepSource: false).IsSuccess);
+        Assert.True(File.Exists(layout.DatabasePath));
+
+        Assert.True(SqliteStorageRelocation.CompleteSourceRemovalAsync(
+            plan.Value.SourceDatabasePath, plan.Value.TargetDatabasePath, targetWasPersisted: true, keepSource: false).IsSuccess);
         Assert.False(File.Exists(layout.DatabasePath));
         Assert.Equal("迁移样例", await ReadSampleAsync(plan.Value.TargetDatabasePath));
     }

@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.AspNetCore.HttpOverrides;
 using Mosaic.Server.Admin;
+using Mosaic.Server.Attachments;
 using Mosaic.Server.Auth;
 using Mosaic.Server.Backups;
 using Mosaic.Server.Data;
@@ -84,22 +85,38 @@ public static class ServerApplication
         builder.Services.AddSingleton<SessionService>();
         builder.Services.AddSingleton<EmailCodeService>();
         builder.Services.AddSingleton<DeviceFlowService>();
+        builder.Services.AddSingleton<MobilePairingService>();
+        builder.Services.AddSingleton<IAuthSessionValidator, AuthSessionValidator>();
+        builder.Services.AddSingleton<IAuthenticationHistoryCleanup, AuthenticationHistoryCleanup>();
         builder.Services.AddSingleton<BackupService>();
+        builder.Services.AddSingleton<SyncStreamHub>();
         builder.Services.AddSingleton<SyncService>();
+        builder.Services.AddSingleton<V2CommandExecutor>();
+        builder.Services.AddSingleton<V2SnapshotService>();
+        builder.Services.AddSingleton(services => new AttachmentService(database, options, timeProvider,
+            services.GetRequiredService<ILogger<AttachmentService>>()));
+        builder.Services.AddSingleton<IAttachmentStagingStore>(services => services.GetRequiredService<AttachmentService>());
+        builder.Services.AddHostedService<AuthenticationMaintenanceService>();
         builder.Services.AddSingleton<IEmailSender>(services => options.EmailSenderOverride
             ?? new SmtpEmailSender(services.GetRequiredService<ILogger<SmtpEmailSender>>()));
 
         if (options.TrustedProxies.Length > 0)
         {
-            var proxies = options.TrustedProxies.Select(IPAddress.Parse).ToArray();
             builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
             {
                 forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
                 forwarded.KnownProxies.Clear();
                 forwarded.KnownIPNetworks.Clear();
-                foreach (var proxy in proxies)
+                foreach (var proxy in options.TrustedProxies)
                 {
-                    forwarded.KnownProxies.Add(proxy);
+                    if (IPAddress.TryParse(proxy, out var address))
+                    {
+                        forwarded.KnownProxies.Add(address);
+                    }
+                    else if (System.Net.IPNetwork.TryParse(proxy, out var network))
+                    {
+                        forwarded.KnownIPNetworks.Add(network);
+                    }
                 }
             });
         }
@@ -119,10 +136,14 @@ public static class ServerApplication
 
         await new DatabaseMigrator(database, timeProvider).ApplyAsync().ConfigureAwait(false);
 
+        // The stream endpoint implements its own text ping/pong and idle policy.
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.Zero });
         app.UseMosaicPipeline();
         app.MapAuthEndpoints();
         app.MapDeviceEndpoints();
+        app.MapMobilePairing(MobileRelease.Load(options, app.Logger));
         app.MapBackupEndpoints();
+        app.MapAttachmentEndpoints();
         app.MapSyncEndpoints();
         app.MapAdminEndpoints();
         app.MapHealthEndpoints();

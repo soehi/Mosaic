@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Xunit;
 using Mosaic.Server.Data;
 
 namespace Mosaic.Server.Tests;
@@ -36,7 +37,7 @@ public sealed class LoggingAndMigrationTests
     }
 
     [Fact]
-    public async Task Migrator_is_idempotent_and_records_one_version()
+    public async Task Migrator_is_idempotent_and_records_each_version_once()
     {
         var directory = Path.Combine(Path.GetTempPath(), "mosaic-server-migrations", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -51,7 +52,11 @@ public sealed class LoggingAndMigrationTests
             await connection.OpenAsync();
             await using var versions = connection.CreateCommand();
             versions.CommandText = "SELECT COUNT(*) FROM schema_migrations";
-            Assert.Equal(2L, Convert.ToInt64(await versions.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+            Assert.Equal(6L, Convert.ToInt64(await versions.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+
+            await using var pairing = connection.CreateCommand();
+            pairing.CommandText = "SELECT name FROM schema_migrations WHERE version = 4";
+            Assert.Equal("mobile_pairing", await pairing.ExecuteScalarAsync());
 
             await using var floor = connection.CreateCommand();
             floor.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sync_floor'";
@@ -60,6 +65,13 @@ public sealed class LoggingAndMigrationTests
             await using var tables = connection.CreateCommand();
             tables.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'users'";
             Assert.Equal(1L, Convert.ToInt64(await tables.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+
+            // Migration 3 introduces the attachment manifest; keep the count above in
+            // sync whenever a migration is appended.
+            await using var attachments = connection.CreateCommand();
+            attachments.CommandText =
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'attachments'";
+            Assert.Equal(1L, Convert.ToInt64(await attachments.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
         }
         finally
         {
@@ -71,6 +83,46 @@ public sealed class LoggingAndMigrationTests
             catch (IOException)
             {
             }
+        }
+    }
+
+    [Fact]
+    public async Task Migrator_adds_missing_sha256_column_inside_the_write_transaction()
+    {
+        // Regression: an older server database has schema_migrations without sha256.
+        // The ALTER TABLE used to run with transaction:null while the connection was
+        // already in a pending write transaction, so startup died with
+        // "Execute requires the command to have a transaction object ...".
+        var directory = Path.Combine(Path.GetTempPath(), "mosaic-server-legacy-migrations", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var database = new Database(Path.Combine(directory, "test.sqlite3"));
+            await using (var connection = await database.OpenAsync(CancellationToken.None))
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = Schema.Migration1 + Schema.Migration2 + Schema.Migration3 + Schema.Migration4;
+                await command.ExecuteNonQueryAsync();
+                command.CommandText = """
+                    CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at INTEGER NOT NULL);
+                    INSERT INTO schema_migrations(version,name,applied_at) VALUES(1,'initial',0),(2,'session_management_and_sync_floor',0),(3,'attachments',0),(4,'mobile_pairing',0);
+                    """;
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var migrator = new DatabaseMigrator(database, TimeProvider.System);
+            await migrator.ApplyAsync();
+
+            await using var verify = new SqliteConnection("Data Source=" + database.FilePath);
+            await verify.OpenAsync();
+            await using var column = verify.CreateCommand();
+            column.CommandText = "SELECT COUNT(*) FROM pragma_table_info('schema_migrations') WHERE name='sha256'";
+            Assert.Equal(1L, Convert.ToInt64(await column.ExecuteScalarAsync()));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(directory, recursive: true); } catch (IOException) { }
         }
     }
 
@@ -127,8 +179,10 @@ public sealed class LoggingAndMigrationTests
         }
     }
 
-    [Fact]
-    public async Task Data_and_sessions_survive_a_restart_with_the_same_master_key()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Data_and_sessions_survive_mobile_pairing_schema_upgrade(int previousVersion)
     {
         var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
         var directory = Path.Combine(Path.GetTempPath(), "mosaic-server-restart", Guid.NewGuid().ToString("N"));
@@ -146,9 +200,29 @@ public sealed class LoggingAndMigrationTests
                 access = TestServerHost.AccessToken(session);
             }
 
+            await using var connection = new SqliteConnection("Data Source=" + Path.Combine(directory, "mosaic-server.sqlite3"));
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "DROP TABLE mobile_pairings; DELETE FROM schema_migrations WHERE version = 4;";
+            await command.ExecuteNonQueryAsync();
+            command.CommandText = previousVersion == 2
+                ? "DROP TABLE attachments; DELETE FROM schema_migrations WHERE version = 3;"
+                : "INSERT INTO attachments(id,user_id,task_id,file_name,size_bytes,sha256,created_at,updated_at) SELECT 'attachment', id, 'task', 'existing.txt', 4, 'hash', 0, 0 FROM users;";
+            await command.ExecuteNonQueryAsync();
+
             await using var second = await TestServerHost.StartAsync(
                 options => options.MasterKey = key,
                 directory);
+            command.CommandText = "SELECT name FROM schema_migrations WHERE version = 4";
+            Assert.Equal("mobile_pairing", await command.ExecuteScalarAsync());
+            command.CommandText = "SELECT COUNT(*) FROM attachments";
+            Assert.Equal(previousVersion == 3 ? 1L : 0L, await command.ExecuteScalarAsync());
+            if (previousVersion == 3)
+            {
+                command.CommandText = "SELECT file_name FROM attachments WHERE id = 'attachment'";
+                Assert.Equal("existing.txt", await command.ExecuteScalarAsync());
+            }
+
             var login = await second.PostAsync("/v1/auth/login", new
             {
                 email,

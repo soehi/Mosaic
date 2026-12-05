@@ -150,6 +150,8 @@ internal sealed class HostSettingSource : IHostSettingSource
         {
             if (!File.Exists(BackupPath)) return OperationResult.Success();
             File.Replace(BackupPath, _paths.ConfigPath, null);
+            var journal = await _commitJournal.CompleteAsync(cancellationToken).ConfigureAwait(false);
+            if (!journal.IsSuccess) return journal;
             if (_rollbackOverrides is { } rollback)
             {
                 _runtimeOverrides.Clear();

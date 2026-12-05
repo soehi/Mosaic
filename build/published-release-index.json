@@ -298,5 +298,95 @@
     "releaseId": "mosaic-0.18.14",
     "version": "0.18.14",
     "contentSha256": "41480A27905B5217AEBBA8B6DF4EE36B594C9D5B9E336DFA48D54EEADC6B79C5"
+  },
+  {
+    "releaseId": "mosaic-0.19.0",
+    "version": "0.19.0",
+    "contentSha256": "977CF1C8405BCBA945B692083402A62F5D65DC70DB47F1680B35A525FE41620F"
+  },
+  {
+    "releaseId": "mosaic-0.19.1",
+    "version": "0.19.1",
+    "contentSha256": "5524C8D563A103A72AD2ABB291D3C2BBBE7D474EF33FFC285746073EAF47BB21"
+  },
+  {
+    "releaseId": "mosaic-0.19.2",
+    "version": "0.19.2",
+    "contentSha256": "8E40D560A0DF690DCAC3B37C10C473FC11C5913F652C330BB4E8CF6B4A8AA27D"
+  },
+  {
+    "releaseId": "mosaic-0.19.3",
+    "version": "0.19.3",
+    "contentSha256": "16D93C15F2706B9884886E35E7B8004A03618811CA67EAC48CB9CCC3C8299C50"
+  },
+  {
+    "releaseId": "mosaic-0.19.4",
+    "version": "0.19.4",
+    "contentSha256": "53BCB2BAC1E60A9D36A79F8DA8D41495D70CC0E2604BC045BCA0AE379ECEB809"
+  },
+  {
+    "releaseId": "mosaic-0.19.5",
+    "version": "0.19.5",
+    "contentSha256": "553824E1E788887FBED13B4D33F029603954CEA474A76F9CCA9C77DFA7E3D96E"
+  },
+  {
+    "releaseId": "mosaic-0.19.6",
+    "version": "0.19.6",
+    "contentSha256": "D4108249D9E0A0A47723E41B7414BC1DC5D185DAEE009FB4681DDC47BD7DF270"
+  },
+  {
+    "releaseId": "mosaic-0.19.7",
+    "version": "0.19.7",
+    "contentSha256": "168ECD3CBE82104A5FF7D4E5D81A3CB4DE753D94EFEC661D0F379B38D7EA6CA4"
+  },
+  {
+    "releaseId": "mosaic-0.19.8",
+    "version": "0.19.8",
+    "contentSha256": "CAB516BBC9038A8B92288D27052F08E066D42C42A0B6AC59A85A4380D89EFB90"
+  },
+  {
+    "releaseId": "mosaic-0.19.9",
+    "version": "0.19.9",
+    "contentSha256": "26CA73D3550A813C8B6D84D9637637CFBFD46972A21E83B9E10202CCCAC5FBC5"
+  },
+  {
+    "releaseId": "mosaic-0.19.10",
+    "version": "0.19.10",
+    "contentSha256": "5D2C685AB9D01612F8D39EC53AAF64343755BE1EACBB14BB9B5B9FA92089EA28"
+  },
+  {
+    "releaseId": "mosaic-0.19.16",
+    "version": "0.19.16",
+    "contentSha256": "C0B043CDE18AABC963F4A806B70CF51F79B7342F09CCB990F4561E52AD2134C4"
+  },
+  {
+    "releaseId": "mosaic-0.19.17",
+    "version": "0.19.17",
+    "contentSha256": "818705712677D7F633BC22F8B41943E4985212F83E31CCA3DFC3C8D65DEC90A5"
+  },
+  {
+    "releaseId": "mosaic-0.19.18",
+    "version": "0.19.18",
+    "contentSha256": "A9B7FD50C45F320391669BC99366FCC78197917CA3DCB3983E94443739B0B7D5"
+  },
+  {
+    "releaseId": "mosaic-0.19.19",
+    "version": "0.19.19",
+    "contentSha256": "8AF669FFE8F8836C347611D0E0B7022112F31DD67A391B3877AF0B6C5414EF38"
+  },
+  {
+    "releaseId": "mosaic-0.19.20",
+    "version": "0.19.20",
+    "contentSha256": "4429BE45D7D5C54500578219445129791B0999880AD73BE6F2BCA2FA8F56E462"
+  },
+  {
+    "releaseId": "mosaic-0.19.21",
+    "version": "0.19.21",
+    "contentSha256": "54FF7A2D9503156AAA557608759346BAF18DF5355A51AECA90A1F62285FF8DB5"
+  },
+  {
+    "releaseId": "mosaic-0.19.22",
+    "version": "0.19.22",
+    "contentSha256": "DC32CA9C34CCAD984513CBCDB70A034C15F9003DED3ADC27F1B0A65F72DD0B70"
   }
 ]

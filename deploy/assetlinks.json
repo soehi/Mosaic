@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.mosaic.tasks",
+      "sha256_cert_fingerprints": [
+        "33:48:6E:FA:AC:75:43:EA:5D:F6:1F:95:8D:AA:89:5F:BF:74:89:F6:33:7A:DC:9B:39:BB:9F:A4:3B:3D:D6:01"
+      ]
+    }
+  }
+]

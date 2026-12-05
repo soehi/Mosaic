@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Mosaic.Mobile.Core;
@@ -19,7 +19,15 @@ internal sealed class FakeMosaicApi : IMosaicApi
     public List<RecordedRequest> Requests { get; } = [];
 
     public Func<string, string, object?, object> Responder { get; set; } =
-        (method, path, _) => throw new InvalidOperationException($"No response configured for {method} {path}.");
+        (method, path, _) => path switch
+        {
+            "v1/sync/capabilities" => Capabilities(),
+            "v1/sync/snapshots" when method == "POST" => EmptySnapshot(),
+        _ when path.StartsWith("v1/sync/snapshots/", StringComparison.Ordinal) => EmptySnapshot(),
+        _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) && method == "GET" =>
+                Ok(new SyncChangePageDto { Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef", Changes = [], NextCursor = "0", HasMore = false }),
+            _ => throw new InvalidOperationException($"No response configured for {method} {path}."),
+        };
 
     public Task<ApiResponse<T>> GetAsync<T>(string path, string? accessToken, CancellationToken cancellationToken) =>
         Task.FromResult(Respond<T>("GET", path, null));
@@ -33,7 +41,48 @@ internal sealed class FakeMosaicApi : IMosaicApi
     private ApiResponse<T> Respond<T>(string method, string path, object? body)
     {
         Requests.Add(new RecordedRequest(method, path, body));
-        return (ApiResponse<T>)Responder(method, path, body);
+        var response = Responder(method, path, body);
+        if (response is ApiResponse<T> typed)
+        {
+            return typed;
+        }
+
+        if (response is ApiResponse<SyncCapabilitiesDto> capabilities && typeof(T) == typeof(SyncCapabilitiesDto))
+        {
+            return (ApiResponse<T>)(object)capabilities;
+        }
+        if (response is ApiResponse<SyncChangePageDto> page && typeof(T) == typeof(SyncChangePageDto))
+        {
+            return (ApiResponse<T>)(object)page;
+        }
+        if (response is ApiResponse<ChangePushResponseDto> push && typeof(T) == typeof(SyncCapabilitiesDto))
+        {
+            return (ApiResponse<T>)(object)Capabilities();
+        }
+        if (response is ApiResponse<SyncCapabilitiesDto> caps && typeof(T) == typeof(SyncChangePageDto))
+        {
+            return (ApiResponse<T>)(object)Ok(new SyncChangePageDto { Protocol = 2, Epoch = caps.Value!.Epoch, Changes = [], NextCursor = "1", HasMore = false });
+        }
+        if (response is ApiResponse<ChangePushResponseDto> pushed && typeof(T) == typeof(ChangePushResponseDto))
+        {
+            return (ApiResponse<T>)(object)pushed;
+        }
+        if (response is ApiResponse<SnapshotV2Dto> snapshot && typeof(T) == typeof(SnapshotV2Dto))
+        {
+            return (ApiResponse<T>)(object)snapshot;
+        }
+        if (typeof(T) == typeof(SyncCapabilitiesDto))
+        {
+            return (ApiResponse<T>)(object)Capabilities();
+        }
+        if (typeof(T) == typeof(SyncChangePageDto))
+        {
+            return (ApiResponse<T>)(object)Ok(new SyncChangePageDto
+            {
+                Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef", Changes = [], NextCursor = "1", HasMore = false,
+            });
+        }
+        throw new InvalidOperationException($"No response of type {typeof(T)} configured for {method} {path}.");
     }
 
     public static ApiResponse<T> Ok<T>(T value) => ApiResponse<T>.From(200, value, null);
@@ -42,6 +91,34 @@ internal sealed class FakeMosaicApi : IMosaicApi
         ApiResponse<T>.From(status, default, new WireError(code, null, null, details));
 
     public static ApiResponse<T> Transport<T>() => ApiResponse<T>.TransportFailure();
+
+    public static object RespondByPath(string path) => path switch
+    {
+        "v1/sync/capabilities" => Capabilities(),
+        _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) => Ok(new SyncChangePageDto
+        {
+            Protocol = 2, Epoch = "0123456789abcdef0123456789abcdef", Changes = [], NextCursor = "0", HasMore = false,
+        }),
+        _ => throw new InvalidOperationException(path),
+    };
+
+    public static ApiResponse<SnapshotV2Dto> EmptySnapshot()
+    {
+        var snapshot = new SnapshotV2Dto
+        {
+            Protocol = 2, Format = "mosaic-sync-snapshot-v2",
+            SnapshotId = "00000000000000000000000000000001", Sequence = 1,
+            Epoch = "0123456789abcdef0123456789abcdef", Floor = "0", Cursor = "1", StartCursor = "1",
+            SelfContained = true, Items = [],
+        };
+        return Ok(snapshot with { ContentSha256 = CanonicalJsonV2.SnapshotDigest(snapshot) });
+    }
+
+    public static ApiResponse<SyncCapabilitiesDto> Capabilities() => Ok(new SyncCapabilitiesDto
+    {
+        Protocol = 2, MinClientProtocol = 2, Epoch = "0123456789abcdef0123456789abcdef",
+        MigrationState = "ready", Features = ["commands", "reconcile"],
+    });
 
     public static SyncChangeDto AppliedChange(ChangePushRequestDto request, long serverRevision, bool replayed = false) =>
         new()
@@ -54,12 +131,28 @@ internal sealed class FakeMosaicApi : IMosaicApi
             Cursor = serverRevision.ToString(CultureInfo.InvariantCulture),
         };
 
-    public static ApiResponse<ChangePushResponseDto> Applied(ChangePushRequestDto request, bool replayed = false) =>
-        Ok(new ChangePushResponseDto
+    public static ApiResponse<ChangePushResponseDto> Applied(ChangePushRequestDto request, bool replayed = false)
+    {
+        var revision = request.BaseServerRevision + 1;
+        var change = AppliedChange(request, revision, replayed) with { Cursor = revision.ToString(CultureInfo.InvariantCulture) };
+        var cursor = revision.ToString(CultureInfo.InvariantCulture);
+        return Ok(new ChangePushResponseDto
         {
-            Change = AppliedChange(request, request.BaseServerRevision + 1, replayed),
+            Protocol = 2,
+            Outcome = "applied",
             Replayed = replayed,
+            Change = change,
+            Changes = [change],
+            Cursor = cursor,
+            AckCursor = cursor,
+            Epoch = "0123456789abcdef0123456789abcdef",
+            Receipt = new CommandReceiptDto
+            {
+                OperationId = request.ClientOperationId, RequestSha256 = CanonicalJsonV2.RequestDigest(request),
+                Outcome = "applied", ServerRevision = revision, Cursor = cursor, AckCursor = cursor, Change = change,
+            },
         });
+    }
 }
 
 internal sealed class FakeApiFactory : IMosaicApiFactory
@@ -133,15 +226,17 @@ internal static class Sample
         Guid id,
         long revision = 2,
         string title = "整理周报",
+        string notes = "不应出现在卡片上的备注",
         bool isCompleted = false,
         DateTimeOffset? archivedAt = null,
-        DateTimeOffset? completedAt = null)
+        DateTimeOffset? completedAt = null,
+        bool includeIncompleteAttachments = false)
     {
         var node = new JsonObject
         {
             ["id"] = id.ToString("D"),
             ["title"] = title,
-            ["notes"] = "不应出现在卡片上的备注",
+            ["notes"] = notes,
             ["isCompleted"] = isCompleted,
             ["createdAtUtc"] = "2026-11-20T01:02:03Z",
             ["updatedAtUtc"] = "2026-11-25T01:02:03Z",
@@ -149,12 +244,13 @@ internal static class Sample
             ["completedAtUtc"] = completedAt is { } completed ? TaskPayload.Format(completed) : null,
             ["archivedAtUtc"] = archivedAt is { } archived ? TaskPayload.Format(archived) : null,
             ["restoredAtUtc"] = null,
-            ["attachmentCount"] = 2,
+            ["attachmentCount"] = includeIncompleteAttachments ? 2 : 0,
+            ["attachments"] = new JsonArray(),
         };
         return node.ToJsonString();
     }
 
-    public static SyncedTask Task(Guid id, string payload, long serverRevision = 0)
+    public static SyncedTask Task(Guid id, string payload, long serverRevision = 42)
     {
         Assert.True(TaskPayload.TryRead(payload, out var fields, out var error), error);
         return new SyncedTask
@@ -162,6 +258,7 @@ internal static class Sample
             Id = id,
             Title = fields.Title,
             PayloadJson = payload,
+            AuthoritativePayloadJson = payload,
             Revision = fields.Revision,
             ServerRevision = serverRevision,
             IsCompleted = fields.IsCompleted,

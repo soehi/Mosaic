@@ -6,6 +6,75 @@ using Mosaic.Contracts;
 
 namespace Mosaic.Auth.Http.Tests;
 
+public sealed class HttpMobilePairingTransportTests
+{
+    [Fact]
+    public async Task Start_sends_bearer_to_the_fixed_pairing_route_and_keeps_the_app_link_reference()
+    {
+        await using var server = new LoopbackServer();
+        var reference = new string('A', 43);
+        server.Handler = (_, _) => (200, JsonSerializer.Serialize(new { reference, url = "https://server.example/device/mobile/connect#" + reference }));
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var result = await transport.StartAsync(server.BaseUri, "access", "request-key-abcdefghijklmnopqrstuvwxyz-0123456789");
+        Assert.True(result.IsSuccess);
+        Assert.Equal("/v1/mobile/pairing/start", server.Requests.Single().Path);
+        Assert.Equal("Bearer access", server.Requests.Single().Authorization);
+        Assert.Equal("https://server.example/device/mobile/connect#" + reference, result.Value.ConnectUri.AbsoluteUri);
+        Assert.Equal("#" + reference, result.Value.ConnectUri.Fragment);
+    }
+
+    [Fact]
+    public async Task Start_rejects_a_pairing_link_that_lost_its_reference()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (200, JsonSerializer.Serialize(new { reference = new string('A', 43), url = "https://server.example/device/mobile/connect" }));
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var result = await transport.StartAsync(server.BaseUri, "access", "request-key-abcdefghijklmnopqrstuvwxyz-0123456789");
+        Assert.False(result.IsSuccess);
+        Assert.Equal(ErrorCodes.InternalError, result.Error!.Code);
+    }
+
+    [Fact]
+    public async Task Errors_use_the_same_machine_readable_code_contract()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (503, JsonSerializer.Serialize(new { code = "mobile.unavailable" }));
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var result = await transport.StartAsync(server.BaseUri, "access", "request-key-abcdefghijklmnopqrstuvwxyz-0123456789");
+        Assert.False(result.IsSuccess);
+        Assert.Equal("mobile.unavailable", result.Error!.Code);
+    }
+
+    [Fact]
+    public async Task Status_posts_the_reference_to_the_server_route()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (200, JsonSerializer.Serialize(new { state = "Waiting", deviceLabel = (string?)null, appVersion = (string?)null }));
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var reference = new string('A', 43);
+        var result = await transport.GetStatusAsync(server.BaseUri, "access", reference);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("/v1/mobile/pairing/status", server.Requests.Single().Path);
+        Assert.Contains("\"reference\":\"" + reference + "\"", server.Requests.Single().Body);
+    }
+
+    [Fact]
+    public async Task Approve_posts_confirmation_and_does_not_log_the_code()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (204, "");
+        using var client = new HttpClient();
+        var transport = new HttpMobilePairingTransport(client, allowInsecureLoopback: true);
+        var result = await transport.ApproveAsync(server.BaseUri, "access", new string('A', 43), "123456");
+        Assert.True(result.IsSuccess);
+        Assert.Contains("\"shortCode\":\"123456\"", server.Requests.Single().Body);
+    }
+}
+
 public sealed class HttpAuthTransportTests
 {
     private static HttpAuthTransport Transport(bool allowLoopback = true) =>

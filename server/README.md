@@ -1,10 +1,10 @@
-# Mosaic 服务端（0.1.1）
+# Mosaic 服务端（0.1.2）
 
 Mosaic 的可选自建账号与同步服务端：邮箱验证码注册/登录、密码与令牌、Device Flow 浏览器授权、任务与可移植设置的备份/恢复、增量同步。桌面客户端未登录时仍可完全离线使用。
 
 - 运行时：.NET 10 / ASP.NET Core，单进程 + SQLite（WAL）。
 - 部署：Linux `linux-x64` 自包含包，或 Docker 镜像。
-- 协议：`/v1/auth/*`、`/v1/device/*`、`/v1/backups/*`、`/v1/sync/changes*`，字段定义见下文。
+- 协议：`/v1/auth/*`、`/v1/device/*`、`/v1/backups/*`、`/v1/attachments/*`、`/v1/sync/changes*`，字段定义见下文。
 - 规划文档：`../docs/auth-sync-server-plan.md`；实施记录：`../docs/server-implementation-status.md`。
 
 ```
@@ -47,7 +47,9 @@ dotnet test Mosaic.Server.sln
 | `MOSAIC_TRUSTED_PROXIES` | 空 | 逗号分隔的反向代理 IP；设置后启用 `X-Forwarded-For/Proto` |
 | `MOSAIC_BACKUP_QUOTA_BYTES` | `52428800` | 每用户备份总配额（50 MiB） |
 | `MOSAIC_BACKUP_RETENTION` | `20` | 每用户保留快照数，超出删除最旧的 |
-| `MOSAIC_MAX_BODY_BYTES` | `16777216` | 请求体上限（Kestrel） |
+| `MOSAIC_MAX_BODY_BYTES` | `16777216` | 请求体上限（Kestrel，JSON 接口）；附件上传按请求单独放宽到 `MOSAIC_ATTACHMENT_MAX_BYTES` |
+| `MOSAIC_ATTACHMENT_QUOTA_BYTES` | `1073741824` | 每用户任务附件总配额（1 GiB） |
+| `MOSAIC_ATTACHMENT_MAX_BYTES` | `52428800` | 单个附件上限（50 MiB），必须 ≤ 配额 |
 | `MOSAIC_ACCESS_TOKEN_SECONDS` | `900` | 访问令牌有效期（15 分钟） |
 | `MOSAIC_REFRESH_TOKEN_SECONDS` | `1209600` | 刷新令牌有效期（14 天） |
 | `MOSAIC_EMAIL_CODE_TTL_SECONDS` | `600` | 验证码有效期（10 分钟） |
@@ -89,6 +91,32 @@ docker run -d --name mosaic-server -p 8080:8080 `
 
 镜像以非 root（`app`）运行，数据卷挂在 `/data`，`HEALTHCHECK` 调用 `Mosaic.Server.dll --healthcheck`（默认探测 `http://127.0.0.1:8080/health`，可用 `MOSAIC_HEALTHCHECK_URL` 覆盖）。
 
+### Coolify（线上实际部署方式）
+
+线上 `https://mosaic.bansonic.top` 由 Coolify 4.5.3 托管，应用名 `mosaic-server`，构建包为 `dockercompose`：Coolify 从源仓库拉取仓库根的 `docker-compose.yaml`，按 `./server` 的 `Dockerfile` 构建镜像，容器监听 `8080`，数据卷 `mosaic-data:/data` 跨重建保留。
+
+- 触发构建：Coolify 面板「Deploy」，或 `POST /api/v1/deploy?uuid=gykt2qbykphjomgnffily3ng&force=false`（`Authorization: Bearer <API_TOKEN>`，需要对应 API 权限）。
+- 构建的是源仓库 **配置分支的最新提交**（当前 `fix/peek-detach-0.18.8`）；版本号取自该提交里的 `server/Directory.Build.props`。部署前先核验分支头，哈希等于本地 `git rev-parse HEAD` 再点：
+
+  ```powershell
+  git ls-remote https://github.com/soehi/Mosaic.git refs/heads/fix/peek-detach-0.18.8
+  ```
+- 版本核验：`curl -fsS https://mosaic.bansonic.top/health` 的 `version` 必须等于 `server/Directory.Build.props` 的 `Version`。
+- 回滚：在面板里对上一份成功部署重新 Deploy（重建镜像），数据卷不动。迁移只追加，0.1.2 的迁移 3 是纯增量 DDL，用 0.1.1 镜像读取含 `attachments` 表的库不会失败。
+- 反向代理上传上限：实测 51 MiB 请求体可达应用（`PUT /v1/attachments/<guid>` 返回 404/401 而非 413），满足 `MOSAIC_ATTACHMENT_MAX_BYTES=50m` 的默认值。
+
+**源仓库变更记录（2026-11-24）。** 应用最初指向私有 Gitea `https://git.bansonic.top/azzz/Mosaic.git`，而本机 checkout 只配了 `origin`（GitHub），裸 `git push` 全部落到 GitHub，Gitea `main` 一直停在 `b5d7d60`——所以连续两次"已推送"后面板点 Deploy 仍在重建 0.1.1（Gitea 侧已于同日由用户本机显式推送快进到 `75ed028`，仅作历史留存，Coolify 已不读它）。现已改为公开的 `https://github.com/soehi/Mosaic.git`、分支 `fix/peek-detach-0.18.8`，应用配置里明文内嵌的 Gitea 写令牌随之移除。
+
+这条分支与 GitHub `main` 尚未合并：`main` 多一个 0.18.14 客户端提交（`9e1d70c`），分支多 0.19.0 与 0.1.2 服务端提交。合并并切回 `main` 是一次独立变更，完成前不要让 Coolify 跟 `main`。
+
+若将来改回 Gitea 源，推送必须显式写到 Gitea，裸 `git push` 不够：
+
+```powershell
+git push https://git.bansonic.top/azzz/Mosaic.git <本地分支>:main
+```
+
+下面两个小节（自包含包 + systemd）适用于自建主机安装，不适用于 Coolify 部署。
+
 ### Linux 自包含包
 
 ```powershell
@@ -125,9 +153,33 @@ WantedBy=multi-user.target
 
 反向代理（Caddy/Nginx）负责 HTTPS；设置 `MOSAIC_PUBLIC_URL=https://...` 与 `MOSAIC_TRUSTED_PROXIES=<代理 IP>`，这样设备授权页链接与按 IP 限流都正确。
 
+### 升级（原地替换，仅自建 systemd 主机）
+
+Coolify 部署不走本小节，见上文「Coolify（线上实际部署方式）」。
+
+发布包按 `<版本>` 打成单个 tar.gz（341 个文件，约 47 MB）。在服务器上以 root 执行：
+
+```bash
+sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
+```
+
+脚本做六件事，全部可回滚：
+
+1. `sha256sum -c` 校验发布包。
+2. 从 `systemctl show` 解析 `ExecStart` 程序目录、`EnvironmentFiles` 里的 `MOSAIC_DATA_DIR`（未设置时回落 `<程序目录>/data` 或 `/var/lib/mosaic-server`）与 `User`，检查磁盘余量（解压体积 + 数据目录体积）。
+3. `systemctl stop` 后复制数据库（含 `-wal`/`-shm`）、`master.key`、`attachments/` 到 `/var/backups/mosaic-server/<UTC 时间戳>/`。
+4. 旧目录整体改名为 `<程序目录>.previous-<时间戳>`，解压新包到原路径，`chmod +x Mosaic.Server`，按服务用户 `chown -R`（保留最近 2 个旧版本目录）。
+5. `systemctl start` 后轮询 `/health` 最多 60 秒，并要求返回的 `version` 与包名版本一致；任一步失败自动停服、换回旧目录、重启，新目录留在 `<程序目录>.failed-<时间戳>`。
+6. 打印 `schema_migrations` 全部版本、`attachments` 表是否存在、附件文件数，以及 nginx 的 `client_max_body_size`（若装了 nginx）。
+
+默认配置可用环境变量覆盖：`MOSAIC_SERVICE`、`MOSAIC_APP_DIR`、`MOSAIC_BACKUP_ROOT`、`MOSAIC_HEALTH_URL`、`MOSAIC_DATA_DIR`、`MOSAIC_SKIP_ATTACHMENTS_BACKUP=1`（磁盘紧张时跳过附件备份）、`MOSAIC_KEEP_PREVIOUS`。
+
+数据回滚（仅在需要回退到 0.1.1 时）：停服务 → 覆盖回备份的 `mosaic-server.sqlite3`、删除 `-wal`/`-shm` → `DROP TABLE attachments; DELETE FROM schema_migrations WHERE version = 3;` → 启动。0.1.2 → 0.1.2 的内部回滚只换目录，库不动。
+
 ## 数据、密钥与迁移
 
 - 数据库：`<数据目录>/mosaic-server.sqlite3`（WAL 模式，`busy_timeout` 15s）。
+- 任务附件：`<数据目录>/attachments/<用户 ID（32 位无连字符）>/<附件 ID（32 位无连字符）><扩展名>`；`attachments` 表是权威清单。删除账户时行级联删除，目录在事务提交后清理（失败只浪费磁盘，不影响一致性）。
 - 主密钥：`<数据目录>/master.key`（Unix 权限 0600）。**丢失主密钥后现有数据库中的 SMTP 密码与设备授权密文无法恢复，但用户密码哈希不受影响。** 现有数据库缺少 `master.key` 时服务端拒绝启动，避免写出不兼容数据。
 - 备份数据目录即可完成完整备份；恢复时请连同 `master.key` 一起恢复。
 - 迁移在启动时自动执行，记录于 `schema_migrations`。升级只追加新迁移；数据库版本高于服务端支持版本时拒绝启动。
@@ -205,24 +257,45 @@ WantedBy=multi-user.target
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| PUT | `/v1/backups` | `{deviceId, baseSnapshotId?, contentSha256?, items:[{kind,key,revision,payload}]}`；`201` 新建，`200` 内容去重；`413 backup.quota_exceeded` |
+| PUT | `/v1/backups` | `{deviceId, contentSha256?, items:[{kind,key,revision,payload}]}`；旧协议整包写入已隔离归档，校验通过后固定返回 `409 backup.legacy_write_unsupported`（`details.archiveId`），要求迁移到 `syncProtocol=2`；结构非法 `400 request.invalid`，超过大小/条数 `413 backup.too_large` |
 | GET | `/v1/backups/latest` | 最新快照元数据 + 清单（无 payload） |
 | GET | `/v1/backups/{snapshotId}` | 完整快照（含 payload） |
 | POST | `/v1/backups/{snapshotId}/restore` | 与下载相同，并记录恢复审计 |
 
 - `kind` 仅 `task`（任务）与 `setting`（可移植用户设置）；宿主相关设置由客户端过滤，不上传。
-- `kind: "setting"` 的 `key` 必须属于下文《可移植设置白名单（14 键）》，否则 `400 backup.invalid`；备份与同步共用同一份 `Sync.PortableSettings`。
+- `kind: "setting"` 的 `key` 必须属于下文《可移植设置白名单（14 键）》，否则整包归档校验失败并返回 `400 request.invalid`；备份与同步共用同一份 `Sync.PortableSettings`。
 - 上传、`latest`、下载与恢复的响应都带 `serverRevision` 与 `cursor`（字符串，与 `/v1/sync/changes` 的游标同一体系），表示该快照覆盖到的同步位置；恢复快照后客户端可据此决定继续增量还是重新对齐。去重命中时返回首次记录的这两个值。
-- `payload` 必须是 JSON 对象；单条 ≤ 1 MiB；每份 ≤ 20,000 条；每用户累计 ≤ `MOSAIC_BACKUP_QUOTA_BYTES`。
-- 相同内容（不受 `deviceId` 影响）返回相同快照且不新增记录。
+- `payload` 必须是 JSON 对象；单条 ≤ 1 MiB；每份 ≤ 20,000 条；单次请求体超过 `MOSAIC_BACKUP_QUOTA_BYTES` 返回 `413 backup.too_large`。
+- 同一 `deviceId` 的相同内容重复 PUT 返回同一 `archiveId`，不重复归档；不同 `deviceId` 分别归档。
 - 快照不可变；恢复由客户端显式触发。
-- `contentSha256` 可选，用于客户端自查；服务端总会自行计算并在读取时重新校验，不匹配返回 `500 backup.corrupt`。
+- `contentSha256` 可选，仅作客户端自查，服务端按请求体自行计算归档哈希。迁移导入历史备份时，服务端按下方算法重算 `backups.content_sha256` 并比对：不一致或 `payload_json` 无法解析时跳过该备份、记录 warning，不生成 review 候选。按读取路径重新校验哈希并返回 `409 backup.corrupt` 属于后续节点，本分支未实现。
 
 内容哈希算法（客户端如需自算）：
 
 1. 每条 `{kind, key, revision, payload}` 序列化为：对象属性按名称 Ordinal 排序、数组保持顺序、数字保留原始字面量、不转义非 ASCII；
 2. 条目按 `kind`、`key` Ordinal 排序，拼成 `{"items":[...]}`；
 3. 对 UTF-8 字节求 SHA-256，小写十六进制。
+
+### 任务附件
+
+附件由客户端**主动上传**（不随增量同步自动推送）；服务端只保存二进制内容与元数据清单，任务的 revision 仍由任务同步通道管理。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/v1/attachments` | 清单 `{items:[{id,taskId,fileName,sizeBytes,sha256,createdAt,updatedAt}], usageBytes, quotaBytes, maxBytes}` |
+| PUT | `/v1/attachments/{attachmentId}?taskId=<guid>&fileName=<name>` | 请求体为原始字节（`application/octet-stream`）；`201` 新建，`200` 内容相同重放；`X-Mosaic-Sha256` 可选 |
+| GET | `/v1/attachments/{attachmentId}` | 下载原始字节，`Content-Disposition` 使用清单中的文件名 |
+| DELETE | `/v1/attachments/{attachmentId}` | `204`；不存在同样 `204`（幂等） |
+
+- `attachmentId`、`taskId` 必须是 Guid；`fileName` 会去掉首尾空白并拒绝控制字符、`Path.GetInvalidFileNameChars()`、`.`/`..` 与超过 260 个字符，否则 `400 attachment.invalid`。
+- 磁盘文件名只由 `attachmentId` 与白名单校验后的扩展名（2–17 位字母数字）组成，客户端文件名永远不会进入路径。
+- 上传先流式写入临时文件并同时计算 SHA-256：`Content-Length` 或实际字节超过 `MOSAIC_ATTACHMENT_MAX_BYTES` 返回 `413 attachment.too_large`；带了 `X-Mosaic-Sha256` 但与小写十六进制不符返回 `400 attachment.hash_mismatch`，临时文件随即删除。
+- 同一用户、同一 `attachmentId`、相同 `taskId`/`fileName`/大小/哈希且磁盘文件仍在 → `200 {duplicate:true}`，不重写。相同 ID 但内容不同 → 覆盖并删除旧扩展名文件（客户端 ID 只生成一次，正常不会发生）。
+- 不同用户使用相同 `attachmentId` → `409 attachment.conflict`，不泄露对方是否持有该附件。
+- 配额按用户累计（`SUM(size_bytes)`，覆盖前先扣除自身旧值），超出返回 `413 attachment.quota_exceeded`。
+- 写入顺序：临时文件 → 数据库行提交 → 原子 `File.Move` 到最终路径。`File.Move` 失败返回 `500 attachment.storage_failed`，此时行在、文件不在；客户端按原内容重传即可修复（清单下载会因文件缺失返回 `404 attachment.not_found`）。
+- 全局 `MOSAIC_MAX_BODY_BYTES`（16 MiB）不适用于附件 PUT：该请求在执行时把 `IHttpMaxRequestBodySizeFeature` 提升到 `MOSAIC_ATTACHMENT_MAX_BYTES`，因此 50 MiB 附件可正常上传；反向代理（Nginx `client_max_body_size`、Caddy 默认无限制）仍需同步放宽。
+- 下载当前为整体响应，不支持 `Range`；客户端导入后自行校验 SHA-256。
 
 ### 增量同步
 
@@ -257,6 +330,14 @@ WantedBy=multi-user.target
 - 拉取响应 `{changes:[...], nextCursor:"12", hasMore:false}`；`cursor` 为上一页 `nextCursor`，`limit` 1–500（默认 200）。附带 `deviceId` 时服务器记录该设备游标。
 - 变更日志按 `MOSAIC_SYNC_HISTORY_DAYS` 保留；推送时清理更早的行并记录清理水位。游标早于水位时返回 `410 sync.cursor_invalid`，错误信封附带 `details.requiresSnapshot=true` 与 `details.floor`，客户端应先下载最新备份快照再继续增量；`cursor` 非法（非数字/负数）返回 `400 sync.invalid`，同样带 `details.requiresSnapshot=true`。
 
+**任务版本历史（已停用，仅保留旧数据读取）**
+
+- 能力协商：`GET /v1/sync/capabilities` 的 `features` 不再声明 `taskVersions`；实时同步通道（`stream`）负责变更通知，客户端不再依赖版本历史服务决定编辑前是否刷新。
+- 新写入不再生成、不再存档历史版本，`sync_task_versions` 不新增也不裁剪；回执、增量与快照项中的 `taskVersion` 字段保留用于旧客户端兼容，但不再递增（既有任务沿用停用时的值，新任务为 `null`，客户端按缺失兼容）。
+- 历史查询：`GET /v1/sync/items/task/{key}?version=N` 仍可读取停用前的历史版本，响应含 `item,epoch`；停用后未记录的新版本返回 `404 sync.task_version_not_found`。
+- 错误码：版本从未生成或停用后不再记录返回 `404 sync.task_version_not_found`；`version` 非正整数（含 `abc`、空值、`0`）或对非 `task` kind 使用 `version` 返回 `400 sync.invalid_task_version`；不带 `version` 时仍返回当前项，当前项从未存在才 `404 sync.item_not_found`，tombstone 返回 200。
+- 旧客户端可忽略 `taskVersion`/历史字段，不影响原有增量与快照解析。
+
 ### 管理与健康
 
 | 方法 | 路径 | 说明 |
@@ -286,7 +367,7 @@ WantedBy=multi-user.target
 | 13 | `tasks.showCharacterCount` | 显示字数统计 |
 | 14 | `tasks.autoSwitchToAllOnHidden` | 隐藏时自动切到"全部" |
 
-- 白名单外的 `setting` 键：备份上传 `400 backup.invalid`，同步推送 `400 sync.invalid`；服务端不保存、不转发。
+- 白名单外的 `setting` 键：备份上传 `400 request.invalid`，同步推送 `400 sync.invalid`；服务端不保存、不转发。
 - `kind: "task"` 不受此限制。
 - 已存在的旧快照不因白名单变化被删除或改写，仍可下载与恢复；但客户端不应再把非白名单设置写回。
 
@@ -313,15 +394,26 @@ WantedBy=multi-user.target
 | 404 | `device.invalid_code` | 用户码不存在、已过期或已属于其他用户（`/v1/device/info`、`approve`、`deny`） |
 | 409 | `device.already_handled` | 授权码已被批准、拒绝或过期，不能再次处理 |
 | 429 | `device.rate_limited` | 设备授权启动/轮询超过窗口限制 |
-| 400 | `backup.invalid` | 结构校验失败，含非白名单 `setting` 键 |
-| 400 | `backup.hash_mismatch` | 客户端声明的 `contentSha256` 与服务端计算不一致 |
+| 400 | `request.invalid` | 旧整包 PUT 缺少 `items`、项目结构非法或 `payload` 不是 JSON 对象 |
 | 404 | `backup.not_found` | 快照不存在或不属于当前用户 |
-| 409 | `backup.conflict` | 备份写入遇到并发冲突，客户端可原样重试（内容相同会去重） |
-| 413 | `backup.quota_exceeded` | 超过每用户备份配额 |
-| 500 | `backup.corrupt` | 读取时重新校验哈希失败 |
+| 404 | `backup.archive_not_found` | legacy 备份归档不存在或不属于当前用户 |
+| 400/409 | `backup.archive_invalid` | 归档内容字段重复、项目键重复或解析失败，未执行迁移 |
+| 409 | `backup.conflict` | 备份归档写入遇到并发冲突，客户端可原样重试（同 `deviceId` 相同内容会去重） |
+| 409 | `backup.legacy_write_unsupported` | 旧协议整包 PUT 已隔离归档；`details` 带 `archiveId`、`requiresProtocol: 2` |
+| 413 | `backup.too_large` | 请求体超过 `MOSAIC_BACKUP_QUOTA_BYTES` 或项目数超过 20,000 |
+| 400 | `attachment.invalid` | 附件 ID/`taskId` 不是 Guid、`fileName` 非法或 `X-Mosaic-Sha256` 不是 64 位十六进制 |
+| 400 | `attachment.hash_mismatch` | 客户端声明的 `X-Mosaic-Sha256` 与实际内容不一致 |
+| 404 | `attachment.not_found` | 附件不存在、不属于当前用户，或清单中的行缺少磁盘文件 |
+| 409 | `attachment.conflict` | 附件 ID 已被其他用户占用，或同一 ID 与已存在内容的归属冲突 |
+| 413 | `attachment.too_large` | 单个附件超过 `MOSAIC_ATTACHMENT_MAX_BYTES` |
+| 413 | `attachment.quota_exceeded` | 超过每用户附件配额 `MOSAIC_ATTACHMENT_QUOTA_BYTES` |
+| 500 | `attachment.storage_failed` | 数据库行已提交但落盘失败，客户端原样重传即可修复 |
 | 400 | `sync.invalid` | 推送/拉取参数非法，含非白名单 `setting` 键与非法游标（后者带 `details.requiresSnapshot=true`） |
 | 409 | `sync.conflict` | `baseServerRevision` 与服务器当前版本不符，响应附带 `details.current` |
 | 410 | `sync.cursor_invalid` | 游标早于已清理的历史水位，响应附带 `details.requiresSnapshot=true` 与 `details.floor`；客户端应先恢复最新备份快照 |
+| 400 | `sync.invalid_task_version` | 任务版本查询参数非正整数，或对非 `task` kind 使用 `?version=N` |
+| 404 | `sync.task_version_not_found` | 请求的任务版本从未生成，或属于停用后不再记录的新版本 |
+| 404 | `sync.item_not_found` | 未带版本查询且该任务从未存在；tombstone 返回 200 |
 | 400 | `request.invalid` | 请求体无法解析或缺少必填字段 |
 | 503 | `email.not_configured` | SMTP 未配置；对所有地址统一返回，不泄露上游错误 |
 | 503 | `email.delivery_failed` | SMTP 已配置但投递失败；同样对所有地址统一返回 |
@@ -355,7 +447,7 @@ WantedBy=multi-user.target
 dotnet test Mosaic.Server.sln
 ```
 
-82 个测试用例（含 Theory 展开）覆盖：密码参数与常量时间校验、邮箱规范化、验证码过期/重放/五次锁定/重发节流/IP 与地址限流、账号枚举一致性、并发注册只成功一次、刷新令牌轮换与重用检测、登出/重置撤销、Device Flow 全流程与一次性领取、`slow_down`、`verificationUriComplete`、设备信息查询、会话列表/单会话撤销/全部撤销（含保留当前）、账户删除的密码与验证码两条路径及审计去标识、备份往返/去重/隔离/配额/哈希校验/白名单/serverRevision 与 cursor、同步游标/冲突/tombstone/幂等/用户隔离/设置白名单/历史清理后的 410 与非法游标的 400（均带 requiresSnapshot）、管理接口加密存储、日志不含秘密、迁移幂等（含迁移 2）、重启后数据与会话可用、`/device` 页面的重置入口与共用授权码区块。
+91 个测试用例（含 Theory 展开）覆盖：密码参数与常量时间校验、邮箱规范化、验证码过期/重放/五次锁定/重发节流/IP 与地址限流、账号枚举一致性、并发注册只成功一次、刷新令牌轮换与重用检测、登出/重置撤销、Device Flow 全流程与一次性领取、`slow_down`、`verificationUriComplete`、设备信息查询、会话列表/单会话撤销/全部撤销（含保留当前）、账户删除的密码与验证码两条路径及审计去标识、备份往返/去重/隔离/配额/哈希校验/白名单/serverRevision 与 cursor、同步游标/冲突/tombstone/幂等/用户隔离/设置白名单/历史清理后的 410 与非法游标的 400（均带 requiresSnapshot）、任务附件清单/PUT 写序与重复重放/哈希校验/非法 ID/单件超限/配额/下载/幂等删除/跨用户冲突/账户删除清理目录、管理接口加密存储、日志不含秘密、迁移幂等（含迁移 2 与 3）、重启后数据与会话可用、`/device` 页面的重置入口与共用授权码区块。
 
 已验证：Windows 上 `dotnet build`/`dotnet test` 全部通过；`dotnet publish -r linux-x64 --self-contained` 产物生成；本地 Kestrel 冒烟（健康检查、策略、设备页、未配置 SMTP 的统一 503）。
 
@@ -363,4 +455,4 @@ dotnet test Mosaic.Server.sln
 
 ## 版本
 
-服务端独立版本号（当前 `0.1.1`），与桌面客户端版本无强绑定；协议版本为 `/v1`。新增字段属兼容变更，删除或改义字段需升 `/v2`。
+服务端独立版本号（当前 `0.1.2`），与桌面客户端版本无强绑定；协议版本为 `/v1`。新增字段属兼容变更，删除或改义字段需升 `/v2`。

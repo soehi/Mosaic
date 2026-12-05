@@ -169,14 +169,21 @@
       "mosaic.settings.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.12.2, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.settings.core": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.12.2, )",
-          "Mosaic.Settings.Contracts": "[0.12.2, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )"
+        }
+      },
+      "mosaic.storage.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       }
     }

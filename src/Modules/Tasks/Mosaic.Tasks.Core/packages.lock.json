@@ -8,20 +8,28 @@
       "mosaic.settings.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.14.0, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Storage.Contracts": "[0.19.5, )"
+        }
+      },
+      "mosaic.storage.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.tasks.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.14.0, )"
+          "Mosaic.Contracts": "[0.19.5, )"
         }
       },
       "mosaic.tasks.persistence.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.14.0, )",
-          "Mosaic.Tasks.Contracts": "[0.14.0, )"
+          "Mosaic.Contracts": "[0.19.5, )",
+          "Mosaic.Settings.Contracts": "[0.19.5, )",
+          "Mosaic.Tasks.Contracts": "[0.19.5, )"
         }
       }
     }
