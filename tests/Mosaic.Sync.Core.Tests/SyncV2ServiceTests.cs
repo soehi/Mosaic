@@ -297,6 +297,250 @@ public sealed class SyncV2ServiceTests
         Assert.Equal(64, digest.Length);
         Assert.Equal(digest, SyncCanonicalJson.Hash(command with { }));
     }
+    // ── 契约1：未知在途恢复 ────────────────────────────────────────────────
+    [Fact]
+    public async Task Unknown_in_flight_command_is_confirmed_by_its_receipt_without_resending()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { UnknownFailures = 1, ReceiptPresent = true };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:receipt:pull", string.Join(':', transport.Calls));
+        Assert.Single(transport.Commands);
+        // 回执摘要与本地命令哈希一致 → 按已提交处理，回执的 serverRevision 落到本地。
+        Assert.Equal(5, store.Revision);
+        Assert.Empty((await store.Pending()).Value);
+    }
+
+    [Fact]
+    public async Task Unknown_in_flight_command_without_receipt_is_resent_once_with_the_same_operation()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { UnknownFailures = 1, ReceiptPresent = false };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:receipt:push:pull", string.Join(':', transport.Calls));
+        Assert.Equal(2, transport.Commands.Count);
+        Assert.Equal(transport.Commands[0].ClientOperationId, transport.Commands[1].ClientOperationId);
+        Assert.Empty((await store.Pending()).Value);
+    }
+
+    [Fact]
+    public async Task A_second_unknown_outcome_keeps_the_outbox_entry_and_never_resends_again()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { UnknownFailures = 2, ReceiptPresent = false };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(SyncErrorCodes.NetworkUnavailable, result.Error!.Code);
+        Assert.Equal("push:receipt:push", string.Join(':', transport.Calls));
+        Assert.Single((await store.Pending()).Value);
+    }
+
+    [Theory]
+    [InlineData(SyncErrorCodes.RequestTimeout)]
+    [InlineData(SyncErrorCodes.ServerUnavailable)]
+    public async Task Timeout_and_server_errors_are_reconciled_as_unknown_outcomes(string code)
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { UnknownFailures = 1, UnknownError = new(code, "unknown"), ReceiptPresent = true };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:receipt:pull", string.Join(':', transport.Calls));
+        Assert.Equal(5, store.Revision);
+    }
+
+    [Fact]
+    public async Task Receipt_with_a_different_digest_becomes_a_stored_conflict_and_stops_the_key()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { UnknownFailures = 1, ReceiptPresent = true, ReceiptDigestMismatch = true };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:receipt:pull", string.Join(':', transport.Calls));
+        Assert.Single(transport.Commands);
+        var quarantined = Assert.Single(store.Quarantined);
+        Assert.Equal(transport.Commands[0].ClientOperationId, quarantined.OperationId);
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+        // 第二轮不再为该键重发。
+        transport.Calls.Clear();
+        Assert.True((await service.SynchronizeAsync()).IsSuccess);
+        Assert.Equal("pull", string.Join(':', transport.Calls));
+    }
+
+    // ── 契约1（R3 回归）：回执 ackCursor 只作已提交证据，不推进本地 pull 游标 ──
+    [Fact]
+    public async Task Confirmed_receipt_does_not_advance_the_local_pull_cursor()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { UnknownFailures = 1, ReceiptPresent = true, AckCursor = "42" };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        // 未重发：push 结果未知 → 回执确认，命令只发一次。
+        Assert.Equal("push:receipt:pull", string.Join(':', transport.Calls));
+        Assert.Equal(5, store.Revision);
+        // ackCursor 是账号级全局游标，推进本地游标会跳过其他设备尚未拉取的增量；
+        // 本地游标只由 pull 与快照恢复推进，回执确认后仍从原游标 0 起拉。
+        Assert.Equal("0", transport.LastPullAfter);
+        Assert.Equal(0, store.Cursor);
+    }
+
+    [Fact]
+    public async Task Pull_after_a_confirmed_push_still_returns_the_change_another_device_wrote_before_it()
+    {
+        var otherId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
+        using var payload = JsonDocument.Parse("{\"id\":\"" + otherId + "\",\"title\":\"他设备任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":2,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            UnknownFailures = 1,
+            ReceiptPresent = true,
+            // 服务端在本次 push 之前已提交另一设备的变更（全局游标 2），push 回执的 ackCursor 到 3。
+            AckCursor = "3",
+            PullItems = [new("task", otherId.ToString("D"), 2, false, payload.RootElement, [], 2)],
+            PullNextCursor = 3,
+        };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:receipt:pull", string.Join(':', transport.Calls));
+        // 推送已按回执确认，但 pull 仍从 push 前的原游标 0 发起，而不是回执里的 3；
+        // 因此 push 之前写入的增量没有被跳过，并已应用到本地。
+        Assert.Equal("0", transport.LastPullAfter);
+        Assert.Equal(1, result.Value.Pulled);
+        var applied = Assert.Single(store.Applied);
+        Assert.Equal(otherId, applied.Task.Id);
+        Assert.Equal(2, applied.ServerRevision);
+        Assert.Equal(3, store.Cursor);
+    }
+
+    // ── 契约2：快照恢复写库前校验 ──────────────────────────────────────────
+    [Fact]
+    public async Task Restore_rejects_a_snapshot_without_an_id_before_touching_local_data()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { Snapshot = new("", 1, "epoch", "0", "0", [], []) };
+        var service = Create(store, transport);
+
+        var result = await service.DownloadAndReplaceAsync();
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("sync.snapshot_invalid", result.Error!.Code);
+        Assert.Empty(store.Replaced);
+        Assert.Single((await store.ListItemsAsync()).Value);
+    }
+
+    [Fact]
+    public async Task Restore_rejects_a_snapshot_from_another_epoch_before_touching_local_data()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport { Snapshot = new("s", 1, "other-epoch", "0", "0", [], []) };
+        var service = Create(store, transport);
+
+        var result = await service.DownloadAndReplaceAsync();
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("sync.snapshot_invalid", result.Error!.Code);
+        Assert.Empty(store.Replaced);
+        Assert.Single((await store.ListItemsAsync()).Value);
+    }
+
+    [Fact]
+    public async Task Restore_rejects_items_whose_kind_key_or_payload_cannot_be_used()
+    {
+        const string body = "{\"id\":\"%ID%\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}";
+        using var valid = JsonDocument.Parse(body.Replace("%ID%", Id.ToString()));
+        using var otherId = JsonDocument.Parse(body.Replace("%ID%", Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc").ToString()));
+        using var noRevision = JsonDocument.Parse(body.Replace("\"revision\":1", "\"revision\":\"x\"").Replace("%ID%", Id.ToString()));
+        var items = new SyncAuthoritative[]
+        {
+            new("setting", "setting.theme", 1, false, valid.RootElement, [], 1),
+            new("task", "task.not-a-guid", 1, false, valid.RootElement, [], 1),
+            new("task", Id.ToString("D"), 1, false, otherId.RootElement, [], 1),
+            new("task", Id.ToString("D"), 1, false, noRevision.RootElement, [], 1),
+        };
+        foreach (var item in items)
+        {
+            var store = new Store(); await store.AddAsync();
+            var transport = new Transport { Snapshot = new("s", 1, "epoch", "0", "0", [item], []) };
+            var service = Create(store, transport);
+
+            var result = await service.DownloadAndReplaceAsync();
+
+            Assert.False(result.IsSuccess, item.Key);
+            Assert.Equal("sync.snapshot_invalid", result.Error!.Code);
+            Assert.Empty(store.Replaced);
+            Assert.Single((await store.ListItemsAsync()).Value);
+        }
+    }
+
+    [Fact]
+    public async Task Restore_stages_snapshot_attachments_and_keeps_pending_outbox_entries()
+    {
+        using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store(); await store.AddAsync();
+        var attachment = new SyncAttachmentRef("att-1", Id.ToString("D"), "photo.bin", 12, "abc", "2025-01-01T00:00:00.0000000Z", false, 1);
+        var transport = new Transport { Snapshot = new("s", 1, "epoch", "0", "0", [new("task", Id.ToString("D"), 1, false, payload.RootElement, [attachment], 1)], []) };
+        var service = Create(store, transport);
+
+        var result = await service.DownloadAndReplaceAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var staged = Assert.Single(store.Replaced);
+        var stagedAttachment = Assert.Single(staged.Attachments);
+        Assert.Equal("att-1", stagedAttachment.Id);
+        Assert.Equal("photo.bin", stagedAttachment.FileName);
+        // 仍处于待上传状态的 outbox 项保持不变。
+        Assert.Single((await store.Pending()).Value);
+    }
+
+    // ── 契约3：迁移冲突可见 ────────────────────────────────────────────────
+    [Fact]
+    public async Task Pending_migration_conflicts_are_written_to_the_local_conflict_table()
+    {
+        using var intent = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"legacy\"}");
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            MigrationRequiredOnce = true,
+            ImportConflicts = 1,
+            MigrationConflicts = [new SyncMigrationConflict("task", "task." + Id, 3, null, "legacy", "archive-1", "conflict-1", intent.RootElement.Clone(), 2)],
+        };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:archive:import:migration-conflicts:push:pull", string.Join(':', transport.Calls));
+        var conflict = Assert.Single(store.Quarantined);
+        Assert.Equal("migration-conflict:conflict-1", conflict.OperationId);
+        Assert.Equal("task." + Id, conflict.Key);
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+        // 迁移冲突落表不会删掉真实待发项：该命令随后重发成功，队列清空。
+        Assert.Empty((await store.Pending()).Value);
+    }
+
     private static SyncService Create(Store store, Transport transport)
     {
         var auth = new Auth();
@@ -332,27 +576,57 @@ public sealed class SyncV2ServiceTests
     private sealed class Transport : ISyncTransport
     {
         public bool Offline; public bool MigrationRequiredOnce; public string Outcome = "applied"; public int Pulls; public int Snapshots; public OperationError? PullError; public List<string> Calls = []; public List<SyncCommand> Commands = []; public string? ArchiveId; public int MinClientProtocol = 2;
+        /// <summary>前 N 次命令发送以“结果未知”失败（网络/超时/5xx）。</summary>
+        public int UnknownFailures;
+        public OperationError UnknownError = new(SyncErrorCodes.NetworkUnavailable, "offline");
+        /// <summary>null=传输不支持回执查询；false=回执不存在（404）；true=回执存在。</summary>
+        public bool? ReceiptPresent;
+        public bool ReceiptDigestMismatch;
+        public long ReceiptRevision = 5;
+        /// <summary>回执/命令响应带回的 ackCursor（同时用作回执 Cursor）。默认 "1" 与既有用例一致。</summary>
+        public string AckCursor = "1";
+        /// <summary>pull 返回的增量与下一页游标；默认空页、游标原地不动。</summary>
+        public IReadOnlyList<SyncAuthoritative> PullItems = [];
+        public long? PullNextCursor;
+        public int ImportConflicts;
+        public IReadOnlyList<SyncMigrationConflict>? MigrationConflicts;
         public Action? BeforeReceipt { get; set; }
         public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, MinClientProtocol, "epoch", "ready", [], false, "test"));
         public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
         {
             Calls.Add("push"); Commands.Add(command);
+            if (UnknownFailures > 0) { UnknownFailures--; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(UnknownError)); }
             if (Offline) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("SYNC_NETWORK", "offline")));
             if (MigrationRequiredOnce) { MigrationRequiredOnce = false; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("sync.migration_required", "migrate"))); }
             var item = new SyncAuthoritative(command.Kind, command.Key, command.BaseServerRevision + 1, command.Deleted, command.Payload, []);
             BeforeReceipt?.Invoke();
-            return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, "1", "1", null, []), "1", "1", [item], null, "epoch"));
+            return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, AckCursor, AckCursor, null, []), AckCursor, AckCursor, [item], null, "epoch"));
         }
         public OperationResult<SyncItemResponse>? ItemResult;
         public Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint e, string t, Guid taskId, long? version, CancellationToken c = default) =>
             Task.FromResult(ItemResult ?? OperationResult<SyncItemResponse>.Failure(new(ErrorCodes.CapabilityUnavailable, "no item")));
-        public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
+        public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint e, string t, string id, CancellationToken c = default)
+        {
+            if (ReceiptPresent is null) throw new NotImplementedException();
+            Calls.Add("receipt");
+            var command = Commands.LastOrDefault(x => x.ClientOperationId == id);
+            if (ReceiptPresent == false || command is null)
+                return Task.FromResult(OperationResult<SyncReceipt>.Failure(new(SyncErrorCodes.CommandNotFound, "没有该操作的回执。")));
+            var digest = ReceiptDigestMismatch ? new string('0', 64) : SyncCanonicalJson.Hash(command);
+            return Result(new SyncReceipt(id, digest, "applied", ReceiptRevision, AckCursor, AckCursor, null, []));
+        }
+        public Task<OperationResult<IReadOnlyList<SyncMigrationConflict>>> GetMigrationConflictsAsync(ServerEndpoint e, string t, CancellationToken c = default)
+        {
+            if (MigrationConflicts is null) return Task.FromResult(OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(new(ErrorCodes.CapabilityUnavailable, "no migration conflicts")));
+            Calls.Add("migration-conflicts");
+            return Result(MigrationConflicts);
+        }
         public string? LastPullAfter;
-        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); LastPullAfter = after; return PullError is null ? Result(new SyncPage([], long.Parse(after), false, 0, epoch)) : Task.FromResult(OperationResult<SyncPage>.Failure(PullError)); }
+        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); LastPullAfter = after; return PullError is null ? Result(new SyncPage(PullItems, PullNextCursor ?? long.Parse(after), false, 0, epoch)) : Task.FromResult(OperationResult<SyncPage>.Failure(PullError)); }
         public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) { Calls.Add("snapshot"); Snapshots++; return Result(Snapshot); }
         public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => Result(Snapshot);
         public SyncSnapshot Snapshot { get; set; } = new("s", 1, "epoch", "0", "0", [], []);
-        public Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint e, string t, string archiveId, CancellationToken c = default) { Calls.Add("import"); return Result(new SyncMigrationResult("epoch", 0, 0, 0, false)); }
+        public Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint e, string t, string archiveId, CancellationToken c = default) { Calls.Add("import"); return Result(new SyncMigrationResult("epoch", 0, ImportConflicts, 0, false)); }
         public Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint e, string t, string d, object[] items, CancellationToken c = default) { Calls.Add("archive"); ArchiveId = "archive-1"; Assert.NotEmpty(items); return Result("archive-1"); }
         private static Task<OperationResult<T>> Result<T>(T value) => Task.FromResult(OperationResult<T>.Success(value));
     }
@@ -418,7 +692,13 @@ public sealed class SyncV2ServiceTests
             if (index >= 0) _pending[index] = _pending[index] with { FrozenCommandJson = commandJson, FrozenAccount = account };
             return Task.FromResult(OperationResult.Success());
         }
-        public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> r, long c, string e, string? snapshotId, CancellationToken t = default) { if (ProtectPending && _pending.Count > 0) ConflictCount++; return Task.FromResult(OperationResult.Success()); }
+        public List<TaskSyncRecord> Applied = [];
+        public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> r, long c, string e, string? snapshotId, CancellationToken t = default)
+        {
+            if (ProtectPending && _pending.Count > 0) ConflictCount++;
+            else { Applied.AddRange(r); Cursor = c; }
+            return Task.FromResult(OperationResult.Success());
+        }
         public Task<OperationResult> QuarantinePendingAsync(TaskSyncPending pending, string reason, CancellationToken t = default)
         {
             Quarantined.Add(pending); ConflictCount++;

@@ -671,3 +671,35 @@ fixture 中 `derived.commands[*].request` 是完整 flat wire body（含 `client
 阶段 0 的校验只证明文档、fixture 可解析和契约静态一致，不证明任何功能源码已实现；本工作树没有修改 `docs/mobile-refactor-plan.md` 或任何客户端/服务端源码。
 
 **集成交付约束**：本契约按 A/B/C 分包并行，但不拆分同一需求变更的验收单元。功能集成时必须由主集成提交统一携带 A/B/C 源码、受影响测试、用户可见行为、迁移逻辑与验收项、`docs/implementation-status.md` 根因/改动位置和发布说明；不能把分包提交当作各已完成的独立发布。集成前按第 9 节冻结接口并行，集成后统一运行跨端闭环，按 `AGENTS.md` 一次交付。
+
+## 11. 桌面实施记录 · WIN-SYNC-RECOVERY
+
+本节只记录桌面侧三条契约的落地位置（工作分支 `graph/WIN-SYNC-RECOVERY`），服务端 `server/src/Mosaic.Server/Sync/` 未改动。
+
+### 根因位置
+
+- `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 的 `SynchronizeAsync` 上传循环：命令发送失败一律按错误码直接失败或直接算冲突，没有“结果未知”这一类，网络/超时/5xx 之后既不查回执也不区分服务端是否已提交。触发条件：请求已到达服务端但响应在网络层丢失。
+- `SyncService.DownloadAndReplaceAsync`：拿到快照后直接 `Records()` 并进入 `PrepareRestoreAsync/CommitRestoreAsync`，snapshotId、epoch、item kind/key/payload 都没有写库前校验。触发条件：服务端返回空 snapshotId、其他 epoch 的快照或不可解析的 item。
+- `SyncService` 迁移分支：`ImportLegacyAsync` 返回 `conflicts>0` 后直接重发命令，服务端待收敛冲突在本地没有任何记录。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs` 的 `PrepareRestoreAsync`：`attachments_json` 固定写 `'[]'`，快照 item 的附件集合在恢复暂存阶段被丢弃。
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` 的 `SendAsync`：5xx 与非 JSON 错误体按普通错误解析；未取消的 `OperationCanceledException`（HttpClient 超时）直接抛出。两者都无法被上层识别为“结果未知”。
+
+### 改动位置
+
+- `SyncContracts.cs`：`SyncErrorCodes` 新增 `RequestTimeout`/`ServerUnavailable`/`CommandNotFound`/`InvalidResponse`；`SnapshotInvalid` 的码值由 `SYNC_SNAPSHOT_INVALID` 收敛为 `sync.snapshot_invalid`（与 `mobile-android/.../SyncEngine.kt:351` 一致）；新增 `SyncMigrationConflict`；`ISyncTransport` 新增带默认实现的 `GetMigrationConflictsAsync`。
+- `HttpSyncTransport.cs`：新增 `GetMigrationConflictsAsync`（`GET /v1/sync/migrations/conflicts`，解析 `items`，`JsonElement` 值 clone 后返回）；`SendAsync` 对 5xx 返回 `SYNC_SERVER_ERROR`、对未取消的取消异常返回 `SYNC_TIMEOUT`；快照解析对 `snapshotId`/`epoch` 缺字段不再抛异常，改由上层校验拒绝。
+- `SyncService.cs`：上传循环新增未知在途对账（`IsUnknownOutcome`/`QueryReceiptAsync`/`MarkCommittedAsync`/`StopConflictedKeyAsync`）；迁移分支新增 `RecordMigrationConflictsAsync`；`DownloadAndReplaceAsync` 在 `Records()` 之前新增 `ValidateSnapshotForRestore`（当前 epoch 取服务端 capabilities）；`Records()` 改用 `SyncErrorCodes.SnapshotInvalid`。
+- `SqliteTaskSyncRepository.cs`：`PrepareRestoreAsync` 把 `record.Attachments` 序列化进 `attachments_json`；`CommitRestoreAsync` 逐键校验暂存附件 id 与提交清单一致（`SameAttachmentIds`）。
+- 测试：`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`（契约1 5 个用例含 2 条 Theory 行、R3 回归 2 例、契约2 4 例、契约3 1 例）与 `tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs`（迁移冲突端点字段、5xx、超时各 1 例）。
+
+### 已知缺口
+
+- `ILocalSyncStore.MarkPushedAsync` 没有游标槽位，且回执 `ackCursor` 是服务端账户级全局游标，不能当作本地 pull 游标：R2 曾让 push 成功后将回执 `ackCursor` 写进 `sync_meta.cursor`，这会在两次同步之间跳过其他设备已写入、尚未拉取的增量；R3 已撤销该逻辑并恢复 `MarkPushedAsync` 原签名。回执 `ackCursor` 只作“请求已提交”的证据，本地游标只由 pull（`ApplyChangesAsync`）与快照恢复（`ReplaceSnapshotAsync`/`CommitRestoreAsync`）推进。回归用例：回执确认后本地游标不变；确认后的 pull 仍从 push 前游标拉到他设备在 push 之前写入的增量。
+- 迁移冲突写入本地冲突表复用了既有 `ISyncOutboxQuarantine.QuarantinePendingAsync`（冲突行主键为 `migration-conflict:{conflictId}`，与 outbox 的 32 位十六进制 operationId 不同域，不会删除真实待发项）。为它单独开 store 能力需要修改只读的 `ITaskSyncStore.cs`。
+- 恢复暂存附件只落 `sync_restore_stage.attachments_json` 并在提交时校验；blob 下载与 `task_attachments` 投影属于附件节点范围。
+- 契约要求“回执 404 → 原键重发一次”，本文第 8 节矩阵对 404 的要求更保守（仅在能证明原请求未发送时才重发）。本节点按任务图契约实现为重发一次，并在回执仍不可确认时保持 Unknown。
+
+### 迁移影响
+
+- 不改变本地数据库结构（`sync_restore_stage.attachments_json` 列已存在），无旧数据迁移；旧安装升级后无需处理。
+- `sync.snapshot_invalid` 码值变更影响桌面错误文案映射的键值（`AuthLocalization.cs` 按常量名映射，不受影响）与任何按字面码值判断的外部消费者。

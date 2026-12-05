@@ -148,7 +148,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             session.Execute(new("DELETE FROM sync_restore_stage"));
             foreach (var record in records)
             {
-                session.Execute(new("INSERT INTO sync_restore_stage(kind,item_key,payload_json,server_revision,deleted,attachments_json) VALUES('task',$key,$payload,$revision,$deleted,'[]')", new Dictionary<string, object?> { ["$key"] = "task." + record.Task.Id, ["$payload"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options), ["$revision"] = record.ServerRevision, ["$deleted"] = record.Deleted ? 1L : 0L }));
+                session.Execute(new("INSERT INTO sync_restore_stage(kind,item_key,payload_json,server_revision,deleted,attachments_json) VALUES('task',$key,$payload,$revision,$deleted,$attachments)", new Dictionary<string, object?> { ["$key"] = "task." + record.Task.Id, ["$payload"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options), ["$revision"] = record.ServerRevision, ["$deleted"] = record.Deleted ? 1L : 0L, ["$attachments"] = JsonSerializer.Serialize(record.Attachments, SyncJson.Options) }));
             }
             session.Execute(new("INSERT INTO sync_restore_meta(key,value) VALUES('epoch',$epoch) ON CONFLICT(key) DO UPDATE SET value=excluded.value", new Dictionary<string, object?> { ["$epoch"] = epoch }));
             session.Execute(new("INSERT INTO sync_restore_meta(key,value) VALUES('cursor',$cursor) ON CONFLICT(key) DO UPDATE SET value=excluded.value", new Dictionary<string, object?> { ["$cursor"] = cursor.ToString(CultureInfo.InvariantCulture) }));
@@ -158,9 +158,17 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
     }
     public async Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, Mosaic.Settings.Contracts.SettingsRestoreOperation? settings, Mosaic.Settings.Contracts.ISettingsRestoreTransaction? settingsRestore, CancellationToken cancellationToken = default)
     {
-        var staged = await database.QueryAsync(new("SELECT kind,item_key,payload_json,server_revision,deleted FROM sync_restore_stage"), cancellationToken).ConfigureAwait(false);
+        var staged = await database.QueryAsync(new("SELECT kind,item_key,payload_json,server_revision,deleted,attachments_json FROM sync_restore_stage"), cancellationToken).ConfigureAwait(false);
         if (!staged.IsSuccess) return OperationResult.Failure(staged.Error!);
         if (staged.Value.Count != records.Count) return OperationResult.Failure(new(ErrorCodes.ValidationFailed, "恢复暂存与快照不一致。"));
+        // 暂存阶段写入的附件集合必须与提交清单逐键一致：快照 item 的附件是权威输入，
+        // 不一致时整次恢复拒绝，不能只按任务行覆盖而丢掉或混入附件。
+        var stagedAttachments = staged.Value.ToDictionary(row => row.String("item_key"), row => row.String("attachments_json"), StringComparer.Ordinal);
+        foreach (var record in records)
+        {
+            if (!stagedAttachments.TryGetValue("task." + record.Task.Id, out var attachmentsJson) || !SameAttachmentIds(attachmentsJson, record.Attachments))
+                return OperationResult.Failure(new(ErrorCodes.ValidationFailed, "恢复附件集合与暂存不一致。"));
+        }
         // epoch 与 cursor 是服务端快照的同一对坐标：提交时必须与暂存值一致，避免恢复后游标回退或跳变。
         var stagedMeta = await database.QueryAsync(new("SELECT key,value FROM sync_restore_meta"), cancellationToken).ConfigureAwait(false);
         if (!stagedMeta.IsSuccess) return OperationResult.Failure(stagedMeta.Error!);
@@ -310,5 +318,21 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         return result.IsSuccess ? OperationResult<int>.Success((int)result.Value[0].Int64("count")) : OperationResult<int>.Failure(result.Error!);
     }
     private static string? GetMeta(ITransactionSession session, string key) { var rows = session.Query(new("SELECT value FROM sync_meta WHERE key=$key", new Dictionary<string, object?> { ["$key"] = key })); return rows.Count == 0 ? null : rows[0].String("value"); }
+    /// <summary>暂存附件与提交清单按 id 顺序逐项比对；形状不可解析即视为不一致。</summary>
+    private static bool SameAttachmentIds(string stagedJson, IReadOnlyList<TaskSyncAttachment> attachments)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(stagedJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return false;
+            var ids = document.RootElement.EnumerateArray().Select(element =>
+                element.ValueKind == JsonValueKind.Object && element.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+                    ? id.GetString() : null).ToArray();
+            if (ids.Length != attachments.Count || ids.Any(id => id is null)) return false;
+            return ids.Select((id, index) => string.Equals(id, attachments[index].Id, StringComparison.Ordinal)).All(same => same);
+        }
+        catch (JsonException) { return false; }
+    }
+
     private static void SetMeta(ITransactionSession session, string key, string value) => session.Execute(new("INSERT INTO sync_meta(key,value) VALUES($key,$value) ON CONFLICT(key) DO UPDATE SET value=excluded.value", new Dictionary<string, object?> { ["$key"] = key, ["$value"] = value }));
 }

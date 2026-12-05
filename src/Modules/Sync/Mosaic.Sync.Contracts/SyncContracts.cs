@@ -11,11 +11,19 @@ public static class SyncErrorCodes
     public const string Conflict = "SYNC_CONFLICT";
     public const string NetworkUnavailable = "SYNC_NETWORK";
     public const string ServerUntrusted = "SYNC_SERVER_UNTRUSTED";
-    public const string SnapshotInvalid = "SYNC_SNAPSHOT_INVALID";
+    /// <summary>快照不可用于恢复；与移动端（mobile-android SyncEngine.kt:351）使用同一码值。</summary>
+    public const string SnapshotInvalid = "sync.snapshot_invalid";
     public const string SettingsInvalid = "SYNC_SETTINGS_INVALID";
     public const string CursorReset = "SYNC_CURSOR_RESET";
     public const string CursorInvalid = "sync.cursor_invalid";
     public const string ClientUpdateRequired = "SYNC_CLIENT_UPDATE_REQUIRED";
+    /// <summary>请求超时：结果未知，必须按 operationId 对账而不是直接重发。</summary>
+    public const string RequestTimeout = "SYNC_TIMEOUT";
+    /// <summary>服务端 5xx：结果未知，必须按 operationId 对账而不是直接重发。</summary>
+    public const string ServerUnavailable = "SYNC_SERVER_ERROR";
+    /// <summary>GET /v1/sync/commands/{operationId} 的 404：服务端确实没有该 operationId 的回执。</summary>
+    public const string CommandNotFound = "sync.command_not_found";
+    public const string InvalidResponse = "SYNC_INVALID_RESPONSE";
 }
 public sealed record SyncAttachmentRef(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, string AddedAtUtc, bool Deleted, long ServerRevision = 0);
 public sealed record SyncAttachmentChange(string Id, long BaseServerRevision, bool? Deleted, JsonElement? Payload);
@@ -35,6 +43,13 @@ public sealed record SyncStatus(bool IsRunning, int PendingOperations, int Confl
 public sealed record SyncRunSummary(int Pushed, int Pulled, int Conflicts, bool ResetRequired, string? Detail = null);
 public sealed record SyncMigrationResult(string Epoch, int Imported, int Conflicts, int Unchanged, bool MigrationRequired);
 public sealed record SyncItemResponse(SyncAuthoritative Item, string? Epoch);
+/// <summary>
+/// 服务端 GET /v1/sync/migrations/conflicts 的条目：账户仍处于迁移接管期、等待收敛的冲突。
+/// 字段与 server/src/Mosaic.Server/Sync/SyncService.cs 的 SyncConflict 序列化形状逐字对应
+/// （kind,key,baseServerRevision,current,source,provenance,conflictId,localIntent,localClientRevision）。
+/// </summary>
+public sealed record SyncMigrationConflict(string Kind, string Key, long BaseServerRevision, SyncAuthoritative? Current,
+    string? Source, string? Provenance, string ConflictId, JsonElement? LocalIntent, long? LocalClientRevision);
 public interface ISyncTransport
 {
     Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint endpoint, string accessToken, Guid taskId, long? version, CancellationToken cancellationToken = default) =>
@@ -50,6 +65,9 @@ public interface ISyncTransport
     Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, object[] items, CancellationToken cancellationToken = default);
     /// <summary>Reads a v2 snapshot from GET /v1/sync/snapshots/{id}; /v1/backups/{id} is legacy-only.</summary>
     Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken cancellationToken = default);
+    /// <summary>Reads the still-pending migration takeover conflicts from GET /v1/sync/migrations/conflicts.</summary>
+    Task<OperationResult<IReadOnlyList<SyncMigrationConflict>>> GetMigrationConflictsAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持读取迁移冲突。")));
 }
 public sealed record ServerEndpoint(Uri BaseAddress);
 public static class SyncDefaults { public const int Protocol = 2; public const string Canonicalization = "mosaic-canonical-json-v2"; public const string DeviceId = "desktop-a"; public const string SchemaVersion = "2.0"; }

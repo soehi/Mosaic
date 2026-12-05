@@ -72,6 +72,27 @@ public sealed class HttpSyncTransport : ISyncTransport
     public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken token = default) =>
         SendAsync<SyncSnapshot>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/snapshots/" + Uri.EscapeDataString(snapshotId), null, token);
 
+    public async Task<OperationResult<IReadOnlyList<SyncMigrationConflict>>> GetMigrationConflictsAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default)
+    {
+        var result = await SendAsync<JsonElement>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/migrations/conflicts", null, token).ConfigureAwait(false);
+        if (!result.IsSuccess) return OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(result.Error!);
+        var root = result.Value;
+        if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            return OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(new(SyncErrorCodes.InvalidResponse, "迁移冲突响应缺少 items。"));
+        try
+        {
+            var conflicts = items.Deserialize<IReadOnlyList<SyncMigrationConflict>>(SyncCanonicalJson.Options)!
+                // JsonElement 值必须脱离其来源文档，后续读取不受其生命周期影响。
+                .Select(conflict => conflict with
+                {
+                    LocalIntent = conflict.LocalIntent?.Clone(),
+                    Current = conflict.Current is { } current ? current with { Payload = current.Payload?.Clone() } : null,
+                }).ToArray();
+            return OperationResult<IReadOnlyList<SyncMigrationConflict>>.Success(conflicts);
+        }
+        catch (JsonException) { return OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(new(SyncErrorCodes.InvalidResponse, "迁移冲突响应无效。")); }
+    }
+
     private async Task<OperationResult<T>> SendAsync<T>(ServerEndpoint endpoint, string accessToken, HttpMethod method, string path, object? body, CancellationToken token, Func<JsonElement, OperationResult<T>?>? acceptError = null)
     {
         try
@@ -83,6 +104,10 @@ public sealed class HttpSyncTransport : ISyncTransport
             var text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
+                // 5xx（含反代返回的非 JSON 响应）一律按“结果未知”归类：请求可能已到达并提交，
+                // 调用方必须用同一 operationId 查回执对账，不能直接重发。
+                if ((int)response.StatusCode >= 500)
+                    return OperationResult<T>.Failure(new(SyncErrorCodes.ServerUnavailable, $"同步服务暂不可用（{(int)response.StatusCode}），结果未知。"));
                 try
                 {
                     using var error = JsonDocument.Parse(text);
@@ -135,7 +160,11 @@ public sealed class HttpSyncTransport : ISyncTransport
                     item.TryGetProperty("revision", out var r) ? r.GetInt64() : item.GetProperty("serverRevision").GetInt64(),
                     item.TryGetProperty("taskVersion", out var version) && version.ValueKind == JsonValueKind.Number ? version.GetInt64() : null)).ToArray();
                 var attachments = content.TryGetProperty("attachments", out var atts) ? atts.Deserialize<IReadOnlyList<SyncAttachmentRef>>(SyncCanonicalJson.Options) ?? [] : [];
-                var snapshot = new SyncSnapshot(content.GetProperty("snapshotId").GetString()!, content.GetProperty("sequence").GetInt64(), content.GetProperty("epoch").GetString()!, content.GetProperty("cursor").GetString()!, content.GetProperty("floor").GetString()!, items, attachments);
+                var snapshot = new SyncSnapshot(
+                    content.TryGetProperty("snapshotId", out var snapshotId) && snapshotId.ValueKind == JsonValueKind.String ? snapshotId.GetString()! : "",
+                    content.GetProperty("sequence").GetInt64(),
+                    content.TryGetProperty("epoch", out var snapshotEpoch) && snapshotEpoch.ValueKind == JsonValueKind.String ? snapshotEpoch.GetString()! : "",
+                    content.GetProperty("cursor").GetString()!, content.GetProperty("floor").GetString()!, items, attachments);
                 return OperationResult<T>.Success((T)(object)snapshot);
             }
             return OperationResult<T>.Success(JsonSerializer.Deserialize<T>(text, SyncCanonicalJson.Options)!);
@@ -145,7 +174,9 @@ public sealed class HttpSyncTransport : ISyncTransport
             catch (FormatException) { return OperationResult<T>.Failure(new("SYNC_INVALID_RESPONSE", "同步服务响应字段格式无效。")); }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return OperationResult<T>.Failure(new(ErrorCodes.Canceled, "同步已取消。")); }
-        catch (HttpRequestException e) { return OperationResult<T>.Failure(new("SYNC_NETWORK", e.Message)); }
-        catch (JsonException) { return OperationResult<T>.Failure(new("SYNC_INVALID_RESPONSE", "同步服务响应无效。")); }
+        // 调用方未取消而抛出的取消异常是 HttpClient 超时：结果未知，不能当作可安全重发的失败。
+        catch (OperationCanceledException) { return OperationResult<T>.Failure(new(SyncErrorCodes.RequestTimeout, "同步请求超时，结果未知。")); }
+        catch (HttpRequestException e) { return OperationResult<T>.Failure(new(SyncErrorCodes.NetworkUnavailable, e.Message)); }
+        catch (JsonException) { return OperationResult<T>.Failure(new(SyncErrorCodes.InvalidResponse, "同步服务响应无效。")); }
     }
 }
