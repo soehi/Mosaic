@@ -27,6 +27,13 @@
 - 升级影响。无数据迁移，持久卷 `/data`（含 `master.key` 与 SQLite 库）保持不变；既有安装需要重建镜像才会带上新的环境变量与镜像内 APK。手机下载能否启用仍由 `MOSAIC_PUBLIC_URL` 决定，必须是默认端口的 https 根地址（`MobileRelease.Load` 在 `Auth/MobileRelease.cs:18-24` 校验）；不满足时记录警告并禁用手机组件，任务同步不受影响。
 - 待复核项。未在真实 Docker 环境构建镜像；未在 Coolify 上重新部署，因此「容器 healthy」「线上 `/device/mobile.apk` 为 0.3.17」「线上配对 start 不返回 503」三项需部署后按 `docker ps`、`curl -sI https://[DOMAIN]/device/mobile.apk`、`curl -s -X POST https://[DOMAIN]/v1/mobile/pairing/start` 复核。
 
+## Windows 桌面账户会话刷新时序（2026-12-05）
+
+- 根因位置。`src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs:607` 的 `RefreshSessionsAsync` 在 `await _auth.ListSessionsAsync` 返回后直接 `ReplaceSessions(result.Value)` 或 `Fail(...)`，不校验响应所属的账号上下文；若签出、换账号或换服务器发生在请求返回之前，旧账号的会话列表会回填到页面、旧上下文的错误会显示在新账号页面上。`RefreshAccountIfChanged`（`:1134`）原实现只在账号或服务器变化时清空列表，不递增会话版本，因此已发出的手动刷新请求无法被判定为过期。
+- 改动位置。`AccountViewModel.cs:607-633` 的 `RefreshSessionsAsync` 在等待前捕获 `_sessionRevision`、`Account.UserId` 与 `Server`，响应返回后经新增的 `IsStaleSessionResponse`（`:629`）与当前 `_auth.State` 比较；不一致即丢弃（成功不写 `Sessions`，失败不设置提示）。`AccountViewModel.cs:1134-1144` 的 `RefreshAccountIfChanged` 在账号或服务器变化（含签出）时递增 `_sessionRevision`，使此前发出的自动与手动会话请求一并失效；`RevokeSessionAsync`（`:644`）既有的递增保持原意。`tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs:54` 的 `FakeAuth` 增加按调用顺序交付的 `PendingSessionRequests` 队列，新增用例 `:586`（手动刷新返回前签出：结果丢弃、列表为空、无提示）、`:612`（A→B 切换：A 的旧结果丢弃，B 的列表不被覆盖）、`:646`（手动刷新失败仍显示错误）。
+- 验收。`dotnet test tests/Mosaic.Wpf.Tests -c Release`：203 项全部通过（基线 200 + 新增 3），退出码 0；`dotnet test tests/Mosaic.Wpf.Tests -c Release --filter-class Mosaic.Wpf.Tests.AccountViewModelTests`：50 项全部通过，退出码 0。契约逐条：自动刷新不占用页面提示（`RefreshAccountContextAsync` 未改动，仍只在成功时替换列表、不写消息）；签出或换账号后丢弃旧响应（版本、签出状态、账号与服务器四重校验，含 2 条用例）；手动刷新保留错误反馈（仅过期响应丢弃提示，上下文未变时失败仍走 `Fail`，含回归用例）。对已有安装无数据目录或配置迁移影响。
+- 待复核。本节点保留 `check`，待独立复核确认后填写 `commit` 并标为 `done`。
+
 ## 原生 Android 待同步明细与详情操作（2026-12-04）
 
 - 根因位置。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:489` 的 `SyncStatusBar` 只显示待同步计数，没有入口；`TaskDetailScreen.kt` 的 `TaskDetailActions` 把完成、归档、删除以同权重按钮并列，窄屏和 TalkBack 下难以区分主次。
