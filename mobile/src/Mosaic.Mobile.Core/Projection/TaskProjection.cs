@@ -557,6 +557,36 @@ public sealed class TaskProjection : IAsyncDisposable
     public async Task MarkBlockedAsync(string operationId, string errorCode, CancellationToken cancellationToken) =>
         await MarkStateAsync(operationId, "blocked", errorCode, null, cancellationToken).ConfigureAwait(false);
 
+    /// <summary>
+    /// Returns an <c>unknown</c> queue row to <c>ready</c> so the same immutable
+    /// operation can be sent again. The row is never deleted; <c>operation_id</c>,
+    /// <c>request_json</c>, <c>request_sha256</c> and <c>attempt_count</c> are kept
+    /// untouched. Only the retry window is rewritten, using the caller's backoff.
+    /// </summary>
+    public async Task ReturnUnknownToReadyAsync(string operationId, DateTimeOffset retryAt, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var transaction = await BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            await ExecuteAsync("""
+                UPDATE command_queue SET state='ready',last_error_code=NULL,next_attempt_at_utc=$retry,updated_at_utc=$now
+                WHERE owner_key=$owner AND operation_id=$operation AND state='unknown';
+                """, transaction, cancellationToken,
+                ("$operation", operationId), ("$retry", WireTime(retryAt)), ("$now", WireTime(DateTimeOffset.UtcNow))).ConfigureAwait(false);
+            await BumpRenderAsync(transaction, cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is SqliteException or IOException)
+        {
+            throw StorageFailure("return_unknown", exception);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task MarkCapabilityUnsupportedAsync(string errorCode, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);

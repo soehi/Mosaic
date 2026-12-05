@@ -223,6 +223,17 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
 
         if (lookup.Value!.Found && lookup.Value.Receipt is { } receipt)
         {
+            if (!string.Equals(receipt.RequestSha256, queue.RequestSha256, StringComparison.Ordinal))
+            {
+                // A receipt exists for this operation id but describes a different
+                // request body. Converging would trust a stale/foreign write, so
+                // record a conflict instead of letting ValidatePush throw an
+                // uncaught sync.receipt_invalid out of the sync run.
+                await projection.MarkConflictAsync(queue.OperationId, "receipt_digest_mismatch", null,
+                    projection.Epoch ?? string.Empty, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+                return null;
+            }
+
             var request = WireJson.Deserialize<ChangePushRequestDto>(queue.RequestJson!)!;
             var response = lookup.Value.Response ?? new ChangePushResponseDto
             {
@@ -261,9 +272,11 @@ public sealed class SyncCoordinator(IMosaicSyncTransport transport, TimeProvider
             }
         }
 
-        // command_not_found after dispatch remains Unknown. A request proven not
-        // sent may retry the same immutable key/body in the explicit recovery path.
-        await projection.MarkUnknownAsync(queue.OperationId, "sync.reconcile_unresolved", Backoff(queue.AttemptCount), cancellationToken).ConfigureAwait(false);
+        // The command lookup returned no receipt (command_not_found / 404). Do not
+        // park the row as unknown forever: return the same immutable operation to
+        // ready with the caller's backoff so the next attempt re-sends the exact
+        // operation_id, request_json and request_sha256 already prepared here.
+        await projection.ReturnUnknownToReadyAsync(queue.OperationId, Backoff(queue.AttemptCount), cancellationToken).ConfigureAwait(false);
         return null;
     }
 

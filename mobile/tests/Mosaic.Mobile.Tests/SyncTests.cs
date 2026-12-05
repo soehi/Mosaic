@@ -236,6 +236,159 @@ public sealed class SyncTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Receipt_404_returns_the_unknown_row_to_ready_and_resends_the_same_operation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projection = Sample.SeededProjection(
+            _directory.Path,
+            ProjectionIdentity.Create("https://mosaic.test/", "user-1"),
+            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))]);
+        await using (projection)
+        {
+            var queued = await projection.EnqueueIntentAsync(
+                Sample.TaskId, TaskAction.Complete, "device-1", DateTimeOffset.UtcNow, null, ct);
+            Assert.True(queued.IsSuccess);
+
+            // Drive the queue to the lost-response terminal state the reconcile path sees.
+            var prepared = await projection.MaterializeNextAsync("device-1", ct);
+            await projection.MarkDispatchAsync(prepared.OperationId, CommandDispatchStage.Sent, ct);
+            var unknown = await projection.GetQueueAsync(Sample.TaskId, ct);
+            Assert.Equal("unknown", unknown!.State);
+            var originalJson = unknown.RequestJson;
+            var originalSha = unknown.RequestSha256;
+            var originalAttempts = unknown.AttemptCount;
+
+            var commandPath = "v1/sync/commands/" + Uri.EscapeDataString(prepared.OperationId);
+            var api = new FakeMosaicApi();
+            api.Responder = (method, path, body) =>
+            {
+                if (path == "v1/sync/capabilities")
+                {
+                    return FakeMosaicApi.Capabilities();
+                }
+
+                if (method == "GET" && path == commandPath)
+                {
+                    return FakeMosaicApi.Failure<CommandLookupDto>(404, WireErrorCodes.SyncCommandNotFound);
+                }
+
+                if (method == "GET" && path.StartsWith("v1/sync/items/task/", StringComparison.Ordinal))
+                {
+                    return FakeMosaicApi.Failure<ItemLookupDto>(404, WireErrorCodes.SyncItemNotFound);
+                }
+
+                if (method == "POST" && path == "v1/sync/changes")
+                {
+                    return FakeMosaicApi.Applied((ChangePushRequestDto)body!);
+                }
+
+                if (method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal))
+                {
+                    return FakeMosaicApi.Ok(new SyncChangePageDto
+                    {
+                        Protocol = 2,
+                        Epoch = "0123456789abcdef0123456789abcdef",
+                        Changes = [],
+                        NextCursor = "7",
+                        HasMore = false,
+                    });
+                }
+
+                throw new InvalidOperationException($"{method} {path}");
+            };
+            var coordinator = new SyncCoordinator(new MosaicSyncTransport(api, new RecordingTokenSource()));
+
+            // First run: the command receipt is 404, so the row is returned to ready
+            // (same operation id, request and attempt count) and only the retry window
+            // is rewritten. It is not parked as unknown forever.
+            var first = await coordinator.SynchronizeAsync(projection, "device-1", ct);
+            Assert.Equal(SyncActionOutcome.Queued, first.Outcome);
+            Assert.Contains(api.Requests, request => request.Method == "GET" && request.Path == commandPath);
+            var ready = await projection.GetQueueAsync(Sample.TaskId, ct);
+            Assert.NotNull(ready);
+            Assert.Equal("ready", ready!.State);
+            Assert.Equal(prepared.OperationId, ready.OperationId);
+            Assert.Equal(originalSha, ready.RequestSha256);
+            Assert.Equal(originalJson, ready.RequestJson);
+            Assert.Equal(originalAttempts, ready.AttemptCount);
+
+            // Let the conservative backoff elapse, then the identical operation is re-sent.
+            await Task.Delay(TimeSpan.FromSeconds(3), ct);
+            var second = await coordinator.SynchronizeAsync(projection, "device-1", ct);
+            Assert.Equal(SyncActionOutcome.Completed, second.Outcome);
+            Assert.Null(await projection.GetQueueAsync(Sample.TaskId, ct));
+            Assert.True((await projection.FindAsync(Sample.TaskId, ct))!.IsCompleted);
+
+            var post = Assert.Single(api.Requests, request => request.Method == "POST" && request.Path == "v1/sync/changes");
+            var pushed = (ChangePushRequestDto)post.Body!;
+            Assert.Equal(prepared.OperationId, pushed.ClientOperationId);
+            Assert.Equal(prepared.OperationId, pushed.IdempotencyKey);
+        }
+    }
+
+    [Fact]
+    public async Task Receipt_digest_mismatch_is_marked_conflict_instead_of_throwing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projection = Sample.SeededProjection(
+            _directory.Path,
+            ProjectionIdentity.Create("https://mosaic.test/", "user-1"),
+            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))]);
+        await using (projection)
+        {
+            var queued = await projection.EnqueueIntentAsync(
+                Sample.TaskId, TaskAction.Complete, "device-1", DateTimeOffset.UtcNow, null, ct);
+            Assert.True(queued.IsSuccess);
+            var prepared = await projection.MaterializeNextAsync("device-1", ct);
+            await projection.MarkDispatchAsync(prepared.OperationId, CommandDispatchStage.Sent, ct);
+
+            var commandPath = "v1/sync/commands/" + Uri.EscapeDataString(prepared.OperationId);
+            var api = new FakeMosaicApi();
+            api.Responder = (method, path, _) =>
+            {
+                if (path == "v1/sync/capabilities")
+                {
+                    return FakeMosaicApi.Capabilities();
+                }
+
+                if (method == "GET" && path == commandPath)
+                {
+                    // A receipt exists for this operation but for a different request body.
+                    return FakeMosaicApi.Ok(new CommandLookupDto
+                    {
+                        Found = true,
+                        Epoch = "0123456789abcdef0123456789abcdef",
+                        Receipt = new CommandReceiptDto
+                        {
+                            OperationId = prepared.OperationId,
+                            RequestSha256 = new string('a', 64),
+                            Outcome = "applied",
+                            ServerRevision = 43,
+                            Cursor = "43",
+                            AckCursor = "43",
+                        },
+                    });
+                }
+
+                throw new InvalidOperationException($"{method} {path}");
+            };
+            var coordinator = new SyncCoordinator(new MosaicSyncTransport(api, new RecordingTokenSource()));
+
+            var result = await coordinator.SynchronizeAsync(projection, "device-1", ct);
+
+            Assert.Equal(SyncActionOutcome.Conflict, result.Outcome);
+            Assert.Equal("receipt_digest_mismatch", result.ErrorCode);
+            var conflict = Assert.Single(await projection.ListConflictsAsync(ct));
+            Assert.Equal("receipt_digest_mismatch", conflict.Reason);
+            var queue = await projection.GetQueueAsync(Sample.TaskId, ct);
+            Assert.Equal("conflict", queue!.State);
+            // A digest mismatch is decided from the command receipt alone, so the
+            // item endpoint is never consulted on this path.
+            Assert.DoesNotContain(api.Requests, request => request.Path.StartsWith("v1/sync/items/", StringComparison.Ordinal));
+        }
+    }
+
     private Task<TaskProjection> OpenAsync()
     {
         var open = TaskProjection.OpenAsync(ProjectionIdentity.Create("https://mosaic.test/", "user-1"), _directory.Path, CancellationToken.None).GetAwaiter().GetResult();
