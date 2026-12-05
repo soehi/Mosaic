@@ -1662,7 +1662,7 @@
       "id": "N6",
       "title": "桌面任务行未完成状态点移除",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "任务未完成时任务行不再显示左侧状态徽标与圆点，避免与完成状态混淆。",
       "contract": "1. 任务未完成（IsCompleted=false）时，任务行的 CompletionBadge 整体不显示（Visibility=Collapsed），圆点不再出现；已完成时保持现有强调色徽标与对勾不变。\n2. 保留徽标所在列的宽度，标题、创建时间、附件图标与右侧箭头的位置不跳动；不改完成状态切换的任何入口、快捷键与多选行为。\n3. 行自动化名称仍包含完成状态文案（CompletionLabel），隐藏徽标不丢失无障碍信息。\n4. 只改任务行模板与对应测试，不改视图模型、存储与同步代码。",
       "files": [
@@ -1679,7 +1679,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release（退出码 0，含新增断言：未完成行的徽标不可见、已完成行的徽标可见）",
       "commit": "",
-      "note": "2026-12-05 规划代理派发执行·N6（sonnet），独立工作树分支 graph/N6；上游 WIN-SHELL 仅剩真机界面验收，不阻塞本节点。",
+      "note": "2026-12-05 任命复核·N6（opus），基准 85f52b3。",
       "parent": "WIN-TASKS"
     },
     {
