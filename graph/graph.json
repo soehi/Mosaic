@@ -1936,6 +1936,29 @@
       "commit": "",
       "note": "图外任务（N13）",
       "parent": "N13"
+    },
+    {
+      "id": "N16",
+      "title": "服务端 0.1.10 发布（实时通道与版本存档停用）",
+      "type": "task",
+      "status": "doing",
+      "goal": "把 N5 的 WebSocket 通道与 N14 的版本存档停用部署到线上并核验。",
+      "contract": "1. server/Directory.Build.props Version=0.1.10，docs/server-implementation-status.md 记录根因/改动位置/回滚方式。\n2. 推送工作分支到 Gitea 并由 Coolify 重建，线上 /health 返回 0.1.10。\n3. 线上 /v1/sync/capabilities 的 features 含 stream、不含 taskVersions（需 Bearer，可用无认证 401 证明路由存在，特性以代码与测试为证）。\n4. 不改其它服务端行为。",
+      "files": [
+        "server/Directory.Build.props",
+        "docs/server-implementation-status.md"
+      ],
+      "readonly": [
+        "server/src/Mosaic.Server/**"
+      ],
+      "deps": [
+        "N5",
+        "N14"
+      ],
+      "accept": "curl -s https://mosaic.bansonic.top/health 返回 version 0.1.10；Coolify 部署 status=finished；server 测试 138/138（合并后）",
+      "commit": "",
+      "note": "2026-12-05 规划代理执行服务端发布：版本号 0.1.10 已提交 993e345，已推送 Gitea 并触发 Coolify 部署 cnwj3yr9jad0lniempo78jw4，等待版本切换核验。",
+      "parent": "N5"
     }
   ]
 }
