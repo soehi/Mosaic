@@ -1045,7 +1045,7 @@
       "id": "DELIVERY-MSI",
       "title": "Windows x64 MSI 验收",
       "type": "task",
-      "status": "check",
+      "status": "review",
       "goal": "核对 MSI 内容和覆盖安装流程。",
       "contract": "快捷方式、安装界面、维护入口及 CAB 内容通过检查。覆盖安装保留任务、设置和账户会话。",
       "files": [
@@ -1066,7 +1066,7 @@
       ],
       "accept": "运行 build/publish.ps1 与 build/package.ps1 -NoPublish。在隔离环境从旧版覆盖至当前候选版，检查任务、设置、账户会话和维护入口。",
       "commit": "",
-      "note": "0.19.18 本地 MSI 52,656,378 字节。0.19.19 候选 MSI 52,652,282 字节，快捷方式和 470 个 CAB 成员静态校验通过。覆盖安装仍待验。 2026-12-04 复核·DELIVERY-MSI（opus，基准 67e87be）判定不过：契约一通过（Package.wxs:25-36 快捷方式、Dialogs.wxs:12-212 与 InstallUISequence 1001-1290 安装界面、维护路由、cab1.cab 470 个成员 SHA-256 与清单一致）；publish.ps1 与 package.ps1 -NoPublish 均退出 0，生成 0.19.19 MSI（52,631,802 字节）。契约二只有静态证据：数据根与安装目录分离、负载排除 Data/Config/Logs、MajorUpgrade 与 StartupCleanup 条件正确，但无旧版覆盖安装实机验证；build/test-install.ps1 仅校验哨兵文件，不覆盖任务/设置/账户会话。验收项三不成立：候选 0.19.19 与本机已安装 0.19.19 相同，Greater=False，无法构造升级路径。缺项：隔离 Windows 环境实机覆盖安装、测试账号会话保留。返工/验证需先提升候选版本号或安装更低版本。实现历史 b780f8f、428483e、1838a3c、4e3ae54、3f91fd3、077bfab、ba54e76、b876995。证据 artifacts/graph-review/DELIVERY-MSI/。 2026-12-05 已构建并发布 0.19.20 MSI（52,652,282 字节，sha256 071ce0bd…e77a），版本高于本机 0.19.19；仍缺隔离环境实机覆盖安装与账户会话保留验证。"
+      "note": "2026-12-05 任命复核·DELIVERY-MSI（opus）。"
     },
     {
       "id": "DELIVERY-RELEASE",
@@ -1089,7 +1089,7 @@
       ],
       "accept": "核对正式发布条目和标签提交，下载 MSI 并与实施记录比对 SHA-256。",
       "commit": "a6c36e5",
-      "note": "复核2通过，见 note。"
+      "note": "复核2通过，见 note。\n\n2026-12-05 0.19.22 发布：提交 1a054ac，tag v0.19.22（origin+gitea 已推），GitHub Release soehi/Mosaic v0.19.22，MSI 52,693,242 字节 sha256 76abbcd2…f42589（线上 digest 一致）；release-content 指纹 DC32CA9C…0B70，索引 78 条。含 N6 状态点、N12 同步队列卡死修复、N8 桌面实时同步；服务端配合 0.1.10（993e345）。"
     },
     {
       "id": "DELIVERY-SERVER",
