@@ -30,4 +30,19 @@ class SessionSyncGateway(
     ): SyncPageDto = session.withApi(account) { api, token ->
         api.pull(token = token, deviceId = deviceId, cursor = cursor, epoch = epoch, limit = limit)
     }
+
+    override suspend fun currentItem(kind: String, key: String): ServerItem =
+        session.withApi(account) { api, token ->
+            val lookup = api.currentItem(token = token, kind = kind, key = key)
+            val item = lookup.item
+                ?: throw SyncProtocolException("sync.item_invalid", "单项对账响应缺少 item。")
+            ServerItem(
+                kind = item.kind.ifBlank { kind },
+                key = item.key.ifBlank { key },
+                serverRevision = item.serverRevision,
+                deleted = item.deleted,
+                payload = item.payload,
+                epoch = lookup.epoch,
+            )
+        }
 }

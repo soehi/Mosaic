@@ -5,6 +5,7 @@ import app.mosaic.tasks.core.auth.SessionRequiredException
 import app.mosaic.tasks.core.util.CursorTools
 import app.mosaic.tasks.core.wire.ApiException
 import app.mosaic.tasks.core.wire.SyncCapabilitiesDto
+import app.mosaic.tasks.core.wire.SyncChangeDto
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 
@@ -198,6 +199,111 @@ class SyncEngine(
 
         store.markSynced(serverUrl, clock())
         return SyncOutcome.Success(applied, skipped, pages, usedSnapshot, pushed = pushed)
+    }
+
+    /**
+     * 单项对账：读取服务端当前项，核对 revision、deleted 与 epoch 后只校正该项投影。
+     *
+     * 触发场景由调用方决定，不是每轮同步的固定步骤：
+     * - 409 冲突回执到达后、用户选择“以服务端为准/保留本地”之前，刷新冲突项的真实当前版本；
+     * - 恢复流程进入前校正单项投影。
+     *
+     * 不覆盖本地待发意图：落盘走 [SyncStore.applyReconciledItem] 的默认实现
+     * （即 [SyncStore.applyPage]），同任务存在 pending/sending outbox 时跳过并计入
+     * `skipped`，本地冲突留给 UI 处理；`deleted=true` 走墓碑分支，不复活本地任务。
+     * epoch 与基线不一致或尚未 bootstrap 时不落盘，交给下一轮同步重建快照。
+     */
+    suspend fun reconcile(kind: String, key: String): ItemReconcileOutcome {
+        if (kind.isBlank() || key.isBlank()) {
+            return ItemReconcileOutcome.Unavailable("sync.item_key_missing", "缺少对账项标识。")
+        }
+
+        val capabilities = try {
+            gateway.capabilities()
+        } catch (e: Exception) {
+            return reconcileFailure(e)
+        }
+        if (capabilities.protocol < REQUIRED_PROTOCOL) {
+            return ItemReconcileOutcome.Unavailable(
+                "sync.protocol_unsupported",
+                "服务端同步协议 ${capabilities.protocol}，客户端需要 $REQUIRED_PROTOCOL。",
+            )
+        }
+
+        val declaredEpoch = capabilities.epoch.takeIf(::isRealEpoch)
+        val state = store.load(serverUrl)
+        val storedEpoch = state?.epoch?.takeIf(::isRealEpoch)
+        if (state == null || !state.bootstrapped || storedEpoch == null) {
+            return ItemReconcileOutcome.Unavailable(
+                "sync.not_bootstrapped",
+                "本地还没有可校正的同步基线。",
+            )
+        }
+        if (declaredEpoch != null && declaredEpoch != storedEpoch) {
+            return ItemReconcileOutcome.EpochMismatch(declaredEpoch, storedEpoch)
+        }
+
+        val item = try {
+            gateway.currentItem(kind, key)
+        } catch (e: ApiException) {
+            if (e.status == 404 && e.code == "sync.item_not_found") {
+                return ItemReconcileOutcome.NotFound(kind, key)
+            }
+            return reconcileFailure(e)
+        } catch (e: Exception) {
+            return reconcileFailure(e)
+        }
+
+        val itemEpoch = item.epoch.takeIf(::isRealEpoch)
+        if (itemEpoch != null && itemEpoch != storedEpoch) {
+            return ItemReconcileOutcome.EpochMismatch(storedEpoch, itemEpoch)
+        }
+        if (item.serverRevision <= 0) {
+            return ItemReconcileOutcome.Unavailable("sync.item_invalid", "服务端当前项缺少有效 revision。")
+        }
+
+        // 服务端当前项转成一条“增量变更”：删除项不带 payload（墓碑），
+        // 非删除项以服务端 revision 为权威值写入投影。
+        val change = SyncChangeDto(
+            cursor = state.cursor ?: "0",
+            serverRevision = item.serverRevision,
+            kind = item.kind.ifBlank { kind },
+            key = item.key.ifBlank { key },
+            deleted = item.deleted,
+            payload = if (item.deleted) null else item.payload,
+            epoch = storedEpoch,
+        )
+        val result = try {
+            store.applyReconciledItem(
+                serverUrl = serverUrl,
+                epoch = storedEpoch,
+                change = change,
+                migrationState = capabilities.migrationState,
+                migrationStateDetail = capabilities.migrationStateDetail,
+            )
+        } catch (e: Exception) {
+            return reconcileFailure(e)
+        }
+        return ItemReconcileOutcome.Reconciled(
+            kind = change.kind,
+            key = change.key,
+            serverRevision = item.serverRevision,
+            deleted = item.deleted,
+            epoch = storedEpoch,
+            applied = result.applied,
+            skipped = result.skipped,
+        )
+    }
+
+    private fun reconcileFailure(e: Throwable): ItemReconcileOutcome = when (e) {
+        is CancellationException -> throw e
+        is SessionRequiredException, is SessionExpiredException ->
+            ItemReconcileOutcome.Unavailable("auth.required", e.message)
+        is ApiException ->
+            ItemReconcileOutcome.Unavailable(if (e.isAuthFailure) "auth.required" else e.code, e.serverMessage)
+        is SyncProtocolException -> ItemReconcileOutcome.Unavailable(e.code, e.message)
+        is IOException -> ItemReconcileOutcome.Unavailable("sync.offline", e.message)
+        else -> ItemReconcileOutcome.Unavailable("sync.client_error", e.message)
     }
 
     private suspend fun bootstrap(capabilities: SyncCapabilitiesDto, declaredEpoch: String?): ApplyResult {

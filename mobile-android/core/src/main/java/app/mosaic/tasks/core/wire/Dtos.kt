@@ -260,6 +260,18 @@ data class SyncPageDto(
     val floor: String = "0",
 )
 
+/**
+ * `GET /v1/sync/items/{kind}/{key}`：`{ item, epoch }`。
+ * `item` 与服务端 `V2Contracts.CurrentItemDto` 同形（kind/key/serverRevision/deleted/
+ * payload/attachments），因此复用 [ReceiptItemDto]；响应不带 `revision`，解码为默认 0。
+ * 从未存在的项由服务端返回 404 `sync.item_not_found`；墓碑项以 `deleted=true` 返回。
+ */
+@Serializable
+data class ItemLookupDto(
+    val item: ReceiptItemDto? = null,
+    val epoch: String = "",
+)
+
 // ---------------------------------------------------------------------------
 // 错误包裹（对齐 Http/ApiPipeline.WriteErrorAsync）
 // ---------------------------------------------------------------------------
