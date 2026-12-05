@@ -1968,7 +1968,7 @@
       "id": "N18",
       "title": "旧版小组件附件下载反馈改用通知",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "后台无界面时用通知展示附件下载中/成功/失败，避免 Android 15 抑制 Toast 导致无反馈。",
       "contract": "1. 附件下载反馈改为小组件内可见状态：点击附件后，该小组件的任务详情列表显示「正在下载…」→「已保存 <文件名>」或「下载失败：<原因>」，下次刷新或用户下一次操作时清除；不依赖 Toast/通知权限。\n2. 通知只作「已获授权时」的增强：禁止从 WorkManager/后台启动 Activity 请求权限（targetSdk 36 下会被静默拦截）；删除该不可达路径；已有 POST_NOTIFICATIONS 时同时发通知（成功可点开文件）。\n3. 通知 id 与 PendingIntent requestCode 用附件 GUID 的稳定派生（如 GUID 前 4 字节/固定映射），不使用 StringComparer.Ordinal.GetHashCode（跨进程不稳定、16 位易碰撞）。\n4. 权限入口只在现有前台 Activity（PairingLinkActivity/ScanActivity 可见时）顺带请求一次；拒绝后记录已询问，不重复弹。\n5. 不改只读同步与 v2 协议；中英文案齐全。",
       "files": [
@@ -1994,8 +1994,8 @@
         "N13"
       ],
       "accept": "dotnet build mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj -c Release -p:AndroidSdkDirectory=D:/Android/Sdk 退出码 0（0 警告）；dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0（123）；模拟器上广播触发下载后小组件详情显示状态、不再依赖通知权限（运行期并入 N15 核对）",
-      "commit": "",
-      "note": "2026-12-05 任命复核·N18-R2（opus），基准 85f52b3。",
+      "commit": "f1ceff9",
+      "note": "2026-12-05 复核·N18-R2（opus）通过：后台请求权限路径已彻底移除（生成清单仅 PairingLink/Scan 两个 Activity），小组件详情首行状态行按 widget 实例隔离、Count/position 无越界、取消不覆盖新任务状态；通知 id/requestCode 由 GUID 稳定派生；通知仅在已授权时增强、与状态解耦；build 0 警告、Mobile.Tests 123/123。非阻断：NoDisplay 的 PairingLinkActivity 首入口弹窗可能不稳（仅影响通知增强）；单状态槽对并发不同附件后写覆盖（仅反馈行）。运行期可见性并入 N15。",
       "parent": "N13"
     },
     {
