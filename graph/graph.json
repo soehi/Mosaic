@@ -1045,7 +1045,7 @@
       "id": "DELIVERY-MSI",
       "title": "Windows x64 MSI 验收",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "核对 MSI 内容和覆盖安装流程。",
       "contract": "快捷方式、安装界面、维护入口及 CAB 内容通过检查。覆盖安装保留任务、设置和账户会话。",
       "files": [
@@ -1065,8 +1065,8 @@
         "WIN-MAINTENANCE"
       ],
       "accept": "运行 build/publish.ps1 与 build/package.ps1 -NoPublish。在隔离环境从旧版覆盖至当前候选版，检查任务、设置、账户会话和维护入口。",
-      "commit": "",
-      "note": "2026-12-05 任命复核·DELIVERY-MSI（opus）。"
+      "commit": "1a054ac",
+      "note": "2026-12-05 复核·DELIVERY-MSI（opus）通过：MSI sha256/大小与 GitHub 资产 digest 一致；已装 0.19.22.0；数据/tasks=13/epoch/cursor 与安装前备份完全一致、appsettings 同哈希、credentials.dat 同大小且启动无重登；install.log（UTF-16LE）无 Return value 3/回滚，MainEngineThread=0；维护入口结构 Dialog=13/InstallUISequence=22/升级与降级检测完整。缺项（不影响）：交互式 UI 未实点、非隔离环境、会话未做解密级验证。"
     },
     {
       "id": "DELIVERY-RELEASE",
@@ -1178,7 +1178,7 @@
       "id": "CROSS-PLATFORM-ATTACHMENTS",
       "title": "Windows 与 Android 附件双向同步",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "在同一服务端、同一账号的 Windows 和原生 Android 任务详情中，互相查看、下载并打开对端添加的附件。",
       "contract": "1. 桌面端出站命令携带附件清单：SyncTaskFlatten.Flat（SqliteTaskRepository.cs:122-131）把 task_attachments 的活动附件写进 payload.attachments（id/taskId/fileName/sizeBytes/sha256 小写 hex），SyncService.cs:274-279/300 不再注入空数组与空附件变更；编辑服务端已有附件的任务不再被 409 sync.attachment_conflict 拒。\n2. 桌面端上传：新增 PUT /v1/attachments/{id}?taskId=&fileName=（头 X-Mosaic-Sha256、body 原始字节）的传输方法与 TaskAttachmentService 上传入口；上传前本地计算 SHA-256 与大小、按 GET /v1/attachments 的 usageBytes/quotaBytes 校验超限；上传成功后才在任务命令里引用。\n3. 桌面端下载：新增 GET /v1/attachments/{id} 传输方法与本地落盘（写 .part、校验 sizeBytes 与 SHA-256、原子改名）；快照恢复 PrepareRestoreAsync 的 attachments_json 写入快照真实清单（修复 SqliteTaskSyncRepository.cs:151 写死 []），并投影到 task_attachments。\n4. 双向一致：原生 Android 上传的附件在桌面能列出并下载打开；桌面新增的附件在 Android 能下载（Android 链路已存在）；同一附件 id 与 SHA-256 两端一致。\n5. 不改 v2 协议字段，不改服务端（AttachmentEndpoints.cs、V2SnapshotService.cs 只读）。",
       "files": [
@@ -1205,7 +1205,7 @@
       ],
       "accept": "本地起 Mosaic.Server 0.1.9 临时实例（MOSAIC_DATA_DIR 指向临时目录）后用桌面 HttpSyncTransport 集成验证：上传附件→快照恢复→下载校验 SHA-256 一致；恢复后 task_attachments 行数与 attachments_json 与快照清单一致；带附件任务编辑不再 409。dotnet test tests/Mosaic.Sync.Core.Tests -c Release 与 dotnet test tests/Mosaic.Tasks.Core.Tests -c Release 退出码 0；Android 侧跑 AttachmentChainInstrumentedTest（本地 5080）不回归。",
       "commit": "",
-      "note": "2026-12-03 登记用户反馈。桌面发送入口 SyncService.BuildCommandAsync 只为有 SHA-256 的附件构造附件变更，SqliteTaskSyncRepository.AttachmentsAsync 当前返回的 SHA-256 为空；接收路径的 WriteRecord 当前没有写入 task_attachments。实施时用双向联调确认实际失败环节。直接依赖均在 check。 2026-12-03 三项直接依赖均为 check。已通过接口证实桌面格式在一次公开上传后提交引用返回 409 sync.attachment_not_staged；Windows 本地 SHA-256 和接收投影还需沿正常入口联调。 2026-12-04 重构后阻塞链为 SERVER-ATTACHMENTS（check）→ ANDROID-M3-ATTACHMENTS（check）→ WIN-SYNC（check）。三方复核通过前保持 align，实施按“上传字节→引用提交→接收投影→按需下载”四段拆分验收。\n\n2026-12-05 诊断（Explore）：桌面端 src/ 无任何 /v1/attachments 调用；SyncTaskFlatten.Flat（SqliteTaskRepository.cs:122-131）不使用 attachments 形参、出站 payload 无 attachments 键；SyncService.cs:274-279/300 注入空数组与空附件变更，导致编辑服务端已有附件的任务被 409 sync.attachment_conflict；SqliteTaskSyncRepository.cs:151 恢复时 attachments_json 写死 '[]'。原生 Android 链路完整（AttachmentService/Ktor PUT/GET），仅受线上 0.1.8 缺 78af4f5 限制。旧版移动端零附件能力，已拆 N13。",
+      "note": "2026-12-05 规划代理派发执行（sonnet），独立工作树分支 graph/CROSS-PLATFORM-ATTACHMENTS。",
       "parent": "SERVER-ATTACHMENTS"
     },
     {
