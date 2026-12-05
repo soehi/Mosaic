@@ -1516,7 +1516,7 @@
       "id": "WIN-SYNC-RECOVERY",
       "title": "桌面恢复回执与迁移收敛",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "桌面恢复使用经验证的回执与附件引用，迁移冲突可在客户端收敛。",
       "contract": "1. 未知在途恢复：SendCommandAsync 以网络/超时/5xx 失败（结果未知）时，用同一 operationId 调 GetReceiptAsync；回执存在且 RequestSha256 与本地命令哈希一致 → 按已提交处理（MarkPushed 只带回执的 serverRevision），不再重发；回执的 ackCursor 只作证据，禁止推进本地 pull 游标（本地游标只由 pull 与快照恢复推进，否则会跳过其他设备尚未拉取的增量）；回执不存在（404）→ 保留同一 operationId 重发一次；回执存在但摘要不一致 → 写入 store 冲突并停止该键重试。已成功或已冲突的路径行为不变。\n2. 快照恢复：DownloadAndReplaceAsync 在写库前校验快照（snapshotId 非空、epoch 与当前 epoch 一致、每条 item 的 key/revision/payload 可解析且 kind 受支持），任一不满足返回 sync.snapshot_invalid 且不写任何本地数据；通过校验后把快照 item 的附件写入任务的附件集合（不再写死空数组），仍处于待上传的附件与 outbox 项保持不变。\n3. 迁移冲突可见：传输层新增 GET /v1/sync/migrations/conflicts（ISyncTransport 新方法 + HttpSyncTransport 实现 + Fake）；ImportLegacyAsync 返回 conflicts>0 时，SyncService 拉取冲突列表并写入本地冲突表，状态 ConflictCount 与现有冲突入口能看到；命令返回 409 sync.conflict 保持现有不终止整轮同步的行为，并为三条契约各补测试。",
       "files": [
@@ -1536,8 +1536,8 @@
         "SERVER-SYNC"
       ],
       "accept": "dotnet build Mosaic.sln -c Release; dotnet test tests/Mosaic.Sync.Core.Tests -c Release; dotnet test tests/Mosaic.Auth.Http.Tests -c Release（全部退出码 0，含新增用例）",
-      "commit": "",
-      "note": "2026-12-05 返工派发执行·WIN-SYNC-RECOVERY-R3（sonnet），沿用分支 graph/WIN-SYNC-RECOVERY 工作树追加提交（撤销 R2 的游标推进）。",
+      "commit": "d9e2d69",
+      "note": "2026-12-05 复核·WIN-SYNC-RECOVERY-R3（opus）通过：AdvanceCursor 与 cursor 参数全部撤销、MarkPushedAsync 恢复原签名，2 条回归用例经变异验证确有检出能力（改回推进游标即 2/2 失败）；Sync.Core 66/66、Auth.Http 40/40、构建 0 警告。",
       "parent": "SERVER-SYNC"
     },
     {
@@ -1855,7 +1855,7 @@
       "id": "N13",
       "title": "旧版移动端附件查看与下载",
       "type": "task",
-      "status": "doing",
+      "status": "check",
       "goal": "旧版移动端任务详情可看到附件清单，点击可下载校验并打开，解决手机上完全看不到附件的问题。",
       "contract": "1. 任务详情（小组件展开 ReadWidgetDetailAsync 路径）在备注之后列出该任务的附件：文件名与大小；无附件时不显示该区块（现状：GetAttachmentsAsync 已存在但无调用方，附件元数据已按快照投影落库）。\n2. 附件行点击触发下载：GET /v1/attachments/{attachmentId}（Bearer 访问令牌，服务端路由见 AttachmentEndpoints.cs:82），先写 .part 临时文件，校验 sizeBytes 与 SHA-256（附件表已有 sha256 列）后原子改名；校验失败或网络错误给出可见提示并保留重试入口，不产生半截文件。\n3. 下载成功后通过系统 Intent（FileProvider + ACTION_VIEW，按扩展名取 MIME）打开文件；无可用应用时提示已保存路径。\n4. 未登录、离线或附件已被删除（404）时提示明确原因；不实现上传（旧版客户端保持只读同步语义），不改服务端 v2 协议。\n5. 手机端要真正可用还依赖线上服务端升级到 0.1.9（0.1.8 缺 78af4f5 的附件提交修复），验收记录需注明线上版本。",
       "files": [
@@ -1880,7 +1880,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0，含附件清单渲染、下载校验成功/失败、404 提示用例；APK 在模拟器安装后手动核对附件区块与打开流程",
       "commit": "",
-      "note": "2026-12-05 规划代理派发执行·N13（sonnet），独立工作树分支 graph/N13。\n\n2026-12-05 执行·N13（sonnet）提交 12773f3：附件清单、下载校验（.part+size+SHA-256+原子改名）、FileProvider 打开与提示已实现，Mobile.Tests 120/120、APK 构建 0 错误。UI 点击接线因 TaskWidgetService.cs/WidgetActionReceiver.cs 只读未接通，已扩充可写范围，继续由同一执行代理补接线。",
+      "note": "2026-12-05 执行·N13（sonnet）提交 12773f3+fe9ba6c：附件清单行、下载校验（.part+size+SHA-256+原子改名）、FileProvider 打开、点击 fill-in intent→WidgetActionReceiver→EnqueueAttachmentDownload 全部接线，Mobile.Tests 123/123、APK 构建 0 错误。缺口：接收器到 WorkManager 的真实广播分发与真机可读性未验证。证据 .graph/evidence/N13/。待复核·N13（opus）。",
       "parent": "LEGACY-PAIRING"
     },
     {
