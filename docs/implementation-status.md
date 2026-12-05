@@ -3196,3 +3196,39 @@ pwsh -File build/test-install.ps1
 - 定向复跑：配置相关 22 项、指针相关 3 项、`Mosaic.Tasks.Contract.Tests` 10 项、`Mosaic.Wpf.Tests` 该用例均通过。
 - 全量 Release（最终一次）：`Mosaic.Desktop.SmokeTests` 55/55、`Mosaic.Wpf.Tests` 199/199、其余 14 个项目全部通过，共 526 项、0 失败、0 跳过，`FULL_EXIT=0`。
 - 未验证项：真实指针用例依赖交互式桌面会话（前台窗口 + `SendInput` 可用）；本机先清理残留 `Mosaic.Desktop` 进程后通过，无桌面的 CI 会话需现场验收。本次改动未提交、未打 tag、未发布 Release。
+
+## 服务端备份读取校验与恢复测试（2026-12-04，返工修复，待主代理复核）
+
+### 根因位置
+
+- `server/src/Mosaic.Server/Backups/BackupService.cs:114-126`（返工前 `GetAsync` 的 v2 分支）：取出 `sync_snapshots.content_sha256` 后直接返回，未重算 `body_json`；同时 `/v1/backups/{id}` 用 `manifest` 嵌套结构和 `serverRevision` 冒充 v2 快照，缺 `attachments`，与冻结契约不一致。
+- `server/src/Mosaic.Server/Backups/BackupService.cs:80`（返工前 `LoadLegacyArchiveAsync`）：只重算归档 body 的 SHA-256 用于返回，不与库中 `content_sha256` 比对，篡改后仍会进入迁移。
+- `server/src/Mosaic.Server/Backups/BackupService.cs:101-103`（返工前 `GetLatestAsync`）：先查 `sync_snapshots` 最新 sequence，v2 快照因此进入 `/v1/backups/latest`，违反契约。
+- `server/src/Mosaic.Server/Backups/BackupService.cs:30-34`（返工前 `ArchiveLegacyAsync`）：用 `body.Length`（UTF-16 字符数）比较 `MOSAIC_BACKUP_QUOTA_BYTES`，且没有任何保留份数/累计清理，`MOSAIC_BACKUP_RETENTION` 对隔离归档不生效。
+- `server/src/Mosaic.Server/Backups/BackupService.cs:205-213`（返工前 `RecordRestoreAsync`）：向不存在的 `audit_events` 表插入审计，任何合法 restore 都 500（测试首次暴露）。
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs:63-64`（返工前 `DownloadSnapshotAsync`）：请求 legacy `/v1/backups/{id}` 却按 v2 扁平快照解析，路径与响应契约错位。
+
+### 改动位置
+
+- `server/src/Mosaic.Server/Backups/BackupService.cs`：
+  - `ArchiveLegacyAsync`（19-57）：按 UTF-8 字节校验每用户总配额，超限返回 413 `backup.quota_exceeded`；项目数超限改为 400 `backup.invalid`；写入后调用保留/配额清理。
+  - `LoadLegacyArchiveAsync`（65-105）：SELECT 增加 `content_sha256`，重算 body 摘要并用固定时间比较，不一致返回 409 `backup.corrupt`；`SizeBytes` 改为 UTF-8 字节数。
+  - `GetLatestAsync`（108-117）：只查 legacy `backups`，v2 快照与隔离归档永不进入 latest。
+  - `GetAsync`（119-137）：删除 v2 分支，只读 legacy `backups`；读取时按旧算法重算 `backup_items` 规范内容 SHA-256，不匹配返回 409 `backup.corrupt`。
+  - `EnforceArchiveRetentionAsync`/`DeleteArchiveAsync`（139-169）：按 `MOSAIC_BACKUP_RETENTION` 保留最新归档，并在总量超配额时从最旧开始累计清理；单条已超配额仍拒绝。
+  - `ComputeLegacyContentHash`/`Sha256Hex`/`HashEquals`（171-202）：恢复旧 `SerializeBackupContent` 的规范 JSON 形态（kind/key/revision/payload 排序 + 中文不转义），用于读取校验。
+  - `RecordRestoreAsync`（205-214）：审计写入改为已存在的 `settings_audit`。
+- `src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs:63-67`：`DownloadSnapshotAsync` 改请求契约入口 `GET /v1/sync/snapshots/{id}`。
+- `src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs:48`：接口注释明确 v2 快照读取入口，`/v1/backups/{id}` 仅 legacy。
+- `tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs:38`：测试桩按契约路径 `/v1/sync/snapshots/snap-1` 返回快照（随传输路径对齐，非节点契约文件，但不同步会导致既有测试失败）。
+
+### 契约选择（复核缺项 3）
+
+选择「按冻结契约对齐读取路径并保留能力」：`/v1/backups/latest`、`/v1/backups/{id}` 永久只返回升级前 legacy `backups`（`docs/sync-recovery-plan.md` §3.2「legacy 读取与 v2 读取完全分离」）；v2 客户端读取统一走 `GET /v1/sync/snapshots/{id}`，对应契约第 3 节快照响应（`revision`、`attachments` 等扁平字段）。理由：响应结构、字段与契约在 v2 入口本来就一致，把无生产调用者的传输方法指向错误入口才是矛盾来源；移除方法会破坏 `ISyncTransport` 的调用方与既有测试，且无法覆盖未来恢复读取。选择已在 `docs/sync-recovery-plan.md` 登记 `409 backup.corrupt` 与 v2 读取入口。
+
+### 验收记录
+
+- `dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class "*.BackupTests"`：退出码 0，6/6 通过（账号隔离、legacy 读取校验与 restore、归档篡改拒绝、latest 不含 v2、UTF-8 配额与保留）。
+- `dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class "*.SyncV2Tests"`：退出码 0，20/20 通过，无回归。
+- `dotnet test --project tests/Mosaic.Auth.Http.Tests`：退出码 0，37/37 通过（传输路径对齐后）。
+- 旧数据影响：不新增/不修改表结构；已有 `backups` 行按旧算法读取校验，已有归档在下一次写入时按新保留/配额策略裁剪；`settings_audit` 复用既有表，无需迁移。

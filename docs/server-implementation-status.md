@@ -35,8 +35,8 @@
 - `server/src/Mosaic.Server/Auth/DeviceEndpoints.cs`：`/v1/device/start|poll|approve|deny`、`/device` 页面、`/`。
 - `server/src/Mosaic.Server/Auth/AuthSupport.cs`：`RequireUserAsync`、`IpHash`、`SessionJson`、`UserJson`、`SanitizeDeviceLabel`、`LogEvent`（仅 userId、IP 哈希前 12 位、结果与耗时）。
 - `server/src/Mosaic.Server/Pages/DevicePage.cs`：内置授权页 HTML/JS（密码登录、验证码登录、注册、批准/拒绝；无外部资源，令牌仅存内存）。
-- `server/src/Mosaic.Server/Backups/JsonCanonicalizer.cs`：`Canonicalize`、`SerializeBackupContent`（确定性 JSON 与内容哈希）。
-- `server/src/Mosaic.Server/Backups/BackupService.cs`：`UploadAsync`（校验 kind/key/revision/payload、大小、配额、SHA256、去重、保留份数）、`GetLatestAsync`、`GetAsync`（读取时重算哈希）、`RecordRestoreAsync`。
+- `server/src/Mosaic.Server/Backups/JsonCanonicalizer.cs`：`Canonicalize`、`CanonicalString`、`CanonicalizeLegacy`（确定性 JSON；legacy 内容哈希由 `BackupService` 组合）。
+- `server/src/Mosaic.Server/Backups/BackupService.cs`：`ArchiveLegacyAsync`（校验 kind/key/revision/payload、UTF-8 字节计量的每用户总配额、按 `MOSAIC_BACKUP_RETENTION` 裁剪最旧归档、device+摘要去重）、`GetLatestAsync`/`GetAsync`（仅 legacy `backups`，读取时按规范内容重算 SHA-256，不匹配返回 409 `backup.corrupt`）、`LoadLegacyArchiveAsync`（重算归档 body 摘要并比对）、`RecordRestoreAsync`（写 `settings_audit`）。
 - `server/src/Mosaic.Server/Backups/BackupEndpoints.cs`：`PUT /v1/backups`、`GET latest`、`GET {id}`、`POST {id}/restore`。
 - `server/src/Mosaic.Server/Sync/SyncService.cs`：`PushAsync`（服务端 revision、冲突 409 携带 current、幂等键重放、tombstone）、`PullAsync`（cursor/limit、hasMore、设备游标）。
 - `server/src/Mosaic.Server/Sync/SyncEndpoints.cs`：`GET/POST /v1/sync/changes` 与参数校验。

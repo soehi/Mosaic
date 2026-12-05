@@ -67,8 +67,10 @@ public sealed class HttpSyncTransport : ISyncTransport
             return OperationResult<string>.Success(archivedId.GetString()!);
         return OperationResult<string>.Failure(new("SYNC_INVALID_RESPONSE", "归档响应缺少 archiveId。"));
     }
+    // Frozen contract: v2 snapshots are read from /v1/sync/snapshots/{id};
+    // /v1/backups/{id} stays a legacy-only endpoint.
     public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken token = default) =>
-        SendAsync<SyncSnapshot>(endpoint, accessToken, HttpMethod.Get, "/v1/backups/" + Uri.EscapeDataString(snapshotId), null, token);
+        SendAsync<SyncSnapshot>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/snapshots/" + Uri.EscapeDataString(snapshotId), null, token);
 
     private async Task<OperationResult<T>> SendAsync<T>(ServerEndpoint endpoint, string accessToken, HttpMethod method, string path, object? body, CancellationToken token, Func<JsonElement, OperationResult<T>?>? acceptError = null)
     {
