@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Mosaic.Server.Backups;
@@ -8,7 +10,7 @@ using Mosaic.Server.Http;
 namespace Mosaic.Server.Sync;
 
 /// <summary>Cursor/floor reads and protected legacy import.</summary>
-public sealed class SyncService(Database database, TimeProvider timeProvider)
+public sealed class SyncService(Database database, TimeProvider timeProvider, ILogger<SyncService> logger)
 {
     public const int MaxPageSize = 200;
 
@@ -147,18 +149,16 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
             await V2State.EstablishBaselineAsync(connection, tx, userId, deviceId, now, ct).ConfigureAwait(false);
             var state = await V2State.LoadAsync(connection, tx, userId, ct).ConfigureAwait(false);
             var cursor = state.Cursor;
-            var historical = await connection.QueryAsync(tx, """
-                SELECT b.id,i.kind,i.item_key,i.revision,i.payload_json FROM backup_items i JOIN backups b ON b.id=i.backup_id
-                WHERE b.id=(SELECT id FROM backups WHERE user_id=$user ORDER BY created_at DESC,id DESC LIMIT 1)
-                ORDER BY i.kind,i.item_key
-                """, r => (Id: r.Str("id"), Item: new BackupItem(r.Str("kind"), LegacyKey(r.Str("kind"), r.Str("item_key")), r.Long("revision"), V2State.Parse(r.Str("payload_json")))), ct,
-                ("$user", userId)).ConfigureAwait(false);
+            // A historical (pre-v2) backup is only a review source when its stored content
+            // digest still matches the item rows. A tampered or half-written backup is skipped
+            // so corrupt payloads never become migration candidates.
+            var historical = await LoadVerifiedHistoricalItemsAsync(connection, tx, userId, ct).ConfigureAwait(false);
             // An item present only in a historical backup remains a review candidate.
-            foreach (var row in historical)
+            foreach (var (sourceId, item) in historical)
             {
-                var current = await FindItemAsync(connection, tx, userId, row.Item, ct).ConfigureAwait(false);
-                if (!SamePayload(current, row.Item))
-                    await RecordCandidateAsync(connection, tx, userId, row.Item, current, current is null ? "legacy_snapshot" : "legacy_ambiguous", row.Id, now, ct).ConfigureAwait(false);
+                var current = await FindItemAsync(connection, tx, userId, item, ct).ConfigureAwait(false);
+                if (!SamePayload(current, item))
+                    await RecordCandidateAsync(connection, tx, userId, item, current, current is null ? "legacy_snapshot" : "legacy_ambiguous", sourceId, now, ct).ConfigureAwait(false);
             }
 
             var imported = 0;
@@ -189,6 +189,99 @@ public sealed class SyncService(Database database, TimeProvider timeProvider)
 
     internal static string LegacyKey(string kind, string key) => kind == V2Validation.TaskKind
         ? V2Validation.TaskId(default, key, true).ToLowerInvariant() : key;
+
+    /// <summary>
+    /// Reads the newest legacy backup and returns its items only when the recomputed
+    /// content digest still matches the stored <c>backups.content_sha256</c>. Uses the same
+    /// canonical encoding the v1 writer used (<see cref="JsonCanonicalizer"/> payloads folded
+    /// into the same <c>{"items":[...]}</c> envelope, sorted by kind/key ordinal). On mismatch
+    /// the backup is skipped with a diagnostic log so a tampered backup never reaches review.
+    /// Unreadable payload JSON follows the same skip path instead of failing the import.
+    /// </summary>
+    private async Task<IReadOnlyList<(string Id, BackupItem Item)>> LoadVerifiedHistoricalItemsAsync(
+        SqliteConnection connection, SqliteTransaction tx, string userId, CancellationToken token)
+    {
+        var header = await connection.SingleAsync(tx, """
+            SELECT id,content_sha256 FROM backups WHERE user_id=$user ORDER BY created_at DESC,id DESC LIMIT 1
+            """, r => new HistoricalBackupHeader(r.Str("id"), r.Str("content_sha256")), token, ("$user", userId)).ConfigureAwait(false);
+        if (header is null) return [];
+
+        var rows = await connection.QueryAsync(tx, """
+            SELECT kind,item_key,revision,payload_json FROM backup_items WHERE backup_id=$id
+            """, r => new HistoricalBackupItem(r.Str("kind"), r.Str("item_key"), r.Long("revision"), r.StrOrNull("payload_json") ?? ""), token,
+            ("$id", header.Id)).ConfigureAwait(false);
+
+        var computed = TryComputeLegacyContentHash(rows, header.Id);
+        if (computed is null) return [];
+        if (!string.Equals(header.ContentSha256.Trim(), computed, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning(
+                "Legacy backup {BackupId} content hash mismatch (stored {StoredHash}, recomputed {ComputedHash}, {ItemCount} items); skipping its migration review candidates.",
+                header.Id, header.ContentSha256, computed, rows.Count);
+            return [];
+        }
+
+        return rows
+            .OrderBy(row => row.Kind, StringComparer.Ordinal)
+            .ThenBy(row => row.Key, StringComparer.Ordinal)
+            .Select(row => (header.Id, new BackupItem(row.Kind, LegacyKey(row.Kind, row.Key), row.Revision, V2State.Parse(row.PayloadJson))))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Recomputes the digest without letting a corrupt historical row abort the whole import.
+    /// <c>WriteRawValue(..., skipInputValidation: false)</c> throws for malformed or empty
+    /// <c>payload_json</c>, so any such backup is treated exactly like a hash mismatch: the
+    /// migration continues as if no valid historical backup existed. The log deliberately
+    /// carries only the backup id, item count and exception type, never payload content.
+    /// </summary>
+    private string? TryComputeLegacyContentHash(IReadOnlyList<HistoricalBackupItem> rows, string backupId)
+    {
+        try
+        {
+            return ComputeLegacyContentHash(rows.Select(row => (row.Kind, row.Key, row.Revision, row.PayloadJson)));
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+        {
+            logger.LogWarning(
+                "Legacy backup {BackupId} payload JSON cannot be validated ({ErrorType}, {ItemCount} items); skipping its migration review candidates.",
+                backupId, ex.GetType().Name, rows.Count);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Recomputes the legacy content digest exactly as the retired v1 writer did: canonical
+    /// payloads (already stored in <c>backup_items.payload_json</c>) folded into the
+    /// <c>{"items":[{"kind","key","revision","payload"}]}</c> envelope sorted by kind/key ordinal,
+    /// hashed with SHA-256 and rendered as lowercase hex. Throws when a payload is not valid
+    /// JSON; callers must use <see cref="TryComputeLegacyContentHash"/> on stored rows.
+    /// </summary>
+    public static string ComputeLegacyContentHash(IEnumerable<(string Kind, string Key, long Revision, string PayloadJson)> items)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = false, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartArray("items");
+            foreach (var item in items.OrderBy(row => row.Kind, StringComparer.Ordinal).ThenBy(row => row.Key, StringComparer.Ordinal))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("kind", item.Kind);
+                writer.WriteString("key", item.Key);
+                writer.WriteNumber("revision", item.Revision);
+                writer.WritePropertyName("payload");
+                writer.WriteRawValue(item.PayloadJson, skipInputValidation: false);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        return Convert.ToHexString(SHA256.HashData(buffer.ToArray())).ToLowerInvariant();
+    }
+
+    private sealed record HistoricalBackupHeader(string Id, string ContentSha256);
+    private sealed record HistoricalBackupItem(string Kind, string Key, long Revision, string PayloadJson);
 
     /// <summary>
     /// Normalizes a legacy archive item exactly the way the controlled import does, without

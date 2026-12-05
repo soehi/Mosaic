@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
@@ -391,6 +393,88 @@ public sealed class SyncV2Tests
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
     }
 
+    /// <summary>
+    /// Seeds a v1-era <c>backups</c>/<c>backup_items</c> pair whose stored digest matches its
+    /// canonical items, or a caller-supplied digest so a tampered row can be simulated.
+    /// Set <paramref name="canonicalizePayload"/> to <c>false</c> to store the payload strings
+    /// verbatim (for rows whose JSON is malformed and cannot be parsed).
+    /// </summary>
+    private static async Task InsertHistoricalBackupAsync(
+        TestServerHost server,
+        string email,
+        string backupId,
+        IReadOnlyList<(string Kind, string Key, long Revision, string PayloadJson)> items,
+        string? contentSha256 = null,
+        string deviceId = "desktop-old",
+        bool canonicalizePayload = true)
+    {
+        var stored = canonicalizePayload
+            ? items
+                .Select(item => (item.Kind, item.Key, item.Revision,
+                    PayloadJson: Mosaic.Server.Backups.JsonCanonicalizer.CanonicalString(JsonDocument.Parse(item.PayloadJson).RootElement)))
+                .ToArray()
+            : items.Select(item => (item.Kind, item.Key, item.Revision, item.PayloadJson)).ToArray();
+        var hash = contentSha256 ?? LegacyContentHash(stored);
+        await using var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath);
+        await connection.OpenAsync();
+        var header = connection.CreateCommand();
+        header.CommandText = """
+            INSERT INTO backups(id,user_id,device_id,content_sha256,created_at,size_bytes,item_count,server_revision,sync_cursor)
+            VALUES($id,(SELECT id FROM users WHERE email=$email),$device,$hash,$now,10,$count,0,0);
+            """;
+        header.Parameters.AddWithValue("$id", backupId);
+        header.Parameters.AddWithValue("$email", email);
+        header.Parameters.AddWithValue("$device", deviceId);
+        header.Parameters.AddWithValue("$hash", hash);
+        header.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        header.Parameters.AddWithValue("$count", stored.Length);
+        await header.ExecuteNonQueryAsync();
+
+        for (var index = 0; index < stored.Length; index++)
+        {
+            var item = stored[index];
+            var insert = connection.CreateCommand();
+            insert.CommandText = """
+                INSERT INTO backup_items(id,backup_id,kind,item_key,payload_json,revision)
+                VALUES($id,$backup,$kind,$key,$payload,$revision);
+                """;
+            insert.Parameters.AddWithValue("$id", $"{backupId}-item-{index}");
+            insert.Parameters.AddWithValue("$backup", backupId);
+            insert.Parameters.AddWithValue("$kind", item.Kind);
+            insert.Parameters.AddWithValue("$key", item.Key);
+            insert.Parameters.AddWithValue("$payload", item.PayloadJson);
+            insert.Parameters.AddWithValue("$revision", item.Revision);
+            await insert.ExecuteNonQueryAsync();
+        }
+    }
+
+    /// <summary>
+    /// Test-side mirror of the retired v1 content digest: canonical payloads folded into the
+    /// <c>{"items":[{"kind","key","revision","payload"}]}</c> envelope sorted by kind/key ordinal.
+    /// </summary>
+    private static string LegacyContentHash(IEnumerable<(string Kind, string Key, long Revision, string PayloadJson)> items)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = false, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartArray("items");
+            foreach (var item in items.OrderBy(entry => entry.Kind, StringComparer.Ordinal).ThenBy(entry => entry.Key, StringComparer.Ordinal))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("kind", item.Kind);
+                writer.WriteString("key", item.Key);
+                writer.WriteNumber("revision", item.Revision);
+                writer.WritePropertyName("payload");
+                writer.WriteRawValue(item.PayloadJson, skipInputValidation: false);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        return Convert.ToHexString(SHA256.HashData(buffer.ToArray())).ToLowerInvariant();
+    }
+
     [Fact]
     public async Task Legacy_archive_import_establishes_baseline_and_later_sync_works()
     {
@@ -609,20 +693,9 @@ public sealed class SyncV2Tests
         var server = await TestServerHost.StartAsync();
         var id = Guid.NewGuid();
         var token = (await server.RegisterAsync("v2-migrate-e@example.com", "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        await using (var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath))
-        {
-            await connection.OpenAsync();
-            var command = connection.CreateCommand();
-            var payload = System.Text.Json.JsonSerializer.Serialize(new { id = id.ToString(), title = "旧备份独有" });
-            command.CommandText = $"""
-                INSERT INTO backups(id,user_id,device_id,content_sha256,created_at,size_bytes,item_count,server_revision,sync_cursor)
-                VALUES('hist-1',(SELECT id FROM users WHERE email='v2-migrate-e@example.com'),'desktop-old','deadbeef',{now},10,1,0,0);
-                INSERT INTO backup_items(id,backup_id,kind,item_key,payload_json,revision)
-                VALUES('hist-1-item','hist-1','task','{id}','{payload.Replace("'", "''")}',1);
-                """;
-            await command.ExecuteNonQueryAsync();
-        }
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { id = id.ToString(), title = "旧备份独有" });
+        await InsertHistoricalBackupAsync(server, "v2-migrate-e@example.com", "hist-1",
+            [("task", id.ToString(), 1L, payload)]);
         // v2 门已生效：上传空归档建基线，导入时历史 backup_items 行的键成为 legacy_snapshot 候选。
         var put = await server.PutAsync("/v1/backups", new { deviceId = "desktop-old", items = Array.Empty<object>() }, token);
         Assert.Equal(HttpStatusCode.Conflict, put.StatusCode);
@@ -638,6 +711,111 @@ public sealed class SyncV2Tests
         using var blockedBody = JsonDocument.Parse(await blocked.Content.ReadAsStringAsync());
         Assert.Equal("sync.migration_conflict", blockedBody.RootElement.GetProperty("code").GetString());
         await server.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Tampered_historical_backup_is_skipped_before_review()
+    {
+        // 迁移读取历史备份前重算摘要：被篡改的 backup_items 不进入候选，只留下可诊断日志。
+        var server = await TestServerHost.StartAsync();
+        var id = Guid.NewGuid();
+        var token = (await server.RegisterAsync("v2-hist-tamper@example.com", "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { id = id.ToString(), title = "原始内容" });
+        await InsertHistoricalBackupAsync(server, "v2-hist-tamper@example.com", "hist-tamper",
+            [("task", id.ToString(), 1L, payload)]);
+
+        // 篡改 backup_items 的 payload，但保留 backups.content_sha256 不变。
+        await using (var connection = new SqliteConnection("Data Source=" + server.Options.DatabasePath))
+        {
+            await connection.OpenAsync();
+            var tamper = connection.CreateCommand();
+            tamper.CommandText = "UPDATE backup_items SET payload_json=$payload WHERE backup_id='hist-tamper'";
+            tamper.Parameters.AddWithValue("$payload", System.Text.Json.JsonSerializer.Serialize(new { id = id.ToString(), title = "被篡改" }));
+            await tamper.ExecuteNonQueryAsync();
+        }
+
+        var put = await server.PutAsync("/v1/backups", new { deviceId = "desktop-old", items = Array.Empty<object>() }, token);
+        Assert.Equal(HttpStatusCode.Conflict, put.StatusCode);
+        using var putBody = JsonDocument.Parse(await put.Content.ReadAsStringAsync());
+        var archiveId = putBody.RootElement.GetProperty("details").GetProperty("archiveId").GetString()!;
+        var imported = await ImportAsync(server, token, archiveId);
+
+        Assert.Equal(0, imported.GetProperty("conflicts").GetInt32());
+        Assert.Equal(0, imported.GetProperty("imported").GetInt32());
+        Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_migration_conflicts")));
+        Assert.Contains(server.Logs.Messages, line => line.Contains("content hash mismatch") && line.Contains("hist-tamper"));
+        await server.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Verified_historical_backup_still_enters_review()
+    {
+        // 摘要相符的合法历史备份仍按原流程进入 legacy_snapshot 候选。
+        var server = await TestServerHost.StartAsync();
+        var id = Guid.NewGuid();
+        var token = (await server.RegisterAsync("v2-hist-valid@example.com", "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { id = id.ToString(), title = "合法历史" });
+        await InsertHistoricalBackupAsync(server, "v2-hist-valid@example.com", "hist-valid",
+            [("task", id.ToString(), 1L, payload)]);
+
+        var put = await server.PutAsync("/v1/backups", new { deviceId = "desktop-old", items = Array.Empty<object>() }, token);
+        Assert.Equal(HttpStatusCode.Conflict, put.StatusCode);
+        using var putBody = JsonDocument.Parse(await put.Content.ReadAsStringAsync());
+        var archiveId = putBody.RootElement.GetProperty("details").GetProperty("archiveId").GetString()!;
+        var imported = await ImportAsync(server, token, archiveId);
+
+        Assert.Equal(1, imported.GetProperty("conflicts").GetInt32());
+        Assert.Equal(0, imported.GetProperty("imported").GetInt32());
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_migration_conflicts WHERE source='legacy_snapshot'")));
+        Assert.DoesNotContain(server.Logs.Messages, line => line.Contains("content hash mismatch"));
+        await server.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("{", "JsonReaderException")]
+    [InlineData("", "ArgumentException")]
+    public async Task Unreadable_historical_backup_payload_skips_without_failing_import(string payloadJson, string expectedErrorType)
+    {
+        // 半写坏/非法历史 payload：摘要无法重算时必须按“无有效历史备份”继续，
+        // 不能把异常冒泡成 400/500 并让 import_state 永远停在 pending。
+        var server = await TestServerHost.StartAsync();
+        var id = Guid.NewGuid();
+        var email = "v2-hist-broken@example.com";
+        var token = (await server.RegisterAsync(email, "ValidPass123!")).Session.GetProperty("accessToken").GetString()!;
+        await InsertHistoricalBackupAsync(server, email, "hist-broken",
+            [("task", id.ToString(), 1L, payloadJson)], contentSha256: "deadbeef", canonicalizePayload: false);
+
+        var put = await server.PutAsync("/v1/backups", new { deviceId = "desktop-old", items = Array.Empty<object>() }, token);
+        Assert.Equal(HttpStatusCode.Conflict, put.StatusCode);
+        using var putBody = JsonDocument.Parse(await put.Content.ReadAsStringAsync());
+        var archiveId = putBody.RootElement.GetProperty("details").GetProperty("archiveId").GetString()!;
+
+        var imported = await ImportAsync(server, token, archiveId); // 断言 200
+        Assert.Equal(0, imported.GetProperty("imported").GetInt32());
+        Assert.Equal(0, imported.GetProperty("conflicts").GetInt32());
+        Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_migration_conflicts")));
+        Assert.Contains(server.Logs.Messages,
+            line => line.Contains("cannot be validated") && line.Contains("hist-broken") && line.Contains(expectedErrorType));
+        // 导入事务已提交：归档不再停留在 pending。
+        var state = (string)(await ScalarAsync(server, $"SELECT import_state FROM legacy_backup_archives WHERE id='{archiveId}'"))!;
+        Assert.NotEqual("pending", state);
+        Assert.Contains("\"imported\":0", state);
+        await server.DisposeAsync();
+    }
+
+    [Fact]
+    public void Legacy_content_hash_matches_golden_vector()
+    {
+        // 固定输入 → 固定 SHA-256。向量由独立实现（Python hashlib）对以下字节计算：
+        // {"items":[{"kind":"task","key":"11111111-1111-1111-1111-111111111111","revision":7,
+        //   "payload":{"id":"11111111-1111-1111-1111-111111111111","title":"黄金向量"}}]}
+        // 生产实现与测试镜像都必须命中同一十六进制，防止两边一起漂移。
+        const string payload = """{"id":"11111111-1111-1111-1111-111111111111","title":"黄金向量"}""";
+        (string Kind, string Key, long Revision, string PayloadJson)[] items =
+            [("task", "11111111-1111-1111-1111-111111111111", 7L, payload)];
+        const string expected = "7dfe938a8b2a023cc9991887d362f9e7ac61f69d77bec4b6fef1f37c30a38513";
+        Assert.Equal(expected, Mosaic.Server.Sync.SyncService.ComputeLegacyContentHash(items));
+        Assert.Equal(expected, LegacyContentHash(items));
     }
 
     [Fact]
