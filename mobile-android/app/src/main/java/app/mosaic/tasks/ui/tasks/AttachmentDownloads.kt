@@ -38,14 +38,28 @@ object AttachmentDownloads {
         var deletedFiles = 0
         val failedPaths = mutableListOf<String>()
 
-        fun deleteTree(node: File) {
-            if (node.isDirectory) node.listFiles()?.forEach(::deleteTree)
+        fun deleteTree(node: File): Boolean {
+            if (node.isDirectory) {
+                val children = node.listFiles()
+                if (children == null) {
+                    // 无法枚举子项（IO/权限异常）：无法保证删净，计为失败，避免误报 complete。
+                    failedPaths += node.absolutePath
+                    return false
+                }
+                // 逐个删除子项；任一失败不提前返回，父目录的 node.delete() 会兜底记录。
+                for (child in children) deleteTree(child)
+            }
             val wasFile = node.isFile
             if (node.delete()) {
                 if (wasFile) deletedFiles++
-            } else if (node.exists()) {
-                failedPaths += node.absolutePath
+                return true
             }
+            if (node.exists()) {
+                failedPaths += node.absolutePath
+                return false
+            }
+            // 已不存在（可能已被子递归或并发删除）：不计失败。
+            return true
         }
 
         deleteTree(root)

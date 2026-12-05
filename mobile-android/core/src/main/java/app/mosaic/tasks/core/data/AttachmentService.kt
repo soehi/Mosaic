@@ -84,6 +84,8 @@ class SessionAttachmentTransport(
  *
  * 下载（[download]）：缓存按 server+account 隔离；先下到 `.part` 临时文件，
  * 校验字节数与 SHA-256 后原子发布，失败/取消清理临时文件。
+ * 下载也持 [gate]：与同账号的同步、上传、清理本地数据串行，避免清理删库/删目录后
+ * 在途下载又把文件写回，或把陈旧记录发布到刚重置的账号。
  */
 class AttachmentService(
     private val context: Context,
@@ -217,7 +219,7 @@ class AttachmentService(
      * 缓存按 server+account 隔离；必须先有该附件的本地记录，才能建立可信的大小/哈希期望。
      * 命中且大小与 SHA-256 均匹配时复用；否则重下到 `.part`，校验后原子发布。
      */
-    suspend fun download(attachmentId: String, fileName: String): File {
+    suspend fun download(attachmentId: String, fileName: String): File = gate.withLock {
         // 附件 id 必须是 GUID，否则直接拒绝（避免拼接出异常缓存路径）。
         if (!isGuid(attachmentId)) throw AttachmentException(AttachmentException.NOT_FOUND)
         val row = database.attachmentDao().findById(attachmentId)
@@ -233,7 +235,7 @@ class AttachmentService(
                         destination.inputStream().use { AttachmentHashing.sha256Hex(it) }
                     }
                 }.getOrNull() == row.sha256
-            if (matches) return destination
+            if (matches) return@withLock destination
             destination.delete()
         }
 
@@ -251,7 +253,7 @@ class AttachmentService(
             if (!temp.renameTo(destination)) {
                 throw java.io.IOException("attachment cache publish failed")
             }
-            return destination
+            return@withLock destination
         } catch (error: Throwable) {
             temp.delete()
             throw error
