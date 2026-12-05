@@ -1178,7 +1178,7 @@
       "id": "CROSS-PLATFORM-ATTACHMENTS",
       "title": "Windows 与 Android 附件双向同步",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "在同一服务端、同一账号的 Windows 和原生 Android 任务详情中，互相查看、下载并打开对端添加的附件。",
       "contract": "1. 桌面端出站命令携带附件清单：SyncTaskFlatten.Flat（SqliteTaskRepository.cs:122-131）把 task_attachments 的活动附件写进 payload.attachments（id/taskId/fileName/sizeBytes/sha256 小写 hex），SyncService.cs:274-279/300 不再注入空数组与空附件变更；编辑服务端已有附件的任务不再被 409 sync.attachment_conflict 拒。\n2. 桌面端上传：新增 PUT /v1/attachments/{id}?taskId=&fileName=（头 X-Mosaic-Sha256、body 原始字节）的传输方法与 TaskAttachmentService 上传入口；上传前本地计算 SHA-256 与大小、按 GET /v1/attachments 的 usageBytes/quotaBytes 校验超限；上传成功后才在任务命令里引用。\n3. 桌面端下载：新增 GET /v1/attachments/{id} 传输方法与本地落盘（写 .part、校验 sizeBytes 与 SHA-256、原子改名）；快照恢复 PrepareRestoreAsync 的 attachments_json 写入快照真实清单（修复 SqliteTaskSyncRepository.cs:151 写死 []），并投影到 task_attachments。\n4. 双向一致：原生 Android 上传的附件在桌面能列出并下载打开；桌面新增的附件在 Android 能下载（Android 链路已存在）；同一附件 id 与 SHA-256 两端一致。\n5. 不改 v2 协议字段，不改服务端（AttachmentEndpoints.cs、V2SnapshotService.cs 只读）。",
       "files": [
@@ -1192,7 +1192,10 @@
         "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/AttachmentService.kt",
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/RoomSyncStore.kt",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentChainInstrumentedTest.kt"
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentChainInstrumentedTest.kt",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs",
+        "build/public-api.txt",
+        "tests/Mosaic.Storage.Sqlite.Tests/CrossPlatformAttachmentPersistenceTests.cs"
       ],
       "readonly": [
         "server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs",
@@ -1205,7 +1208,7 @@
       ],
       "accept": "本地起 Mosaic.Server 0.1.9 临时实例（MOSAIC_DATA_DIR 指向临时目录）后用桌面 HttpSyncTransport 集成验证：上传附件→快照恢复→下载校验 SHA-256 一致；恢复后 task_attachments 行数与 attachments_json 与快照清单一致；带附件任务编辑不再 409。dotnet test tests/Mosaic.Sync.Core.Tests -c Release 与 dotnet test tests/Mosaic.Tasks.Core.Tests -c Release 退出码 0；Android 侧跑 AttachmentChainInstrumentedTest（本地 5080）不回归。",
       "commit": "",
-      "note": "2026-12-05 规划代理派发执行（sonnet），独立工作树分支 graph/CROSS-PLATFORM-ATTACHMENTS。",
+      "note": "2026-12-05 任命复核·跨端附件（opus），基准 f304045。",
       "parent": "SERVER-ATTACHMENTS"
     },
     {
