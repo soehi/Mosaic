@@ -18,9 +18,13 @@ import app.mosaic.tasks.core.data.db.MosaicDatabase
 import app.mosaic.tasks.core.data.db.OutboxDao
 import app.mosaic.tasks.core.network.MosaicApi
 import app.mosaic.tasks.core.network.MosaicApiFactory
+import app.mosaic.tasks.core.sync.OkHttpSyncStreamTransport
 import app.mosaic.tasks.core.sync.SyncCoordinator
 import app.mosaic.tasks.core.sync.SyncOutcome
 import app.mosaic.tasks.core.sync.SyncRunner
+import app.mosaic.tasks.core.sync.SyncStreamController
+import app.mosaic.tasks.core.sync.SyncStreamTransport
+import app.mosaic.tasks.core.wire.SyncCapabilitiesDto
 import app.mosaic.tasks.prefs.AppPreferences
 import app.mosaic.tasks.prefs.UiPreferences
 import app.mosaic.tasks.sync.PeriodicSyncPolicy
@@ -31,6 +35,7 @@ import app.mosaic.tasks.widget.TaskWidgets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -131,11 +136,20 @@ class AppContainer(context: Context) {
     private var scheduledSync: PeriodicSyncTarget? = null
     private var periodicSyncReady = false
 
+    // 实时同步订阅（契约 sync.stream）：进程存活期间保持连接，进程被杀后由周期任务兜底。
+    private val syncStreamLock = Any()
+    private val syncStreamTransport: SyncStreamTransport = OkHttpSyncStreamTransport()
+    private var syncStreamController: SyncStreamController? = null
+    private var syncStreamJob: Job? = null
+
     /** 启动恢复只做一次：读 Keystore、按需刷新、`/auth/me` 校验（离线时保留本地会话）。 */
     fun start() {
         applicationScope.launch {
             session.restore(preferences.lastServer)
             refreshTaskWidget()
+        }
+        applicationScope.launch {
+            session.state.collect { state -> reconcileSyncStream(state) }
         }
         applicationScope.launch {
             combine(session.state, preferences.state) { state, prefs -> state to prefs }
@@ -146,6 +160,68 @@ class AppContainer(context: Context) {
                     }
                 }
         }
+    }
+
+    /**
+     * 实时同步订阅的唯一开关点：
+     * - 会话 Active → 为该账号启动 [SyncStreamController]（是否连接由服务端 capabilities 决定）；
+     * - 退出登录、会话过期或切换账号 → 取消旧协程并立即关闭连接。
+     * 恢复阶段（Initializing）不连接：还没有可信令牌。
+     */
+    private fun reconcileSyncStream(state: SessionState) {
+        val active = state as? SessionState.Active
+        synchronized(syncStreamLock) {
+            val current = syncStreamController
+            if (active != null && current != null &&
+                current.account == active.identity.account && syncStreamJob?.isActive == true
+            ) {
+                return
+            }
+            syncStreamJob?.cancel()
+            syncStreamJob = null
+            syncStreamController = null
+            if (active == null) return
+            val account = active.identity.account
+            val cache = cacheFor(account)
+            val controller = SyncStreamController(
+                scope = applicationScope,
+                account = account,
+                serverUrl = account.serverUrl,
+                deviceId = deviceIdentity.deviceId,
+                transport = syncStreamTransport,
+                tokenProvider = { forceRefresh -> syncStreamToken(account, forceRefresh) },
+                capabilitiesProvider = { syncStreamCapabilities(account) },
+                localStateProvider = { RoomSyncStore(cache.database).load(account.serverUrl) },
+                // 复用既有常规同步入口；流异常不会改动它。
+                sync = { cache.syncRunner.run() },
+            )
+            syncStreamController = controller
+            syncStreamJob = applicationScope.launch { controller.run() }
+        }
+    }
+
+    /** 取当前访问令牌；[forceRefresh] 为 true 时先发一次鉴权请求，让 401 触发会话强制刷新。 */
+    private suspend fun syncStreamToken(account: SessionAccount, forceRefresh: Boolean): String? = try {
+        session.withApi(account) { api, token ->
+            // 关闭码 4001 说明服务端已判该令牌失效，`/auth/me` 会 401，
+            // withApi 随即刷新令牌并只重试一次；若令牌仍有效则返回原令牌。
+            if (forceRefresh) api.me(token)
+            token
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Log.w(TAG, "实时同步取令牌失败", e)
+        null
+    }
+
+    private suspend fun syncStreamCapabilities(account: SessionAccount): SyncCapabilitiesDto? = try {
+        session.withApi(account) { api, token -> api.capabilities(token) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Log.w(TAG, "实时同步能力探测失败", e)
+        null
     }
 
     /**

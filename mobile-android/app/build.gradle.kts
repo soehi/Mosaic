@@ -103,6 +103,10 @@ dependencies {
     androidTestImplementation(libs.zxing.core)
     // 冲突/快照回归测试直接构造 v2 payload 与 409 details。
     androidTestImplementation(libs.kotlinx.serialization.json)
+    // 实时同步传输的黑盒验收直接用 OkHttp 的 WebSocket（版本与 core 经 ktor 引入的一致）。
+    androidTestImplementation(libs.okhttp)
+    // 离线缓存只有 okio 3.16.2；声明它把 okhttp 传递要求的 3.16.1 提升到已缓存版本。
+    androidTestImplementation(libs.okio)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
