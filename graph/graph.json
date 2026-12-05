@@ -1850,7 +1850,7 @@
       "id": "N13",
       "title": "旧版移动端附件查看与下载",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "旧版移动端任务详情可看到附件清单，点击可下载校验并打开，解决手机上完全看不到附件的问题。",
       "contract": "1. 任务详情（小组件展开 ReadWidgetDetailAsync 路径）在备注之后列出该任务的附件：文件名与大小；无附件时不显示该区块（现状：GetAttachmentsAsync 已存在但无调用方，附件元数据已按快照投影落库）。\n2. 附件行点击触发下载：GET /v1/attachments/{attachmentId}（Bearer 访问令牌，服务端路由见 AttachmentEndpoints.cs:82），先写 .part 临时文件，校验 sizeBytes 与 SHA-256（附件表已有 sha256 列）后原子改名；校验失败或网络错误给出可见提示并保留重试入口，不产生半截文件。\n3. 下载成功后通过系统 Intent（FileProvider + ACTION_VIEW，按扩展名取 MIME）打开文件；无可用应用时提示已保存路径。\n4. 未登录、离线或附件已被删除（404）时提示明确原因；不实现上传（旧版客户端保持只读同步语义），不改服务端 v2 协议。\n5. 手机端要真正可用还依赖线上服务端升级到 0.1.9（0.1.8 缺 78af4f5 的附件提交修复），验收记录需注明线上版本。",
       "files": [
@@ -1873,7 +1873,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0，含附件清单渲染、下载校验成功/失败、404 提示用例；APK 在模拟器安装后手动核对附件区块与打开流程",
       "commit": "",
-      "note": "图外任务（CROSS-PLATFORM-ATTACHMENTS）",
+      "note": "2026-12-05 规划代理派发执行·N13（sonnet），独立工作树分支 graph/N13。",
       "parent": "LEGACY-PAIRING"
     },
     {
