@@ -46,13 +46,21 @@ class TaskRepository(private val database: MosaicDatabase) {
     fun observeConflict(): Flow<OutboxEntity?> =
         database.outboxDao().observeConflicts().map { it.firstOrNull() }
 
-    /** 清空本地缓存（任务、附件元数据、同步游标、outbox），不触碰令牌。 */
-    suspend fun clearCache() = database.withTransaction {
+    /**
+     * 清空当前账号库的本地数据：任务投影、附件元数据、同步游标/epoch（含 bootstrapped 基线）
+     * 与 outbox（含冲突项）。数据库文件本身按账号隔离，调用方只清理目标账号的库；
+     * 不触碰令牌与其他账号。清空同步状态后，下一次 [app.mosaic.tasks.core.sync.SyncRunner.run]
+     * 会走快照引导重新拉取。
+     */
+    suspend fun clearLocalData() = database.withTransaction {
         database.taskDao().clear()
         database.attachmentDao().clear()
         database.syncStateDao().clear()
         database.outboxDao().clear()
     }
+
+    /** 旧名保留：与 [clearLocalData] 等价。 */
+    suspend fun clearCache() = clearLocalData()
 
     companion object {
         /** SQLite LIKE 转义：用户输入的 `%`、`_`、`\` 作为字面量。 */
