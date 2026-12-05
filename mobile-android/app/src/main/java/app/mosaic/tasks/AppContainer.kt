@@ -76,23 +76,23 @@ class AppContainer(context: Context) {
             account = account,
             gate = syncGate,
         )
+        // 单项对账与前台同步共用 syncGate：冲突后自动对账不会和同步并发写回。
+        val coordinator = SyncCoordinator(
+            session = session,
+            account = account,
+            store = RoomSyncStore(database),
+            deviceIdentity = deviceIdentity,
+            outboxStore = RoomOutboxStore(database),
+            // 在同步锁内补齐“PUT 成功但引用未落库”的附件，再推送任务命令。
+            recoverAttachments = { attachments.recoverPending() },
+            gate = syncGate,
+        )
         AccountCache(
             account = account,
             repository = TaskRepository(database),
             writer = writer,
             outbox = database.outboxDao(),
-            syncRunner = SyncRunner(
-                coordinator = SyncCoordinator(
-                    session = session,
-                    account = account,
-                    store = RoomSyncStore(database),
-                    deviceIdentity = deviceIdentity,
-                    outboxStore = RoomOutboxStore(database),
-                    // 在同步锁内补齐“PUT 成功但引用未落库”的附件，再推送任务命令。
-                    recoverAttachments = { attachments.recoverPending() },
-                ),
-                mutex = syncGate,
-            ),
+            syncRunner = SyncRunner(coordinator = coordinator, mutex = syncGate),
             attachments = attachments,
         )
     }

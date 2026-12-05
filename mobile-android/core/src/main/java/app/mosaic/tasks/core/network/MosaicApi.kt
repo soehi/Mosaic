@@ -9,6 +9,7 @@ import app.mosaic.tasks.core.wire.AttachmentManifestDto
 import app.mosaic.tasks.core.wire.AuthPolicyDto
 import app.mosaic.tasks.core.wire.EmailCodeRequest
 import app.mosaic.tasks.core.wire.ForgotPasswordRequest
+import app.mosaic.tasks.core.wire.ItemLookupDto
 import app.mosaic.tasks.core.wire.LoginRequest
 import app.mosaic.tasks.core.wire.LogoutRequest
 import app.mosaic.tasks.core.wire.PairingClaimDto
@@ -116,6 +117,14 @@ class MosaicApi(
             "epoch" to epoch,
         ),
     )
+
+    /**
+     * `GET /v1/sync/items/{kind}/{key}`：单项对账读取服务端当前项与当前 epoch。
+     * 该项从未存在时服务端返回 404 `sync.item_not_found`（抛出 [ApiException]）；
+     * 墓碑项以 `deleted=true` 正常返回。
+     */
+    suspend fun currentItem(token: String, kind: String, key: String): ItemLookupDto =
+        getJson("v1/sync/items/${kind}/${key}", token)
 
     /**
      * `POST /v1/sync/changes`。body 由 [app.mosaic.tasks.core.sync.TaskCommands] 构造为
