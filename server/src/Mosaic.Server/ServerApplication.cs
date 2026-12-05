@@ -89,6 +89,7 @@ public static class ServerApplication
         builder.Services.AddSingleton<IAuthSessionValidator, AuthSessionValidator>();
         builder.Services.AddSingleton<IAuthenticationHistoryCleanup, AuthenticationHistoryCleanup>();
         builder.Services.AddSingleton<BackupService>();
+        builder.Services.AddSingleton<SyncStreamHub>();
         builder.Services.AddSingleton<SyncService>();
         builder.Services.AddSingleton<V2CommandExecutor>();
         builder.Services.AddSingleton<V2SnapshotService>();
@@ -135,6 +136,8 @@ public static class ServerApplication
 
         await new DatabaseMigrator(database, timeProvider).ApplyAsync().ConfigureAwait(false);
 
+        // The stream endpoint implements its own text ping/pong and idle policy.
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.Zero });
         app.UseMosaicPipeline();
         app.MapAuthEndpoints();
         app.MapDeviceEndpoints();

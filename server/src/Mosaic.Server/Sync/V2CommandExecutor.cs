@@ -8,7 +8,7 @@ using Mosaic.Server.Http;
 namespace Mosaic.Server.Sync;
 
 /// <summary>Whole aggregate command executor with permanent per-device receipts.</summary>
-public sealed class V2CommandExecutor(Database database, TimeProvider timeProvider, IAttachmentStagingStore? staging = null)
+public sealed class V2CommandExecutor(Database database, TimeProvider timeProvider, SyncStreamHub stream, IAttachmentStagingStore? staging = null)
 {
     private readonly TimeProvider clock = timeProvider;
     private readonly IAttachmentStagingStore? staging = staging;
@@ -19,7 +19,7 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
         var digest = V2Validation.Digest(command);
         var operationId = command.ClientOperationId!;
         _ = command.IdempotencyKey;
-        return await database.WriteAsync(async (connection, tx, ct) =>
+        var receipt = await database.WriteAsync(async (connection, tx, ct) =>
         {
             var old = await V2State.FindReceiptAsync(connection, tx, userId, operationId, deviceId, ct).ConfigureAwait(false);
             if (old is not null)
@@ -106,6 +106,36 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
             var result = new V2Receipt(operationId, digest, "applied", mainRevision, ack, ack, currentItem, changes, Epoch: state.Epoch);
             return await SaveReceiptAsync(connection, tx, userId, deviceId, command, result, now, ct).ConfigureAwait(false);
         }, token).ConfigureAwait(false);
+
+        if (!receipt.Replayed && receipt.Changes.Count > 0)
+        {
+            // Change frames carry task keys only. Attachment changes use the owning task
+            // key instead of the attachment id, so one command emits the task once.
+            var keys = receipt.Changes
+                .Select(change => BroadcastKey(change, command))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var cursor = long.Parse(receipt.AckCursor, NumberStyles.Integer, CultureInfo.InvariantCulture);
+            var epoch = receipt.Epoch ?? receipt.Changes[^1].Epoch;
+            stream.BroadcastChange(userId, epoch, cursor, keys, deviceId, clock.GetUtcNow());
+        }
+
+        return receipt;
+    }
+
+    private const string AttachmentKind = "attachment";
+
+    private static string BroadcastKey(PageChange change, V2SyncCommand command)
+    {
+        if (change.Kind != AttachmentKind) return change.Key;
+        if (change.Payload is { ValueKind: JsonValueKind.Object } payload
+            && payload.TryGetProperty("taskId", out var taskId)
+            && taskId.ValueKind == JsonValueKind.String)
+        {
+            return SyncStreamHub.TaskKey(taskId.GetString());
+        }
+
+        return SyncStreamHub.TaskKey(V2Validation.TaskId(command.Payload, command.Key!, command.Deleted));
     }
 
     private static async Task<V2Receipt> SaveReceiptAsync(SqliteConnection connection, SqliteTransaction tx, string userId,

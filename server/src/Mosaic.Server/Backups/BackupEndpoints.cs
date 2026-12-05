@@ -29,11 +29,20 @@ public static class BackupEndpoints
             var snapshot = await backups.GetAsync(user.Id, snapshotId, token).ConfigureAwait(false) ?? throw NotFound();
             return Results.Ok(SnapshotDto(snapshot));
         });
-        app.MapPost("/v1/backups/{snapshotId}/restore", async (string snapshotId, HttpContext http, SessionService sessions, BackupService backups, CancellationToken token) =>
+        app.MapPost("/v1/backups/{snapshotId}/restore", async (string snapshotId, HttpContext http, SessionService sessions, BackupService backups, SyncService sync, SyncStreamHub stream, CancellationToken token) =>
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
             _ = await backups.GetAsync(user.Id, snapshotId, token).ConfigureAwait(false) ?? throw NotFound();
             await backups.RecordRestoreAsync(user.Id, snapshotId, token).ConfigureAwait(false);
+
+            // Restore is a whole-account change: empty keys tell every connected client
+            // to pull the full range at the post-restore cursor.
+            if (stream.HasConnections(user.Id))
+            {
+                var state = await sync.StreamStateAsync(user.Id, token).ConfigureAwait(false);
+                stream.BroadcastChange(user.Id, state.Epoch, state.Cursor, [], string.Empty);
+            }
+
             return Results.Ok(new { restored = true, snapshotId });
         });
     }

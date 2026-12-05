@@ -19,9 +19,42 @@ public static class SyncEndpoints
                 protocol = 2, minClientProtocol = 2, epoch = state.Epoch,
                 migrationState = SyncService.MigrationStateForWire(state.MigrationState),
                 migrationStateDetail = state.MigrationState,
-                features = new[] { "commands", "reconcile", "materializedSnapshots", "attachmentVersions", "legacyRead", "taskVersions" },
+                features = new[] { "commands", "reconcile", "materializedSnapshots", "attachmentVersions", "legacyRead", "taskVersions", "stream" },
                 legacyWritesAccepted = false, serverVersion = HealthEndpoints.Version,
             });
+        });
+
+        // Live change notification: the socket carries only epoch/cursor/keys hints and
+        // every write still goes through the HTTP command and pull endpoints.
+        app.MapGet("/v1/sync/stream", async (HttpContext http, SessionService sessions, SyncService sync, SyncStreamHub stream, CancellationToken token) =>
+        {
+            var principal = await AuthSupport.RequirePrincipalAsync(http, sessions).ConfigureAwait(false);
+            if (!http.WebSockets.IsWebSocketRequest)
+                throw new ApiException(426, "sync.stream_upgrade_required", "该端点只接受 WebSocket 升级请求。");
+
+            var connection = new StreamConnection(principal.SessionId, http.RequestAborted);
+            if (!stream.TryReserve(principal.User.Id, connection))
+                throw new ApiException(429, "sync.stream_too_many_connections", "同一账号最多 4 条实时同步连接。", retryAfterSeconds: 5);
+
+            try
+            {
+                var state = await sync.StreamStateAsync(principal.User.Id, token).ConfigureAwait(false);
+                var socket = await http.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+                connection.Attach(socket);
+                await stream.RunAsync(
+                    connection,
+                    new StreamHello(state.Epoch, state.Cursor, HealthEndpoints.Version),
+                    http.RequestAborted).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (connection.Socket is null) connection.Dispose();
+                throw;
+            }
+            finally
+            {
+                stream.Release(principal.User.Id, connection);
+            }
         });
 
         app.MapPost("/v1/sync/changes", async (JsonElement body, HttpContext http, SessionService sessions, V2CommandExecutor executor, CancellationToken token) =>

@@ -10,7 +10,7 @@ using Mosaic.Server.Http;
 namespace Mosaic.Server.Sync;
 
 /// <summary>Cursor/floor reads and protected legacy import.</summary>
-public sealed class SyncService(Database database, TimeProvider timeProvider, ILogger<SyncService> logger)
+public sealed class SyncService(Database database, TimeProvider timeProvider, ILogger<SyncService> logger, SyncStreamHub stream)
 {
     public const int MaxPageSize = 200;
 
@@ -128,6 +128,15 @@ public sealed class SyncService(Database database, TimeProvider timeProvider, IL
                 r.IsDBNull(r.GetOrdinal("current_revision")) ? null : new CurrentItemDto(r.Str("kind"), r.Str("item_key"), r.Long("current_revision"), r.Flag("current_deleted"), V2State.Parse(r.NullableStr("current_payload")), []),
                 r.Str("source"), r.NullableStr("provenance_json"), r.Str("id"), V2State.Parse(r.NullableStr("local_payload_json")), r.Long("local_client_revision")), ct, ("$user", userId)).ConfigureAwait(false), token).ConfigureAwait(false);
 
+    public async Task<SyncStreamState> StreamStateAsync(string userId, CancellationToken token)
+    {
+        var capabilities = await CapabilitiesAsync(userId, token).ConfigureAwait(false);
+        if (capabilities.MigrationState == "legacy") return new SyncStreamState(string.Empty, 0);
+        var cursor = await database.ReadAsync(async (connection, ct) =>
+            (await V2State.TryLoadAsync(connection, null, userId, ct).ConfigureAwait(false))?.Cursor ?? 0, token).ConfigureAwait(false);
+        return new SyncStreamState(capabilities.Epoch, cursor);
+    }
+
     public async Task<MigrationResult> ImportAsync(string userId, BackupSnapshot snapshot, CancellationToken token)
     {
         var archiveId = snapshot.Manifest.SnapshotId;
@@ -138,17 +147,22 @@ public sealed class SyncService(Database database, TimeProvider timeProvider, IL
         var items = snapshot.Items.Select(NormalizeArchiveItem).ToArray();
         if (items.Select(item => (item.Kind, item.Key)).Distinct().Count() != items.Length)
             throw new ApiException(400, "backup.archive_invalid", "归档包含重复项目键，未执行迁移。");
-        return await database.WriteAsync(async (connection, tx, ct) =>
+        var outcome = await database.WriteAsync(async (connection, tx, ct) =>
         {
             var saved = await connection.ScalarAsync(tx, "SELECT import_state FROM legacy_backup_archives WHERE id=$id AND user_id=$user", ct,
                 ("$id", archiveId), ("$user", userId)).ConfigureAwait(false) as string;
             if (saved is null) throw new ApiException(404, "backup.archive_not_found", "legacy 备份归档不存在。");
-            if (saved != "pending") return JsonSerializer.Deserialize<MigrationResult>(saved, V2Json.Options)!;
+            if (saved != "pending")
+            {
+                var replayed = JsonSerializer.Deserialize<MigrationResult>(saved, V2Json.Options)!;
+                return new ImportOutcome(replayed, replayed.Epoch, 0, []);
+            }
 
             var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
             await V2State.EstablishBaselineAsync(connection, tx, userId, deviceId, now, ct).ConfigureAwait(false);
             var state = await V2State.LoadAsync(connection, tx, userId, ct).ConfigureAwait(false);
             var cursor = state.Cursor;
+            var migratedKeys = new HashSet<string>(StringComparer.Ordinal);
             // A historical (pre-v2) backup is only a review source when its stored content
             // digest still matches the item rows. A tampered or half-written backup is skipped
             // so corrupt payloads never become migration candidates.
@@ -170,6 +184,7 @@ public sealed class SyncService(Database database, TimeProvider timeProvider, IL
                 if (current is null && CanRegister(item) && !await V2State.HasPendingMigrationAsync(connection, tx, userId, item.Kind, item.Key, ct).ConfigureAwait(false))
                 {
                     await MigrateItemAsync(connection, tx, userId, deviceId, item, archiveId, state.Epoch, ++cursor, now, ct).ConfigureAwait(false);
+                    migratedKeys.Add(item.Key);
                     imported++;
                 }
                 else
@@ -183,9 +198,18 @@ public sealed class SyncService(Database database, TimeProvider timeProvider, IL
             var result = new MigrationResult(state.Epoch, imported, conflicts, unchanged);
             await connection.ExecuteAsync(tx, "UPDATE legacy_backup_archives SET import_state=$result WHERE id=$id AND user_id=$user", ct,
                 ("$id", archiveId), ("$user", userId), ("$result", JsonSerializer.Serialize(result, V2Json.Options))).ConfigureAwait(false);
-            return result;
+            return new ImportOutcome(result, state.Epoch, cursor, [.. migratedKeys]);
         }, token).ConfigureAwait(false);
+
+        if (outcome.Keys.Length > 0)
+        {
+            stream.BroadcastChange(userId, outcome.Epoch, outcome.Cursor, outcome.Keys, deviceId, timeProvider.GetUtcNow());
+        }
+
+        return outcome.Result;
     }
+
+    private sealed record ImportOutcome(MigrationResult Result, string Epoch, long Cursor, string[] Keys);
 
     internal static string LegacyKey(string kind, string key) => kind == V2Validation.TaskKind
         ? V2Validation.TaskId(default, key, true).ToLowerInvariant() : key;
@@ -374,3 +398,4 @@ public sealed record SyncChangeRequest(string? DeviceId, string? Kind, string? K
 public sealed record SyncChange(long Seq, long ServerRevision, string Kind, string Key, bool Deleted, JsonElement? Payload, string DeviceId, long CreatedAt);
 public sealed record SyncPullResult(IReadOnlyList<PageChange> Changes, long Cursor, bool HasMore, long Floor, string? Epoch = null, string? SnapshotId = null);
 public sealed record MigrationResult(string Epoch, int Imported, int Conflicts, int Unchanged);
+public sealed record SyncStreamState(string Epoch, long Cursor);

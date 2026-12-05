@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using Mosaic.Server.Auth;
 using Mosaic.Server.Http;
+using Mosaic.Server.Sync;
 
 namespace Mosaic.Server.Attachments;
 
@@ -43,6 +44,8 @@ public static class AttachmentEndpoints
             HttpContext http,
             SessionService sessions,
             AttachmentService attachments,
+            SyncService sync,
+            SyncStreamHub stream,
             CancellationToken cancellationToken) =>
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
@@ -64,6 +67,15 @@ public static class AttachmentEndpoints
                 http.Request.ContentLength,
                 http.Request.Headers["X-Mosaic-Sha256"],
                 cancellationToken).ConfigureAwait(false);
+
+            // The staging row is committed by SaveAsync; notify the account after the
+            // transaction succeeds so clients pull the new attachment manifest.
+            if (stream.HasConnections(user.Id))
+            {
+                var state = await sync.StreamStateAsync(user.Id, cancellationToken).ConfigureAwait(false);
+                stream.BroadcastChange(user.Id, state.Epoch, state.Cursor, [SyncStreamHub.TaskKey(result.Item.TaskId)], string.Empty);
+            }
+
             return Results.Json(
                 new
                 {

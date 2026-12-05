@@ -83,6 +83,12 @@ public sealed class ServerOptions
 
     public int SyncSnapshotRetention { get; set; } = 20;
 
+    /// <summary>Interval between server text pings on /v1/sync/stream.</summary>
+    public int SyncStreamHeartbeatSeconds { get; set; } = 25;
+
+    /// <summary>Close an idle /v1/sync/stream connection after this many seconds without a client frame.</summary>
+    public int SyncStreamIdleTimeoutSeconds { get; set; } = 60;
+
     /// <summary>Test seam: a deterministic clock.</summary>
     public TimeProvider? TimeProvider { get; set; }
 
@@ -127,6 +133,8 @@ public sealed class ServerOptions
             SyncTombstoneSeconds = Number(configuration, "MOSAIC_SYNC_TOMBSTONE_DAYS", 365) * 24 * 60 * 60,
             SyncReceiptMaxPerUser = Number(configuration, "MOSAIC_SYNC_RECEIPT_MAX_PER_USER", 100_000),
             SyncSnapshotRetention = (int)Number(configuration, "MOSAIC_SYNC_SNAPSHOT_RETENTION", 20),
+            SyncStreamHeartbeatSeconds = (int)Number(configuration, "MOSAIC_SYNC_STREAM_HEARTBEAT_SECONDS", 25),
+            SyncStreamIdleTimeoutSeconds = (int)Number(configuration, "MOSAIC_SYNC_STREAM_IDLE_SECONDS", 60),
             TrustedProxies = (Text(configuration, "MOSAIC_TRUSTED_PROXIES") ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             Email = new EmailSettings
@@ -200,6 +208,11 @@ public sealed class ServerOptions
         if (MaxRequestBodyBytes < 1024)
         {
             throw new InvalidOperationException("MOSAIC_MAX_BODY_BYTES 太小。");
+        }
+
+        if (SyncStreamHeartbeatSeconds < 1 || SyncStreamIdleTimeoutSeconds < 1)
+        {
+            throw new InvalidOperationException("实时同步心跳与空闲超时必须是正整数秒。");
         }
 
         if (AttachmentMaxBytes < 1 || AttachmentQuotaBytes < AttachmentMaxBytes)
