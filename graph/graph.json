@@ -1095,7 +1095,7 @@
       "id": "DELIVERY-SERVER",
       "title": "Coolify 服务镜像部署",
       "type": "task",
-      "status": "check",
+      "status": "review",
       "goal": "核对工作分支构建、持久卷和线上行为。",
       "contract": "Coolify 以约定的工作分支构建并保留持久卷。上线后验证健康、同步和下载文件。",
       "files": [
@@ -1114,7 +1114,7 @@
       ],
       "accept": "核对 Coolify 部署提交，以测试账号验证登录和同步，并比对下载页 APK 的 SHA-256。",
       "commit": "",
-      "note": "服务端 0.1.2 留有 Coolify 部署记录。现行分支版本待线上行为核对。 2026-12-04 SERVER-OPS 复核发现部署端口冲突：server/src/Mosaic.Server/appsettings.json:2 的 Urls=http://0.0.0.0:5080 优先于 ASPNETCORE_URLS，而 Dockerfile:15/27/30-31 与 docker-compose.yaml:7-8/20-21 使用 8080，容器内 /health 会落空、健康检查失败。本节点需统一 Urls 或改为环境变量覆盖。 2026-12-04 复核·DELIVERY-SERVER（opus，基准 67e87be）判定不过，两处阻断缺陷。A 端口：server/src/Mosaic.Server/appsettings.json:2 的 Urls=http://0.0.0.0:5080 压过 Dockerfile:15 的 ASPNETCORE_URLS=8080，Dockerfile:30-31 与 compose:20-25 的 --healthcheck 探测 8080 退出 1，实测 --healthcheck 在 5080 才退出 0；非前缀 URLS 环境变量可覆盖。B 下载/配对：Dockerfile:23 只复制 mosaic-mobile-0.3.6-release.apk，deploy/release.json:3 指向 0.3.17，镜像内 GET /device/mobile.apk 返回 404、POST /v1/mobile/pairing/start 返回 503 mobile.unavailable；0.3.17 APK 哈希 5170e5bc…cd451 与清单一致。契约一离线部分成立（README:98 工作分支、compose:17-18/27-28 命名卷、Dockerfile:16/28 数据落卷）。缺项：Coolify 面板实际分支/提交、真实重建后卷保留、线上登录同步、下载页哈希与线上 health/assetlinks、根 Dockerfile 未复制 APK。证据 artifacts/graph-review/DELIVERY-SERVER/。 2026-12-04 修复提交 91f61f1（分支 worktree-agent-aa55f9686dfa6c050）：两份 compose 与两个 Dockerfile 增加非前缀 URLS=http://0.0.0.0:8080；镜像同批复制 release.json/assetlinks.json/mosaic-mobile-*-release.apk 并设置 MOSAIC_MOBILE_RELEASE_MANIFEST。复核2·DELIVERY-SERVER（opus）本地独立验证通过：仅 ASPNETCORE_URLS 时仍监听 5080，URLS=18080 时监听 18080、/health 200；模拟镜像目录下载 200、哈希 5170e5bc…cd451 与清单一致、assetlinks 指纹一致、配对 401；改前布局复现 404/503；build 0 警告 0 错误、Logging+AdminHealth 13/13。缺项：本机无 docker，未做真实镜像构建与容器 HEALTHCHECK；无 Coolify 访问，线上分支/提交、容器 healthy、登录同步、下载页哈希未验证；线上需保留 MOSAIC_PUBLIC_URL=https://mosaic.bansonic.top 与 MOSAIC_TRUSTED_PROXIES，否则下载仍 404、配对仍 503。保持 check。"
+      "note": "2026-12-05 线上已部署核验：/health=0.1.9、/device/mobile.apk 与仓库 0.3.17 包 sha256 一致（5170e5bc…）、POST /v1/mobile/pairing/start 返回 auth.required 非 503、Coolify 应用 running:healthy。待复核·DELIVERY-SERVER（opus）独立核对。"
     },
     {
       "id": "DELIVERY-ANDROID",
@@ -1633,7 +1633,7 @@
       "id": "N5",
       "title": "服务端实时同步通道（WebSocket 变更通知）",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "服务端在账号内任何写入提交后，向该账号所有在线连接推送变更通知，客户端据此立即拉取。",
       "contract": "1. 新增 GET /v1/sync/stream，只接受 WebSocket 升级请求；必须携带与 /v1/sync/* 相同鉴权的有效 Bearer 访问令牌，否则 401；同一账号并发连接上限 4 条，超出在升级前返回 429；GET /v1/sync/capabilities 的 features 增加 \"stream\"。\n2. 连接建立后立即发送文本帧 {\"type\":\"hello\",\"protocol\":1,\"epoch\":<string>,\"cursor\":<long>,\"features\":[\"stream\"],\"serverVersion\":<string>}；此后该账号任何已提交写入（v2 命令成功或冲突、快照恢复、旧版迁移导入、附件暂存/提交/删除、任务版本恢复）完成后，向该账号所有连接广播 {\"type\":\"change\",\"epoch\":<string>,\"cursor\":<long>,\"keys\":[<string>...],\"originDeviceId\":<string>,\"at\":<ISO8601 UTC>}，keys 为本次写入涉及的任务键（可为空数组），cursor 为写入后的账号游标。\n3. 消息不携带任何任务内容，客户端只据此触发既有 pull；服务端每 25 秒发送 {\"type\":\"ping\",\"at\":<ISO8601 UTC>}，60 秒内没有收到任何客户端帧则关闭连接（关闭码 1001）；客户端帧 {\"type\":\"pong\"} 被接受，其它文本帧返回 {\"type\":\"error\",\"code\":\"sync.stream_unknown_message\"} 且保持连接；令牌失效时以关闭码 4001 关闭。心跳间隔与空闲超时可在 ServerOptions 配置，测试使用短值。\n4. 写入事务失败或回滚时不广播；hub 为单例并按 userId 隔离，不跨账号泄漏；不改变现有 HTTP 同步端点的行为与响应。",
       "files": [
@@ -1655,7 +1655,7 @@
       ],
       "accept": "dotnet build server/Mosaic.Server.sln -c Release 与 dotnet test server/tests/Mosaic.Server.Tests -c Release 均退出码 0；新增用例覆盖未认证 401、首帧 hello、同账号写入后收到 change 且 keys 与 cursor 正确、originDeviceId 透传、ping 与空闲关闭、超过 4 条连接 429、跨账号不收到通知",
       "commit": "",
-      "note": "2026-12-05 规划代理派发执行·N5（sonnet），独立工作树分支 graph/N5。",
+      "note": "2026-12-05 任命复核·N5（opus），基准 85f52b3。",
       "parent": "SERVER-SYNC"
     },
     {
