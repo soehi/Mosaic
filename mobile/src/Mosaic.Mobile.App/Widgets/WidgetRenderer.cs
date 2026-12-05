@@ -159,6 +159,20 @@ internal static class WidgetRenderer
         }
     }
 
+    /// <summary>Asks one instance to rebuild its list rows, e.g. after a download status change.</summary>
+    public static void NotifyRowsChanged(Context context, int appWidgetId)
+    {
+        var manager = AppWidgetManager.GetInstance(context);
+        if (manager is null || appWidgetId < 0)
+        {
+            return;
+        }
+
+#pragma warning disable CA1422
+        manager.NotifyAppWidgetViewDataChanged(appWidgetId, Resource.Id.widget_list);
+#pragma warning restore CA1422
+    }
+
     private static bool IsSignedOut(CardModel model) =>
         model.State is CardState.NeedsConfiguration or CardState.NeedsSignIn or CardState.SessionExpired;
 

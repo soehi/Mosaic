@@ -37,14 +37,21 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
 
     /// <summary>
     /// Queues a read-only attachment download. It runs off the Launcher's broadcast
-    /// budget so a slow link cannot trip the widget's ANR window.
+    /// budget so a slow link cannot trip the widget's ANR window. The widget id and task
+    /// key are carried along so the worker can report progress in that widget's detail.
     /// </summary>
-    internal static void EnqueueAttachmentDownload(Context context, string attachmentId, string owner)
+    internal static void EnqueueAttachmentDownload(Context context, int widgetId, Guid? taskId, string attachmentId, string owner)
     {
-        var input = new Data.Builder()
+        var inputBuilder = new Data.Builder()
+            .PutInt(WidgetActionReceiver.ExtraWidgetId, widgetId)
             .PutString(ExtraAttachmentId, attachmentId)
-            .PutString(WidgetActionReceiver.ExtraOwner, owner)
-            .Build();
+            .PutString(WidgetActionReceiver.ExtraOwner, owner);
+        if (taskId is { } taskKey)
+        {
+            inputBuilder.PutString(AttachmentActionCodec.ExtraTaskKey, taskKey.ToString("D"));
+        }
+
+        var input = inputBuilder.Build();
         var request = new OneTimeWorkRequest.Builder(typeof(WidgetTaskActionWorker)).SetInputData(input).Build();
         WorkManager.GetInstance(context).EnqueueUniqueWork(
             UniqueWorkPrefix + "attachment." + owner + "." + attachmentId, ExistingWorkPolicy.Replace!, request);
@@ -54,7 +61,10 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
     {
         if (InputData.GetString(ExtraAttachmentId) is { Length: > 0 } attachmentId)
         {
-            return DownloadAttachment(attachmentId);
+            var widgetId = InputData.GetInt(WidgetActionReceiver.ExtraWidgetId, -1);
+            Guid? attachmentTaskId = Guid.TryParse(InputData.GetString(AttachmentActionCodec.ExtraTaskKey), out var parsedTask)
+                ? parsedTask : null;
+            return DownloadAttachment(attachmentId, widgetId, attachmentTaskId);
         }
 
         if (!Guid.TryParse(InputData.GetString(ExtraTaskId), out var taskId))
@@ -95,7 +105,7 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
         }
     }
 
-    private Result DownloadAttachment(string attachmentId)
+    private Result DownloadAttachment(string attachmentId, int widgetId, Guid? taskId)
     {
         var owner = InputData.GetString(WidgetActionReceiver.ExtraOwner);
         if (string.IsNullOrEmpty(owner))
@@ -106,7 +116,7 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
         try
         {
             var result = WidgetRuntime
-                .DownloadAndOpenAttachmentAsync(ApplicationContext, attachmentId, owner, CancellationToken.None)
+                .DownloadAndOpenAttachmentAsync(ApplicationContext, attachmentId, owner, widgetId, taskId, CancellationToken.None)
                 .GetAwaiter().GetResult();
             if (result.IsSuccess)
             {

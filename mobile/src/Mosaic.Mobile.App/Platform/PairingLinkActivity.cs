@@ -13,6 +13,9 @@ public sealed class PairingLinkActivity : Activity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        // Only a visible screen can host the Android 13+ notification prompt; the app
+        // has no main activity, so the two foreground entry points ask once.
+        WidgetRuntime.RequestNotificationPermissionOnce(this);
         try
         {
             if (Intent?.Action == Intent.ActionView && !PairingRunner.TryStart(this, Intent.DataString))

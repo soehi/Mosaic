@@ -31,9 +31,12 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
     private IReadOnlyList<CardTaskRow> _rows = [];
     private IReadOnlyList<AttachmentMetadata> _attachments = [];
     private (string Title, string Notes)? _detail;
+    private WidgetDownloadStatus? _status;
     private bool _archived;
 
-    public int Count => detailId is not null ? 1 + _attachments.Count : _rows.Count == 0 ? 1 : _rows.Count;
+    public int Count => detailId is not null
+        ? 1 + (_status is null ? 0 : 1) + _attachments.Count
+        : _rows.Count == 0 ? 1 : _rows.Count;
     public bool HasStableIds => true;
     public RemoteViews? LoadingView => null;
     public int ViewTypeCount => 3;
@@ -49,6 +52,7 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         {
             _detail = MobileServices.Kernel.ReadWidgetDetailAsync(taskId, owner, CancellationToken.None).GetAwaiter().GetResult();
             _attachments = MobileServices.Kernel.ReadWidgetAttachmentsAsync(taskId, owner, CancellationToken.None).GetAwaiter().GetResult();
+            _status = WidgetDownloadStatusStore.Read(context, widgetId, taskId);
             return;
         }
 
@@ -61,7 +65,13 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
     {
         if (detailId is { } taskId)
         {
-            return position <= 0 ? DetailRow() : AttachmentRow(taskId, position - 1);
+            if (_status is { } status && position <= 0)
+            {
+                return StatusRow(status);
+            }
+
+            var offset = _status is null ? 0 : 1;
+            return position - offset <= 0 ? DetailRow() : AttachmentRow(taskId, position - offset - 1);
         }
 
         var rows = _rows;
@@ -94,7 +104,30 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         return views;
     }
 
-    /// <summary>The notes header row that always occupies position 0 of the detail.</summary>
+    /// <summary>
+    /// The latest attachment download state, rendered first so a background worker
+    /// can report progress without any notification permission. Reuses the detail
+    /// row layout; the row has no click action.
+    /// </summary>
+    private RemoteViews StatusRow(WidgetDownloadStatus status)
+    {
+        var views = new RemoteViews(context.PackageName, Resource.Layout.widget_task_detail_row);
+        views.SetTextViewText(Resource.Id.widget_detail_title, StatusText(status));
+        views.SetTextViewText(Resource.Id.widget_detail_notes, string.Empty);
+        return views;
+    }
+
+    private string StatusText(WidgetDownloadStatus status) => status.State switch
+    {
+        WidgetDownloadState.Completed => string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            context.GetString(Resource.String.attachment_status_saved), status.FileName ?? status.AttachmentId),
+        WidgetDownloadState.Failed => string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            context.GetString(Resource.String.attachment_status_failed),
+            status.Reason ?? context.GetString(Resource.String.attachment_status_reason_failed)),
+        _ => context.GetString(Resource.String.attachment_status_downloading),
+    };
+
+    /// <summary>The notes header row that occupies position 0 of the detail, or 1 when a download status row is present.</summary>
     private RemoteViews DetailRow()
     {
         var detail = new RemoteViews(context.PackageName, Resource.Layout.widget_task_detail_row);
@@ -133,7 +166,14 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
     {
         if (detailId is not null)
         {
-            return position <= 0 || position - 1 >= _attachments.Count ? 0 : HashId(_attachments[position - 1].Id);
+            if (_status is not null && position <= 0)
+            {
+                return 1;
+            }
+
+            var offset = _status is null ? 0 : 1;
+            var normalized = position - offset;
+            return normalized <= 0 || normalized - 1 >= _attachments.Count ? 0 : HashId(_attachments[normalized - 1].Id);
         }
 
         var rows = _rows;

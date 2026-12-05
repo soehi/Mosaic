@@ -35,6 +35,7 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
         var widgetId = intent.GetIntExtra(ExtraWidgetId, -1);
         if (intent.Action == ActionRefresh)
         {
+            WidgetDownloadStatusStore.Clear(appContext, widgetId);
             ForgetWidget(widgetId);
             WidgetRefreshWorker.Enqueue(appContext);
             return;
@@ -42,6 +43,7 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
 
         if (intent.Action == ActionCollapse)
         {
+            WidgetDownloadStatusStore.Clear(appContext, widgetId);
             ForgetWidget(widgetId);
             WidgetRuntime.CollapseTask(appContext, widgetId);
             return;
@@ -49,6 +51,7 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
 
         if (intent.Action == ActionToggleArchived)
         {
+            WidgetDownloadStatusStore.Clear(appContext, widgetId);
             ForgetWidget(widgetId);
             WidgetRuntime.ToggleArchived(appContext, widgetId);
             return;
@@ -68,8 +71,11 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
             if (widgetId >= 0 && !string.IsNullOrEmpty(attachmentOwner))
             {
                 ForgetWidget(widgetId);
-                WidgetTaskActionWorker.EnqueueAttachmentDownload(appContext, attachmentRequest.AttachmentId, attachmentOwner);
-                WidgetRuntime.ShowToast(appContext, appContext.GetString(Resource.String.attachment_downloading));
+                WidgetDownloadStatusStore.MarkDownloading(appContext, widgetId,
+                    attachmentRequest.TaskKey, attachmentRequest.AttachmentId);
+                WidgetRenderer.NotifyRowsChanged(appContext, widgetId);
+                WidgetTaskActionWorker.EnqueueAttachmentDownload(appContext, widgetId,
+                    attachmentRequest.TaskKey, attachmentRequest.AttachmentId, attachmentOwner);
             }
             return;
         }
@@ -90,6 +96,7 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
             if (LastTaps.Remove(widgetId, out var firstTap) && firstTap.Owner == owner
                 && firstTap.TaskId == taskId && now - firstTap.Time <= DoubleTapWindowMs)
             {
+                WidgetDownloadStatusStore.Clear(appContext, widgetId);
                 _ = ExpandAsync(appContext, widgetId, owner, taskId, GoAsync());
             }
             else
@@ -101,6 +108,7 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
 
         if (CardActionCodec.TryParseTaskAction(action, out var taskAction))
         {
+            WidgetDownloadStatusStore.Clear(appContext, widgetId);
             if (taskAction == TaskAction.Archive) ForgetWidget(widgetId);
             WidgetTaskActionWorker.Enqueue(appContext, taskId, taskAction, owner, desiredCompletion);
         }

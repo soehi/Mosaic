@@ -48,7 +48,11 @@ public sealed class TaskWidgetProvider : AppWidgetProvider
         {
             WidgetActionReceiver.ForgetWidget(id);
             WidgetRuntime.ForgetWidget(id);
-            if (context is not null) WidgetPageStore.Remove(context, id);
+            if (context is not null)
+            {
+                WidgetPageStore.Remove(context, id);
+                WidgetDownloadStatusStore.Clear(context, id);
+            }
         }
     }
 

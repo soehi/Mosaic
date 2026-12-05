@@ -39,6 +39,7 @@ public sealed class ScanActivity : ComponentActivity
         if (ContextCompat.CheckSelfPermission(this, Manifest.Permission.Camera) == Permission.Granted)
         {
             StartCamera();
+            WidgetRuntime.RequestNotificationPermissionOnce(this);
         }
         else
         {
@@ -193,6 +194,7 @@ public sealed class ScanActivity : ComponentActivity
         {
             ShowPasteFallback("相机权限被拒绝，请粘贴链接继续。");
         }
+        WidgetRuntime.RequestNotificationPermissionOnce(this);
     }
 
     protected override void OnDestroy()

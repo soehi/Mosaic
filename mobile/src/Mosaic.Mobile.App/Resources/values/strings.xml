@@ -48,4 +48,15 @@
   <string name="attachment_offline">Offline, attachment cannot be downloaded now</string>
   <string name="attachment_too_large">Attachment is larger than recorded, download refused</string>
   <string name="attachment_verification_failed">Attachment failed size or checksum verification and was discarded, tap again to retry</string>
+  <string name="attachment_notification_channel">Attachment downloads</string>
+  <string name="attachment_notification_channel_description">Widget attachment download progress and results</string>
+  <string name="attachment_notification_downloading_title">Downloading attachment</string>
+  <string name="attachment_notification_downloaded_title">Attachment downloaded</string>
+  <string name="attachment_notification_downloaded_text">Downloaded %1$s</string>
+  <string name="attachment_notification_failed_title">Attachment download failed</string>
+  <string name="attachment_notification_retry">Retry</string>
+  <string name="attachment_status_downloading">Downloading…</string>
+  <string name="attachment_status_saved">Saved {0}</string>
+  <string name="attachment_status_failed">Download failed: {0}</string>
+  <string name="attachment_status_reason_failed">could not complete the download</string>
 </resources>
