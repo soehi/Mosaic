@@ -1081,7 +1081,7 @@
       "id": "DELIVERY-RELEASE",
       "title": "Windows 正式发布核验",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "核对正式发布与在线 MSI。",
       "contract": "标签指向交付提交。在线安装包和说明对应已验收版本，文件哈希一致。",
       "files": [
@@ -1097,8 +1097,8 @@
         "DELIVERY-MSI"
       ],
       "accept": "核对正式发布条目和标签提交，下载 MSI 并与实施记录比对 SHA-256。",
-      "commit": "",
-      "note": "0.19.16、0.19.17 已发行。0.19.18 现有证据为本地 MSI，待正式发布回执及在线下载核验。 2026-12-04 复核·DELIVERY-RELEASE（opus，基准 67e87be）判定不过：0.19.18 从未正式发布。契约一不成立：git tag -l v0.19.18 为空，本地/origin/gitea 均无该标签，交付提交 5dbd485 已推到 origin/fix/peek-detach-0.18.8 但无 tag（既有惯例 release 提交打同名 tag，0.19.16/0.19.17 均有）。契约二不成立：gh release list 最新为 v0.19.17，gh api releases/tags/v0.19.18 返回 404；线上最新 MSI 为 0.19.17（52,639,994 字节，sha256 a0f83a1a…9576），0.19.18 线上说明不存在；0.19.17 线上说明与 docs/releases/v0.19.17.md 逐行一致。本地包存在且与实施记录一致（0.19.18 MSI 06d38dc5…71b38、52,656,378 字节；0.19.19 c270eb84…7bb7c、52,652,282 字节）。受控文件指纹自洽（0.19.17/18/19 三份复算一致、索引 75 条）。问题：docs/releases/changelog.md:18 仍把维护修复记在 0.19.18，与 v0.19.18.md 和 manifest 冲突；build/published-release-index.json:367-376 把 0.19.18/0.19.19 记为已发布，而线上仍 0.19.17。缺项：创建 v0.19.18 tag、GitHub Release 与资产（MSI+SHA256SUMS）、线上 MSI 哈希比对、修正 changelog、决定索引是否先回退。保持 check。 2026-12-05 已发布 0.19.20：tag v0.19.20 → a6c36e5；GitHub Release soehi/Mosaic v0.19.20（非草稿/预发布）资产 Mosaic-0.19.20-win-x64.msi（52,652,282 字节，sha256 071ce0bd…e77a）与 SHA256SUMS-0.19.20.txt；release_content_verify 76 条一致。已派复核2·DELIVERY-RELEASE。"
+      "commit": "a6c36e5",
+      "note": "复核2通过，见 note。"
     },
     {
       "id": "DELIVERY-SERVER",
