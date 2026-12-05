@@ -1662,7 +1662,7 @@
       "id": "N6",
       "title": "桌面任务行未完成状态点移除",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "任务未完成时任务行不再显示左侧状态徽标与圆点，避免与完成状态混淆。",
       "contract": "1. 任务未完成（IsCompleted=false）时，任务行的 CompletionBadge 整体不显示（Visibility=Collapsed），圆点不再出现；已完成时保持现有强调色徽标与对勾不变。\n2. 保留徽标所在列的宽度，标题、创建时间、附件图标与右侧箭头的位置不跳动；不改完成状态切换的任何入口、快捷键与多选行为。\n3. 行自动化名称仍包含完成状态文案（CompletionLabel），隐藏徽标不丢失无障碍信息。\n4. 只改任务行模板与对应测试，不改视图模型、存储与同步代码。",
       "files": [
@@ -1678,8 +1678,8 @@
         "WIN-HOST"
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release（退出码 0，含新增断言：未完成行的徽标不可见、已完成行的徽标可见）",
-      "commit": "",
-      "note": "2026-12-05 任命复核·N6（opus），基准 85f52b3。",
+      "commit": "5a51896",
+      "note": "2026-12-05 复核·N6（opus）判定通过：默认 Collapsed/完成 Visible，列宽 34 未动，无障碍名称保留，Wpf.Tests 214/214。附注：TaskPeekView/TaskFloatingContent 另有独立空心圆环（属窥视/悬浮界面完成按钮），不在本节点范围。",
       "parent": "WIN-TASKS"
     },
     {
@@ -1875,6 +1875,34 @@
       "commit": "",
       "note": "图外任务（CROSS-PLATFORM-ATTACHMENTS）",
       "parent": "LEGACY-PAIRING"
+    },
+    {
+      "id": "N14",
+      "title": "移除任务版本存档（实时同步后不再需要）",
+      "type": "task",
+      "status": "align",
+      "goal": "停止服务端为每次写入存档任务历史版本并撤下 taskVersions 能力，降低写放大与存储占用，同时保持旧历史可读。",
+      "contract": "1. 服务端不再为新的任务写入生成历史版本：移除 V2CommandExecutor 与 SyncService 中的 TaskVersionHistory.RecordAsync 写入调用，不再插入、不再裁剪 sync_task_versions。\n2. capabilities.features 去掉 \"taskVersions\"；快照项与回执中的 taskVersion 字段保留但不递增存档（协议字段不动，旧客户端按缺失兼容为 null）。\n3. GET /v1/sync/items/task/{key}?version=N 保留：既有历史行仍可读；对不再记录的新版本按原语义返回 404 sync.task_version_not_found。表与既有行不删除（可逆，不做破坏性迁移），并在 docs/sync-recovery-plan.md 记录回滚方式。\n4. 客户端不改：桌面端 taskVersion 解析已兼容 null；不改 v2 协议字段与错误码。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/src/Mosaic.Server/Sync/TaskVersionHistory.cs",
+        "server/src/Mosaic.Server/Sync/SyncEndpoints.cs",
+        "server/src/Mosaic.Server/Sync/SyncService.cs",
+        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
+        "server/tests/Mosaic.Server.Tests/SyncTests.cs",
+        "docs/sync-recovery-plan.md"
+      ],
+      "readonly": [
+        "server/src/Mosaic.Server/Data/Schema.cs",
+        "graph/contracts.json"
+      ],
+      "deps": [
+        "N5"
+      ],
+      "accept": "dotnet build server/Mosaic.Server.sln -c Release 与 dotnet test server/tests/Mosaic.Server.Tests -c Release 均退出码 0；新增用例覆盖：一次任务写入后 sync_task_versions 行数不增、capabilities 不含 taskVersions、既有版本仍可 GET 读取、未知新版本返回 404 sync.task_version_not_found",
+      "commit": "",
+      "note": "",
+      "parent": "N5"
     }
   ]
 }
