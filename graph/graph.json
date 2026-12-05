@@ -1634,7 +1634,7 @@
       "id": "N5",
       "title": "服务端实时同步通道（WebSocket 变更通知）",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "服务端在账号内任何写入提交后，向该账号所有在线连接推送变更通知，客户端据此立即拉取。",
       "contract": "1. 新增 GET /v1/sync/stream，只接受 WebSocket 升级请求；必须携带与 /v1/sync/* 相同鉴权的有效 Bearer 访问令牌，否则 401；同一账号并发连接上限 4 条，超出在升级前返回 429；GET /v1/sync/capabilities 的 features 增加 \"stream\"。\n2. 连接建立后立即发送文本帧 {\"type\":\"hello\",\"protocol\":1,\"epoch\":<string>,\"cursor\":<long>,\"features\":[\"stream\"],\"serverVersion\":<string>}；此后该账号任何已提交写入（v2 命令成功或冲突、快照恢复、旧版迁移导入、附件暂存/提交/删除、任务版本恢复）完成后，向该账号所有连接广播 {\"type\":\"change\",\"epoch\":<string>,\"cursor\":<long>,\"keys\":[<string>...],\"originDeviceId\":<string>,\"at\":<ISO8601 UTC>}，keys 只含本次写入涉及的任务键（附件变更映射到其所属任务的键；全量快照/备份恢复可用空数组），cursor 为写入后的账号游标。\n3. 消息不携带任何任务内容，客户端只据此触发既有 pull；服务端每 25 秒发送 {\"type\":\"ping\",\"at\":<ISO8601 UTC>}，60 秒内没有收到任何客户端帧则关闭连接（关闭码 1001）；客户端帧 {\"type\":\"pong\"} 被接受，其它文本帧返回 {\"type\":\"error\",\"code\":\"sync.stream_unknown_message\"} 且保持连接；令牌失效时以关闭码 4001 关闭。心跳间隔与空闲超时可在 ServerOptions 配置，测试使用短值。\n4. 写入事务失败或回滚时不广播；hub 为单例并按 userId 隔离，不跨账号泄漏；不改变现有 HTTP 同步端点的行为与响应。",
       "files": [
@@ -1659,8 +1659,8 @@
         "SERVER-SYNC"
       ],
       "accept": "dotnet build server/Mosaic.Server.sln -c Release 与 dotnet test server/tests/Mosaic.Server.Tests -c Release 均退出码 0；新增用例覆盖未认证 401、首帧 hello、同账号写入后收到 change 且 keys 与 cursor 正确、originDeviceId 透传、ping 与空闲关闭、超过 4 条连接 429、跨账号不收到通知",
-      "commit": "",
-      "note": "2026-12-05 任命复核·N5-R2（opus），基准 85f52b3。",
+      "commit": "4df11e0",
+      "note": "2026-12-05 复核·N5-R2（opus）通过：附件暂存与备份恢复提交后广播、keys 只含任务 UUID 且去重，401/426/429/帧/关闭码/事务前不广播/跨账号隔离全部成立；136/136、构建 0 警告。非阻断：429 拒绝路径未 Dispose 托管对象、重复上传多广播一次。",
       "parent": "SERVER-SYNC"
     },
     {
