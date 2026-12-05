@@ -1895,7 +1895,8 @@
         "server/src/Mosaic.Server/Sync/SyncService.cs",
         "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
         "server/tests/Mosaic.Server.Tests/SyncTests.cs",
-        "docs/sync-recovery-plan.md"
+        "docs/sync-recovery-plan.md",
+        "server/README.md"
       ],
       "readonly": [
         "server/src/Mosaic.Server/Data/Schema.cs",
