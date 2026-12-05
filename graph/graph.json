@@ -312,36 +312,31 @@
     },
     {
       "id": "ANDROID-M4-WIDGET",
-      "title": "M4 Glance 小组件与任务操作",
+      "title": "M4 桌面小组件任务操作（完成与归档）",
       "type": "task",
-      "status": "align",
+      "status": "review",
       "goal": "从桌面小组件查看任务并完成或归档。",
-      "contract": "1. Glance 展示当前账号的待办数与任务行，保留设置页添加入口。\n2. 完成与归档走和应用相同的 outbox。未登录时不显示原账号数据。\n3. 如更换组件标识，记录已有组件实例的影响与重新添加方式。",
+      "contract": "1. 保持现有组件标识 app.mosaic.tasks.widget.TaskWidgetProvider 与 res/xml/task_widget_info.xml 不变，已有桌面实例无需重新添加；不引入 Glance，不新增任何依赖。\n2. 每行任务提供「完成」与「归档」两个动作：PendingIntent 广播由 TaskWidgetProvider.onReceive 接收，在 goAsync() + IO 协程内经 container.cacheFor(account).writer 调用与应用内相同的 TaskWriter.setCompleted / setArchived（同一事务写库并入队 outbox），随后立即刷新小组件；会话为 Active 时触发一次 syncRunner.run()。\n3. 未登录或会话未就绪时不渲染任何动作按钮，也不显示原账号数据（保持现有「未登录」文案）；动作失败时保持原状、记录日志、不崩溃。\n4. 动作生效后小组件与本地数据一致：该行不再出现在待办列表，待办计数同步减少；中英文案齐全，设置页「添加小组件」入口保留。\n5. 只改 app 模块，不改 core 模块（TaskWriter、DAO、同步协议），不改服务端。",
       "files": [
-        "mobile-android/gradle/libs.versions.toml",
-        "mobile-android/app/build.gradle.kts",
-        "mobile-android/app/src/main/AndroidManifest.xml",
-        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
-        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt",
-        "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskGlanceWidget.kt",
+        "mobile-android/app/src/main/res/layout/task_widget.xml",
         "mobile-android/app/src/main/res/xml/task_widget_info.xml",
+        "mobile-android/app/src/main/AndroidManifest.xml",
         "mobile-android/app/src/main/res/values/strings.xml",
         "mobile-android/app/src/main/res/values-zh/strings.xml",
-        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskWidgetInstrumentedTest.kt",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskWidgetInstrumentedTest.kt"
       ],
       "readonly": [
-        "docs/mobile-complete-client-plan.md",
-        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt"
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt",
+        "mobile-android/README.md"
       ],
       "deps": [
         "ANDROID-M3-DATA"
       ],
-      "accept": "设备添加小组件，断网点击完成与归档，确认应用任务状态、队列和桌面组件一致。联网后服务器收到操作，退出登录后组件清空原账号内容。",
+      "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.TaskWidgetInstrumentedTest（退出码 0；新增用例覆盖：未登录无动作按钮、已登录触发完成后任务 isCompleted=true 且 outbox 有对应操作且组件刷新后该行消失、归档同理）",
       "commit": "",
-      "note": "现有 RemoteViews 小组件只读。待新同步设置和清理流程审查后，确定 Glance 组件及旧实例更换方式。",
+      "note": "2026-12-05 任命复核·ANDROID-M4-WIDGET（opus），基准 85f52b3。",
       "parent": "ANDROID-M3-DATA"
     },
     {
@@ -625,9 +620,7 @@
       "files": [
         "src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs",
         "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
-        "tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs",
-        "graph/graph.json",
-        "graph/graph.prg"
+        "tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs"
       ],
       "readonly": [
         "docs/implementation-status.md"
@@ -930,9 +923,7 @@
         "mobile/src/Mosaic.Mobile.Core/Cards/WidgetPairingPresentation.cs",
         "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs",
         "mobile/src/Mosaic.Mobile.App/Localization/zh.xaml",
-        "mobile/src/Mosaic.Mobile.App/Localization/en.xaml",
-        "graph/graph.json",
-        "graph/graph.prg"
+        "mobile/src/Mosaic.Mobile.App/Localization/en.xaml"
       ],
       "readonly": [
         "mobile/README.md",
@@ -1525,9 +1516,9 @@
       "id": "WIN-SYNC-RECOVERY",
       "title": "桌面恢复回执与迁移收敛",
       "type": "task",
-      "status": "align",
+      "status": "review",
       "goal": "桌面恢复使用经验证的回执与附件引用，迁移冲突可在客户端收敛。",
-      "contract": "1. 丢响应后按同一 operationId 查询回执，比对 RequestSha256 与 operationId 后再决定是否重发。\n2. DownloadAndReplaceAsync 校验快照摘要并恢复附件引用（不写死空数组）。\n3. 客户端处理 sync.migration_conflict 与 conflicts 列表，写入冲突行并在界面可见；真实 409 不再直接中止。",
+      "contract": "1. 未知在途恢复：SendCommandAsync 以网络/超时/5xx 失败（结果未知）时，用同一 operationId 调 GetReceiptAsync；回执存在且 RequestSha256 与本地命令哈希一致 → 按已提交处理（MarkPushed 带回执的 serverRevision 与 cursor），不再重发；回执不存在（404）→ 保留同一 operationId 重发一次；回执存在但摘要不一致 → 写入 store 冲突并停止该键重试。已成功或已冲突的路径行为不变。\n2. 快照恢复：DownloadAndReplaceAsync 在写库前校验快照（snapshotId 非空、epoch 与当前 epoch 一致、每条 item 的 key/revision/payload 可解析且 kind 受支持），任一不满足返回 sync.snapshot_invalid 且不写任何本地数据；通过校验后把快照 item 的附件写入任务的附件集合（不再写死空数组），仍处于待上传的附件与 outbox 项保持不变。\n3. 迁移冲突可见：传输层新增 GET /v1/sync/migrations/conflicts（ISyncTransport 新方法 + HttpSyncTransport 实现 + Fake）；ImportLegacyAsync 返回 conflicts>0 时，SyncService 拉取冲突列表并写入本地冲突表，状态 ConflictCount 与现有冲突入口能看到；命令返回 409 sync.conflict 保持现有不终止整轮同步的行为，并为三条契约各补测试。",
       "files": [
         "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
         "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
@@ -1535,11 +1526,7 @@
         "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
         "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
         "tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs",
-        "docs/sync-recovery-plan.md",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md",
-        "graph/graph.json",
-        "graph/graph.prg"
+        "docs/sync-recovery-plan.md"
       ],
       "readonly": [
         "docs/arch.md"
@@ -1547,9 +1534,9 @@
       "deps": [
         "SERVER-SYNC"
       ],
-      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release; dotnet test tests/Mosaic.Auth.Http.Tests -c Release",
+      "accept": "dotnet build Mosaic.sln -c Release; dotnet test tests/Mosaic.Sync.Core.Tests -c Release; dotnet test tests/Mosaic.Auth.Http.Tests -c Release（全部退出码 0，含新增用例）",
       "commit": "",
-      "note": "来源：WIN-SYNC 复核缺项 2。SyncService 从不调用 GetReceiptAsync，SyncCanonicalJson.Hash 生产无调用；DownloadAndReplaceAsync 不校验、attachments_json 写死 []; 客户端忽略导入 conflicts/epoch，无 migration_conflicts 传输方法。待 WIN-SYNC-CURSOR 完成。 待 WIN-SYNC-CURSOR 完成并复核后再置 todo（两者同改 SyncService.cs，不得并行）。",
+      "note": "2026-12-05 任命复核·WIN-SYNC-RECOVERY（opus），基准 85f52b3。",
       "parent": "SERVER-SYNC"
     },
     {
@@ -1570,6 +1557,268 @@
       "commit": "5815bc0",
       "note": "复核通过。 2026-12-05 契约4 补修 f654539（方案B）：TaskService.ChangeAsync 将 SYNC_NETWORK 核对失败改写为 Tasks.Error.NetworkDeferred，文案「网络不可用，暂无法核对最新版本；修改未保存，请恢复网络后重试。」；新增 Core 与 WPF 用例；Core 40/40、WPF 214/214、Sync.Core 53/53。 2026-12-05 契约4 补修 f654539（方案B）：TaskService.ChangeAsync 将 SYNC_NETWORK 核对失败改写为 Tasks.Error.NetworkDeferred，文案「网络不可用，暂无法核对最新版本；修改未保存，请恢复网络后重试。」；新增 Core 与 WPF 用例；Core 40/40、WPF 214/214、Sync.Core 53/53、构建 0/0。",
       "parent": "SERVER-SYNC"
+    },
+    {
+      "id": "N2",
+      "title": "旧版客户端同步返工：canonical 控制字符与未知在途恢复",
+      "type": "task",
+      "status": "done",
+      "goal": "消除旧版 .NET 客户端快照摘要与服务端不一致造成的恢复失败，并让丢失响应的队列项可以恢复重发。",
+      "contract": "1. CanonicalJsonV2.WriteString 的控制字符转义与服务端 server/src/Mosaic.Server/Backups/JsonCanonicalizer.cs（Utf8JsonWriter + UnsafeRelaxedJsonEscaping）逐字节一致：十六进制用大写 \\u00XX；新增黄金用例（U+000B、U+000E、U+000F、U+001A–U+001F、中文、Emoji），期望 canonical 字符串与 SHA-256 取服务端实现算出的值并硬编码进测试。\n2.（已移交 N5，本节点不实现）未知在途恢复：SentUnknown 之后 ReconcileUnknownAsync 查不到回执时把队列项退回可重发状态并保留同一 operationId；实现见节点 N4（需要扩充 TaskProjection.cs 的可写范围）。\n3. 不改服务端，不改 v2 协议字段与 DTO 形状；现有 98+ 用例行为不变。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.Core/Sync/CanonicalJsonV2.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/CanonicalJsonTests.cs"
+      ],
+      "readonly": [
+        "server/src/Mosaic.Server/Backups/JsonCanonicalizer.cs",
+        "mobile/README.md"
+      ],
+      "deps": [
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增黄金用例与未知在途重试用例）",
+      "commit": "21e6705",
+      "note": "2026-12-05 复核·N2（opus）判定通过：五项黄金值独立复算一致，110/110，未改服务端与 DTO。缺项无。",
+      "parent": "LEGACY-PAIRING"
+    },
+    {
+      "id": "N3",
+      "title": "并行交付记录汇总（恢复/旧版/小组件）",
+      "type": "task",
+      "status": "align",
+      "goal": "把三个并行节点的根因位置、改动位置与验收记录汇总进实施记录与变更日志。",
+      "contract": "1. 三个节点各写明根因位置（文件:行号 或 类型.方法）与改动位置（每个被修改文件及其类型/方法/行号，新增文件同样列出）。2. changelog 增加对应条目。3. 只改两个文档文件，不改源码。",
+      "files": [
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md"
+      ],
+      "readonly": [
+        "docs/arch.md"
+      ],
+      "deps": [
+        "N2",
+        "WIN-SYNC-RECOVERY",
+        "ANDROID-M4-WIDGET"
+      ],
+      "accept": "git diff --name-only 只含 docs/implementation-status.md 与 docs/releases/changelog.md；grep 能查到 N2、WIN-SYNC-RECOVERY、ANDROID-M4-WIDGET 三个节点标识",
+      "commit": "",
+      "note": "图外任务（WIN-SYNC-RECOVERY）",
+      "parent": "WIN-SYNC-RECOVERY"
+    },
+    {
+      "id": "N4",
+      "title": "旧版客户端未知在途恢复重发",
+      "type": "task",
+      "status": "doing",
+      "goal": "让丢失响应的队列项可以按同一 operationId 恢复重发，不再永久搁置。",
+      "contract": "1. TaskProjection 新增公开方法：把指定 operationId 的 unknown 行退回 state='ready'，保留 operation_id、request_json、request_sha256 与 attempts（按既有退避重算 retryAt），不删除行。\n2. SyncCoordinator.ReconcileUnknownAsync 查不到回执（command_not_found / 404）时调用该方法把队列项退回可重发状态；回执存在且请求摘要一致仍按成功收敛；回执存在但摘要不一致时标记为冲突，不再抛未捕获的 sync.receipt_invalid。\n3. 不改服务端，不改 v2 协议字段与 DTO 形状；现有用例行为不变。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.Core/Projection/TaskProjection.cs",
+        "mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/SyncTests.cs"
+      ],
+      "readonly": [
+        "mobile/src/Mosaic.Mobile.Core/Sync/CanonicalJsonV2.cs",
+        "docs/fixtures/sync-v2/complete-reconcile-v2.json"
+      ],
+      "deps": [
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增「回执 404 后重发成功」与「回执摘要不一致标记为冲突」用例）",
+      "commit": "",
+      "note": "2026-12-05 规划代理派发执行·N4（sonnet），独立工作树分支 graph/N4。",
+      "parent": "LEGACY-PAIRING"
+    },
+    {
+      "id": "N5",
+      "title": "服务端实时同步通道（WebSocket 变更通知）",
+      "type": "task",
+      "status": "doing",
+      "goal": "服务端在账号内任何写入提交后，向该账号所有在线连接推送变更通知，客户端据此立即拉取。",
+      "contract": "1. 新增 GET /v1/sync/stream，只接受 WebSocket 升级请求；必须携带与 /v1/sync/* 相同鉴权的有效 Bearer 访问令牌，否则 401；同一账号并发连接上限 4 条，超出在升级前返回 429；GET /v1/sync/capabilities 的 features 增加 \"stream\"。\n2. 连接建立后立即发送文本帧 {\"type\":\"hello\",\"protocol\":1,\"epoch\":<string>,\"cursor\":<long>,\"features\":[\"stream\"],\"serverVersion\":<string>}；此后该账号任何已提交写入（v2 命令成功或冲突、快照恢复、旧版迁移导入、附件暂存/提交/删除、任务版本恢复）完成后，向该账号所有连接广播 {\"type\":\"change\",\"epoch\":<string>,\"cursor\":<long>,\"keys\":[<string>...],\"originDeviceId\":<string>,\"at\":<ISO8601 UTC>}，keys 为本次写入涉及的任务键（可为空数组），cursor 为写入后的账号游标。\n3. 消息不携带任何任务内容，客户端只据此触发既有 pull；服务端每 25 秒发送 {\"type\":\"ping\",\"at\":<ISO8601 UTC>}，60 秒内没有收到任何客户端帧则关闭连接（关闭码 1001）；客户端帧 {\"type\":\"pong\"} 被接受，其它文本帧返回 {\"type\":\"error\",\"code\":\"sync.stream_unknown_message\"} 且保持连接；令牌失效时以关闭码 4001 关闭。心跳间隔与空闲超时可在 ServerOptions 配置，测试使用短值。\n4. 写入事务失败或回滚时不广播；hub 为单例并按 userId 隔离，不跨账号泄漏；不改变现有 HTTP 同步端点的行为与响应。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/SyncStreamHub.cs",
+        "server/src/Mosaic.Server/Sync/SyncEndpoints.cs",
+        "server/src/Mosaic.Server/Sync/SyncService.cs",
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/src/Mosaic.Server/ServerApplication.cs",
+        "server/src/Mosaic.Server/ServerOptions.cs",
+        "server/tests/Mosaic.Server.Tests/SyncStreamTests.cs",
+        "server/tests/Mosaic.Server.Tests/TestInfrastructure.cs"
+      ],
+      "readonly": [
+        "docs/arch.md",
+        "graph/contracts.json"
+      ],
+      "deps": [
+        "SERVER-SYNC"
+      ],
+      "accept": "dotnet build server/Mosaic.Server.sln -c Release 与 dotnet test server/tests/Mosaic.Server.Tests -c Release 均退出码 0；新增用例覆盖未认证 401、首帧 hello、同账号写入后收到 change 且 keys 与 cursor 正确、originDeviceId 透传、ping 与空闲关闭、超过 4 条连接 429、跨账号不收到通知",
+      "commit": "",
+      "note": "2026-12-05 规划代理派发执行·N5（sonnet），独立工作树分支 graph/N5。",
+      "parent": "SERVER-SYNC"
+    },
+    {
+      "id": "N6",
+      "title": "桌面任务行未完成状态点移除",
+      "type": "task",
+      "status": "doing",
+      "goal": "任务未完成时任务行不再显示左侧状态徽标与圆点，避免与完成状态混淆。",
+      "contract": "1. 任务未完成（IsCompleted=false）时，任务行的 CompletionBadge 整体不显示（Visibility=Collapsed），圆点不再出现；已完成时保持现有强调色徽标与对勾不变。\n2. 保留徽标所在列的宽度，标题、创建时间、附件图标与右侧箭头的位置不跳动；不改完成状态切换的任何入口、快捷键与多选行为。\n3. 行自动化名称仍包含完成状态文案（CompletionLabel），隐藏徽标不丢失无障碍信息。\n4. 只改任务行模板与对应测试，不改视图模型、存储与同步代码。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs"
+      ],
+      "readonly": [
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskListItemViewModel.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/en.xaml"
+      ],
+      "deps": [
+        "WIN-HOST"
+      ],
+      "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release（退出码 0，含新增断言：未完成行的徽标不可见、已完成行的徽标可见）",
+      "commit": "",
+      "note": "2026-12-05 规划代理派发执行·N6（sonnet），独立工作树分支 graph/N6；上游 WIN-SHELL 仅剩真机界面验收，不阻塞本节点。",
+      "parent": "WIN-TASKS"
+    },
+    {
+      "id": "N7",
+      "title": "Android 同步失败与离线提示",
+      "type": "task",
+      "status": "align",
+      "goal": "手机端离线或同步失败时给出真实状态，不再用「待同步」掩盖失败，也不再静默保存。",
+      "contract": "1. 状态栏不再用「N 条离线修改待同步」掩盖失败：outbox 中存在 failed 或 conflict 状态项时，优先显示「N 条修改同步失败/存在冲突」并可进入查看；只有 pending 项时才显示待同步计数（root: TasksScreen.kt:542-547 与 :209 配合 Daos.kt:103-104、Outbox.kt:129-132）。\n2. 详情页保存后按同步结果提示：成功不提示或提示已同步；离线或可重试失败提示「已保存在本机，联网后自动同步」；不可重试失败或冲突提示「同步失败：<原因>，修改已保留在本机」；不再丢弃 syncRunner.run() 的返回值（root: TaskDetailViewModel.kt:141-150），并捕获异常。\n3. 中英文案齐全，不新增需要联网下载的依赖；不改 core 模块的同步协议与队列状态机。",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/UiMessage.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/SyncFeedbackInstrumentedTest.kt"
+      ],
+      "readonly": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/Daos.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/Outbox.kt"
+      ],
+      "deps": [
+        "ANDROID-M4-WIDGET"
+      ],
+      "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.SyncFeedbackInstrumentedTest（退出码 0；新增用例覆盖 failed/conflict 时状态栏显示失败、pending 时显示待同步、详情页离线保存与冲突提示）",
+      "commit": "",
+      "note": "",
+      "parent": "ANDROID-M3-DATA"
+    },
+    {
+      "id": "N8",
+      "title": "桌面端实时同步（WebSocket 订阅）",
+      "type": "task",
+      "status": "align",
+      "goal": "桌面进程存活期间订阅服务端变更通知，收到后立即同步，取代等待定时器。",
+      "contract": "1. 仅在 capabilities.features 含 \"stream\" 且存在活动会话时连接 GET /v1/sync/stream（WebSocket，握手带 Authorization: Bearer 访问令牌），应用进程存活期间保持连接，退出登录立即断开。\n2. 收到 change 且（epoch 与本地不同 或 cursor 大于本地游标）且 originDeviceId 不是本机设备时，触发一次常规同步（500 毫秒防抖并合并；同步进行中只标记脏，结束后补跑一次）；收到 hello 或断线重连成功后立即完整同步一次。\n3. 断线按 1、2、4…30 秒指数退避（±20% 抖动）重连；关闭码 4001 时刷新令牌后重连，4002 或服务端未声明 stream 时停止连接，只保留原有定时同步；任何 stream 异常不得影响现有定时同步与手动同步。\n4. 消息字段与 graph/contracts.json 的 sync.stream 条目逐字一致；不新增 HTTP 同步端点，不改服务端，不改 v2 协议字段。",
+      "files": [
+        "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
+        "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
+        "src/Modules/Sync/Mosaic.Sync.Http/SyncStreamClient.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "tests/Mosaic.Sync.Core.Tests/Fakes.cs",
+        "tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs"
+      ],
+      "readonly": [
+        "docs/arch.md",
+        "graph/contracts.json"
+      ],
+      "deps": [
+        "N5",
+        "WIN-SYNC-RECOVERY"
+      ],
+      "accept": "dotnet build Mosaic.sln -c Release、dotnet test tests/Mosaic.Sync.Core.Tests -c Release、dotnet test tests/Mosaic.Auth.Http.Tests -c Release 均退出码 0（新增用例覆盖 change 触发同步、originDeviceId 为本机时不触发、重连后完整同步、未声明 stream 时不连接）",
+      "commit": "",
+      "note": "",
+      "parent": "N5"
+    },
+    {
+      "id": "N9",
+      "title": "原生 Android 实时同步（WebSocket 订阅）",
+      "type": "task",
+      "status": "align",
+      "goal": "原生 Android 进程存活期间订阅服务端变更通知，收到后立即同步。",
+      "contract": "1. 仅在 capabilities.features 含 \"stream\" 且存在活动会话时连接 GET /v1/sync/stream（WebSocket，握手带 Authorization: Bearer 访问令牌），应用进程存活期间（前台或后台）保持连接，进程被杀后由 WorkManager 定时同步兜底，退出登录立即断开。\n2. 收到 change 且（epoch 与本地不同 或 cursor 大于本地游标）且 originDeviceId 不是本机设备时，触发一次常规同步（500 毫秒防抖并合并；同步进行中只标记脏，结束后补跑一次）；收到 hello 或断线重连成功后立即完整同步一次。\n3. 断线按 1、2、4…30 秒指数退避（±20% 抖动）重连；关闭码 4001 时刷新令牌后重连，4002 或服务端未声明 stream 时停止连接，只保留原有定时同步；任何 stream 异常不得影响现有定时同步与手动同步。\n4. 消息字段与 graph/contracts.json 的 sync.stream 条目逐字一致；不新增 HTTP 同步端点，不改服务端，不改 v2 协议字段。\n5. WebSocket 客户端库只能来自本机 Gradle 离线缓存中已有的依赖；若缓存里没有可用库，用 Socket 手写最小 RFC 6455 客户端，不新增需要联网下载的依赖。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncStream.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncContracts.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/SyncStreamInstrumentedTest.kt",
+        "mobile-android/gradle/libs.versions.toml",
+        "mobile-android/app/build.gradle.kts"
+      ],
+      "readonly": [
+        "docs/arch.md",
+        "graph/contracts.json"
+      ],
+      "deps": [
+        "N5",
+        "ANDROID-M4-WIDGET"
+      ],
+      "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.SyncStreamInstrumentedTest（退出码 0；新增用例覆盖 change 触发同步、本机来源不触发、未声明 stream 时不连接、重连退避）",
+      "commit": "",
+      "note": "",
+      "parent": "N5"
+    },
+    {
+      "id": "N10",
+      "title": "旧版移动端实时同步（WebSocket 订阅）",
+      "type": "task",
+      "status": "align",
+      "goal": "旧版移动端进程存活期间订阅服务端变更通知，收到后立即拉取（只读同步，不上传）。",
+      "contract": "1. 仅在 capabilities.features 含 \"stream\" 且存在活动会话时连接 GET /v1/sync/stream（WebSocket，握手带 Authorization: Bearer 访问令牌），应用进程存活期间保持连接，退出登录立即断开。\n2. 收到 change 且（epoch 与本地不同 或 cursor 大于本地游标）且 originDeviceId 不是本机设备时，触发一次常规同步（500 毫秒防抖并合并；同步进行中只标记脏，结束后补跑一次）；收到 hello 或断线重连成功后立即完整同步一次。\n3. 断线按 1、2、4…30 秒指数退避（±20% 抖动）重连；关闭码 4001 时刷新令牌后重连，4002 或服务端未声明 stream 时停止连接，只保留原有定时同步；任何 stream 异常不得影响现有定时同步与手动同步。\n4. 消息字段与 graph/contracts.json 的 sync.stream 条目逐字一致；不新增 HTTP 同步端点，不改服务端，不改 v2 协议字段。\n5. 只读同步语义不变：收到通知只触发拉取，不上传任何队列意图；离线期间排队的意图仍按现有流程处理。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.Core/Sync/SyncStreamClient.cs",
+        "mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs",
+        "mobile/src/Mosaic.Mobile.Core/MobileKernel.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/SyncTests.cs"
+      ],
+      "readonly": [
+        "docs/arch.md",
+        "graph/contracts.json"
+      ],
+      "deps": [
+        "N5",
+        "N4"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增 change 触发拉取、本机来源不触发、未声明 stream 时不连接、重连退避用例）",
+      "commit": "",
+      "note": "",
+      "parent": "N5"
+    },
+    {
+      "id": "N11",
+      "title": "旧版移动端同步失败提示",
+      "type": "task",
+      "status": "align",
+      "goal": "旧版移动端小组件在冲突或被拒时保留可见提示，不再被默认文案覆盖。",
+      "contract": "1. 队列项进入 conflict 或 blocked 后，同步重绘不再把小组件的 Detail 覆盖为默认文案，改为显示「同步失败，已保留本地操作」并保留到用户下次操作（root: SyncScheduler.cs:108-117 与 MobileKernel.cs:95-100 配合 WidgetRenderer 的默认 Detail）。\n2. 保存失败或存储未就绪时给出用户可见提示（复用 WidgetRuntime.ShowToast 或等价入口），不再静默结束（root: WidgetTaskActionWorker.cs:63-73）。\n3. 不改只读同步语义，不改服务端，不改 v2 协议字段。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.Core/MobileKernel.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/SyncScheduler.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetTaskActionWorker.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRuntime.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs"
+      ],
+      "readonly": [
+        "mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs",
+        "mobile/README.md"
+      ],
+      "deps": [
+        "N10"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增 conflict/blocked 后 Detail 保留提示与保存失败提示用例）",
+      "commit": "",
+      "note": "",
+      "parent": "LEGACY-PAIRING"
     }
   ]
 }
