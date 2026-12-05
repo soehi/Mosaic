@@ -1746,7 +1746,7 @@
       "id": "N9",
       "title": "原生 Android 实时同步（WebSocket 订阅）",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "原生 Android 进程存活期间订阅服务端变更通知，收到后立即同步。",
       "contract": "1. 仅在 capabilities.features 含 \"stream\" 且存在活动会话时连接 GET /v1/sync/stream（WebSocket，握手带 Authorization: Bearer 访问令牌），应用进程存活期间（前台或后台）保持连接，进程被杀后由 WorkManager 定时同步兜底，退出登录立即断开。\n2. 收到 change 且（epoch 与本地不同 或 cursor 大于本地游标）且 originDeviceId 不是本机设备时，触发一次常规同步（500 毫秒防抖并合并；同步进行中只标记脏，结束后补跑一次）；收到 hello 或断线重连成功后立即完整同步一次。\n3. 断线按 1、2、4…30 秒指数退避（±20% 抖动）重连；关闭码 4001 时刷新令牌后重连，4002 或服务端未声明 stream 时停止连接，只保留原有定时同步；任何 stream 异常不得影响现有定时同步与手动同步。\n4. 消息字段与 graph/contracts.json 的 sync.stream 条目逐字一致；不新增 HTTP 同步端点，不改服务端，不改 v2 协议字段。\n5. WebSocket 客户端库只能来自本机 Gradle 离线缓存中已有的依赖；若缓存里没有可用库，用 Socket 手写最小 RFC 6455 客户端，不新增需要联网下载的依赖。",
       "files": [
@@ -1767,8 +1767,8 @@
         "ANDROID-M4-WIDGET"
       ],
       "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.SyncStreamInstrumentedTest（退出码 0；新增用例覆盖 change 触发同步、本机来源不触发、未声明 stream 时不连接、重连退避）",
-      "commit": "",
-      "note": "2026-12-05 任命复核·N9（opus），基准 85f52b3。",
+      "commit": "7bf5b81",
+      "note": "2026-12-05 复核·N9（opus）通过：契约逐条符合（仅 features 含 stream 且会话 Active 才连、Bearer 握手、change origin≠本机且 epoch/cursor 触发、500ms 防抖与脏补跑、hello/重连全量同步、1/2/4…30s ±20%、4001 刷新一次仍 4001 停止、4002/未声明停止、异常不外溢、显式 okhttp 5.2.1），无协程/socket 泄漏；core 85/85、instrumented 16/16。建议后续补 scheduler/backoff JVM 单测、设 OkHttp pingInterval。",
       "parent": "N5"
     },
     {
