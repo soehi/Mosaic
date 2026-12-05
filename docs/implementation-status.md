@@ -3281,3 +3281,19 @@ pwsh -File build/test-install.ps1
 - `dotnet test --project server/tests/Mosaic.Server.Tests -- --filter-class "*.SyncV2Tests"`：退出码 0，20/20 通过，无回归。
 - `dotnet test --project tests/Mosaic.Auth.Http.Tests`：退出码 0，37/37 通过（传输路径对齐后）。
 - 旧数据影响：不新增/不修改表结构；已有 `backups` 行按旧算法读取校验，已有归档在下一次写入时按新保留/配额策略裁剪；`settings_audit` 复用既有表，无需迁移。
+
+
+## 0.19.22（2026-12-05）状态点移除、同步队列不再卡死、桌面实时同步
+
+### 根因与改动位置
+
+- **任务未完成状态点（N6，提交 5a51896）**：根因 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml` 的 `CompletionBadge` 默认可见并画圆点。改动：该模板默认 `Visibility=Collapsed`，仅 `IsCompleted=True` 触发器设为 `Visible`；列宽 34 与无障碍名称不变；测试 `tests/Mosaic.Wpf.Tests/PresentationTests.cs`。
+- **同步队列卡死（N12，提交 449fd38→1ae776f）**：根因 `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 推送循环遇任意失败即 `return Failed`，且 `attempts` 从不递增，单条被服务端拒绝的命令会永久堵住队首；`SqliteTaskSyncRepository` 未实现 attempts 落库。改动：`IsTerminalRejection` 覆盖 `sync.invalid*/validation*/payload_invalid/forbidden/idempotency_conflict/attachment_not_staged/item_not_found` 并隔离后继续；`SYNC_INVALID_RESPONSE` 与非 orphan 重建失败分流；`ISyncOutboxRetry` 迁到 `src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs`，`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs` 同事务 `UPDATE sync_outbox SET attempts`；`build/public-api.txt` 补登公共类型；测试 `tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`、`tests/Mosaic.Tasks.Core.Tests/TaskTests.cs`、`tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs`。
+- **桌面实时同步（N8，提交 f7c2aea→4e34d3b）**：新增 `src/Modules/Sync/Mosaic.Sync.Http/SyncStreamClient.cs`（`ClientWebSocket`+Bearer、camelCase 帧、ping/pong、关闭码透传、https→wss）；`src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs` 增 `ISyncStreamClient/ISyncStreamConnection/SyncStreamFrame/SyncStreamCloseCodes/SyncStreamProtocol`；`src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs` 兼实现流客户端；`src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs` 的 `StreamSupervisor/StreamSession/StreamSyncLoop/IsRemoteChange/StreamBackoff` 负责订阅生命周期与 500ms 防抖、退避、登出取消；`build/public-api.txt` 登记 10 项；测试 `tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`、`tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs`。
+- **服务端 0.1.10（N5+N14，提交 993e345）**：WebSocket 变更通知通道与任务版本存档停用；详见 `docs/server-implementation-status.md`。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release` 0 警告 0 错误；`Mosaic.Wpf.Tests` 214/214、`Mosaic.Tasks.Core.Tests` 41/41、`Mosaic.Sync.Core.Tests` 77/77、`Mosaic.Auth.Http.Tests` 45/45、`Mosaic.Architecture.Tests` 5/5、`Mosaic.Storage.Sqlite.Tests` 36/36。
+- MSI：`artifacts/installer/0.19.22/Mosaic-0.19.22-win-x64.msi`，52,693,242 字节，sha256 `76abbcd2b4286b366607cc46a49193ae75cc61c77eb504cf00fc9bca73f42589`；WiX 结构、维护路由、对话框、载荷清单与 470 个 cab 条目 SHA-256 校验通过。
+- 回滚：卸载 0.19.22 重装 0.19.21；服务端可对上一份成功部署重新 Deploy 回 0.1.9。

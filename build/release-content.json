@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.21",
+  "currentReleaseId": "mosaic-0.19.22",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1263,6 +1263,22 @@
         "断网保存更新时明确提示修改未保存，不再误导为已保存在本机。"
       ],
       "contentSha256": "54FF7A2D9503156AAA557608759346BAF18DF5355A51AECA90A1F62285FF8DB5"
+    },
+    {
+      "releaseId": "mosaic-0.19.22",
+      "version": "0.19.22",
+      "releasedOn": "2026-12-05",
+      "previousReleaseId": "mosaic-0.19.21",
+      "added": [],
+      "improved": [
+        "桌面端通过 WebSocket 订阅服务端变更通知：进程存活时收到其他设备的写入就立即同步，不再等定时器；断线按 1、2、4…30 秒退避重连，服务端未声明 stream 时自动退回定时同步。",
+        "同步失败的可重试项按指数退避重试并把 attempts 写入本地 outbox，重启后仍保持退避节奏；冲突与终止项计入状态，用户能看到失败原因。"
+      ],
+      "fixed": [
+        "任务未完成时不再显示左侧灰色状态点与圆点，避免把未完成误读成其他状态；已完成仍保留对勾。",
+        "服务端校验拒绝的同步命令不再永久卡住队列：单条非法命令转为终止冲突并继续推送后续项，后续修改不会再被堵住。"
+      ],
+      "contentSha256": "DC32CA9C34CCAD984513CBCDB70A034C15F9003DED3ADC27F1B0A65F72DD0B70"
     }
   ]
 }
