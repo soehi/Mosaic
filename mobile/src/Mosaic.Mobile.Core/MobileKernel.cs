@@ -183,7 +183,7 @@ public interface IFluidCloudAdapterFactory
 }
 
 /// <summary>Single v2 composition root. There is no local task editor or main Activity.</summary>
-public sealed class MobileKernel
+public sealed class MobileKernel : IAsyncDisposable, IDisposable
 {
     private readonly IServerConfigProvider _config;
     private readonly SessionManager _session;
@@ -199,6 +199,13 @@ public sealed class MobileKernel
     private TaskProjection? _projection;
     private TaskProjection? _syncProjection;
     private ProjectionIdentity? _identity;
+
+    // The live subscription lives as long as the process and the signed-in identity.
+    private readonly object _streamGate = new();
+    private SyncStreamClient? _streamClient;
+    private CancellationTokenSource? _streamCancellation;
+    private Task? _streamTask;
+    private ProjectionIdentity? _streamIdentity;
 
     public MobileKernel(IServerConfigProvider config, SessionManager session, IMosaicApiFactory apiFactory,
         string appDataDirectory, TimeProvider? time = null, IFluidCloudAdapter? fluidCloud = null)
@@ -279,6 +286,93 @@ public sealed class MobileKernel
         finally
         {
             _syncGate.Release();
+        }
+
+        // A different account (or a signed-out store) replaces the subscription
+        // immediately; the old connection is cancelled before the new one starts.
+        var configuration = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
+        var session = configuration is null ? null : await _session.ReadLocalAsync(configuration, cancellationToken).ConfigureAwait(false);
+        if (configuration is not null && session?.State == SessionState.SignedIn)
+        {
+            var deviceId = await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false);
+            StartSyncStream(configuration, session, deviceId);
+        }
+        else
+        {
+            CancelSyncStream();
+        }
+    }
+
+    /// <summary>
+    /// Cancels and awaits the live subscription. The host calls this when its
+    /// lifetime ends; process death releases the socket through the same path.
+    /// </summary>
+    public async Task StopSyncStreamAsync()
+    {
+        Task? task;
+        CancellationTokenSource? cancellation;
+        lock (_streamGate)
+        {
+            task = _streamTask;
+            cancellation = _streamCancellation;
+            _streamTask = null;
+            _streamCancellation = null;
+            _streamClient = null;
+            _streamIdentity = null;
+        }
+
+        if (cancellation is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cancellation.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already stopped by a concurrent call.
+        }
+
+        try
+        {
+            if (task is not null)
+            {
+                await task.ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            // The stream never surfaces failures to its host.
+        }
+        finally
+        {
+            cancellation.Dispose();
+        }
+    }
+
+    public async ValueTask DisposeAsync() => await StopSyncStreamAsync().ConfigureAwait(false);
+
+    public void Dispose()
+    {
+        CancellationTokenSource? cancellation;
+        lock (_streamGate)
+        {
+            cancellation = _streamCancellation;
+            _streamCancellation = null;
+            _streamTask = null;
+            _streamClient = null;
+            _streamIdentity = null;
+        }
+
+        try
+        {
+            cancellation?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already stopped.
         }
     }
 
@@ -602,11 +696,16 @@ public sealed class MobileKernel
                 _gate.Release();
             }
 
+            // The first successful projection open is what turns the account
+            // "active"; from then on the process keeps a live subscription.
+            StartSyncStream(configuration!, session!, deviceId);
+
             var transport = new MosaicSyncTransport(_apiFactory.Create(configuration!.BaseUri), _session);
             var coordinator = new SyncCoordinator(transport, _time);
             var result = await coordinator.SynchronizeAsync(projection, deviceId, cancellationToken).ConfigureAwait(false);
             if (result.Outcome == SyncActionOutcome.SessionExpired)
             {
+                CancelSyncStream();
                 return (CardModelBuilder.Status(CardState.SessionExpired, _fluidCloud.Status, "会话已失效，请重新扫码绑定") with { ServerReachable = true }, result, null);
             }
             if (result.Outcome == SyncActionOutcome.CapabilityUnsupported)
@@ -661,6 +760,211 @@ public sealed class MobileKernel
     {
         var tasks = await ReadTasksAsync(WidgetTaskGroup.All, 10_000, cancellationToken).ConfigureAwait(false);
         return tasks.Select(ToWidgetItem).ToList();
+    }
+
+    /// <summary>
+    /// Starts the per-account subscription exactly once. A different signed-in
+    /// identity stops the old loop and starts a new one; the old task is left to
+    /// cancel and dispose itself so this never waits on the caller's own loop.
+    /// </summary>
+    private void StartSyncStream(ServerConfiguration configuration, SessionRestoreResult session, string deviceId)
+    {
+        if (session.State != SessionState.SignedIn || string.IsNullOrEmpty(session.UserId))
+        {
+            CancelSyncStream();
+            return;
+        }
+
+        var identity = ProjectionIdentity.Create(configuration.NormalizedOrigin, session.UserId!);
+        CancellationTokenSource? previous;
+        SyncStreamClient client;
+        CancellationTokenSource cancellation;
+        lock (_streamGate)
+        {
+            if (_streamClient is not null && _streamIdentity == identity)
+            {
+                return;
+            }
+
+            previous = _streamCancellation;
+            cancellation = new CancellationTokenSource();
+            client = new SyncStreamClient(
+                configuration.BaseUri,
+                deviceId,
+                ProbeStreamSupportAsync,
+                ReadStreamAccessAsync,
+                ReadStreamLocalStateAsync,
+                RunStreamSyncAsync);
+            _streamClient = client;
+            _streamCancellation = cancellation;
+            _streamIdentity = identity;
+            _streamTask = null;
+        }
+
+        var task = Task.Run(() => HostSyncStreamAsync(client, cancellation));
+        lock (_streamGate)
+        {
+            if (ReferenceEquals(_streamClient, client))
+            {
+                _streamTask = task;
+            }
+        }
+
+        try
+        {
+            previous?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // A concurrent stop already disposed it.
+        }
+    }
+
+    /// <summary>
+    /// Runs one subscription and clears the composition slot when it ends, so a
+    /// later sync for the same identity can start a fresh loop instead of
+    /// inheriting a dead one.
+    /// </summary>
+    private async Task HostSyncStreamAsync(SyncStreamClient client, CancellationTokenSource cancellation)
+    {
+        try
+        {
+            await client.RunAsync(cancellation.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            // RunAsync already contains failures; this is the outer guard.
+        }
+        finally
+        {
+            lock (_streamGate)
+            {
+                if (ReferenceEquals(_streamClient, client))
+                {
+                    _streamClient = null;
+                    _streamCancellation = null;
+                    _streamTask = null;
+                    _streamIdentity = null;
+                }
+            }
+
+            cancellation.Dispose();
+        }
+    }
+
+    private void CancelSyncStream()
+    {
+        CancellationTokenSource? cancellation;
+        lock (_streamGate)
+        {
+            cancellation = _streamCancellation;
+            _streamCancellation = null;
+            _streamTask = null;
+            _streamClient = null;
+            _streamIdentity = null;
+        }
+
+        try
+        {
+            cancellation?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already stopped.
+        }
+    }
+
+    /// <summary>
+    /// <c>true</c> when the server advertises <c>stream</c>, <c>false</c> when it
+    /// does not, <c>null</c> when capabilities cannot be read (offline) and the
+    /// attempt should be retried under backoff.
+    /// </summary>
+    private async Task<bool?> ProbeStreamSupportAsync(CancellationToken cancellationToken)
+    {
+        var configuration = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
+        if (configuration is null)
+        {
+            return false;
+        }
+
+        var transport = new MosaicSyncTransport(_apiFactory.Create(configuration.BaseUri), _session);
+        var capabilities = await transport.CapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+        if (capabilities.Failure == SyncTransportFailure.CapabilityUnsupported)
+        {
+            return false;
+        }
+
+        if (!capabilities.IsSuccess)
+        {
+            return null;
+        }
+
+        return capabilities.Value!.Features?.Contains(SyncStreamClient.Feature, StringComparer.Ordinal) == true;
+    }
+
+    private async Task<SyncStreamAccess> ReadStreamAccessAsync(bool forceRefresh, CancellationToken cancellationToken)
+    {
+        var configuration = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
+        if (configuration is null)
+        {
+            return new SyncStreamAccess(false, null);
+        }
+
+        var session = await _session.RestoreAsync(configuration, cancellationToken).ConfigureAwait(false);
+        if (session.State != SessionState.SignedIn)
+        {
+            return new SyncStreamAccess(false, null);
+        }
+
+        if (forceRefresh)
+        {
+            var outcome = await _session.RefreshAsync(cancellationToken).ConfigureAwait(false);
+            if (outcome == RefreshOutcome.SessionExpired)
+            {
+                return new SyncStreamAccess(false, null);
+            }
+        }
+
+        var token = await _session.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+        return new SyncStreamAccess(true, token);
+    }
+
+    private async Task<SyncStreamLocalState?> ReadStreamLocalStateAsync(CancellationToken cancellationToken)
+    {
+        var configuration = await _config.GetAsync(cancellationToken).ConfigureAwait(false);
+        var session = configuration is null ? null : await _session.ReadLocalAsync(configuration, cancellationToken).ConfigureAwait(false);
+        if (configuration is null || session?.State != SessionState.SignedIn)
+        {
+            return null;
+        }
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var projection = await OpenProjectionAsync(configuration, session, cancellationToken).ConfigureAwait(false);
+            return projection is null ? null : new SyncStreamLocalState(projection.Epoch, projection.Cursor);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task RunStreamSyncAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RunSyncAsync(null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // A failed stream-triggered run is already recorded by its own outcome;
+            // the scheduled and manual paths stay unaffected.
+        }
     }
 
     private CardModel StatusWithoutProjection(ServerConfiguration? configuration, SessionRestoreResult? session)

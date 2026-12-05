@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using System.Threading.Channels;
 using Mosaic.Mobile.Core.Cards;
 using Mosaic.Mobile.Core.Projection;
 using Mosaic.Mobile.Core.Sync;
@@ -394,5 +395,460 @@ public sealed class SyncTests : IDisposable
         var open = TaskProjection.OpenAsync(ProjectionIdentity.Create("https://mosaic.test/", "user-1"), _directory.Path, CancellationToken.None).GetAwaiter().GetResult();
         Assert.True(open.IsOpened, open.Detail);
         return Task.FromResult(open.Projection!);
+    }
+}
+
+public sealed class SyncStreamTests
+{
+    private static readonly Uri ServerUri = new("https://mosaic.test/");
+
+    [Fact]
+    public void Change_decision_requires_another_device_and_a_newer_position()
+    {
+        var local = new SyncStreamLocalState("epoch-1", "7");
+
+        Assert.False(SyncStreamClient.ChangeRequiresSync(local, "epoch-1", 8, "device-1", "device-1"));
+        Assert.False(SyncStreamClient.ChangeRequiresSync(local, "epoch-1", 7, "device-2", "device-1"));
+        Assert.False(SyncStreamClient.ChangeRequiresSync(local, "epoch-1", 6, "device-2", "device-1"));
+        Assert.True(SyncStreamClient.ChangeRequiresSync(local, "epoch-1", 8, "device-2", "device-1"));
+        Assert.True(SyncStreamClient.ChangeRequiresSync(local, "epoch-2", 7, "device-2", "device-1"));
+        Assert.True(SyncStreamClient.ChangeRequiresSync(null, "epoch-1", 1, "device-2", "device-1"));
+        Assert.True(SyncStreamClient.ChangeRequiresSync(
+            new SyncStreamLocalState("epoch-1", "not-a-cursor"), "epoch-1", 1, "device-2", "device-1"));
+    }
+
+    [Fact]
+    public void Frames_parse_every_contract_field_and_ignore_unknown_types()
+    {
+        var hello = Assert.IsType<SyncStreamHello>(SyncStreamClient.ParseFrame(
+            """{"type":"hello","protocol":1,"epoch":"e","cursor":12,"features":["stream","x"],"serverVersion":"0.1.10"}"""));
+        Assert.Equal(1, hello.Protocol);
+        Assert.Equal("e", hello.Epoch);
+        Assert.Equal(12, hello.Cursor);
+        Assert.Equal(["stream", "x"], hello.Features);
+        Assert.Equal("0.1.10", hello.ServerVersion);
+
+        var change = Assert.IsType<SyncStreamChange>(SyncStreamClient.ParseFrame(
+            """{"type":"change","epoch":"e","cursor":"13","keys":["task/1"],"originDeviceId":"d2","at":"2026-12-05T00:00:00Z"}"""));
+        Assert.Equal(13, change.Cursor);
+        Assert.Equal(["task/1"], change.Keys);
+        Assert.Equal("d2", change.OriginDeviceId);
+
+        Assert.Equal("x", Assert.IsType<SyncStreamPing>(SyncStreamClient.ParseFrame(
+            """{"type":"ping","at":"x"}""")).At);
+        Assert.Equal("sync.stream_unknown_message", Assert.IsType<SyncStreamError>(SyncStreamClient.ParseFrame(
+            """{"type":"error","code":"sync.stream_unknown_message"}""")).Code);
+        Assert.Null(SyncStreamClient.ParseFrame("""{"type":"future"}"""));
+        Assert.Null(SyncStreamClient.ParseFrame("not json"));
+    }
+
+    [Fact]
+    public void Stream_uri_upgrades_https_and_appends_the_contract_path()
+    {
+        Assert.Equal("wss://mosaic.test/v1/sync/stream", SyncStreamClient.StreamUri(new Uri("https://mosaic.test/")).ToString());
+        Assert.Equal("wss://mosaic.test/prefix/v1/sync/stream", SyncStreamClient.StreamUri(new Uri("https://mosaic.test/prefix/")).ToString());
+        Assert.Equal("ws://127.0.0.1:5000/v1/sync/stream", SyncStreamClient.StreamUri(new Uri("http://127.0.0.1:5000/")).ToString());
+    }
+
+    [Fact]
+    public void Backoff_is_one_two_four_up_to_thirty_with_twenty_percent_jitter()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(1), SyncStreamClient.BackoffDelay(0, 0.5));
+        Assert.Equal(TimeSpan.FromSeconds(2), SyncStreamClient.BackoffDelay(1, 0.5));
+        Assert.Equal(TimeSpan.FromSeconds(4), SyncStreamClient.BackoffDelay(2, 0.5));
+        Assert.Equal(TimeSpan.FromSeconds(8), SyncStreamClient.BackoffDelay(3, 0.5));
+        Assert.Equal(TimeSpan.FromSeconds(16), SyncStreamClient.BackoffDelay(4, 0.5));
+        Assert.Equal(TimeSpan.FromSeconds(30), SyncStreamClient.BackoffDelay(5, 0.5));
+        Assert.Equal(TimeSpan.FromSeconds(30), SyncStreamClient.BackoffDelay(20, 0.5));
+        Assert.Equal(TimeSpan.FromSeconds(0.8), SyncStreamClient.BackoffDelay(0, 0));
+        Assert.Equal(TimeSpan.FromSeconds(1.2), SyncStreamClient.BackoffDelay(0, 1));
+    }
+
+    [Fact]
+    public async Task Undeclared_stream_never_opens_a_connection()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var transport = new ScriptedTransport();
+        var delays = new DelayScript();
+        var client = BuildClient(
+            transport, delays, _ => Task.CompletedTask,
+            enabled: _ => Task.FromResult<bool?>(false));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stop.CancelAfter(TimeSpan.FromSeconds(10));
+
+        await client.RunAsync(stop.Token).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal(0, transport.ConnectCount);
+        Assert.Empty(delays.Delays);
+    }
+
+    [Fact]
+    public async Task Hello_requests_an_immediate_full_sync_and_ping_is_answered()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var transport = new ScriptedTransport();
+        var socket = new ScriptedSocket();
+        transport.Session(socket);
+        var delays = new DelayScript();
+        var sync = new SyncCounter();
+        var client = BuildClient(transport, delays, sync.SyncAsync, local: _ =>
+            Task.FromResult<SyncStreamLocalState?>(new SyncStreamLocalState("epoch-1", "7")));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stop.CancelAfter(TimeSpan.FromSeconds(15));
+
+        var run = client.RunAsync(stop.Token);
+        await transport.Connected.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        socket.Push(HelloFrame(1, "epoch-1", 1));
+        await sync.WaitEnteredAsync(1, ct);
+        socket.Push("""{"type":"ping","at":"2026-12-05T00:00:00Z"}""");
+        await socket.WaitSentAsync(SyncStreamClient.PongFrame, ct);
+
+        // The debounce gate was never released, so only an immediate hello run could enter.
+        Assert.DoesNotContain(TimeSpan.FromMilliseconds(500), delays.Delays);
+        Assert.Equal(1, sync.Runs);
+
+        stop.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+    }
+
+    [Fact]
+    public async Task Changes_from_another_device_debounce_coalesce_and_replay_after_an_in_flight_run()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var transport = new ScriptedTransport();
+        var socket = new ScriptedSocket();
+        transport.Session(socket);
+        var delays = new DelayScript();
+        var sync = new SyncCounter();
+        var client = BuildClient(transport, delays, sync.SyncAsync, local: _ =>
+            Task.FromResult<SyncStreamLocalState?>(new SyncStreamLocalState("epoch-1", "7")));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stop.CancelAfter(TimeSpan.FromSeconds(15));
+
+        var run = client.RunAsync(stop.Token);
+        await transport.Connected.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Two notifications inside the debounce window must coalesce into one run.
+        socket.Push(ChangeFrame("epoch-1", 8, "device-2"));
+        await delays.DebounceStarted.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        socket.Push(ChangeFrame("epoch-1", 9, "device-2"));
+        await socket.WaitReceivedAsync(2, ct);
+        delays.ReleaseDebounce();
+        await sync.WaitEnteredAsync(1, ct);
+
+        // A notification while the run is in flight marks it dirty: exactly one follow-up.
+        socket.Push(ChangeFrame("epoch-1", 10, "device-2"));
+        await socket.WaitReceivedAsync(3, ct);
+        sync.Release();
+        await sync.WaitEnteredAsync(2, ct);
+        Assert.Equal(2, sync.Runs);
+
+        stop.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(2, sync.Runs);
+    }
+
+    [Fact]
+    public async Task Reconnect_backoff_is_one_two_four_seconds_then_stops_on_4002()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var transport = new ScriptedTransport()
+            .Failure()
+            .Failure()
+            .Failure()
+            .Session(new ScriptedSocket().ClosingWith(4002));
+        var delays = new DelayScript();
+        var client = BuildClient(transport, delays, _ => Task.CompletedTask);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stop.CancelAfter(TimeSpan.FromSeconds(10));
+
+        await client.RunAsync(stop.Token).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal(4, transport.ConnectCount);
+        Assert.Equal(
+            [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)],
+            delays.Delays);
+    }
+
+    [Fact]
+    public async Task Token_invalid_refreshes_once_then_stops_on_the_second_4001()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var transport = new ScriptedTransport()
+            .Session(new ScriptedSocket().ClosingWith(4001))
+            .Session(new ScriptedSocket().ClosingWith(4001));
+        var delays = new DelayScript();
+        var refreshes = 0;
+        var client = BuildClient(
+            transport,
+            delays,
+            _ => Task.CompletedTask,
+            access: (forceRefresh, _) =>
+            {
+                if (forceRefresh)
+                {
+                    Interlocked.Increment(ref refreshes);
+                }
+
+                return Task.FromResult(new SyncStreamAccess(true, "token-1"));
+            });
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stop.CancelAfter(TimeSpan.FromSeconds(10));
+
+        await client.RunAsync(stop.Token).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal(2, transport.ConnectCount);
+        Assert.Equal(1, refreshes);
+        Assert.Single(delays.Delays);
+    }
+
+    private static SyncStreamClient BuildClient(
+        ScriptedTransport transport,
+        DelayScript delays,
+        Func<CancellationToken, Task> sync,
+        Func<CancellationToken, Task<bool?>>? enabled = null,
+        Func<bool, CancellationToken, Task<SyncStreamAccess>>? access = null,
+        Func<CancellationToken, Task<SyncStreamLocalState?>>? local = null) =>
+        new(
+            ServerUri,
+            "device-1",
+            enabled ?? (_ => Task.FromResult<bool?>(true)),
+            access ?? ((_, _) => Task.FromResult(new SyncStreamAccess(true, "token-1"))),
+            local ?? (_ => Task.FromResult<SyncStreamLocalState?>(null)),
+            sync,
+            transport,
+            SyncStreamClient.DefaultDebounce,
+            delays.Delay,
+            () => 0.5);
+
+    private static string HelloFrame(int protocol, string epoch, long cursor) =>
+        $$"""{"type":"hello","protocol":{{protocol}},"epoch":"{{epoch}}","cursor":{{cursor}},"features":["stream"],"serverVersion":"0.1.10"}""";
+
+    private static string ChangeFrame(string epoch, long cursor, string originDeviceId) =>
+        $$"""{"type":"change","epoch":"{{epoch}}","cursor":{{cursor}},"keys":["task/{{cursor}}"],"originDeviceId":"{{originDeviceId}}","at":"2026-12-05T00:00:00Z"}""";
+
+    private sealed class DelayScript
+    {
+        private readonly TaskCompletionSource _debounceStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _debounceGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public List<TimeSpan> Delays { get; } = [];
+
+        public Task DebounceStarted => _debounceStarted.Task;
+
+        public void ReleaseDebounce() => _debounceGate.TrySetResult();
+
+        public Task Delay(TimeSpan delay, CancellationToken cancellationToken)
+        {
+            lock (Delays)
+            {
+                Delays.Add(delay);
+            }
+
+            if (delay == SyncStreamClient.DefaultDebounce)
+            {
+                _debounceStarted.TrySetResult();
+                return _debounceGate.Task.WaitAsync(cancellationToken);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class SyncCounter
+    {
+        private readonly object _gate = new();
+        private readonly SemaphoreSlim _release = new(0);
+        private readonly List<(int Target, TaskCompletionSource Completion)> _entered = [];
+        private int _runs;
+
+        public int Runs => Volatile.Read(ref _runs);
+
+        public async Task SyncAsync(CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _runs);
+            lock (_gate)
+            {
+                for (var i = _entered.Count - 1; i >= 0; i--)
+                {
+                    if (_entered[i].Target <= _runs)
+                    {
+                        _entered[i].Completion.TrySetResult();
+                        _entered.RemoveAt(i);
+                    }
+                }
+            }
+
+            await _release.WaitAsync(cancellationToken);
+        }
+
+        public Task WaitEnteredAsync(int count, CancellationToken cancellationToken)
+        {
+            TaskCompletionSource completion;
+            lock (_gate)
+            {
+                if (_runs >= count)
+                {
+                    return Task.CompletedTask;
+                }
+
+                completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _entered.Add((count, completion));
+            }
+
+            return completion.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        }
+
+        public void Release() => _release.Release();
+    }
+
+    private sealed class ScriptedTransport : ISyncStreamTransport
+    {
+        private readonly object _gate = new();
+        private readonly Queue<Func<ScriptedSocket>> _script = new();
+        private int _connectCount;
+
+        public int ConnectCount => Volatile.Read(ref _connectCount);
+
+        public List<Uri> Uris { get; } = [];
+
+        public List<string> Tokens { get; } = [];
+
+        public TaskCompletionSource<ScriptedSocket> Connected { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ScriptedTransport Session(ScriptedSocket socket)
+        {
+            lock (_gate)
+            {
+                _script.Enqueue(() => socket);
+            }
+
+            return this;
+        }
+
+        public ScriptedTransport Failure()
+        {
+            lock (_gate)
+            {
+                _script.Enqueue(() => throw new IOException("connection refused"));
+            }
+
+            return this;
+        }
+
+        public Task<ISyncStreamSocket> ConnectAsync(Uri uri, string accessToken, CancellationToken cancellationToken)
+        {
+            Func<ScriptedSocket> next;
+            lock (_gate)
+            {
+                Interlocked.Increment(ref _connectCount);
+                Uris.Add(uri);
+                Tokens.Add(accessToken);
+                next = _script.Count > 0
+                    ? _script.Dequeue()
+                    : throw new IOException("connection refused");
+            }
+
+            var socket = next();
+            Connected.TrySetResult(socket);
+            return Task.FromResult<ISyncStreamSocket>(socket);
+        }
+    }
+
+    private sealed class ScriptedSocket : ISyncStreamSocket
+    {
+        private readonly Channel<SyncStreamReceive> _frames = Channel.CreateUnbounded<SyncStreamReceive>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+        private readonly object _frameGate = new();
+        private readonly List<(int Target, TaskCompletionSource Completion)> _frameWaiters = [];
+        private int _receivedCount;
+        private readonly SemaphoreSlim _sent = new(0);
+        private readonly List<string> _sentText = [];
+
+        public ScriptedSocket ClosingWith(int code)
+        {
+            PushClose(code);
+            return this;
+        }
+
+        public void Push(string text) =>
+            Assert.True(_frames.Writer.TryWrite(new SyncStreamReceive(text, null, null)));
+
+        public void PushClose(int code) =>
+            Assert.True(_frames.Writer.TryWrite(new SyncStreamReceive(null, code, "test close")));
+
+        public async Task<SyncStreamReceive> ReceiveAsync(CancellationToken cancellationToken)
+        {
+            var frame = await _frames.Reader.ReadAsync(cancellationToken);
+            lock (_frameGate)
+            {
+                _receivedCount++;
+                for (var i = _frameWaiters.Count - 1; i >= 0; i--)
+                {
+                    if (_frameWaiters[i].Target <= _receivedCount)
+                    {
+                        _frameWaiters[i].Completion.TrySetResult();
+                        _frameWaiters.RemoveAt(i);
+                    }
+                }
+            }
+
+            return frame;
+        }
+
+        public Task WaitReceivedAsync(int count, CancellationToken cancellationToken)
+        {
+            TaskCompletionSource completion;
+            lock (_frameGate)
+            {
+                if (_receivedCount >= count)
+                {
+                    return Task.CompletedTask;
+                }
+
+                completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _frameWaiters.Add((count, completion));
+            }
+
+            return completion.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        }
+
+        public Task SendAsync(string text, CancellationToken cancellationToken)
+        {
+            lock (_sentText)
+            {
+                _sentText.Add(text);
+            }
+
+            _sent.Release();
+            return Task.CompletedTask;
+        }
+
+        public async Task WaitSentAsync(string text, CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                lock (_sentText)
+                {
+                    if (_sentText.Contains(text))
+                    {
+                        return;
+                    }
+                }
+
+                Assert.True(await _sent.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken));
+            }
+        }
+
+        public Task CloseAsync(int code, string reason, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public ValueTask DisposeAsync()
+        {
+            _frames.Writer.TryComplete();
+            return ValueTask.CompletedTask;
+        }
     }
 }
