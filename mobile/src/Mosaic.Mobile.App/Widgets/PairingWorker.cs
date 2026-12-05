@@ -64,7 +64,7 @@ internal static class PendingPairingStore
         {
             var prefs = Prefs(context);
             if (!OwnsLink(prefs, workId)) return false;
-            var edit = prefs.Edit()!.Clear();
+            var edit = prefs.Edit()!.Clear()!;
             if (!string.IsNullOrEmpty(error))
             {
                 // The timestamp lets a signed-in account stop showing a stale

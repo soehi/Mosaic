@@ -910,7 +910,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests；使用 0.3.17 设备复测扫码与 App Link，并确认已登录配对失效提示。",
       "commit": "",
-      "note": "5470d9d 及 2026-11-30 实施记录包含既有配对证据。2026-12-05 修复已登录配对失效无反馈：WidgetRenderer.PairingText 原仅在未登录时返回错误；现经 WidgetPairingPresentation.Select 保留账户摘要并显示过期/已消费/拒绝文案与扫码重试入口，10 分钟后回到任务列表。dotnet test mobile/tests/Mosaic.Mobile.Tests 104/104 通过；本机缺 Android SDK（XA5300），设备提示效果与 App Link 复测待有 SDK 环境完成。"
+      "note": "5470d9d 及 2026-11-30 实施记录包含既有配对证据。2026-12-05 修复已登录配对失效无反馈：WidgetRenderer.PairingText 原仅在未登录时返回错误；现经 WidgetPairingPresentation.Select 保留账户摘要并显示过期/已消费/拒绝文案与扫码重试入口，10 分钟后回到任务列表。dotnet test mobile/tests/Mosaic.Mobile.Tests 104/104 通过；ANDROID_HOME=D:/Android/Sdk ANDROID_SDK_ROOT=D:/Android/Sdk 下 dotnet build mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj 退出 0、0 警告 0 错误（SDK 位于 D:/Android/Sdk，此前 XA5300 系未设置 ANDROID_HOME）。复核补修 PairingWorker.cs:67 为 Edit()!.Clear()!，消除 CS8602。设备提示效果与 App Link 复测待设备完成。"
     },
     {
       "id": "LEGACY-SYNC",
