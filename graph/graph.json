@@ -1746,7 +1746,7 @@
       "id": "N9",
       "title": "原生 Android 实时同步（WebSocket 订阅）",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "原生 Android 进程存活期间订阅服务端变更通知，收到后立即同步。",
       "contract": "1. 仅在 capabilities.features 含 \"stream\" 且存在活动会话时连接 GET /v1/sync/stream（WebSocket，握手带 Authorization: Bearer 访问令牌），应用进程存活期间（前台或后台）保持连接，进程被杀后由 WorkManager 定时同步兜底，退出登录立即断开。\n2. 收到 change 且（epoch 与本地不同 或 cursor 大于本地游标）且 originDeviceId 不是本机设备时，触发一次常规同步（500 毫秒防抖并合并；同步进行中只标记脏，结束后补跑一次）；收到 hello 或断线重连成功后立即完整同步一次。\n3. 断线按 1、2、4…30 秒指数退避（±20% 抖动）重连；关闭码 4001 时刷新令牌后重连，4002 或服务端未声明 stream 时停止连接，只保留原有定时同步；任何 stream 异常不得影响现有定时同步与手动同步。\n4. 消息字段与 graph/contracts.json 的 sync.stream 条目逐字一致；不新增 HTTP 同步端点，不改服务端，不改 v2 协议字段。\n5. WebSocket 客户端库只能来自本机 Gradle 离线缓存中已有的依赖；若缓存里没有可用库，用 Socket 手写最小 RFC 6455 客户端，不新增需要联网下载的依赖。",
       "files": [
@@ -1768,7 +1768,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.SyncStreamInstrumentedTest（退出码 0；新增用例覆盖 change 触发同步、本机来源不触发、未声明 stream 时不连接、重连退避）",
       "commit": "",
-      "note": "2026-12-05 规划代理派发执行·N9（sonnet），独立工作树分支 graph/N9。",
+      "note": "2026-12-05 任命复核·N9（opus），基准 85f52b3。",
       "parent": "N5"
     },
     {
@@ -1828,14 +1828,17 @@
       "id": "N12",
       "title": "桌面恢复时间与归档时间不一致的命令卡住同步",
       "type": "task",
-      "status": "check",
+      "status": "doing",
       "goal": "未归档任务不再产生恢复命令；服务端拒绝的单条命令转为终止冲突并继续后续同步，不再每分钟重试卡死队列。",
-      "contract": "1. TaskService.ChangeAsync 只在任务当前确实已归档（archivedAt 非空）时写入 RestoredAtUtc；对未归档任务执行恢复请求按幂等无操作处理，不产生 restoredAt 非空而 archivedAt 为空的非法状态（根因：TaskService.cs:110 无条件写 RestoredAtUtc=now）。\n2. SyncService 推送循环遇到不可重试的服务端拒绝（sync.invalid、sync.validation*、sync.payload_invalid、sync.forbidden 等 4xx 校验类错误）时，用既有 ISyncOutboxQuarantine.QuarantinePendingAsync 把该队列项转为终止冲突并记录服务端消息，然后继续推送后续队列项，不再整轮 Failed 退出（根因：SyncService.cs 推送循环仅在 OrphanPendingCode 时隔离，其余错误直接 return Failed，导致队首永久重试、后续命令永不发送）。\n3. 可重试错误（网络、超时、5xx、rate limited）保持重试，但每轮递增 outbox 的 attempts 并按既有退避策略退避；不删除本地数据。\n4. 冲突/终止项计入状态 ConflictCount 与界面同步状态，用户能看到失败原因；不改 v2 协议字段，不改服务端。",
+      "contract": "1. 终止拒绝集合补齐：terminals 需包含 sync.invalid*、sync.validation*、sync.payload_invalid、sync.forbidden、sync.idempotency_conflict、sync.attachment_not_staged、sync.item_not_found；SYNC_INVALID_RESPONSE 与非 orphan 的本地重建失败必须显式分流（终止或可重试），不得整轮 Failed 堵住队列；终止项隔离该 operationId 后继续后续项。\n2. attempts 持久化：把 ISyncOutboxRetry 移到 Mosaic.Tasks.Persistence.Contracts（ITaskSyncStore.cs）并在 SqliteTaskSyncRepository 实现 IncrementAttemptsAsync（同事务 UPDATE sync_outbox.attempts，command_json 不变）；重建仓储实例后 attempts 仍可见，成功推送后该行删除；新公共类型登记到 build/public-api.txt，Mosaic.Architecture.Tests 必须通过。\n3. 隔离记录不再一律 orphan=true，服务端拒绝类写入明确原因；ConflictCount 汇总保持。\n4. 恢复幂等：既有 TaskService 守卫已满足（未归档任务恢复为无操作），本节点不改其行为，只补「重复归档→重复恢复」回归用例。\n5. 不改 v2 协议、不改服务端。",
       "files": [
         "src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs",
         "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
         "tests/Mosaic.Tasks.Core.Tests/TaskTests.cs",
-        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs"
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "build/public-api.txt"
       ],
       "readonly": [
         "src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskContracts.cs",
@@ -1845,9 +1848,9 @@
       "deps": [
         "WIN-SYNC-RECOVERY"
       ],
-      "accept": "dotnet test tests/Mosaic.Tasks.Core.Tests -c Release 与 dotnet test tests/Mosaic.Sync.Core.Tests -c Release 均退出码 0；新增用例覆盖：未归档任务恢复请求不写 restoredAt、非法命令被隔离且后续命令仍被推送、可重试失败递增 attempts",
+      "accept": "dotnet build Mosaic.sln -c Release、dotnet test tests/Mosaic.Tasks.Core.Tests -c Release、dotnet test tests/Mosaic.Sync.Core.Tests -c Release、dotnet test tests/Mosaic.Architecture.Tests -c Release 全部退出码 0；含终止码新集合、attempts 落库与跨实例可见、重复归档/恢复用例",
       "commit": "",
-      "note": "2026-12-05 执行·N12（sonnet）提交 449fd38（分支 graph/N12）：TaskService 只在已归档时写 RestoredAtUtc、未归档恢复为幂等无操作；SyncService 新增 IsTerminalRejection→QuarantinePendingAsync 继续后续项、RecordRetryableFailureAsync 递增 attempts 与指数退避；Tasks.Core 41/41、Sync.Core 68/68、构建 0 警告。已知缺项：attempts 持久化需改 Mosaic.Tasks.Sqlite（ISyncOutboxRetry.IncrementAttemptsAsync 未实现，仅进程内记账），超出本节点可写范围。证据 .graph/evidence/N12/。因用户要求降低本机负载，复核延后。",
+      "note": "2026-12-05 返工派发执行·N12-R2（sonnet），沿用分支 graph/N12 工作树追加提交。",
       "parent": "WIN-SYNC"
     },
     {
@@ -1959,29 +1962,6 @@
       "commit": "",
       "note": "2026-12-05 任命复核·N16（opus）。\n\n2026-12-05 复核代理因用户要求降低本机负载而中止；线上四项已由规划代理实测（/health=0.1.10、stream 与 capabilities 均 401），待机器空闲后补独立复核。",
       "parent": "N5"
-    },
-    {
-      "id": "N17",
-      "title": "桌面端 outbox attempts 持久化",
-      "type": "task",
-      "status": "align",
-      "goal": "把可重试失败的 attempts 与退避时间写入 sync_outbox，使重启后仍保持退避节奏。",
-      "contract": "1. SqliteTaskSyncRepository 实现 N12 引入的 ISyncOutboxRetry.IncrementAttemptsAsync：在同一事务内 UPDATE sync_outbox SET attempts=$n WHERE operation_id=$id，保持 command_json 不变；operation_id 不存在时返回失败或幂等成功（说明选择）。\n2. 重试退避时间是否需要落库：若 N12 的 _retry 仅进程内，则本轮至少要持久化 attempts；重启后 attempts 从库读取并按 2^attempts 退避，不能被重置为 0。\n3. 补用例：可重试失败后 sync_outbox.attempts 递增并落库；重建 repository 实例后该 attempts 仍可见；成功推送后该行被删除。\n4. 不改 v2 协议、不改服务端。",
-      "files": [
-        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
-        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs"
-      ],
-      "readonly": [
-        "src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs",
-        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs"
-      ],
-      "deps": [
-        "N12"
-      ],
-      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release 退出码 0（含 attempts 落库与跨实例可见用例）；如该测试项目不引用 Mosaic.Tasks.Sqlite，则在 tests/Mosaic.Wpf.Tests 或新建的持久化测试中验证并对齐既有做法",
-      "commit": "",
-      "note": "图外任务（N12）",
-      "parent": "N12"
     },
     {
       "id": "N18",
