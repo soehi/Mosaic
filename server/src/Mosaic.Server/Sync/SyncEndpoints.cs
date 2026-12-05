@@ -19,7 +19,8 @@ public static class SyncEndpoints
                 protocol = 2, minClientProtocol = 2, epoch = state.Epoch,
                 migrationState = SyncService.MigrationStateForWire(state.MigrationState),
                 migrationStateDetail = state.MigrationState,
-                features = new[] { "commands", "reconcile", "materializedSnapshots", "attachmentVersions", "legacyRead", "taskVersions", "stream" },
+                // N14：taskVersions 能力已撤下；GET ?version=N 端点与既有历史行保持可读。
+                features = new[] { "commands", "reconcile", "materializedSnapshots", "attachmentVersions", "legacyRead", "stream" },
                 legacyWritesAccepted = false, serverVersion = HealthEndpoints.Version,
             });
         });
@@ -109,7 +110,7 @@ public static class SyncEndpoints
             if (version is { } number)
             {
                 var historical = await sync.TaskVersionAsync(user.Id, key, number, token).ConfigureAwait(false)
-                    ?? throw new ApiException(404, "sync.task_version_not_found", "该任务版本不存在或已超出保留范围。");
+                    ?? throw new ApiException(404, "sync.task_version_not_found", "没有该版本的历史记录。");
                 return Results.Ok(new { item = historical });
             }
             var item = await sync.CurrentItemAsync(user.Id, kind, key, token).ConfigureAwait(false)

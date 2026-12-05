@@ -48,4 +48,16 @@ public sealed class SyncTests
         Assert.Equal(0, long.Parse(pull.GetProperty("nextCursor").GetString()!));
     }
 
+    [Fact]
+    public async Task Capabilities_no_longer_advertise_task_versions()
+    {
+        await using var host = await TestServerHost.StartAsync();
+        var (_, _, session) = await host.RegisterAsync();
+        var token = TestServerHost.AccessToken(session);
+        var capabilities = await TestServerHost.JsonAsync(await host.GetAsync("/v1/sync/capabilities", token));
+        var features = capabilities.GetProperty("features").EnumerateArray().Select(feature => feature.GetString()!).ToArray();
+        Assert.DoesNotContain("taskVersions", features);
+        Assert.Contains("stream", features);
+    }
+
 }

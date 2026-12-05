@@ -377,11 +377,8 @@ public sealed class SyncService(Database database, TimeProvider timeProvider, IL
             VALUES($user,$revision,$kind,$key,0,$payload,$device,$now,$epoch,$origin,2,$version)
             """, token, ("$user", userId), ("$kind", item.Kind), ("$key", item.Key), ("$revision", revision), ("$payload", item.Payload.GetRawText()),
             ("$device", deviceId), ("$now", now), ("$epoch", epoch), ("$origin", origin), ("$version", version)).ConfigureAwait(false);
-        if (version.HasValue)
-        {
-            var current = await V2State.CurrentAsync(connection, tx, userId, item.Kind, item.Key, token).ConfigureAwait(false);
-            await TaskVersionHistory.RecordAsync(connection, tx, userId, current, token).ConfigureAwait(false);
-        }
+        // N14：导入路径不再调用 TaskVersionHistory.RecordAsync，不再为导入任务生成历史版本；
+        // 当前项的 task_version 初始值保留，GET ?version=N 对未存档的版本按原语义返回 404。
         // The uploader device consumed this item inside the same trusted migration transaction
         // (docs/sync-recovery-plan.md §6.2/6.3). Record that read proof so its pending base=0
         // commands can be bound to the imported revision; other devices get no proof here.

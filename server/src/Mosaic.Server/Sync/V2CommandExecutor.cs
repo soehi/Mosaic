@@ -79,7 +79,9 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                     await ReadProofAsync(connection, tx, userId, deviceId, command, current.ServerRevision, current.Payload?.GetRawText(), ct).ConfigureAwait(false);
                     return await SaveReceiptAsync(connection, tx, userId, deviceId, command, unchanged, now, ct).ConfigureAwait(false);
                 }
-                taskVersion = (current?.TaskVersion ?? 0) + 1;
+                // N14：任务版本存档已停用。taskVersion 字段保留在协议里，但不再为新写入递增，
+                // 既有项沿用原值，新任务保持 null（缺失时旧客户端按 null 兼容）。
+                taskVersion = current?.TaskVersion;
             }
             await connection.ExecuteAsync(tx, """
                 INSERT INTO sync_items(user_id,kind,item_key,server_revision,payload_json,deleted,client_revision,device_id,updated_at,origin_operation_id,schema_version,task_version)
@@ -101,8 +103,8 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
             await ReadProofAsync(connection, tx, userId, deviceId, command, mainRevision, payload, ct).ConfigureAwait(false);
             changes.Add(new PageChange(mainRevision.ToString(CultureInfo.InvariantCulture), mainRevision, command.Kind!, command.Key!, command.Deleted, command.Deleted ? null : command.Payload, deviceId, TimeFormat.Iso(now), operationId, state.Epoch, taskVersion));
             var ack = changes[^1].Cursor;
+            // N14：不再调用 TaskVersionHistory.RecordAsync，既不插入也不裁剪 sync_task_versions。
             var currentItem = await V2State.CurrentAsync(connection, tx, userId, command.Kind!, command.Key!, ct).ConfigureAwait(false);
-            await TaskVersionHistory.RecordAsync(connection, tx, userId, currentItem, ct).ConfigureAwait(false);
             var result = new V2Receipt(operationId, digest, "applied", mainRevision, ack, ack, currentItem, changes, Epoch: state.Epoch);
             return await SaveReceiptAsync(connection, tx, userId, deviceId, command, result, now, ct).ConfigureAwait(false);
         }, token).ConfigureAwait(false);

@@ -7,7 +7,8 @@ namespace Mosaic.Server.Sync;
 
 internal static class TaskVersionHistory
 {
-    internal const int Retention = 4;
+    // N14：写入侧（RecordAsync 与 Retention 裁剪）已移除。读取侧 FindAsync 保留，
+    // 让 N14 之前存档的既有历史行继续可读。
 
     internal static bool HasSameContent(JsonElement current, JsonElement submitted)
     {
@@ -61,19 +62,6 @@ internal static class TaskVersionHistory
     private static JsonElement NormalizeDate(JsonElement value) =>
         value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date)
             ? JsonSerializer.SerializeToElement(date.UtcDateTime) : value;
-
-    internal static async Task RecordAsync(SqliteConnection connection, SqliteTransaction tx, string userId, CurrentItemDto item, CancellationToken token)
-    {
-        if (item.TaskVersion is not { } version) return;
-        await connection.ExecuteAsync(tx, """
-            INSERT INTO sync_task_versions(user_id,task_key,version,server_revision,deleted,payload_json,attachments_json)
-            VALUES($user,$key,$version,$revision,$deleted,$payload,$attachments);
-            DELETE FROM sync_task_versions WHERE user_id=$user AND task_key=$key AND version <= $prune;
-            """, token, ("$user", userId), ("$key", item.Key), ("$version", version), ("$revision", item.ServerRevision),
-            ("$deleted", item.Deleted ? 1 : 0), ("$payload", item.Payload?.GetRawText()),
-            ("$attachments", JsonSerializer.Serialize(item.Attachments.Where(attachment => !attachment.Deleted), V2Json.Options)),
-            ("$prune", version - Retention)).ConfigureAwait(false);
-    }
 
     internal static Task<CurrentItemDto?> FindAsync(SqliteConnection connection, SqliteTransaction? tx, string userId, string key, long version, CancellationToken token) =>
         connection.SingleAsync(tx, """

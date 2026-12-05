@@ -338,12 +338,15 @@ command_queue(
 - 对账顺序：命令查询 → 有回执按回执处理；无回执再查当前项。若当前项 `originOperationId` 相同且 payload 摘要匹配，可补建“已观察”本地确认，但不得修改服务端原回执；否则保持 Unknown。禁止仅凭“当前内容看起来一样”推断本操作成功。
 - 对账顺序：命令查询 → 有回执按回执处理；无回执再查当前项。若当前项 `originOperationId` 相同且 payload 摘要匹配，可补建“已观察”本地确认，但不得修改服务端原回执；否则保持 Unknown。只有本地发送日志明确证明请求从未离开设备时，404 才允许重新发送原键原摘要；已经发送或发送结果不可知的 404 只允许继续原键查询/人工核对，不能直接重新 POST，因为可能存在回执写入失败但业务已提交的旧故障。禁止仅凭“当前内容看起来一样”推断本操作成功。
 
-**任务版本历史（`taskVersions`）**：
+**任务版本存档（N14 起停用，既有历史行保留可读）**：
 
-- 能力协商的 `features` 必须含 `taskVersions`。每次任务写入生成递增 `taskVersion`，成功回执、增量项与自包含快照项都携带 `taskVersion`；缺失时按旧客户端兼容处理为 `null`，不得伪造版本。
-- `GET /v1/sync/items/task/{key}?version=N` 返回 `{item,epoch}`，`item.taskVersion=N`。服务端保留最近 **4** 个版本（`TaskVersionHistory.Retention = 4`），当前项始终可读；覆盖 retention 之外的旧版本返回 `404 sync.task_version_not_found`。
+- 根因位置：`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:82`（旧 `taskVersion = (current?.TaskVersion ?? 0) + 1` 每次写入递增版本号）、`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:105` 与 `server/src/Mosaic.Server/Sync/SyncService.cs:383`（旧 `TaskVersionHistory.RecordAsync` 每次写入插入并裁剪 `sync_task_versions`）。WebSocket 实时同步（N5）落地后没有客户端再消费版本历史，这组写入只带来写放大与存储占用；`server/src/Mosaic.Server/Sync/SyncEndpoints.cs:22` 同时宣告了 `taskVersions` 能力。
+- 改动位置：`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs`（`ExecuteAsync` 的 taskVersion 计算改为沿用既有值，删除 `RecordAsync` 调用）、`server/src/Mosaic.Server/Sync/SyncService.cs`（`MigrateItemAsync` 删除 `RecordAsync` 调用）、`server/src/Mosaic.Server/Sync/TaskVersionHistory.cs`（删除写入侧 `RecordAsync` 与 `Retention`，保留 `FindAsync`/`HasSameContent`）、`server/src/Mosaic.Server/Sync/SyncEndpoints.cs`（`features` 去掉 `taskVersions`）。
+- 行为：能力协商的 `features` 不再含 `taskVersions`。成功回执、增量项与快照项的 `taskVersion` 字段保留但不递增：既有任务沿用停用时的版本号，新任务为 `null`；客户端按缺失/`null` 兼容为无版本，不伪造版本。服务端不再插入、不再裁剪 `sync_task_versions`，表结构与既有行不删除。
+- `GET /v1/sync/items/task/{key}?version=N` 保留原语义：N14 之前存档的历史行仍可读，`item.taskVersion=N`；对停用后不再记录的新版本返回 `404 sync.task_version_not_found`。旧 Retention=4 裁剪也停止，因此 N14 前仍在表中的历史行不会再被新写入清掉。
 - `version` 必须为正整数：`?version=abc`、空值、`0`、负数及对非 `task` kind 使用该参数返回 `400 sync.invalid_task_version`。不带 `version` 的当前项查询保持原语义：从未存在返回 `404 sync.item_not_found`，tombstone 返回 200。
-- 桌面编辑前用无版本查询刷新到最新项，失败原因必须可区分（未登录 `SYNC_NOT_SIGNED_IN`、任务不存在 `sync.item_not_found`、网络不可用 `SYNC_NETWORK`、版本服务缺失 `CAPABILITY_UNAVAILABLE`），显示对应提示且不打开编辑器；成功后允许读取历史版本展示标题、备注、状态与附件名。旧 Android 只做可选字段解析，忽略未知 `taskVersion`。
+- 客户端不改：桌面端 `taskVersion` 已是可空解析，缺能力时不再有版本历史入口；旧 Android 只做可选字段解析，忽略未知 `taskVersion`。v2 协议字段与错误码不变。
+- 回滚方式：本节点不删除表、不删除既有行，回滚只需用 `git revert <N14 提交>` 恢复 `V2CommandExecutor` 的 `+1` 与 `RecordAsync` 调用、`SyncService` 的迁移存档调用、`TaskVersionHistory.RecordAsync`/`Retention` 以及 capabilities 的 `taskVersions`。回滚后新写入会从当前 `task_version`（既有项为停用时的值，新任务为 `null`→下一次写出 `1`）继续递增并重新插入历史；旧行仍在原表中，无需数据迁移。停用期间产生的 `task_version=null` 项在回滚后被当作无版本，首次新写入即补上版本号。
 
 ### 3.5 请求摘要与 canonical JSON
 
