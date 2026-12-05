@@ -1516,9 +1516,9 @@
       "id": "WIN-SYNC-RECOVERY",
       "title": "桌面恢复回执与迁移收敛",
       "type": "task",
-      "status": "review",
+      "status": "doing",
       "goal": "桌面恢复使用经验证的回执与附件引用，迁移冲突可在客户端收敛。",
-      "contract": "1. 未知在途恢复：SendCommandAsync 以网络/超时/5xx 失败（结果未知）时，用同一 operationId 调 GetReceiptAsync；回执存在且 RequestSha256 与本地命令哈希一致 → 按已提交处理（MarkPushed 带回执的 serverRevision 与 cursor），不再重发；回执不存在（404）→ 保留同一 operationId 重发一次；回执存在但摘要不一致 → 写入 store 冲突并停止该键重试。已成功或已冲突的路径行为不变。\n2. 快照恢复：DownloadAndReplaceAsync 在写库前校验快照（snapshotId 非空、epoch 与当前 epoch 一致、每条 item 的 key/revision/payload 可解析且 kind 受支持），任一不满足返回 sync.snapshot_invalid 且不写任何本地数据；通过校验后把快照 item 的附件写入任务的附件集合（不再写死空数组），仍处于待上传的附件与 outbox 项保持不变。\n3. 迁移冲突可见：传输层新增 GET /v1/sync/migrations/conflicts（ISyncTransport 新方法 + HttpSyncTransport 实现 + Fake）；ImportLegacyAsync 返回 conflicts>0 时，SyncService 拉取冲突列表并写入本地冲突表，状态 ConflictCount 与现有冲突入口能看到；命令返回 409 sync.conflict 保持现有不终止整轮同步的行为，并为三条契约各补测试。",
+      "contract": "1. 未知在途恢复：SendCommandAsync 以网络/超时/5xx 失败（结果未知）时，用同一 operationId 调 GetReceiptAsync；回执存在且 RequestSha256 与本地命令哈希一致 → 按已提交处理（MarkPushed 只带回执的 serverRevision），不再重发；回执的 ackCursor 只作证据，禁止推进本地 pull 游标（本地游标只由 pull 与快照恢复推进，否则会跳过其他设备尚未拉取的增量）；回执不存在（404）→ 保留同一 operationId 重发一次；回执存在但摘要不一致 → 写入 store 冲突并停止该键重试。已成功或已冲突的路径行为不变。\n2. 快照恢复：DownloadAndReplaceAsync 在写库前校验快照（snapshotId 非空、epoch 与当前 epoch 一致、每条 item 的 key/revision/payload 可解析且 kind 受支持），任一不满足返回 sync.snapshot_invalid 且不写任何本地数据；通过校验后把快照 item 的附件写入任务的附件集合（不再写死空数组），仍处于待上传的附件与 outbox 项保持不变。\n3. 迁移冲突可见：传输层新增 GET /v1/sync/migrations/conflicts（ISyncTransport 新方法 + HttpSyncTransport 实现 + Fake）；ImportLegacyAsync 返回 conflicts>0 时，SyncService 拉取冲突列表并写入本地冲突表，状态 ConflictCount 与现有冲突入口能看到；命令返回 409 sync.conflict 保持现有不终止整轮同步的行为，并为三条契约各补测试。",
       "files": [
         "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
         "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
@@ -1537,7 +1537,7 @@
       ],
       "accept": "dotnet build Mosaic.sln -c Release; dotnet test tests/Mosaic.Sync.Core.Tests -c Release; dotnet test tests/Mosaic.Auth.Http.Tests -c Release（全部退出码 0，含新增用例）",
       "commit": "",
-      "note": "2026-12-05 任命复核·WIN-SYNC-RECOVERY-R2（opus），基准 85f52b3。",
+      "note": "2026-12-05 返工派发执行·WIN-SYNC-RECOVERY-R3（sonnet），沿用分支 graph/WIN-SYNC-RECOVERY 工作树追加提交（撤销 R2 的游标推进）。",
       "parent": "SERVER-SYNC"
     },
     {
