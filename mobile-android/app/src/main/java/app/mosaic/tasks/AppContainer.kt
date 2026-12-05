@@ -5,6 +5,7 @@ import app.mosaic.tasks.core.auth.DeviceIdentity
 import app.mosaic.tasks.core.auth.KeystoreTokenStore
 import app.mosaic.tasks.core.auth.SessionAccount
 import app.mosaic.tasks.core.auth.SessionManager
+import app.mosaic.tasks.core.auth.SessionState
 import app.mosaic.tasks.core.config.ServerConfiguration
 import app.mosaic.tasks.core.data.AttachmentService
 import app.mosaic.tasks.core.data.RoomOutboxStore
@@ -19,10 +20,15 @@ import app.mosaic.tasks.core.network.MosaicApiFactory
 import app.mosaic.tasks.core.sync.SyncCoordinator
 import app.mosaic.tasks.core.sync.SyncRunner
 import app.mosaic.tasks.prefs.AppPreferences
+import app.mosaic.tasks.prefs.UiPreferences
+import app.mosaic.tasks.sync.PeriodicSyncPolicy
+import app.mosaic.tasks.sync.PeriodicSyncTarget
+import app.mosaic.tasks.sync.PeriodicSyncWorker
 import app.mosaic.tasks.widget.TaskWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class AccountCache(
@@ -92,12 +98,44 @@ class AppContainer(context: Context) {
     }
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val periodicSyncLock = Any()
+    private var scheduledSync: PeriodicSyncTarget? = null
+    private var periodicSyncReady = false
 
     /** 启动恢复只做一次：读 Keystore、按需刷新、`/auth/me` 校验（离线时保留本地会话）。 */
     fun start() {
         applicationScope.launch {
             session.restore(preferences.lastServer)
             refreshTaskWidget()
+        }
+        applicationScope.launch {
+            combine(session.state, preferences.state) { state, prefs -> state to prefs }
+                .collect { (state, prefs) ->
+                    // 恢复完成前不碰周期任务；恢复后由状态机的真实结果决定调度或取消。
+                    if (state !is SessionState.Initializing) {
+                        reconcilePeriodicSync(state, prefs)
+                    }
+                }
+        }
+    }
+
+    /**
+     * 周期同步的唯一调度点：
+     * - 自动模式且已登录 → 以当前账号/周期/仅 Wi-Fi 更新唯一周期任务；
+     * - 仅手动、退出登录、会话过期或切换账号 → 取消旧任务。
+     * [scheduledSync] 记录上次写入的目标，避免仅主题/语言变化时反复重建任务。
+     */
+    private fun reconcilePeriodicSync(state: SessionState, preferences: UiPreferences) {
+        val target = PeriodicSyncPolicy.target(state, preferences)
+        synchronized(periodicSyncLock) {
+            if (periodicSyncReady && target == scheduledSync) return
+            periodicSyncReady = true
+            scheduledSync = target
+            if (target == null) {
+                PeriodicSyncWorker.cancel(appContext)
+            } else {
+                PeriodicSyncWorker.schedule(appContext, target)
+            }
         }
     }
 

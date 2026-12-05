@@ -32,10 +32,39 @@ enum class LanguageMode(val storage: String) {
     }
 }
 
+/** 自动周期同步模式。 */
+enum class SyncMode(val storage: String) {
+    AUTOMATIC("automatic"),
+    MANUAL("manual");
+
+    companion object {
+        fun from(value: String?): SyncMode = entries.firstOrNull { it.storage == value } ?: AUTOMATIC
+    }
+}
+
+/**
+ * 周期同步偏好。默认自动、15 分钟、仅 Wi-Fi；
+ * [intervalMinutes] 只接受 [INTERVAL_MINUTES]，其他值回落默认周期。
+ */
+data class SyncPreferences(
+    val mode: SyncMode = SyncMode.AUTOMATIC,
+    val intervalMinutes: Int = DEFAULT_INTERVAL_MINUTES,
+    val wifiOnly: Boolean = true,
+) {
+    companion object {
+        val INTERVAL_MINUTES = listOf(15, 30, 60)
+        const val DEFAULT_INTERVAL_MINUTES = 15
+
+        fun normalizeInterval(value: Int?): Int =
+            value?.takeIf { it in INTERVAL_MINUTES } ?: DEFAULT_INTERVAL_MINUTES
+    }
+}
+
 data class UiPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
     val language: LanguageMode = LanguageMode.SYSTEM,
+    val sync: SyncPreferences = SyncPreferences(),
 )
 
 /**
@@ -51,6 +80,13 @@ class AppPreferences(context: Context) {
             themeMode = ThemeMode.from(prefs.getString(KEY_THEME, null)),
             dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true),
             language = LanguageMode.from(prefs.getString(KEY_LANGUAGE, null)),
+            sync = SyncPreferences(
+                mode = SyncMode.from(prefs.getString(KEY_SYNC_MODE, null)),
+                intervalMinutes = SyncPreferences.normalizeInterval(
+                    if (prefs.contains(KEY_SYNC_INTERVAL)) prefs.getInt(KEY_SYNC_INTERVAL, 0) else null,
+                ),
+                wifiOnly = prefs.getBoolean(KEY_SYNC_WIFI_ONLY, true),
+            ),
         ),
     )
     val state: StateFlow<UiPreferences> = _state.asStateFlow()
@@ -76,11 +112,30 @@ class AppPreferences(context: Context) {
         _state.value = _state.value.copy(language = mode)
     }
 
+    fun setSyncMode(mode: SyncMode) {
+        prefs.edit().putString(KEY_SYNC_MODE, mode.storage).apply()
+        _state.value = _state.value.copy(sync = _state.value.sync.copy(mode = mode))
+    }
+
+    fun setSyncInterval(minutes: Int) {
+        val normalized = SyncPreferences.normalizeInterval(minutes)
+        prefs.edit().putInt(KEY_SYNC_INTERVAL, normalized).apply()
+        _state.value = _state.value.copy(sync = _state.value.sync.copy(intervalMinutes = normalized))
+    }
+
+    fun setSyncWifiOnly(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SYNC_WIFI_ONLY, enabled).apply()
+        _state.value = _state.value.copy(sync = _state.value.sync.copy(wifiOnly = enabled))
+    }
+
     companion object {
         private const val PREFS_NAME = "mosaic.ui.v1"
         private const val KEY_THEME = "themeMode"
         private const val KEY_DYNAMIC_COLOR = "dynamicColor"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_LAST_SERVER = "lastServer"
+        private const val KEY_SYNC_MODE = "syncMode"
+        private const val KEY_SYNC_INTERVAL = "syncIntervalMinutes"
+        private const val KEY_SYNC_WIFI_ONLY = "syncWifiOnly"
     }
 }

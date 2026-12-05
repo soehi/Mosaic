@@ -8,6 +8,7 @@ import app.mosaic.tasks.BuildConfig
 import app.mosaic.tasks.R
 import app.mosaic.tasks.core.data.db.SyncStateEntity
 import app.mosaic.tasks.prefs.LanguageMode
+import app.mosaic.tasks.prefs.SyncMode
 import app.mosaic.tasks.prefs.ThemeMode
 import app.mosaic.tasks.prefs.UiPreferences
 import app.mosaic.tasks.ui.UiMessage
@@ -40,6 +41,12 @@ class SettingsViewModel(
     fun setDynamicColor(enabled: Boolean) = container.preferences.setDynamicColor(enabled)
 
     fun setLanguage(mode: LanguageMode) = container.preferences.setLanguage(mode)
+
+    fun setSyncMode(mode: SyncMode) = container.preferences.setSyncMode(mode)
+
+    fun setSyncInterval(minutes: Int) = container.preferences.setSyncInterval(minutes)
+
+    fun setSyncWifiOnly(enabled: Boolean) = container.preferences.setSyncWifiOnly(enabled)
 
     fun clearCache() {
         viewModelScope.launch {

@@ -198,6 +198,15 @@
     <string name="settings_language_system">Follow system</string>
     <string name="settings_language_zh">中文</string>
     <string name="settings_language_en">English</string>
+    <string name="settings_sync">Sync</string>
+    <string name="settings_sync_mode">Background sync</string>
+    <string name="settings_sync_mode_automatic">Automatic</string>
+    <string name="settings_sync_mode_manual">Manual only</string>
+    <string name="settings_sync_manual_note">Foreground edits still sync immediately while you use the app.</string>
+    <string name="settings_sync_interval">Automatic interval</string>
+    <string name="settings_sync_interval_minutes">%1$d min</string>
+    <string name="settings_sync_wifi_only">Wi-Fi only</string>
+    <string name="settings_sync_wifi_only_note">Scheduled sync skips windows on metered networks and waits for the next one.</string>
     <string name="settings_data">Local data</string>
     <string name="settings_clear_cache">Clear local cache</string>
     <string name="settings_clear_cache_confirm">Clear cached tasks?</string>

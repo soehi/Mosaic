@@ -85,6 +85,9 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
 
+    // 周期同步：WorkManager 唯一周期任务，与前台同步共用 SyncRunner。
+    implementation(libs.androidx.work.runtime)
+
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
