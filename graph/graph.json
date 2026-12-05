@@ -1828,7 +1828,7 @@
       "id": "N12",
       "title": "桌面恢复时间与归档时间不一致的命令卡住同步",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "未归档任务不再产生恢复命令；服务端拒绝的单条命令转为终止冲突并继续后续同步，不再每分钟重试卡死队列。",
       "contract": "1. 终止拒绝集合补齐：terminals 需包含 sync.invalid*、sync.validation*、sync.payload_invalid、sync.forbidden、sync.idempotency_conflict、sync.attachment_not_staged、sync.item_not_found；SYNC_INVALID_RESPONSE 与非 orphan 的本地重建失败必须显式分流（终止或可重试），不得整轮 Failed 堵住队列；终止项隔离该 operationId 后继续后续项。\n2. attempts 持久化：把 ISyncOutboxRetry 移到 Mosaic.Tasks.Persistence.Contracts（ITaskSyncStore.cs）并在 SqliteTaskSyncRepository 实现 IncrementAttemptsAsync（同事务 UPDATE sync_outbox.attempts，command_json 不变）；重建仓储实例后 attempts 仍可见，成功推送后该行删除；新公共类型登记到 build/public-api.txt，Mosaic.Architecture.Tests 必须通过。\n3. 隔离记录不再一律 orphan=true，服务端拒绝类写入明确原因；ConflictCount 汇总保持。\n4. 恢复幂等：既有 TaskService 守卫已满足（未归档任务恢复为无操作），本节点不改其行为，只补「重复归档→重复恢复」回归用例。\n5. 不改 v2 协议、不改服务端。",
       "files": [
@@ -1838,7 +1838,8 @@
         "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
         "src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs",
         "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
-        "build/public-api.txt"
+        "build/public-api.txt",
+        "tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs"
       ],
       "readonly": [
         "src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskContracts.cs",
@@ -1850,7 +1851,7 @@
       ],
       "accept": "dotnet build Mosaic.sln -c Release、dotnet test tests/Mosaic.Tasks.Core.Tests -c Release、dotnet test tests/Mosaic.Sync.Core.Tests -c Release、dotnet test tests/Mosaic.Architecture.Tests -c Release 全部退出码 0；含终止码新集合、attempts 落库与跨实例可见、重复归档/恢复用例",
       "commit": "",
-      "note": "2026-12-05 返工派发执行·N12-R2（sonnet），沿用分支 graph/N12 工作树追加提交。",
+      "note": "2026-12-05 任命复核·N12-R2（opus），基准 8e1ca98。",
       "parent": "WIN-SYNC"
     },
     {
