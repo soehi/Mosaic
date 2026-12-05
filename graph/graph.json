@@ -1716,7 +1716,7 @@
       "id": "N8",
       "title": "桌面端实时同步（WebSocket 订阅）",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "桌面进程存活期间订阅服务端变更通知，收到后立即同步，取代等待定时器。",
       "contract": "1. 仅在 capabilities.features 含 \"stream\" 且存在活动会话时连接 GET /v1/sync/stream（WebSocket，握手带 Authorization: Bearer 访问令牌），应用进程存活期间保持连接，退出登录立即断开。\n2. 收到 change 且（epoch 与本地不同 或 cursor 大于本地游标）且 originDeviceId 不是本机设备时，触发一次常规同步（500 毫秒防抖并合并；同步进行中只标记脏，结束后补跑一次）；收到 hello 或断线重连成功后立即完整同步一次。\n3. 断线按 1、2、4…30 秒指数退避（±20% 抖动）重连；关闭码 4001 时刷新令牌后重连，4002 或服务端未声明 stream 时停止连接，只保留原有定时同步；任何 stream 异常不得影响现有定时同步与手动同步。\n4. 消息字段与 graph/contracts.json 的 sync.stream 条目逐字一致；不新增 HTTP 同步端点，不改服务端，不改 v2 协议字段。",
       "files": [
@@ -1739,8 +1739,8 @@
         "WIN-SYNC-RECOVERY"
       ],
       "accept": "dotnet build Mosaic.sln -c Release、dotnet test tests/Mosaic.Sync.Core.Tests -c Release、dotnet test tests/Mosaic.Auth.Http.Tests -c Release 均退出码 0（新增用例覆盖 change 触发同步、originDeviceId 为本机时不触发、重连后完整同步、未声明 stream 时不连接）",
-      "commit": "",
-      "note": "2026-12-05 返工派发执行·N8-R2（sonnet），沿用分支 graph/N8 工作树追加提交。",
+      "commit": "4e34d3b",
+      "note": "2026-12-05 复核·N8（opus）最终通过：契约 1-4 全过、帧字段与 contracts.json 逐字一致、无死锁/饿死/漏信号/双重执行/泄漏；增量复核确认 public-api 仅 +10 行且恰为 Extra 全集、排序无重复，Architecture 5/5。非阻断：4001 用缓存的 GetAccessTokenAsync（未过期不刷新）、refreshRetried 成功后未重置。",
       "parent": "N5"
     },
     {
