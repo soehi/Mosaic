@@ -345,7 +345,7 @@
       "type": "task",
       "status": "align",
       "goal": "完成主要手机流程的交互、无障碍和性能验收。",
-      "contract": "1. 按 Material 3 Expressive 统一主要流程的状态反馈与动效。\n2. TalkBack 可完成账户、任务、附件和设置操作，触控目标至少 48dp，放大字体后仍可操作。\n3. 记录冷启动和列表滚动基线并复测。",
+      "contract": "1. 触控目标：所有可点击控件（列表行、圆圈切换、附件按钮、TopAppBar 图标、设置项、对话框按钮）在 1.0 与 1.3 字体缩放下命中区域均不小于 48dp，用 instrumented 测试断言最小尺寸。\n2. 无障碍标签：所有 IconButton/无文字按钮都有非空 contentDescription；列表行、详情、搜索、设置关键控件通过 AccessiblityNodeInfo 暴露可读文本与角色（用 compose test rule 断言不存在 contentDescription 为空的 clickable 节点）。\n3. 字体缩放：1.0/1.3/2.0 三档下登录、任务列表、任务详情、搜索、设置五个页面不出现文字截断或控件重叠（instrumented 断言关键文本节点可见且高度大于 0、无重叠）。\n4. 动效与状态：任务完成/归档切换、列表进入详情、离线/冲突横幅出现均有不超过 300ms 的过渡且不阻塞交互（以现有实现为准，不引入新依赖，不改业务逻辑）。\n5. 只改 UI 与无障碍相关文件；不改 core 同步协议、不改服务端；中英文案齐全。",
       "files": [
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/theme/Theme.kt",
@@ -367,7 +367,7 @@
         "ANDROID-M4-WIDGET",
         "ANDROID-TASK-SORT"
       ],
-      "accept": "设备开启 TalkBack 和系统大字体，走完登录、任务读写、附件打开、设置与桌面小组件流程。用同一设备和数据集比较冷启动及连续滚动的基线和复测数据。",
+      "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AccessibilityInstrumentedTest（退出码 0；覆盖最小触控尺寸、contentDescription 完整性、三档字体缩放无截断、五个主流程可导航）",
       "commit": "",
       "note": "待 M3 页面及小组件稳定后，选定参考设备、数据集和性能阈值。",
       "parent": "ANDROID-M4-WIDGET"
@@ -1516,7 +1516,7 @@
       "id": "WIN-SYNC-RECOVERY",
       "title": "桌面恢复回执与迁移收敛",
       "type": "task",
-      "status": "review",
+      "status": "doing",
       "goal": "桌面恢复使用经验证的回执与附件引用，迁移冲突可在客户端收敛。",
       "contract": "1. 未知在途恢复：SendCommandAsync 以网络/超时/5xx 失败（结果未知）时，用同一 operationId 调 GetReceiptAsync；回执存在且 RequestSha256 与本地命令哈希一致 → 按已提交处理（MarkPushed 带回执的 serverRevision 与 cursor），不再重发；回执不存在（404）→ 保留同一 operationId 重发一次；回执存在但摘要不一致 → 写入 store 冲突并停止该键重试。已成功或已冲突的路径行为不变。\n2. 快照恢复：DownloadAndReplaceAsync 在写库前校验快照（snapshotId 非空、epoch 与当前 epoch 一致、每条 item 的 key/revision/payload 可解析且 kind 受支持），任一不满足返回 sync.snapshot_invalid 且不写任何本地数据；通过校验后把快照 item 的附件写入任务的附件集合（不再写死空数组），仍处于待上传的附件与 outbox 项保持不变。\n3. 迁移冲突可见：传输层新增 GET /v1/sync/migrations/conflicts（ISyncTransport 新方法 + HttpSyncTransport 实现 + Fake）；ImportLegacyAsync 返回 conflicts>0 时，SyncService 拉取冲突列表并写入本地冲突表，状态 ConflictCount 与现有冲突入口能看到；命令返回 409 sync.conflict 保持现有不终止整轮同步的行为，并为三条契约各补测试。",
       "files": [
@@ -1536,7 +1536,7 @@
       ],
       "accept": "dotnet build Mosaic.sln -c Release; dotnet test tests/Mosaic.Sync.Core.Tests -c Release; dotnet test tests/Mosaic.Auth.Http.Tests -c Release（全部退出码 0，含新增用例）",
       "commit": "",
-      "note": "2026-12-05 任命复核·WIN-SYNC-RECOVERY（opus），基准 85f52b3。",
+      "note": "2026-12-05 返工派发执行·WIN-SYNC-RECOVERY-R2（sonnet），沿用分支 graph/WIN-SYNC-RECOVERY 的既有工作树追加提交。",
       "parent": "SERVER-SYNC"
     },
     {
@@ -1609,7 +1609,7 @@
       "id": "N4",
       "title": "旧版客户端未知在途恢复重发",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "让丢失响应的队列项可以按同一 operationId 恢复重发，不再永久搁置。",
       "contract": "1. TaskProjection 新增公开方法：把指定 operationId 的 unknown 行退回 state='ready'，保留 operation_id、request_json、request_sha256 与 attempts（按既有退避重算 retryAt），不删除行。\n2. SyncCoordinator.ReconcileUnknownAsync 查不到回执（command_not_found / 404）时调用该方法把队列项退回可重发状态；回执存在且请求摘要一致仍按成功收敛；回执存在但摘要不一致时标记为冲突，不再抛未捕获的 sync.receipt_invalid。\n3. 不改服务端，不改 v2 协议字段与 DTO 形状；现有用例行为不变。",
       "files": [
@@ -1626,7 +1626,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增「回执 404 后重发成功」与「回执摘要不一致标记为冲突」用例）",
       "commit": "",
-      "note": "2026-12-05 规划代理派发执行·N4（sonnet），独立工作树分支 graph/N4。",
+      "note": "2026-12-05 任命复核·N4（opus），基准 85f52b3。",
       "parent": "LEGACY-PAIRING"
     },
     {
