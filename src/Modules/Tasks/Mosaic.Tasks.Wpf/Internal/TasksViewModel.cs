@@ -522,7 +522,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 var refreshed = await _versions.RefreshForEditAsync(task.Id, _lifetime.Token);
                 if (!refreshed.IsSuccess)
                 {
-                    ShowError(refreshed.Error!);
+                    ShowRefreshFailure(refreshed.Error!);
                     return false;
                 }
             }
@@ -1077,6 +1077,24 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         OnPropertyChanged(nameof(ArchiveLabel));
         DeleteCommand.NotifyCanExecuteChanged();
         ReloadCommand.NotifyCanExecuteChanged();
+    }
+
+    // 编辑前刷新失败必须给出可区分的原因并阻止进入编辑：未登录 / 任务不存在 /
+    // 网络不可用 / 版本服务缺失各自显示对应文案，而不是静默按成功处理。
+    private void ShowRefreshFailure(OperationError error)
+    {
+        Message = "";
+        _messageKind = TasksFeedbackKind.None;
+        HasConflict = false;
+        var (key, fallback) = error.Code switch
+        {
+            "SYNC_NOT_SIGNED_IN" => ("Tasks.Refresh.NotSignedIn", "请先登录账号后再编辑任务。"),
+            "sync.item_not_found" or "TASK_NOT_FOUND" or "NotFound" => ("Tasks.Refresh.NotFound", "任务不存在或已删除，无法进入编辑。"),
+            "SYNC_NETWORK" => ("Tasks.Refresh.NetworkUnavailable", "网络不可用，无法刷新任务，未进入编辑。"),
+            "CAPABILITY_UNAVAILABLE" => ("Tasks.Refresh.Unavailable", "版本服务不可用，暂时无法进入编辑。"),
+            _ => ("Tasks.Refresh.Failed", "无法刷新任务，未进入编辑。")
+        };
+        SetError(TasksFeedbackKind.Api, TaskLocalization.Localize(key, fallback), error.CorrelationId);
     }
 
     private void ShowError(OperationError error)

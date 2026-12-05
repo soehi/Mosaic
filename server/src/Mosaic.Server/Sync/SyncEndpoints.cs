@@ -58,11 +58,21 @@ public static class SyncEndpoints
             return Results.Ok(new { protocol = 2, epoch = page.Epoch, snapshotId = page.SnapshotId, changes = page.Changes.Select(c => (object)c).ToArray(), nextCursor = page.Cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), hasMore = page.HasMore, floor = page.Floor.ToString(System.Globalization.CultureInfo.InvariantCulture) });
         });
 
-        app.MapGet("/v1/sync/items/{kind}/{key}", async (string kind, string key, long? version, HttpContext http, SessionService sessions, SyncService sync, CancellationToken token) =>
+        app.MapGet("/v1/sync/items/{kind}/{key}", async (string kind, string key, HttpContext http, SessionService sessions, SyncService sync, CancellationToken token) =>
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
-            if (version is not null && (kind != V2Validation.TaskKind || version < 1))
-                throw new ApiException(400, "sync.invalid_task_version", "任务版本号必须是正整数。");
+            // 框架默认的 long? 绑定会把 ?version=abc 变成通用 400 且没有业务错误码，
+            // 这里显式解析，保证非法值与非 task kind 都返回 sync.invalid_task_version。
+            long? version = null;
+            if (http.Request.Query.TryGetValue("version", out var raw))
+            {
+                if (raw.Count != 1
+                    || !long.TryParse(raw[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+                    || kind != V2Validation.TaskKind
+                    || parsed < 1)
+                    throw new ApiException(400, "sync.invalid_task_version", "任务版本号必须是正整数。");
+                version = parsed;
+            }
             if (version is { } number)
             {
                 var historical = await sync.TaskVersionAsync(user.Id, key, number, token).ConfigureAwait(false)

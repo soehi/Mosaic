@@ -90,6 +90,32 @@ public sealed class SyncV2Tests
     }
 
     [Fact]
+    public async Task Task_version_query_rejects_non_numeric_and_non_task_kind()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var token = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
+        var id = Guid.NewGuid();
+        var key = $"task.{id}";
+        var created = await server.PostAsync("/v1/sync/changes",
+            Command(key, Guid.NewGuid().ToString("N"), 0, TaskPayload(id)), token);
+        Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+
+        foreach (var path in new[]
+        {
+            $"/v1/sync/items/task/{key}?version=abc",
+            $"/v1/sync/items/task/{key}?version=0",
+            $"/v1/sync/items/task/{key}?version=",
+            $"/v1/sync/items/setting/theme?version=1"
+        })
+        {
+            var response = await server.GetAsync(path, token);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var body = await TestServerHost.JsonAsync(response);
+            Assert.Equal("sync.invalid_task_version", body.GetProperty("code").GetString());
+        }
+    }
+
+    [Fact]
     public async Task Restored_task_clears_archive_timestamp_and_keeps_restore_timestamp()
     {
         await using var server = await TestServerHost.StartAsync();

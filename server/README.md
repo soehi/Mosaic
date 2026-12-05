@@ -330,6 +330,14 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 - 拉取响应 `{changes:[...], nextCursor:"12", hasMore:false}`；`cursor` 为上一页 `nextCursor`，`limit` 1–500（默认 200）。附带 `deviceId` 时服务器记录该设备游标。
 - 变更日志按 `MOSAIC_SYNC_HISTORY_DAYS` 保留；推送时清理更早的行并记录清理水位。游标早于水位时返回 `410 sync.cursor_invalid`，错误信封附带 `details.requiresSnapshot=true` 与 `details.floor`，客户端应先下载最新备份快照再继续增量；`cursor` 非法（非数字/负数）返回 `400 sync.invalid`，同样带 `details.requiresSnapshot=true`。
 
+**任务版本历史（`taskVersions`）**
+
+- 能力协商：`GET /v1/sync/capabilities` 的 `features` 含 `taskVersions`；客户端据此决定编辑前是否必须刷新。
+- 每次任务写入（新建、编辑、完成/归档/删除）生成递增 `taskVersion`，回执、增量与快照项都携带该值。
+- 历史查询：`GET /v1/sync/items/task/{key}?version=N` 返回该任务最近保留的版本，响应含 `item,epoch`。服务端保留最近 **4** 个版本（`TaskVersionHistory.Retention = 4`），当前项始终可读。
+- 错误码：版本超出保留范围或从未生成返回 `404 sync.task_version_not_found`；`version` 非正整数（含 `abc`、空值、`0`）或对非 `task` kind 使用 `version` 返回 `400 sync.invalid_task_version`；不带 `version` 时仍返回当前项，当前项从未存在才 `404 sync.item_not_found`，tombstone 返回 200。
+- 旧客户端可忽略 `taskVersion`/历史字段，不影响原有增量与快照解析。
+
 ### 管理与健康
 
 | 方法 | 路径 | 说明 |
@@ -402,6 +410,9 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 | 400 | `sync.invalid` | 推送/拉取参数非法，含非白名单 `setting` 键与非法游标（后者带 `details.requiresSnapshot=true`） |
 | 409 | `sync.conflict` | `baseServerRevision` 与服务器当前版本不符，响应附带 `details.current` |
 | 410 | `sync.cursor_invalid` | 游标早于已清理的历史水位，响应附带 `details.requiresSnapshot=true` 与 `details.floor`；客户端应先恢复最新备份快照 |
+| 400 | `sync.invalid_task_version` | 任务版本查询参数非正整数，或对非 `task` kind 使用 `?version=N` |
+| 404 | `sync.task_version_not_found` | 请求的任务版本不存在或已超出最近 4 个版本的保留范围 |
+| 404 | `sync.item_not_found` | 未带版本查询且该任务从未存在；tombstone 返回 200 |
 | 400 | `request.invalid` | 请求体无法解析或缺少必填字段 |
 | 503 | `email.not_configured` | SMTP 未配置；对所有地址统一返回，不泄露上游错误 |
 | 503 | `email.delivery_failed` | SMTP 已配置但投递失败；同样对所有地址统一返回 |

@@ -1,5 +1,11 @@
 # Mosaic：实施与验证记录
 
+## 任务版本历史：刷新失败阻止进入编辑（2026-12-05）
+
+- 根因位置。`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:320` 在未登录时直接返回 `Success(false)`；`:327-328` 把 `sync.item_not_found`、`NotFound` 和 `SYNC_NETWORK` 折叠为 `Success(false)`。`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:523-526` 只按 `IsSuccess` 分支，于是断网、未登录或任务已删除时界面静默进入编辑且不显示错误。
+- 改动位置。`SyncService.cs:318` 的 `RefreshTaskForEditAsync` 对未登录返回 `SYNC_NOT_SIGNED_IN`，其余拉取失败原样返回错误码（任务不存在保留 `sync.item_not_found`，网络保留 `SYNC_NETWORK`）。`TasksViewModel.cs:522` 收到失败即调用新增的 `ShowRefreshFailure`（`:1084`），按 `SYNC_NOT_SIGNED_IN`、`sync.item_not_found/TASK_NOT_FOUND`、`SYNC_NETWORK`、`CAPABILITY_UNAVAILABLE` 四个原因显示对应文案并返回 `false`，不打开编辑器；`Localization/zh.xaml` 与 `en.xaml` 新增 `Tasks.Refresh.*` 键。`src/Mosaic.Desktop/TaskVersionBridge.cs:10` 在版本服务缺失时返回 `CAPABILITY_UNAVAILABLE` 失败而不是成功。`server/src/Mosaic.Server/Sync/SyncEndpoints.cs:61` 改为显式 `TryParse` 查询参数，`?version=abc`、空值、`0` 与非 task kind 均返回 400 `sync.invalid_task_version`。测试位于 `server/tests/Mosaic.Server.Tests/SyncV2Tests.cs:93` 与 `tests/Mosaic.Wpf.Tests/PresentationTests.cs:252`。
+- 验收。`dotnet test server/tests/Mosaic.Server.Tests -- --filter-class "*.SyncV2Tests" --filter-class "*.LoggingAndMigrationTests"` 退出 0，29 项通过；`dotnet test tests/Mosaic.Wpf.Tests -c Release` 退出 0，206 项通过；`dotnet test tests/Mosaic.Sync.Core.Tests -c Release` 退出 0，12 项通过；`dotnet test mobile/tests/Mosaic.Mobile.Tests` 退出 0，98 项通过。迁移 007 与旧 Android 可选字段解析未改动。
+
 ## 原生 Android 待同步明细与详情操作（2026-12-04）
 
 - 根因位置。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:489` 的 `SyncStatusBar` 只显示待同步计数，没有入口；`TaskDetailScreen.kt` 的 `TaskDetailActions` 把完成、归档、删除以同权重按钮并列，窄屏和 TalkBack 下难以区分主次。

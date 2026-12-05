@@ -75,6 +75,46 @@ public sealed class PresentationTests
                 : OperationResult<TaskCountsDto>.Failure(listed.Error!);
         }
 }
+    private sealed class VersionApi : ITaskVersionApi
+    {
+        internal OperationError? RefreshError;
+        internal TaskSyncRecord? Record;
+        internal Guid? LastVersionId;
+        internal long? LastVersion;
+        public Task<OperationResult<bool>> RefreshForEditAsync(Guid taskId, CancellationToken token = default) =>
+            Task.FromResult(RefreshError is null ? OperationResult<bool>.Success(false) : OperationResult<bool>.Failure(RefreshError));
+        public Task<OperationResult<TaskSyncRecord>> ReadVersionAsync(Guid taskId, long? version, CancellationToken token = default)
+        {
+            LastVersionId = taskId;
+            LastVersion = version;
+            return Task.FromResult(Record is null
+                ? OperationResult<TaskSyncRecord>.Failure(new("sync.task_version_not_found", "该任务版本不存在。"))
+                : OperationResult<TaskSyncRecord>.Success(Record));
+        }
+    }
+
+    private sealed class AttachmentApi : ITaskAttachmentApi
+    {
+        internal int Adds;
+        internal List<TaskAttachmentDto> Items { get; } = [];
+        public Task<OperationResult<IReadOnlyList<TaskAttachmentDto>>> ListAsync(Guid taskId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<OperationResult<IReadOnlyList<TaskAttachmentDto>>>(OperationResult<IReadOnlyList<TaskAttachmentDto>>.Success(Items.ToArray()));
+        public Task<OperationResult<Stream>> OpenReadAsync(Guid taskId, Guid attachmentId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<OperationResult<TaskItemDto>> AddAsync(AddTaskAttachmentRequest request, CancellationToken cancellationToken = default)
+        {
+            Adds++;
+            Items.Add(new TaskAttachmentDto(Guid.NewGuid(), request.TaskId, Path.GetFileName(request.SourcePath), 4, DateTimeOffset.UtcNow));
+            var now = DateTimeOffset.UtcNow;
+            return Task.FromResult(OperationResult<TaskItemDto>.Success(
+                new TaskItemDto(request.TaskId, "Attachment task", "", false, now, now, request.ExpectedRevision + 1)));
+        }
+        public Task<OperationResult<TaskItemDto>> ExportAsync(ExportTaskAttachmentRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<OperationResult<TaskItemDto>> RemoveAsync(RemoveTaskAttachmentRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
     private sealed class Diagnostics : IDiagnosticSink
     {
         internal List<(string CorrelationId, Exception Exception)> Reports { get; } = [];
@@ -148,9 +188,11 @@ public sealed class PresentationTests
     private static T Get<T>(object model, string property) => (T)model.GetType().GetProperty(property)!.GetValue(model)!;
     private static void Set(object model, string property, object value) => model.GetType().GetProperty(property)!.SetValue(model, value);
     private static IReadOnlyList<object> Items(object model) => ((IEnumerable)Get<object>(model, "Items")).Cast<object>().ToArray();
-    private static async Task<ViewPage> Page(Api api, Dialogs dialogs, Diagnostics? diagnostics = null)
+    private static async Task<ViewPage> Page(Api api, Dialogs dialogs, Diagnostics? diagnostics = null,
+        ITaskVersionApi? versions = null, ITaskAttachmentApi? attachments = null)
     {
-        var module = new TasksUiModule(new(api, new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, diagnostics ?? new Diagnostics()));
+        var module = new TasksUiModule(new(api, new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, diagnostics ?? new Diagnostics(),
+            Attachments: attachments, Versions: versions));
         Assert.Empty(module.Views); await module.ActivateAsync();
         return Assert.Single(module.Views, view => view.Id == "tasks.list").Factory.Create();
     }
@@ -202,6 +244,88 @@ public sealed class PresentationTests
         await Get<IAsyncRelayCommand>(model, "DeleteCommand").ExecuteAsync(null); Assert.Equal(0, api.Deletes);
         await page.Controller.DisposeAsync();
     });
+    [Theory]
+    [InlineData("SYNC_NOT_SIGNED_IN", "请先登录账号后再编辑任务。")]
+    [InlineData("sync.item_not_found", "任务不存在或已删除，无法进入编辑。")]
+    [InlineData("SYNC_NETWORK", "网络不可用，无法刷新任务，未进入编辑。")]
+    [InlineData("CAPABILITY_UNAVAILABLE", "版本服务不可用，暂时无法进入编辑。")]
+    public Task Refresh_failure_blocks_editor_and_shows_reason(string code, string expected) => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api();
+        var versions = new VersionApi { RefreshError = new(code, "upstream failure") };
+        var page = await Page(api, new(), versions: versions);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "SelectCommand").ExecuteAsync(api.Item);
+        Assert.False(Get<bool>(model, "IsEditorOpen"));
+        var editor = Get<object>(model, "Editor");
+        Assert.Null(editor.GetType().GetProperty("Current")!.GetValue(editor));
+        Assert.Contains(expected, Get<string>(model, "Error"));
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task History_pane_shows_title_notes_state_and_attachment_names() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api();
+        var id = Guid.NewGuid();
+        var versions = new VersionApi
+        {
+            Record = new TaskSyncRecord(
+                new TaskItemDto(id, "历史标题", "历史备注", true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 3),
+                false, 7, null,
+                [new TaskSyncAttachment("a1", "季度报告.pdf", "", 42, DateTimeOffset.UtcNow)],
+                TaskVersion: 3)
+        };
+        var page = await Page(api, new(), versions: versions);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "SelectCommand").ExecuteAsync(api.Item);
+        Set(model, "HistoryVersion", "3");
+        await Get<IAsyncRelayCommand>(model, "ReadHistoryCommand").ExecuteAsync(null);
+        var text = Get<string>(model, "HistoryText");
+        Assert.Contains("版本 3", text);
+        Assert.Contains("已完成", text);
+        Assert.Contains("历史标题", text);
+        Assert.Contains("历史备注", text);
+        Assert.Contains("季度报告.pdf", text);
+        Assert.Equal(3L, versions.LastVersion);
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task Saving_new_task_flushes_each_pending_attachment_once() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api();
+        var attachments = new AttachmentApi();
+        var page = await Page(api, new(), attachments: attachments);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
+        var editor = (TaskEditorViewModel)Get<object>(model, "Editor");
+        var first = Path.GetTempFileName();
+        var second = Path.GetTempFileName();
+        try
+        {
+            await editor.AddAttachmentsAsync([first, second]);
+            Assert.Equal(2, editor.PendingAttachments.Count);
+            editor.Title = "带附件";
+            await Get<IAsyncRelayCommand>(model, "SaveCommand").ExecuteAsync(null);
+            Assert.Empty(editor.PendingAttachments);
+            Assert.Equal(2, attachments.Adds);
+            Assert.Equal(2, editor.Attachments.Count);
+        }
+        finally
+        {
+            File.Delete(first);
+            File.Delete(second);
+        }
+        await page.Controller.DisposeAsync();
+    });
+
     [Fact]
     public Task Latest_filter_response_wins_and_dispatcher_remains_responsive() => Sta.Run(async () =>
     {

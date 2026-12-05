@@ -337,6 +337,13 @@ command_queue(
 - 对账顺序：命令查询 → 有回执按回执处理；无回执再查当前项。若当前项 `originOperationId` 相同且 payload 摘要匹配，可补建“已观察”本地确认，但不得修改服务端原回执；否则保持 Unknown。禁止仅凭“当前内容看起来一样”推断本操作成功。
 - 对账顺序：命令查询 → 有回执按回执处理；无回执再查当前项。若当前项 `originOperationId` 相同且 payload 摘要匹配，可补建“已观察”本地确认，但不得修改服务端原回执；否则保持 Unknown。只有本地发送日志明确证明请求从未离开设备时，404 才允许重新发送原键原摘要；已经发送或发送结果不可知的 404 只允许继续原键查询/人工核对，不能直接重新 POST，因为可能存在回执写入失败但业务已提交的旧故障。禁止仅凭“当前内容看起来一样”推断本操作成功。
 
+**任务版本历史（`taskVersions`）**：
+
+- 能力协商的 `features` 必须含 `taskVersions`。每次任务写入生成递增 `taskVersion`，成功回执、增量项与自包含快照项都携带 `taskVersion`；缺失时按旧客户端兼容处理为 `null`，不得伪造版本。
+- `GET /v1/sync/items/task/{key}?version=N` 返回 `{item,epoch}`，`item.taskVersion=N`。服务端保留最近 **4** 个版本（`TaskVersionHistory.Retention = 4`），当前项始终可读；覆盖 retention 之外的旧版本返回 `404 sync.task_version_not_found`。
+- `version` 必须为正整数：`?version=abc`、空值、`0`、负数及对非 `task` kind 使用该参数返回 `400 sync.invalid_task_version`。不带 `version` 的当前项查询保持原语义：从未存在返回 `404 sync.item_not_found`，tombstone 返回 200。
+- 桌面编辑前用无版本查询刷新到最新项，失败原因必须可区分（未登录 `SYNC_NOT_SIGNED_IN`、任务不存在 `sync.item_not_found`、网络不可用 `SYNC_NETWORK`、版本服务缺失 `CAPABILITY_UNAVAILABLE`），显示对应提示且不打开编辑器；成功后允许读取历史版本展示标题、备注、状态与附件名。旧 Android 只做可选字段解析，忽略未知 `taskVersion`。
+
 ### 3.5 请求摘要与 canonical JSON
 
 `requestSha256 = lowercaseHex(SHA256(UTF8(CanonicalCommandV2(request))))`。参与摘要的对象严格为（`baseProof` 与其值都参与摘要；任一来源证明变化就是不同请求）：
