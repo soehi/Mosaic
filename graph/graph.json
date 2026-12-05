@@ -1775,7 +1775,7 @@
       "id": "N10",
       "title": "旧版移动端实时同步（WebSocket 订阅）",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "旧版移动端进程存活期间订阅服务端变更通知，收到后立即拉取（只读同步，不上传）。",
       "contract": "1. 仅在 capabilities.features 含 \"stream\" 且存在活动会话时连接 GET /v1/sync/stream（WebSocket，握手带 Authorization: Bearer 访问令牌），应用进程存活期间保持连接，退出登录立即断开。\n2. 收到 change 且（epoch 与本地不同 或 cursor 大于本地游标）且 originDeviceId 不是本机设备时，触发一次常规同步（500 毫秒防抖并合并；同步进行中只标记脏，结束后补跑一次）；收到 hello 或断线重连成功后立即完整同步一次。\n3. 断线按 1、2、4…30 秒指数退避（±20% 抖动）重连；关闭码 4001 时刷新令牌后重连，4002 或服务端未声明 stream 时停止连接，只保留原有定时同步；任何 stream 异常不得影响现有定时同步与手动同步。\n4. 消息字段与 graph/contracts.json 的 sync.stream 条目逐字一致；不新增 HTTP 同步端点，不改服务端，不改 v2 协议字段。\n5. 只读同步语义不变：收到通知只触发拉取，不上传任何队列意图；离线期间排队的意图仍按现有流程处理。",
       "files": [
@@ -1794,7 +1794,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增 change 触发拉取、本机来源不触发、未声明 stream 时不连接、重连退避用例）",
       "commit": "",
-      "note": "",
+      "note": "2026-12-05 规划代理派发执行·N10（sonnet），独立工作树分支 graph/N10。",
       "parent": "N5"
     },
     {
@@ -1967,7 +1967,7 @@
       "id": "N18",
       "title": "旧版小组件附件下载反馈改用通知",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "后台无界面时用通知展示附件下载中/成功/失败，避免 Android 15 抑制 Toast 导致无反馈。",
       "contract": "1. 附件下载开始/成功/失败改用系统通知（Android 8+ NotificationChannel，Android 13+ 申请 POST_NOTIFICATIONS 权限并降级处理）。2. 成功通知点击可打开已下载文件（复用 FileProvider）。3. 失败通知带原因，可再次点击重试入口。4. 保留 Toast 作为前台兜底；不改只读同步与 v2 协议。",
       "files": [
@@ -1984,7 +1984,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0；模拟器安装后 adb 广播触发下载，logcat 证明通知发送（NotificationService 不再抑制）且失败场景有通知",
       "commit": "",
-      "note": "图外任务（N13）",
+      "note": "2026-12-05 规划代理派发执行·N18（sonnet），独立工作树分支 graph/N18；模拟器运行期验证并入 N15。",
       "parent": "N13"
     }
   ]
