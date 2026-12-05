@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading.Channels;
 using Mosaic.Auth.Contracts;
 using Mosaic.Contracts;
 using Mosaic.Settings.Contracts;
@@ -70,8 +71,13 @@ internal sealed class FakeAuthApi : IAuthApi
 
     public Task<OperationResult> LogoutAsync(CancellationToken cancellationToken = default) => Task.FromResult(OperationResult.Success());
 
-    public Task<OperationResult<string>> GetAccessTokenAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult<string>.Success("access-token"));
+    public Task<OperationResult<string>> GetAccessTokenAsync(CancellationToken cancellationToken = default)
+    {
+        TokenRequests++;
+        return Task.FromResult(OperationResult<string>.Success("access-token"));
+    }
+
+    public int TokenRequests { get; private set; }
 
     public Task<OperationResult<IReadOnlyList<AuthSessionInfoDto>>> ListSessionsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success([]));
@@ -86,8 +92,8 @@ internal sealed class FakeAuthApi : IAuthApi
         Task.FromResult(OperationResult.Success());
 }
 
-/// <summary>v2 传输假实现：记录命令与调用顺序，可预置能力/命令/拉取/快照结果。</summary>
-internal sealed class FakeSyncTransport : ISyncTransport
+/// <summary>v2 传输假实现：记录命令与调用顺序，可预置能力/命令/拉取/快照结果；同时提供实时通道。</summary>
+internal sealed class FakeSyncTransport : ISyncTransport, ISyncStreamClient
 {
     public int Runs { get; private set; }
     public int Pushes { get; private set; }
@@ -154,10 +160,20 @@ internal sealed class FakeSyncTransport : ISyncTransport
     {
         Pulls++;
         Calls.Add("pull");
-        return PullFailure is { } failure
-            ? Task.FromResult(OperationResult<SyncPage>.Failure(failure))
-            : Task.FromResult(OperationResult<SyncPage>.Success(PullPage));
+        return PullOutcomeAsync();
     }
+
+    private async Task<OperationResult<SyncPage>> PullOutcomeAsync()
+    {
+        // 测试可在此拦住一轮同步，模拟“同步进行中又收到 change”。
+        if (BeforePull is { } barrier) await barrier();
+        return PullFailure is { } failure
+            ? OperationResult<SyncPage>.Failure(failure)
+            : OperationResult<SyncPage>.Success(PullPage);
+    }
+
+    /// <summary>每轮拉取前的可选闸门；用于制造同步进行中的并发窗口。</summary>
+    public Func<Task>? BeforePull { get; set; }
 
     public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, CancellationToken cancellationToken = default)
     {
@@ -183,6 +199,82 @@ internal sealed class FakeSyncTransport : ISyncTransport
     {
         Calls.Add("archive");
         return Task.FromResult(OperationResult<string>.Success("archive-1"));
+    }
+
+    // ── 实时通道（ISyncStreamClient）────────────────────────────────────
+    public bool StreamDeclared { get; set; }
+    public bool StreamConnectFails { get; set; }
+    public int StreamSupportsChecks { get; private set; }
+    public int StreamConnects { get; private set; }
+    public List<string> StreamTokens { get; } = [];
+    public FakeSyncStreamConnection? LastStream { get; private set; }
+
+    public Task<OperationResult<bool>> SupportsStreamAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default)
+    {
+        StreamSupportsChecks++;
+        StreamTokens.Add(accessToken);
+        return Task.FromResult(OperationResult<bool>.Success(StreamDeclared));
+    }
+
+    public Task<OperationResult<ISyncStreamConnection>> ConnectStreamAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default)
+    {
+        StreamConnects++;
+        StreamTokens.Add(accessToken);
+        if (StreamConnectFails)
+            return Task.FromResult(OperationResult<ISyncStreamConnection>.Failure(
+                new(SyncErrorCodes.NetworkUnavailable, "stream offline")));
+        LastStream = new FakeSyncStreamConnection();
+        return Task.FromResult(OperationResult<ISyncStreamConnection>.Success(LastStream));
+    }
+}
+
+/// <summary>可编程的实时连接：测试按需推帧/关闭，并记录 pong 与释放。</summary>
+internal sealed class FakeSyncStreamConnection : ISyncStreamConnection
+{
+    private readonly Channel<SyncStreamFrame> _frames = Channel.CreateUnbounded<SyncStreamFrame>(new UnboundedChannelOptions { SingleReader = true });
+
+    public int? CloseCode { get; private set; }
+    public int Pongs { get; private set; }
+    public int Disposals { get; private set; }
+
+    public void Push(SyncStreamFrame frame) => _frames.Writer.TryWrite(frame);
+
+    public void PushHello(string epoch = "epoch", long cursor = 1000, params string[] features) =>
+        Push(new SyncStreamFrame.Hello(1, epoch, cursor, features.Length == 0 ? ["stream"] : features, "test"));
+
+    public void PushChange(string originDeviceId, long cursor, string epoch = "epoch") =>
+        Push(new SyncStreamFrame.Change(epoch, cursor, ["task.task.1"], originDeviceId, "2026-12-05T00:00:00Z"));
+
+    public void Close(int code)
+    {
+        CloseCode = code;
+        _frames.Writer.TryComplete();
+    }
+
+    public async ValueTask<SyncStreamFrame?> ReceiveAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!await _frames.Reader.WaitToReadAsync(cancellationToken)) return null;
+            return await _frames.Reader.ReadAsync(cancellationToken);
+        }
+        catch (ChannelClosedException)
+        {
+            return null;
+        }
+    }
+
+    public Task SendPongAsync(CancellationToken cancellationToken = default)
+    {
+        Pongs++;
+        return Task.CompletedTask;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Disposals++;
+        _frames.Writer.TryComplete();
+        return ValueTask.CompletedTask;
     }
 }
 

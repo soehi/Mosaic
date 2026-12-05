@@ -1,3 +1,7 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json;
 using Mosaic.Sync.Contracts;
 using Mosaic.Sync.Http;
@@ -13,10 +17,11 @@ public sealed class HttpSyncTransportTests
         return (new HttpSyncTransport(new HttpClient(handler)), handler);
     }
 
-    private sealed class StubHandler(bool reachable) : HttpMessageHandler
+    internal sealed class StubHandler(bool reachable) : HttpMessageHandler
     {
         public int StatusCode { get; set; } = 200;
         public string? ErrorBody { get; set; }
+        public string? CapabilitiesBody { get; set; }
         public Exception? Throw { get; set; }
         public string? Method { get; private set; }
         public string? Path { get; private set; }
@@ -33,7 +38,7 @@ public sealed class HttpSyncTransportTests
             Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             var json = Path switch
             {
-                "/v1/sync/capabilities" => """{"protocol":2,"minClientProtocol":2,"epoch":"0123456789abcdef0123456789abcdef","migrationState":"ready","features":["commands","reconcile"],"legacyWritesAccepted":false,"serverVersion":"0.1.2"}""",
+                "/v1/sync/capabilities" => CapabilitiesBody ?? """{"protocol":2,"minClientProtocol":2,"epoch":"0123456789abcdef0123456789abcdef","migrationState":"ready","features":["commands","reconcile"],"legacyWritesAccepted":false,"serverVersion":"0.1.2"}""",
                 "/v1/sync/changes" => """{"protocol":2,"outcome":"applied","replayed":false,"receipt":{"operationId":"0000000000004000800000000000000a","requestSha256":"abc","outcome":"applied","serverRevision":2,"cursor":"3","ackCursor":"3","change":{"seq":3,"serverRevision":2,"kind":"task","key":"k"},"changes":[]},"cursor":"3","ackCursor":"3","changes":[],"change":null,"epoch":"0123456789abcdef0123456789abcdef"}""",
                 "/v1/sync/commands/operation-1" => """{"found":true,"receipt":{"operationId":"operation-1","requestSha256":"abc","outcome":"applied","serverRevision":2,"cursor":"3","ackCursor":"3","change":null,"changes":[]}}""",
                 "/v1/sync/migrations/conflicts" => """{"items":[{"kind":"task","key":"task.k","baseServerRevision":3,"current":{"kind":"task","key":"task.k","serverRevision":4,"deleted":false,"payload":{"id":"k","title":"t"},"attachments":[],"taskVersion":2},"source":"legacy","provenance":"archive-1","conflictId":"conflict-1","localIntent":{"title":"local"},"localClientRevision":2}]}""",
@@ -164,5 +169,211 @@ public sealed class HttpSyncTransportTests
         var result = await transport.CapabilitiesAsync(new(Server), "access", CancellationToken.None);
         Assert.False(result.IsSuccess);
         Assert.Equal(SyncErrorCodes.NetworkUnavailable, result.Error!.Code);
+    }
+}
+
+/// <summary>N8：sync.stream 的握手鉴权、帧解析、ping/pong 与关闭码。</summary>
+public sealed class SyncStreamClientTests
+{
+    [Fact]
+    public async Task Connect_sends_bearer_parses_hello_and_change_and_reports_close_code()
+    {
+        await using var server = new StreamLoopbackServer
+        {
+            Handler = async socket =>
+            {
+                await SendAsync(socket, """{"type":"hello","protocol":1,"epoch":"epoch-1","cursor":7,"features":["stream"],"serverVersion":"0.1.10"}""");
+                await SendAsync(socket, """{"type":"change","epoch":"epoch-1","cursor":8,"keys":["task.task.1"],"originDeviceId":"phone","at":"2026-12-05T01:02:03Z"}""");
+                await socket.CloseOutputAsync((WebSocketCloseStatus)4002, "unsupported", CancellationToken.None);
+                await DrainCloseAsync(socket);
+            },
+        };
+        var client = new SyncStreamClient();
+        var connected = await client.ConnectAsync(new(server.BaseUri), "access", CancellationToken.None);
+
+        Assert.True(connected.IsSuccess, connected.Error?.Message);
+        await using var connection = connected.Value;
+        var hello = Assert.IsType<SyncStreamFrame.Hello>(await connection.ReceiveAsync());
+        Assert.Equal(1, hello.Protocol);
+        Assert.Equal("epoch-1", hello.Epoch);
+        Assert.Equal(7, hello.Cursor);
+        Assert.Equal(["stream"], hello.Features);
+        Assert.Equal("0.1.10", hello.ServerVersion);
+
+        var change = Assert.IsType<SyncStreamFrame.Change>(await connection.ReceiveAsync());
+        Assert.Equal("epoch-1", change.Epoch);
+        Assert.Equal(8, change.Cursor);
+        Assert.Equal("phone", change.OriginDeviceId);
+        Assert.Equal(["task.task.1"], change.Keys);
+
+        Assert.Null(await connection.ReceiveAsync());
+        Assert.Equal(4002, connection.CloseCode);
+        Assert.Equal("Bearer access", server.Authorization);
+    }
+
+    [Fact]
+    public async Task Ping_is_answered_with_pong()
+    {
+        var pong = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new StreamLoopbackServer
+        {
+            Handler = async socket =>
+            {
+                await SendAsync(socket, """{"type":"ping","at":"2026-12-05T01:02:03Z"}""");
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                var buffer = new byte[256];
+                var received = await socket.ReceiveAsync(buffer, timeout.Token);
+                pong.TrySetResult(Encoding.UTF8.GetString(buffer, 0, received.Count));
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+            },
+        };
+        var connected = await new SyncStreamClient().ConnectAsync(new(server.BaseUri), "access", CancellationToken.None);
+        Assert.True(connected.IsSuccess, connected.Error?.Message);
+        await using var connection = connected.Value;
+
+        var receive = connection.ReceiveAsync().AsTask();
+        Assert.Equal("""{"type":"pong"}""", await pong.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Null(await receive);
+    }
+
+    [Fact]
+    public async Task Unreachable_endpoint_reports_network_unavailable()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+
+        var result = await new SyncStreamClient().ConnectAsync(new(new Uri($"http://127.0.0.1:{port}/")), "access", CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(SyncErrorCodes.NetworkUnavailable, result.Error!.Code);
+    }
+
+    [Fact]
+    public void Stream_uri_maps_http_scheme_and_appends_contract_path()
+    {
+        var https = SyncStreamClient.StreamUri(new Uri("https://sync.example.com/prefix/"));
+        Assert.Equal("wss", https.Scheme);
+        Assert.EndsWith("/prefix/v1/sync/stream", https.AbsolutePath);
+
+        var http = SyncStreamClient.StreamUri(new Uri("http://127.0.0.1:8080/"));
+        Assert.Equal("ws", http.Scheme);
+        Assert.Equal("/v1/sync/stream", http.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task Supports_stream_reflects_capabilities_features()
+    {
+        var (transport, handler) = Factory();
+        handler.CapabilitiesBody = """{"protocol":2,"minClientProtocol":2,"epoch":"e","migrationState":"ready","features":["commands","stream"],"legacyWritesAccepted":false,"serverVersion":"0.1.10"}""";
+        var supported = await transport.SupportsStreamAsync(new(new Uri("http://127.0.0.1/")), "access", CancellationToken.None);
+        Assert.True(supported.IsSuccess);
+        Assert.True(supported.Value);
+
+        var (legacy, _) = Factory();
+        var notSupported = await legacy.SupportsStreamAsync(new(new Uri("http://127.0.0.1/")), "access", CancellationToken.None);
+        Assert.True(notSupported.IsSuccess);
+        Assert.False(notSupported.Value);
+    }
+
+    private static (HttpSyncTransport Transport, HttpSyncTransportTests.StubHandler Handler) Factory()
+    {
+        var handler = new HttpSyncTransportTests.StubHandler(reachable: true);
+        return (new HttpSyncTransport(new HttpClient(handler)), handler);
+    }
+
+    private static Task SendAsync(WebSocket socket, string json) =>
+        socket.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
+
+    private static async Task DrainCloseAsync(WebSocket socket)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        var buffer = new byte[256];
+        try
+        {
+            while (true)
+            {
+                var result = await socket.ReceiveAsync(buffer, timeout.Token);
+                if (result.MessageType == WebSocketMessageType.Close) return;
+            }
+        }
+        catch (Exception)
+        {
+            // 测试收尾：客户端关闭帧未必到达。
+        }
+    }
+}
+
+/// <summary>HttpListener 上的最小 WebSocket 服务端，用来走真实升级握手。</summary>
+internal sealed class StreamLoopbackServer : IAsyncDisposable
+{
+    private readonly HttpListener _listener = new();
+    private readonly CancellationTokenSource _stopped = new();
+    private readonly TaskCompletionSource _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly List<Task> _sessions = [];
+    private readonly Task _loop;
+
+    public StreamLoopbackServer()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        Port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+        _listener.Start();
+        _loop = Task.Run(AcceptAsync);
+    }
+
+    public int Port { get; }
+    public Uri BaseUri => new($"http://127.0.0.1:{Port}/");
+    public string? Authorization { get; private set; }
+    public Task Connected => _connected.Task;
+    public Func<WebSocket, Task>? Handler { get; set; }
+
+    private async Task AcceptAsync()
+    {
+        while (!_stopped.IsCancellationRequested)
+        {
+            HttpListenerContext context;
+            try { context = await _listener.GetContextAsync(); }
+            catch (Exception exception) when (exception is HttpListenerException or ObjectDisposedException or InvalidOperationException) { return; }
+
+            if (!context.Request.IsWebSocketRequest)
+            {
+                context.Response.StatusCode = 400;
+                context.Response.Close();
+                continue;
+            }
+            Authorization = context.Request.Headers["Authorization"];
+            WebSocket socket;
+            try { socket = (await context.AcceptWebSocketAsync(null)).WebSocket; }
+            catch (Exception) { context.Response.Abort(); continue; }
+            _connected.TrySetResult();
+
+            var handler = Handler;
+            var session = Task.Run(async () =>
+            {
+                try { if (handler is not null) await handler(socket); }
+                catch (Exception) { }
+                finally { socket.Dispose(); }
+            });
+            lock (_sessions) _sessions.Add(session);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _stopped.Cancel();
+        try { _listener.Stop(); } catch (ObjectDisposedException) { }
+        try { await _loop; } catch (Exception) { }
+        Task[] sessions;
+        lock (_sessions) sessions = [.. _sessions];
+        foreach (var session in sessions)
+        {
+            try { await session.WaitAsync(TimeSpan.FromSeconds(2)); } catch (Exception) { }
+        }
+        _listener.Close();
+        _stopped.Dispose();
     }
 }

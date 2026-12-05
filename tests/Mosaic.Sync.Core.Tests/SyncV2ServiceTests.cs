@@ -881,3 +881,217 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult> DeleteAccountAsync(string? p, string? c, CancellationToken t = default) => throw new NotSupportedException();
     }
 }
+
+/// <summary>N8：sync.stream 的 change 过滤、防抖、补跑与重连策略；自动备份关闭以隔离定时器影响。</summary>
+public sealed class SyncStreamTests
+{
+    private static readonly Guid TaskId = Guid.Parse("66666666-6666-6666-6666-666666666666");
+    private static readonly Uri Server = new("https://sync.example.com/");
+
+    private sealed class Fixture
+    {
+        public FakeAuthApi Auth { get; } = new();
+        public FakeSyncTransport Transport { get; } = new();
+        public FakeTaskTransferApi Tasks { get; } = new();
+        public FakeSyncStore Store { get; } = new();
+        public FakeTaskChangeSource Changes { get; } = new();
+        public FakeSettings Settings { get; } = new();
+        public Diagnostics Diagnostics { get; } = new();
+        public ManualTimeProvider Clock { get; } = new();
+        public SyncModule Module { get; private set; } = null!;
+
+        public async Task<Fixture> StartAsync(bool streamDeclared = true)
+        {
+            Settings.Values["sync.autoSyncEnabled"] = false;
+            Store.Epoch = "epoch";
+            Store.Cursor = 1000;
+            var task = new TaskItemDto(TaskId, "任务", "", false,
+                new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2026, 11, 25, 9, 0, 0, TimeSpan.Zero), 7);
+            Tasks.Tasks.Add(task);
+            Store.AddTask(task);
+            Transport.StreamDeclared = streamDeclared;
+            Module = new SyncModule(new(Auth, Transport, Tasks, Store, Settings, new Gate(), Diagnostics, Clock: Clock, TaskChanges: Changes));
+            await Module.ActivateAsync();
+            await Settings.ApplySourcesAsync();
+            return this;
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, string because)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline) Assert.Fail("等待超时：" + because);
+            await Task.Delay(10);
+        }
+    }
+
+    private static async Task AdvanceUntilAsync(ManualTimeProvider clock, Func<bool> condition, string because, int maxSeconds = 8)
+    {
+        for (var second = 0; second < maxSeconds && !condition(); second++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(20);
+        }
+        Assert.True(condition(), because);
+    }
+
+    private static async Task<Fixture> ConnectedAsync(bool streamDeclared = true)
+    {
+        var fixture = await new Fixture().StartAsync(streamDeclared);
+        if (streamDeclared) await WaitUntilAsync(() => fixture.Transport.LastStream is not null, "实时连接应建立");
+        return fixture;
+    }
+
+    [Fact]
+    public async Task Hello_triggers_one_full_sync_and_remote_change_runs_after_500ms_debounce()
+    {
+        var fixture = await ConnectedAsync();
+        var stream = fixture.Transport.LastStream!;
+
+        stream.PushHello();
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "hello 后应完整同步一次");
+
+        stream.PushChange(originDeviceId: "other-device", cursor: 2000);
+        await Task.Delay(100);
+        Assert.Equal(1, fixture.Transport.Pulls); // 防抖未到期前不能触发
+
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Pulls == 2, "远端 change 防抖后应触发一次常规同步");
+
+        Assert.Equal("access-token", fixture.Transport.LastToken);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Change_from_this_device_or_stale_cursor_does_not_trigger_sync()
+    {
+        var fixture = await ConnectedAsync();
+        var stream = fixture.Transport.LastStream!;
+        stream.PushHello();
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "hello 后应完整同步一次");
+
+        // 本机发起的变更由 push 回执立即确认，不需要再拉一轮。
+        stream.PushChange(originDeviceId: fixture.Auth.DeviceId.ToString("N"), cursor: 2000);
+        // cursor 未前进（等于本地 1000）的远端通知也不应触发。
+        stream.PushChange(originDeviceId: "other-device", cursor: 1000);
+        for (var second = 0; second < 3; second++)
+        {
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(50);
+        }
+
+        Assert.Equal(1, fixture.Transport.Pulls);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Reconnect_waits_for_backoff_and_runs_one_full_sync_on_success()
+    {
+        var fixture = await ConnectedAsync();
+        var stream = fixture.Transport.LastStream!;
+        stream.PushHello();
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "hello 后应完整同步一次");
+        Assert.Equal(1, fixture.Transport.StreamConnects);
+
+        stream.Close(1000);
+        // 首次退避 1s±20%：0.7s 时还不能重连。
+        fixture.Clock.Advance(TimeSpan.FromMilliseconds(700));
+        await Task.Delay(50);
+        Assert.Equal(1, fixture.Transport.StreamConnects);
+
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.StreamConnects == 2, "断线应按退避重连");
+        // 重连成功即补一次完整同步（不依赖再次收到 hello）。
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 2, "重连成功后应完整同步一次");
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_without_stream_feature_is_never_connected()
+    {
+        var fixture = await ConnectedAsync(streamDeclared: false);
+        await Task.Delay(100);
+
+        Assert.True(fixture.Transport.StreamSupportsChecks >= 1);
+        Assert.Equal(0, fixture.Transport.StreamConnects);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Changes_during_a_running_sync_are_coalesced_into_one_extra_run()
+    {
+        var fixture = await ConnectedAsync();
+        var stream = fixture.Transport.LastStream!;
+        stream.PushHello();
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "hello 后应完整同步一次");
+
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Transport.BeforePull = () => barrier.Task;
+
+        stream.PushChange(originDeviceId: "other-device", cursor: 2000);
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Pulls == 2, "首个 change 应开始同步（卡在拉取闸门）");
+
+        // 同步进行中又来了两条通知：只标脏，结束后合并补跑一次。
+        stream.PushChange(originDeviceId: "other-device", cursor: 3000);
+        stream.PushChange(originDeviceId: "other-device", cursor: 4000);
+        barrier.SetResult();
+        await Task.Delay(100);
+
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Pulls == 3, "同步期间的变更应补跑一轮");
+        fixture.Clock.Advance(TimeSpan.FromSeconds(2));
+        await Task.Delay(100);
+        Assert.Equal(3, fixture.Transport.Pulls);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Token_invalid_close_refreshes_once_then_stops_after_second_4001()
+    {
+        var fixture = await ConnectedAsync();
+        var stream = fixture.Transport.LastStream!;
+        stream.PushHello();
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "hello 后应完整同步一次");
+        var tokensBefore = fixture.Auth.TokenRequests;
+
+        stream.Close(4001);
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.StreamConnects == 2, "4001 后应刷新令牌并重连一次");
+        Assert.True(fixture.Auth.TokenRequests > tokensBefore, "4001 应额外请求访问令牌");
+
+        fixture.Transport.LastStream!.Close(4001);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(5));
+        await Task.Delay(100);
+        Assert.Equal(2, fixture.Transport.StreamConnects);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Protocol_unsupported_close_stops_the_subscription()
+    {
+        var fixture = await ConnectedAsync();
+        var stream = fixture.Transport.LastStream!;
+        stream.PushHello();
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "hello 后应完整同步一次");
+
+        stream.Close(4002);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(5));
+        await Task.Delay(100);
+        Assert.Equal(1, fixture.Transport.StreamConnects);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Signing_out_disposes_the_connection_immediately()
+    {
+        var fixture = await ConnectedAsync();
+        var stream = fixture.Transport.LastStream!;
+        stream.PushHello();
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "hello 后应完整同步一次");
+
+        fixture.Auth.State = AuthState.SignedOut(Server);
+        fixture.Auth.Raise();
+        await WaitUntilAsync(() => stream.Disposals >= 1, "退出登录应立即断开实时连接");
+        Assert.Equal(1, fixture.Transport.StreamConnects);
+        await fixture.Module.StopAsync();
+    }
+}

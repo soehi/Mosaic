@@ -1,3 +1,7 @@
+.Change
+.Error
+.Hello
+.Ping
 Mosaic.Auth.Contracts.AuthAccountDto
 Mosaic.Auth.Contracts.AuthEmailCodePurpose
 Mosaic.Auth.Contracts.AuthErrorCodes
@@ -188,6 +192,8 @@ Mosaic.Storage.Sqlite.StorageSettingSource
 Mosaic.Sync.Contracts.BackupSnapshotDto
 Mosaic.Sync.Contracts.BackupUploadResult
 Mosaic.Sync.Contracts.ISyncApi
+Mosaic.Sync.Contracts.ISyncStreamClient
+Mosaic.Sync.Contracts.ISyncStreamConnection
 Mosaic.Sync.Contracts.ISyncTransport
 Mosaic.Sync.Contracts.RestoreSummary
 Mosaic.Sync.Contracts.ServerEndpoint
@@ -212,10 +218,14 @@ Mosaic.Sync.Contracts.SyncRunSummary
 Mosaic.Sync.Contracts.SyncSnapshot
 Mosaic.Sync.Contracts.SyncState
 Mosaic.Sync.Contracts.SyncStatus
+Mosaic.Sync.Contracts.SyncStreamCloseCodes
+Mosaic.Sync.Contracts.SyncStreamFrame
+Mosaic.Sync.Contracts.SyncStreamProtocol
 Mosaic.Sync.Core.SyncDependencies
 Mosaic.Sync.Core.SyncModule
 Mosaic.Sync.Http.HttpSyncModule
 Mosaic.Sync.Http.HttpSyncTransport
+Mosaic.Sync.Http.SyncStreamClient
 Mosaic.Tasks.Contracts.AddTaskAttachmentRequest
 Mosaic.Tasks.Contracts.CreateTaskOnceRequest
 Mosaic.Tasks.Contracts.CreateTaskRequest

@@ -8,10 +8,26 @@ using Mosaic.Sync.Contracts;
 namespace Mosaic.Sync.Http;
 
 /// <summary>camelCase v2 transport; a legacy server is rejected before any push.</summary>
-public sealed class HttpSyncTransport : ISyncTransport
+public sealed class HttpSyncTransport : ISyncTransport, ISyncStreamClient
 {
     private readonly HttpClient _client;
-    public HttpSyncTransport(HttpClient? client = null) => _client = client ?? new HttpClient();
+    private readonly SyncStreamClient _stream;
+    public HttpSyncTransport(HttpClient? client = null, SyncStreamClient? stream = null)
+    {
+        _client = client ?? new HttpClient();
+        _stream = stream ?? new SyncStreamClient();
+    }
+
+    public async Task<OperationResult<bool>> SupportsStreamAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default)
+    {
+        var capabilities = await CapabilitiesAsync(endpoint, accessToken, token).ConfigureAwait(false);
+        return capabilities.IsSuccess
+            ? OperationResult<bool>.Success(capabilities.Value.Features.Contains(SyncStreamProtocol.Feature, StringComparer.Ordinal))
+            : OperationResult<bool>.Failure(capabilities.Error!);
+    }
+
+    public Task<OperationResult<ISyncStreamConnection>> ConnectStreamAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default) =>
+        _stream.ConnectAsync(endpoint, accessToken, token);
 
     public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default) =>
         SendAsync<SyncCapabilities>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/capabilities", null, token);

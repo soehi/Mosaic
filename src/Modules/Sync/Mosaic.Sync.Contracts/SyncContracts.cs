@@ -70,6 +70,56 @@ public interface ISyncTransport
         Task.FromResult(OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持读取迁移冲突。")));
 }
 public sealed record ServerEndpoint(Uri BaseAddress);
+
+/// <summary>
+/// `sync.stream`（服务端 N5）的 wire 常量：通知帧只携带 epoch/cursor/keys 提示，
+/// 数据仍然通过既有 HTTP 同步端点拉取，丢帧不会丢数据。
+/// </summary>
+public static class SyncStreamProtocol
+{
+    public const string Path = "/v1/sync/stream";
+    public const string Feature = "stream";
+    public const int Version = 1;
+}
+
+/// <summary>服务端 WebSocket 关闭码约定；其余关闭码按可恢复断线处理。</summary>
+public static class SyncStreamCloseCodes
+{
+    public const int Normal = 1000;
+    public const int GoingAway = 1001;
+    public const int TokenInvalid = 4001;
+    public const int ProtocolUnsupported = 4002;
+}
+
+/// <summary>hello / change / ping / error 四种服务端帧（camelCase JSON，见 SyncStreamHub）。</summary>
+public abstract record SyncStreamFrame
+{
+    public sealed record Hello(int Protocol, string Epoch, long Cursor, IReadOnlyList<string> Features, string ServerVersion) : SyncStreamFrame;
+    public sealed record Change(string Epoch, long Cursor, IReadOnlyList<string> Keys, string OriginDeviceId, string At) : SyncStreamFrame;
+    public sealed record Ping(string At) : SyncStreamFrame;
+    public sealed record Error(string Code) : SyncStreamFrame;
+}
+
+/// <summary>
+/// 实时同步传输能力：仅在 capabilities.features 含 "stream" 时连接。与 <see cref="ISyncTransport"/>
+/// 由同一实例实现，Core 通过运行时能力探测装配，不需要新增模块依赖。
+/// </summary>
+public interface ISyncStreamClient
+{
+    /// <summary>询问服务端是否声明 `stream`；失败代表传输错误（可重试），不表示不支持。</summary>
+    Task<OperationResult<bool>> SupportsStreamAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default);
+    /// <summary>完成 WebSocket 升级（握手带 Bearer）；失败时不产生连接对象。</summary>
+    Task<OperationResult<ISyncStreamConnection>> ConnectStreamAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default);
+}
+
+/// <summary>一条已升级的实时连接。<see cref="ReceiveAsync"/> 返回 null 表示对端关闭，关闭码见 <see cref="CloseCode"/>。</summary>
+public interface ISyncStreamConnection : IAsyncDisposable
+{
+    int? CloseCode { get; }
+    ValueTask<SyncStreamFrame?> ReceiveAsync(CancellationToken cancellationToken = default);
+    Task SendPongAsync(CancellationToken cancellationToken = default);
+}
+
 public static class SyncDefaults { public const int Protocol = 2; public const string Canonicalization = "mosaic-canonical-json-v2"; public const string DeviceId = "desktop-a"; public const string SchemaVersion = "2.0"; }
 public interface ISyncApi
 {
