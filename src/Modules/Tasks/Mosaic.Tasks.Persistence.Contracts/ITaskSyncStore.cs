@@ -20,8 +20,21 @@ public interface ILocalSyncStore
     Task<OperationResult> ApplyCurrentTaskAsync(TaskSyncRecord record, string epoch, CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult.Failure(new(ErrorCodes.CapabilityUnavailable, "存储不支持单任务同步。")));
     Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, string? snapshotId, CancellationToken cancellationToken = default);
-    Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
+    /// <summary>Rebuilds the local projection from a server snapshot at <paramref name="cursor"/>; the durable outbox is preserved.</summary>
+    Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, CancellationToken cancellationToken = default);
     Task<OperationResult<int>> ConflictsAsync(CancellationToken cancellationToken = default);
-    Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
-    Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, SettingsRestoreOperation? settings, ISettingsRestoreTransaction? settingsRestore, CancellationToken cancellationToken = default);
+    /// <summary>Stages the snapshot with its epoch/cursor pair so the commit can verify both before writing.</summary>
+    Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, CancellationToken cancellationToken = default);
+    /// <summary>Commits the staged snapshot with the same epoch/cursor pair; the durable outbox is preserved.</summary>
+    Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, SettingsRestoreOperation? settings, ISettingsRestoreTransaction? settingsRestore, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Optional <see cref="ILocalSyncStore"/> capability: an outbox entry whose local item no longer
+/// exists cannot be rebuilt from local state. The store must move it into a terminal, user-visible
+/// conflict record and drop it from the durable queue so later synchronization rounds can proceed.
+/// </summary>
+public interface ISyncOutboxQuarantine
+{
+    Task<OperationResult> QuarantinePendingAsync(TaskSyncPending pending, string reason, CancellationToken cancellationToken = default);
 }

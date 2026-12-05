@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using Mosaic.Auth.Contracts;
 using Mosaic.Contracts;
 using Mosaic.Settings.Contracts;
 using Mosaic.Sync.Contracts;
 using Mosaic.Tasks.Contracts;
+using Mosaic.Tasks.Persistence.Contracts;
 
 namespace Mosaic.Sync.Core.Tests;
 
@@ -84,32 +86,25 @@ internal sealed class FakeAuthApi : IAuthApi
         Task.FromResult(OperationResult.Success());
 }
 
+/// <summary>v2 传输假实现：记录命令与调用顺序，可预置能力/命令/拉取/快照结果。</summary>
 internal sealed class FakeSyncTransport : ISyncTransport
 {
-    public int Uploads { get; private set; }
-    public int DownloadRequests { get; private set; }
-    public IReadOnlyList<BackupItemDto>? LastUpload { get; private set; }
-    public Guid LastDeviceId { get; private set; }
+    public int Runs { get; private set; }
+    public int Pushes { get; private set; }
+    public int Pulls { get; private set; }
+    public int Snapshots { get; private set; }
+    public List<string> Calls { get; } = [];
+    public List<SyncCommand> Commands { get; } = [];
+    public string LastDeviceId { get; private set; } = "";
     public string LastToken { get; private set; } = "";
-
-    public OperationResult<BackupSnapshotDto> UploadResult { get; set; } =
-        OperationResult<BackupSnapshotDto>.Success(Snapshot("snap-1"));
-    public OperationResult<BackupSnapshotDto?> LatestResult { get; set; } =
-        OperationResult<BackupSnapshotDto?>.Success(Snapshot("snap-1"));
-    public OperationResult<BackupSnapshotContentDto> DownloadResult { get; set; } =
-        OperationResult<BackupSnapshotContentDto>.Success(new(Snapshot("snap-1"), []));
-
-    // 附件侧：服务器上的清单与内容都放在这里，测试可预置或断言。
-    public int ListAttachmentRequests { get; private set; }
-    public List<RemoteAttachmentDto> RemoteAttachments { get; } = [];
-    public Dictionary<Guid, byte[]> RemoteContents { get; } = [];
-    public List<Guid> UploadedAttachments { get; } = [];
-    public List<Guid> DeletedAttachments { get; } = [];
-    public List<Guid> DownloadedAttachments { get; } = [];
-    public HashSet<Guid> FailDownload { get; } = [];
-    public OperationResult<AttachmentManifestDto>? ManifestResult { get; set; }
-    public OperationResult? UploadAttachmentResult { get; set; }
-    public OperationResult? DeleteAttachmentResult { get; set; }
+    public string Outcome { get; set; } = "applied";
+    public int MinClientProtocol { get; set; } = 2;
+    public OperationError? CapabilitiesFailure { get; set; }
+    public OperationError? CommandFailure { get; set; }
+    public OperationError? PullFailure { get; set; }
+    public OperationError? SnapshotFailure { get; set; }
+    public SyncPage PullPage { get; set; } = new([], 1000, false, 0, "epoch");
+    public SyncSnapshot Snapshot { get; set; } = new("snap-1", 1, "epoch", "0", "0", [], []);
 
     public static string Sha256(Stream content)
     {
@@ -125,89 +120,195 @@ internal sealed class FakeSyncTransport : ISyncTransport
 
     public static string Sha256(byte[] content) => Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
 
-    public void AddRemoteAttachment(Guid attachmentId, Guid taskId, string fileName, byte[] content, DateTimeOffset addedAtUtc = default)
+    public static SyncSnapshot SnapshotWith(string id, string cursor, string floor, string epoch = "epoch") =>
+        new(id, 1, epoch, cursor, floor, [], []);
+
+    public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default)
     {
-        RemoteAttachments.Add(new(attachmentId, taskId, fileName, content.Length, Sha256(content),
-            addedAtUtc == default ? DateTimeOffset.UtcNow : addedAtUtc));
-        RemoteContents[attachmentId] = content;
+        Runs++;
+        LastToken = accessToken;
+        return CapabilitiesFailure is { } failure
+            ? Task.FromResult(OperationResult<SyncCapabilities>.Failure(failure))
+            : Task.FromResult(OperationResult<SyncCapabilities>.Success(new(2, MinClientProtocol, Snapshot.Epoch, "ready", [], false, "test")));
     }
 
-    public static BackupSnapshotDto Snapshot(string id, int taskCount = 0) =>
-        new(id, new DateTimeOffset(2026, 11, 19, 8, 0, 0, TimeSpan.Zero), 3, "sha", 1024, TaskCount: taskCount);
-
-    public Task<OperationResult<BackupSnapshotDto>> UploadAsync(
-        Uri server, string accessToken, Guid deviceId, IReadOnlyList<BackupItemDto> items, CancellationToken cancellationToken = default)
+    public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken cancellationToken = default)
     {
-        Uploads++;
-        LastUpload = items;
+        Pushes++;
+        LastToken = accessToken;
         LastDeviceId = deviceId;
-        LastToken = accessToken;
-        return Task.FromResult(UploadResult);
+        Commands.Add(command);
+        Calls.Add("push");
+        if (CommandFailure is { } failure) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(failure));
+        var revision = command.BaseServerRevision + 1;
+        var item = new SyncAuthoritative(command.Kind, command.Key, revision, command.Deleted, command.Payload, []);
+        return Task.FromResult(OperationResult<SyncCommandResult>.Success(new(
+            2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, revision, Snapshot.Cursor, Snapshot.Cursor, null, []),
+            Snapshot.Cursor, Snapshot.Cursor, [item], null, Snapshot.Epoch)));
     }
 
-    public Task<OperationResult<BackupSnapshotDto?>> GetLatestAsync(Uri server, string accessToken, CancellationToken cancellationToken = default)
+    public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint endpoint, string accessToken, string operationId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint endpoint, string accessToken, string deviceId, string after, string epoch, int limit, CancellationToken cancellationToken = default)
     {
-        LastToken = accessToken;
-        return Task.FromResult(LatestResult);
+        Pulls++;
+        Calls.Add("pull");
+        return PullFailure is { } failure
+            ? Task.FromResult(OperationResult<SyncPage>.Failure(failure))
+            : Task.FromResult(OperationResult<SyncPage>.Success(PullPage));
     }
 
-    public Task<OperationResult<BackupSnapshotContentDto>> DownloadAsync(
-        Uri server, string accessToken, string snapshotId, CancellationToken cancellationToken = default)
+    public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, CancellationToken cancellationToken = default)
     {
-        DownloadRequests++;
-        LastToken = accessToken;
-        return Task.FromResult(DownloadResult);
+        Snapshots++;
+        Calls.Add("snapshot");
+        return SnapshotFailure is { } failure
+            ? Task.FromResult(OperationResult<SyncSnapshot>.Failure(failure))
+            : Task.FromResult(OperationResult<SyncSnapshot>.Success(Snapshot));
     }
 
-    public Task<OperationResult<AttachmentManifestDto>> ListAttachmentsAsync(
-        Uri server, string accessToken, CancellationToken cancellationToken = default)
+    public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint endpoint, string accessToken, string snapshotId, CancellationToken cancellationToken = default) =>
+        SnapshotFailure is { } failure
+            ? Task.FromResult(OperationResult<SyncSnapshot>.Failure(failure))
+            : Task.FromResult(OperationResult<SyncSnapshot>.Success(Snapshot));
+
+    public Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint endpoint, string accessToken, string archiveId, CancellationToken cancellationToken = default)
     {
-        LastToken = accessToken;
-        ListAttachmentRequests++;
-        return Task.FromResult(ManifestResult ?? OperationResult<AttachmentManifestDto>.Success(
-            new(RemoteAttachments.ToArray(), RemoteAttachments.Sum(item => item.SizeBytes), 1L << 30, 50L << 20)));
+        Calls.Add("import");
+        return Task.FromResult(OperationResult<SyncMigrationResult>.Success(new(Snapshot.Epoch, 0, 0, 0, false)));
     }
 
-    public async Task<OperationResult> UploadAttachmentAsync(
-        Uri server, string accessToken, Guid taskId, Guid attachmentId, string fileName,
-        Stream content, string sha256, CancellationToken cancellationToken = default)
+    public Task<OperationResult<string>> UploadLegacySnapshotAsync(ServerEndpoint endpoint, string accessToken, string deviceId, object[] items, CancellationToken cancellationToken = default)
     {
-        LastToken = accessToken;
-        if (UploadAttachmentResult is { IsSuccess: false } failure) return failure;
-        using var buffer = new MemoryStream();
-        await content.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-        var bytes = buffer.ToArray();
-        if (!string.Equals(Sha256(bytes), sha256, StringComparison.OrdinalIgnoreCase))
-            return OperationResult.Failure(new(SyncErrorCodes.AttachmentHashMismatch, "附件内容校验失败。"));
-        UploadedAttachments.Add(attachmentId);
-        AddRemoteAttachment(attachmentId, taskId, fileName, bytes);
-        return OperationResult.Success();
+        Calls.Add("archive");
+        return Task.FromResult(OperationResult<string>.Success("archive-1"));
+    }
+}
+
+/// <summary>内存版 v2 本地存储：记录 cursor/epoch/outbox，用于断言重建与恢复不丢待发操作。</summary>
+internal sealed class FakeSyncStore : ILocalSyncStore
+{
+    public List<TaskSyncRecord> Records { get; } = [];
+    public List<TaskSyncPending> Pending { get; } = [];
+    public long Cursor { get; set; }
+    public string? Epoch { get; set; }
+    public int ConflictCount { get; set; }
+    public int ReplaceCalls { get; private set; }
+    public int CommitCalls { get; private set; }
+    public List<TaskSyncRecord> Staged { get; } = [];
+    public bool FailCommit { get; set; }
+    private string? _stagedEpoch;
+    private long _stagedCursor;
+
+    public void AddTask(TaskItemDto task, bool pending = true, long baseRevision = 0)
+    {
+        Records.RemoveAll(record => record.Task.Id == task.Id);
+        Records.Add(new(task, false, baseRevision, null, []));
+        if (!pending) return;
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            id = task.Id,
+            title = task.Title,
+            notes = task.Notes,
+            isCompleted = task.IsCompleted,
+            createdAtUtc = task.CreatedAtUtc,
+            updatedAtUtc = task.UpdatedAtUtc,
+            revision = task.Revision,
+            completedAtUtc = task.CompletedAtUtc,
+            archivedAtUtc = task.ArchivedAtUtc,
+            restoredAtUtc = task.RestoredAtUtc,
+        }, SyncCanonicalJson.Options));
+        Pending.RemoveAll(item => item.Key == "task." + task.Id);
+        Pending.Add(new("op-" + task.Id.ToString("N"), "task", "task." + task.Id, document.RootElement.GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
     }
 
-    public async Task<OperationResult> DownloadAttachmentAsync(
-        Uri server, string accessToken, Guid attachmentId, string targetPath,
-        string expectedSha256, CancellationToken cancellationToken = default)
+    public Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(Records.ToArray()));
+
+    public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> ListPendingAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<IReadOnlyList<TaskSyncPending>>.Success(Pending.ToArray()));
+
+    public Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<TaskSyncRecord?>.Success(Records.FirstOrDefault(record => kind == "task" && "task." + record.Task.Id == key)));
+
+    public Task<OperationResult<long>> GetCursorAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<long>.Success(Cursor));
+
+    public Task<OperationResult<string?>> GetEpochAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<string?>.Success(Epoch));
+
+    public Task<OperationResult> MarkPushedAsync(string operationId, long revision, CancellationToken cancellationToken = default)
     {
-        LastToken = accessToken;
-        DownloadedAttachments.Add(attachmentId);
-        if (FailDownload.Contains(attachmentId))
-            return OperationResult.Failure(new(SyncErrorCodes.NetworkUnavailable, "无法连接服务器。"));
-        if (!RemoteContents.TryGetValue(attachmentId, out var bytes))
-            return OperationResult.Failure(new(SyncErrorCodes.AttachmentsInvalid, "服务器上没有该附件。"));
-        if (expectedSha256.Length > 0 && !string.Equals(Sha256(bytes), expectedSha256, StringComparison.OrdinalIgnoreCase))
-            return OperationResult.Failure(new(SyncErrorCodes.AttachmentHashMismatch, "附件内容校验失败，已丢弃下载内容。"));
-        await File.WriteAllBytesAsync(targetPath, bytes, cancellationToken).ConfigureAwait(false);
-        return OperationResult.Success();
+        var pending = Pending.FirstOrDefault(item => item.OperationId == operationId);
+        if (pending is null) return Task.FromResult(OperationResult.Success());
+        Pending.RemoveAll(item => item.OperationId == operationId);
+        var index = Records.FindIndex(record => "task." + record.Task.Id == pending.Key);
+        if (index >= 0) Records[index] = Records[index] with { ServerRevision = revision };
+        Cursor = revision;
+        return Task.FromResult(OperationResult.Success());
     }
 
-    public Task<OperationResult> DeleteAttachmentAsync(
-        Uri server, string accessToken, Guid attachmentId, CancellationToken cancellationToken = default)
+    public Task<OperationResult> RenamePendingAsync(string oldOperationId, string newOperationId, CancellationToken cancellationToken = default)
     {
-        LastToken = accessToken;
-        if (DeleteAttachmentResult is { IsSuccess: false } failure) return Task.FromResult(failure);
-        DeletedAttachments.Add(attachmentId);
-        RemoteAttachments.RemoveAll(item => item.Id == attachmentId);
-        RemoteContents.Remove(attachmentId);
+        var index = Pending.FindIndex(item => item.OperationId == oldOperationId);
+        if (index >= 0) Pending[index] = Pending[index] with { OperationId = newOperationId };
+        return Task.FromResult(OperationResult.Success());
+    }
+
+    public Task<OperationResult> UpdatePendingPayloadAsync(string operationId, string payloadJson, CancellationToken cancellationToken = default)
+    {
+        var index = Pending.FindIndex(item => item.OperationId == operationId);
+        if (index >= 0) Pending[index] = Pending[index] with { PayloadJson = payloadJson };
+        return Task.FromResult(OperationResult.Success());
+    }
+
+    public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, string? snapshotId, CancellationToken cancellationToken = default)
+    {
+        foreach (var record in records)
+        {
+            Records.RemoveAll(existing => existing.Task.Id == record.Task.Id);
+            if (!record.Deleted) Records.Add(record);
+        }
+        Cursor = cursor;
+        Epoch = epoch;
+        return Task.FromResult(OperationResult.Success());
+    }
+
+    public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, CancellationToken cancellationToken = default)
+    {
+        ReplaceCalls++;
+        Records.Clear();
+        Records.AddRange(records);
+        Epoch = epoch;
+        Cursor = cursor;
+        // 待发队列按契约保留。
+        return Task.FromResult(OperationResult.Success());
+    }
+
+    public Task<OperationResult<int>> ConflictsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<int>.Success(ConflictCount));
+
+    public Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, CancellationToken cancellationToken = default)
+    {
+        Staged.Clear();
+        Staged.AddRange(records);
+        _stagedEpoch = epoch;
+        _stagedCursor = cursor;
+        return Task.FromResult(OperationResult.Success());
+    }
+
+    public Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, SettingsRestoreOperation? settings, ISettingsRestoreTransaction? settingsRestore, CancellationToken cancellationToken = default)
+    {
+        if (FailCommit) return Task.FromResult(OperationResult.Failure(new(ErrorCodes.StorageUnavailable, "提交失败。")));
+        if (epoch != _stagedEpoch || cursor != _stagedCursor)
+            return Task.FromResult(OperationResult.Failure(new(ErrorCodes.ValidationFailed, "epoch/cursor 与暂存不一致。")));
+        CommitCalls++;
+        Records.Clear();
+        Records.AddRange(records);
+        Epoch = epoch;
+        Cursor = cursor;
+        // sync_outbox 在恢复后仍保留。
         return Task.FromResult(OperationResult.Success());
     }
 }
@@ -271,7 +372,7 @@ internal sealed class FakeTaskTransferApi : ITaskTransferApi
     {
         var attachment = Attachments.FirstOrDefault(item => item.Id == attachmentId);
         if (attachment is null || !Blobs.TryGetValue(attachmentId, out var bytes))
-            return Task.FromResult(OperationResult<TaskAttachmentExportDto>.Failure(new(SyncErrorCodes.AttachmentsInvalid, "附件不存在。")));
+            return Task.FromResult(OperationResult<TaskAttachmentExportDto>.Failure(new(SyncErrorCodes.SnapshotInvalid, "附件不存在。")));
         return Task.FromResult(OperationResult<TaskAttachmentExportDto>.Success(
             new(attachment, new MemoryStream(bytes, writable: false), FakeSyncTransport.Sha256(bytes))));
     }
