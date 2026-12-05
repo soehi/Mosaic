@@ -90,6 +90,8 @@
     <string name="tasks_scope_pending">Open</string>
     <string name="tasks_scope_completed">Completed</string>
     <string name="tasks_scope_archived">Archived</string>
+    <string name="tasks_sort_by_updated">Updated</string>
+    <string name="tasks_sort_by_title">Title</string>
     <string name="tasks_new_task">New task</string>
     <string name="tasks_offline_pending">%1$d offline change(s) waiting to sync</string>
     <string name="outbox_title">Changes to sync</string>

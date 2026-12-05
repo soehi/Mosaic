@@ -90,6 +90,8 @@
     <string name="tasks_scope_pending">未完成</string>
     <string name="tasks_scope_completed">已完成</string>
     <string name="tasks_scope_archived">已归档</string>
+    <string name="tasks_sort_by_updated">更新时间</string>
+    <string name="tasks_sort_by_title">标题</string>
     <string name="tasks_new_task">新建任务</string>
     <string name="tasks_offline_pending">%1$d 条离线修改待同步</string>
     <string name="outbox_title">待同步的修改</string>

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Card
@@ -73,6 +75,7 @@ import app.mosaic.tasks.R
 import app.mosaic.tasks.core.auth.SessionState
 import app.mosaic.tasks.core.data.TaskConflict
 import app.mosaic.tasks.core.data.TaskMutations
+import app.mosaic.tasks.core.data.TaskSortOrder
 import app.mosaic.tasks.core.data.db.OutboxEntity
 import app.mosaic.tasks.core.data.db.SyncStateEntity
 import app.mosaic.tasks.core.data.db.TaskEntity
@@ -94,6 +97,7 @@ fun TasksScreen(
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val scope by viewModel.selectedScope.collectAsStateWithLifecycle()
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val syncError by viewModel.syncError.collectAsStateWithLifecycle()
@@ -137,6 +141,7 @@ fun TasksScreen(
         TopAppBar(
             title = { Text(stringResource(R.string.tasks_title)) },
             actions = {
+                SortToggleButton(sortOrder = sortOrder, onToggle = viewModel::toggleSortOrder)
                 IconButton(onClick = viewModel::refresh, enabled = !syncing) {
                     if (syncing) {
                         CircularProgressIndicator(
@@ -287,6 +292,34 @@ fun TasksScreen(
                 contentDescription = stringResource(R.string.tasks_new_task),
             )
         }
+    }
+}
+
+@Composable
+private fun SortToggleButton(sortOrder: TaskSortOrder, onToggle: () -> Unit) {
+    TextButton(
+        onClick = onToggle,
+        modifier = Modifier.testTag("tasks_sort_toggle"),
+    ) {
+        Icon(
+            imageVector = if (sortOrder == TaskSortOrder.UPDATED) {
+                Icons.Outlined.Schedule
+            } else {
+                Icons.AutoMirrored.Outlined.Sort
+            },
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = stringResource(
+                if (sortOrder == TaskSortOrder.UPDATED) {
+                    R.string.tasks_sort_by_updated
+                } else {
+                    R.string.tasks_sort_by_title
+                },
+            ),
+        )
     }
 }
 

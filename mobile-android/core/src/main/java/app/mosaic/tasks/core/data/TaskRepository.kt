@@ -7,17 +7,87 @@ import app.mosaic.tasks.core.data.db.SyncStateEntity
 import app.mosaic.tasks.core.data.db.TaskEntity
 import app.mosaic.tasks.core.model.TaskScope
 import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+
+/**
+ * 任务列表排序方式。默认按更新时间；选择持久化为键值偏好，
+ * 存放在账户本地库的 `ui_preference` 表（与 AppPreferences 同为键值存储，
+ * 因 AppPreferences.kt 不在本节点可写范围，改用数据层自带持久化，位置见交付说明）。
+ */
+enum class TaskSortOrder(val storage: String) {
+    UPDATED("updated"),
+    TITLE("title");
+
+    companion object {
+        fun from(value: String?): TaskSortOrder =
+            entries.firstOrNull { it.storage == value } ?: UPDATED
+    }
+}
 
 class TaskRepository(private val database: MosaicDatabase) {
-    fun observeTasks(scope: TaskScope, query: String): Flow<List<TaskEntity>> {
+    fun observeTasks(
+        scope: TaskScope,
+        query: String,
+        sortOrder: TaskSortOrder = TaskSortOrder.UPDATED,
+    ): Flow<List<TaskEntity>> {
         val pattern = likePattern(query)
-        return when (scope) {
+        val source = when (scope) {
             TaskScope.PENDING -> database.taskDao().observePending(pattern)
             TaskScope.COMPLETED -> database.taskDao().observeCompleted(pattern)
             TaskScope.ARCHIVED -> database.taskDao().observeArchived(pattern)
         }
+        // 排序只在投影层进行：SQL 结果投影后按选定方式重排，不回写任务，
+        // 不影响 outbox 顺序、revision 或离线缓存。
+        return source.map { tasks -> tasks.sortedWith(comparator(sortOrder)) }
+    }
+
+    private fun comparator(order: TaskSortOrder): Comparator<TaskEntity> = when (order) {
+        // 按更新时间：updatedAtUtc 降序；同一时刻以 key 升序稳定。
+        TaskSortOrder.UPDATED -> Comparator { a, b ->
+            val byUpdated = b.updatedAtUtc.compareTo(a.updatedAtUtc)
+            if (byUpdated != 0) byUpdated else a.key.compareTo(b.key)
+        }
+        // 按标题：String.compareTo(ignoreCase = true) 升序；同标题按更新时间降序，再按 key 升序稳定。
+        TaskSortOrder.TITLE -> Comparator { a, b ->
+            val byTitle = a.title.compareTo(b.title, ignoreCase = true)
+            if (byTitle != 0) {
+                byTitle
+            } else {
+                val byUpdated = b.updatedAtUtc.compareTo(a.updatedAtUtc)
+                if (byUpdated != 0) byUpdated else a.key.compareTo(b.key)
+            }
+        }
+    }
+
+    /** 读取持久化的排序方式；无记录时默认按更新时间。 */
+    suspend fun loadSortOrder(): TaskSortOrder = withContext(Dispatchers.IO) {
+        val db = database.openHelper.writableDatabase
+        ensurePreferenceTable(db)
+        db.query(
+            "SELECT prefValue FROM ui_preference WHERE prefKey = ?",
+            arrayOf<Any?>(SORT_PREF_KEY),
+        ).use { cursor ->
+            if (cursor.moveToFirst()) TaskSortOrder.from(cursor.getString(0)) else TaskSortOrder.UPDATED
+        }
+    }
+
+    /** 持久化排序方式（仅写偏好键值，不触碰任务、outbox 或同步游标）。 */
+    suspend fun saveSortOrder(order: TaskSortOrder) = withContext(Dispatchers.IO) {
+        val db = database.openHelper.writableDatabase
+        ensurePreferenceTable(db)
+        db.execSQL(
+            "INSERT OR REPLACE INTO ui_preference (prefKey, prefValue) VALUES (?, ?)",
+            arrayOf<Any?>(SORT_PREF_KEY, order.storage),
+        )
+    }
+
+    private fun ensurePreferenceTable(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS ui_preference (prefKey TEXT PRIMARY KEY NOT NULL, prefValue TEXT NOT NULL)"
+        )
     }
 
     fun observeTask(key: String): Flow<TaskEntity?> = database.taskDao().observeTask(key)
@@ -55,6 +125,8 @@ class TaskRepository(private val database: MosaicDatabase) {
     }
 
     companion object {
+        private const val SORT_PREF_KEY = "tasks_sort_order"
+
         /** SQLite LIKE 转义：用户输入的 `%`、`_`、`\` 作为字面量。 */
         fun likePattern(raw: String): String {
             val escaped = raw.trim()
