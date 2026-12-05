@@ -258,6 +258,37 @@ public sealed class SyncV2ServiceTests
     }
 
     [Fact]
+    public async Task Refresh_item_not_found_allows_editing()
+    {
+        // 从未上传过的本地任务：服务端 GET 返回 404 sync.item_not_found，本地是权威，放行编辑。
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            ItemResult = OperationResult<SyncItemResponse>.Failure(new("sync.item_not_found", "项目从未存在。")),
+        };
+        var service = Create(store, transport);
+        var result = await service.RefreshTaskForEditAsync(Id);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.False(result.Value);
+    }
+
+    [Fact]
+    public async Task Refresh_deleted_tombstone_blocks_editing()
+    {
+        // 服务端已删除（200 + deleted=true 墓碑）仍阻止编辑，给出独立的“已在其他设备删除”错误码。
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            ItemResult = OperationResult<SyncItemResponse>.Success(
+                new SyncItemResponse(new SyncAuthoritative("task", "task." + Id.ToString("D"), 2, true, null, [], 2), "epoch")),
+        };
+        var service = Create(store, transport);
+        var result = await service.RefreshTaskForEditAsync(Id);
+        Assert.False(result.IsSuccess);
+        Assert.Equal("sync.item_deleted", result.Error!.Code);
+    }
+
+    [Fact]
     public void Golden_request_digest_matches_contract()
     {
         using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
@@ -296,6 +327,7 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult<RestoreSummary>> DownloadAndReplaceAsync() => (Task<OperationResult<RestoreSummary>>)inner.GetType().GetMethod("DownloadAndReplaceAsync")!.Invoke(inner, [CancellationToken.None])!;
         public Task<OperationResult<SyncRunSummary>> UploadTasksAsync() => (Task<OperationResult<SyncRunSummary>>)inner.GetType().GetMethod("UploadTasksAsync")!.Invoke(inner, [CancellationToken.None])!;
         public Task<OperationResult<SyncStatus>> GetStatusAsync() => (Task<OperationResult<SyncStatus>>)inner.GetType().GetMethod("GetStatusAsync")!.Invoke(inner, [CancellationToken.None])!;
+        public Task<OperationResult<bool>> RefreshTaskForEditAsync(Guid id) => (Task<OperationResult<bool>>)inner.GetType().GetMethod("RefreshTaskForEditAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(inner, [id, CancellationToken.None])!;
     }
     private sealed class Transport : ISyncTransport
     {
@@ -311,6 +343,9 @@ public sealed class SyncV2ServiceTests
             BeforeReceipt?.Invoke();
             return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, "1", "1", null, []), "1", "1", [item], null, "epoch"));
         }
+        public OperationResult<SyncItemResponse>? ItemResult;
+        public Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint e, string t, Guid taskId, long? version, CancellationToken c = default) =>
+            Task.FromResult(ItemResult ?? OperationResult<SyncItemResponse>.Failure(new(ErrorCodes.CapabilityUnavailable, "no item")));
         public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
         public string? LastPullAfter;
         public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); LastPullAfter = after; return PullError is null ? Result(new SyncPage([], long.Parse(after), false, 0, epoch)) : Task.FromResult(OperationResult<SyncPage>.Failure(PullError)); }

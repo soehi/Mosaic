@@ -1,5 +1,13 @@
 # Mosaic：实施与验证记录
 
+## 未同步任务可进入编辑与保存（2026-12-05）
+
+- 根因位置。`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 的 `RefreshTaskForEditAsync` 对服务端 `GET /v1/sync/items/{kind}/{key}` 返回的 `sync.item_not_found`（该任务从未上传，服务端 `sync_items` 无记录）一律返回失败，导致登录前创建的本地任务被 `TasksViewModel.SelectAsync`（`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:520-527`）拦下，报「任务不存在或已删除，无法进入编辑」。同一错误经 `TaskService.CheckLatestAsync`（`src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs:170-176`）传导到更新/附件写路径，未同步任务保存时同样失败，`TaskErrorLocalizer` 无对应映射而落到 `Tasks.Error.Internal`「任务操作失败，请重试。」，即图1、图2两个用户可见缺陷。
+- 服务端错误码核实。`server/src/Mosaic.Server/Sync/SyncEndpoints.cs:83` 对「从未存在」返回 404 `sync.item_not_found`；被删除项由 `V2State.CurrentAsync`（`server/src/Mosaic.Server/Sync/V2State.cs:139`）按 `deleted=1` 墓碑走 200 响应，并没有 `sync.item_deleted` 错误码。
+- 改动位置。`SyncService.cs` 的 `RefreshTaskForEditAsync`：`FetchTaskAsync` 失败且 `Error.Code == "sync.item_not_found"` 时改为 `Success(false)`（本地权威，放行编辑/保存）；其余失败原样返回。响应解析后新增墓碑判定：`record.Value.Deleted` 为真返回失败 `sync.item_deleted`「任务已在其他设备删除。」，仍阻止编辑。`TasksViewModel.ShowRefreshFailure`（`:1089`）新增 `sync.item_deleted → Tasks.Refresh.DeletedElsewhere` 映射。`TaskErrorLocalizer.Localize` 顶部新增 `SYNC_NETWORK → Tasks.Error.NetworkQueued`「网络不可用，修改已保存在本机，联网后自动同步。」，并在兜底 `Generic` 的代码分支同补，避免后续同步失败被误报为任务写盘失败。`Localization/zh.xaml` 与 `en.xaml` 新增 `Tasks.Refresh.DeletedElsewhere`、`Tasks.Error.NetworkQueued` 两键。`TaskService.CheckLatestAsync` 无需改动：`Success(false)` 使其返回 `null`，未同步任务保存/附件写路径自然放行，`Failure` 则原样上抛。
+- 测试。`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs` 新增 `Refresh_item_not_found_allows_editing`（假 `GetTaskAsync` 返回 404 `sync.item_not_found` → `Success(false)`）与 `Refresh_deleted_tombstone_blocks_editing`（200 墓碑 → `sync.item_deleted`）。`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 新增 `Unsynced_task_can_enter_edit`、`Unsynced_task_can_save`、`Save_network_failure_keeps_local_copy_message`，并在 `Refresh_failure_blocks_editor_and_shows_reason` 增加 `sync.item_deleted` 用例。
+- 验收。`dotnet test tests/Mosaic.Sync.Core.Tests -c Release` 53 项全过、退出 0；`dotnet test tests/Mosaic.Wpf.Tests -c Release` 213 项全过、退出 0；`dotnet build Mosaic.sln -c Release` 0 警告 0 错误。无 schema 变更、无数据目录迁移。
+
 ## 任务版本历史：刷新失败阻止进入编辑（2026-12-05）
 
 - 根因位置。`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:320` 在未登录时直接返回 `Success(false)`；`:327-328` 把 `sync.item_not_found`、`NotFound` 和 `SYNC_NETWORK` 折叠为 `Success(false)`。`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:523-526` 只按 `IsSuccess` 分支，于是断网、未登录或任务已删除时界面静默进入编辑且不显示错误。

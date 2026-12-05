@@ -246,6 +246,7 @@ public sealed class PresentationTests
     });
     [Theory]
     [InlineData("SYNC_NOT_SIGNED_IN", "请先登录账号后再编辑任务。")]
+    [InlineData("sync.item_deleted", "任务已在其他设备删除，无法进入编辑。")]
     [InlineData("sync.item_not_found", "任务不存在或已删除，无法进入编辑。")]
     [InlineData("SYNC_NETWORK", "网络不可用，无法刷新任务，未进入编辑。")]
     [InlineData("CAPABILITY_UNAVAILABLE", "版本服务不可用，暂时无法进入编辑。")]
@@ -323,6 +324,57 @@ public sealed class PresentationTests
             File.Delete(first);
             File.Delete(second);
         }
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task Unsynced_task_can_enter_edit() => Sta.Run(async () =>
+    {
+        // RefreshForEditAsync 返回 Success(false)（服务端 sync.item_not_found 的放行语义）时，
+        // 从未同步过的本地任务必须能进入编辑而不是被拦下。
+        var api = new Api();
+        var versions = new VersionApi();
+        var page = await Page(api, new(), versions: versions);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "SelectCommand").ExecuteAsync(api.Item);
+        Assert.True(Get<bool>(model, "IsEditorOpen"));
+        Assert.Empty(Get<string>(model, "Error"));
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task Unsynced_task_can_save() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api();
+        var versions = new VersionApi();
+        var page = await Page(api, new(), versions: versions);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
+        Set(Get<object>(model, "Editor"), "Title", "离线新任务");
+        await Get<IAsyncRelayCommand>(model, "SaveCommand").ExecuteAsync(null);
+        Assert.Equal(1, api.Creates);
+        Assert.Empty(Get<string>(model, "Error"));
+        Assert.Contains("已保存到此电脑", Get<string>(model, "Message"));
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task Save_network_failure_keeps_local_copy_message() => Sta.Run(async () =>
+    {
+        // 后续同步 SYNC_NETWORK 不应被笼统映射成“任务操作失败，请重试。”，
+        // 而应提示修改已保存在本机、联网后自动同步。
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api { SaveError = new("SYNC_NETWORK", "网络请求失败。") };
+        var page = await Page(api, new());
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
+        Set(Get<object>(model, "Editor"), "Title", "离线新任务");
+        await Get<IAsyncRelayCommand>(model, "SaveCommand").ExecuteAsync(null);
+        Assert.Contains("网络不可用，修改已保存在本机，联网后自动同步。", Get<string>(model, "Error"));
         await page.Controller.DisposeAsync();
     });
 

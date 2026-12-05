@@ -65,6 +65,8 @@
     <sys:String x:Key="Tasks.Error.NotFound">The task no longer exists. It may have been deleted.</sys:String>
     <sys:String x:Key="Tasks.Refresh.NotSignedIn">Sign in before editing tasks.</sys:String>
     <sys:String x:Key="Tasks.Refresh.NotFound">The task no longer exists or was deleted, so it cannot be edited.</sys:String>
+    <sys:String x:Key="Tasks.Refresh.DeletedElsewhere">The task was deleted on another device, so it cannot be edited.</sys:String>
+    <sys:String x:Key="Tasks.Error.NetworkQueued">The network is unavailable. Your changes are saved on this device and will sync automatically when you are back online.</sys:String>
     <sys:String x:Key="Tasks.Refresh.NetworkUnavailable">The network is unavailable, so the task could not be refreshed. The editor was not opened.</sys:String>
     <sys:String x:Key="Tasks.Refresh.Unavailable">The version service is unavailable. The editor cannot open right now.</sys:String>
     <sys:String x:Key="Tasks.Refresh.Failed">The task could not be refreshed. The editor was not opened.</sys:String>

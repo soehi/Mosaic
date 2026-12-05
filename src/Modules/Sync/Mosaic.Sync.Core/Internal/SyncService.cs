@@ -347,13 +347,22 @@ internal sealed class SyncService(
             var identity = auth.State;
             var response = await FetchTaskAsync(identity, id, null, token).ConfigureAwait(false);
             if (!response.IsSuccess)
-                // 未登录/任务不存在/网络不可用时必须让调用方看到具体原因并阻止进入编辑，
-                // 不能折叠成 Success(false) 让界面误以为刷新成功。
+            {
+                // 从未上传过的本地任务：服务端 sync_items 无记录，返回 404 sync.item_not_found。
+                // 此时本地是权威，放行编辑/保存——返回 Success(false) 表示服务端没有需要应用的更新。
+                // 其余失败（未登录/网络不可用/账号切换）必须原样返回，让界面显示具体原因并阻止进入编辑。
+                if (response.Error!.Code == "sync.item_not_found")
+                    return OperationResult<bool>.Success(false);
                 return OperationResult<bool>.Failure(response.Error!);
+            }
             if (string.IsNullOrEmpty(response.Value.Epoch))
                 return OperationResult<bool>.Failure(new("SYNC_INVALID_RESPONSE", "当前任务响应缺少同步基线。"));
             var record = ParseTaskResponse(response.Value.Item, id, null);
             if (!record.IsSuccess) return OperationResult<bool>.Failure(record.Error!);
+            // 服务端墓碑（deleted=true，200 响应）仍按已删除处理并阻止编辑，
+            // 避免把空载荷当作可编辑任务写回本地。
+            if (record.Value.Deleted)
+                return OperationResult<bool>.Failure(new("sync.item_deleted", "任务已在其他设备删除。"));
             var local = await store.GetItemAsync("task", $"task.{id:D}", token).ConfigureAwait(false);
             if (!local.IsSuccess) return OperationResult<bool>.Failure(local.Error!);
             var applied = await store.ApplyCurrentTaskAsync(record.Value, response.Value.Epoch, token).ConfigureAwait(false);

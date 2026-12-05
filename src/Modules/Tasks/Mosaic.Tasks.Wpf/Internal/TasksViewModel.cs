@@ -1089,6 +1089,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         var (key, fallback) = error.Code switch
         {
             "SYNC_NOT_SIGNED_IN" => ("Tasks.Refresh.NotSignedIn", "请先登录账号后再编辑任务。"),
+            "sync.item_deleted" => ("Tasks.Refresh.DeletedElsewhere", "任务已在其他设备删除，无法进入编辑。"),
             "sync.item_not_found" or "TASK_NOT_FOUND" or "NotFound" => ("Tasks.Refresh.NotFound", "任务不存在或已删除，无法进入编辑。"),
             "SYNC_NETWORK" => ("Tasks.Refresh.NetworkUnavailable", "网络不可用，无法刷新任务，未进入编辑。"),
             "CAPABILITY_UNAVAILABLE" => ("Tasks.Refresh.Unavailable", "版本服务不可用，暂时无法进入编辑。"),
