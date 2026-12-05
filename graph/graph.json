@@ -1982,6 +1982,30 @@
       "commit": "",
       "note": "图外任务（N12）",
       "parent": "N12"
+    },
+    {
+      "id": "N18",
+      "title": "旧版小组件附件下载反馈改用通知",
+      "type": "task",
+      "status": "align",
+      "goal": "后台无界面时用通知展示附件下载中/成功/失败，避免 Android 15 抑制 Toast 导致无反馈。",
+      "contract": "1. 附件下载开始/成功/失败改用系统通知（Android 8+ NotificationChannel，Android 13+ 申请 POST_NOTIFICATIONS 权限并降级处理）。2. 成功通知点击可打开已下载文件（复用 FileProvider）。3. 失败通知带原因，可再次点击重试入口。4. 保留 Toast 作为前台兜底；不改只读同步与 v2 协议。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRuntime.cs",
+        "mobile/src/Mosaic.Mobile.App/AndroidManifest.xml",
+        "mobile/src/Mosaic.Mobile.App/Resources/values/strings.xml",
+        "mobile/src/Mosaic.Mobile.App/Resources/values-zh/strings.xml"
+      ],
+      "readonly": [
+        "mobile/src/Mosaic.Mobile.Core/MobileKernel.cs"
+      ],
+      "deps": [
+        "N13"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0；模拟器安装后 adb 广播触发下载，logcat 证明通知发送（NotificationService 不再抑制）且失败场景有通知",
+      "commit": "",
+      "note": "图外任务（N13）",
+      "parent": "N13"
     }
   ]
 }
