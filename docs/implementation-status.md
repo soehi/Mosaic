@@ -34,6 +34,12 @@
 - 验收。`dotnet test tests/Mosaic.Wpf.Tests -c Release`：203 项全部通过（基线 200 + 新增 3），退出码 0；`dotnet test tests/Mosaic.Wpf.Tests -c Release --filter-class Mosaic.Wpf.Tests.AccountViewModelTests`：50 项全部通过，退出码 0。契约逐条：自动刷新不占用页面提示（`RefreshAccountContextAsync` 未改动，仍只在成功时替换列表、不写消息）；签出或换账号后丢弃旧响应（版本、签出状态、账号与服务器四重校验，含 2 条用例）；手动刷新保留错误反馈（仅过期响应丢弃提示，上下文未变时失败仍走 `Fail`，含回归用例）。对已有安装无数据目录或配置迁移影响。
 - 待复核。本节点保留 `check`，待独立复核确认后填写 `commit` 并标为 `done`。
 
+## 旧版小组件已登录配对失效反馈（2026-12-05）
+
+- 根因位置。`mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs:167`（修复前）的 `WidgetRenderer.PairingText` 仅在 `signedOut` 为真时返回 `PendingPairingStore` 的 `Error`；已登录账户在配对码 `expired`、`denied` 或 `consumed` 后，错误被丢弃，小组件继续渲染任务列表，用户看不到失效原因和「重新配对」入口。
+- 改动位置。新增 `mobile/src/Mosaic.Mobile.Core/Cards/WidgetPairingPresentation.cs:1`：`WidgetPairingPresentation.Select` 统一决定配对通知，已登录失败保留 `CardModel.Headline`（账户/任务摘要）并给出错误副行与 `OffersRetry`，超过 `SignedInFailureWindow`（10 分钟）后回到账户视图；未登录路径保持原有常驻「配对未完成」提示。`WidgetRenderer.cs:23`、`:42`、`:70`、`:162`、`:178` 改用该选择器，`OffersRetry` 驱动「扫码绑定」按钮可见性。`mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs:27`、`:61`、`:80` 的 `PendingPairingStore` 记录 `errorAt` 时间戳并为无时间戳的旧记录按过期处理；`:211`-`:219` 的 `PairingRunner` 对 `expired`、`consumed`、`denied` 分别显示可恢复文案。新增 `mobile/tests/Mosaic.Mobile.Tests/WidgetTests.cs:1`，覆盖已登录过期、已登录已消费、未登录原路径、过期窗口及配对码/申请中展示。
+- 验收。`dotnet test mobile/tests/Mosaic.Mobile.Tests` 退出 0，104 项通过（基线 98，新增 6）。`ANDROID_HOME=D:/Android/Sdk ANDROID_SDK_ROOT=D:/Android/Sdk dotnet build mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj` 退出 0，0 警告 0 错误；SDK 实际位于 `D:/Android/Sdk`，此前的 `XA5300` 是未设置 `ANDROID_HOME` 所致，而非本机缺少 SDK。复核补修：根因位置 `mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs:67` 的 `prefs.Edit()!.Clear()` 丢失 `Clear()` 的可空标注，`:73` 的 `PutString` 与 `:75` 的 `Apply` 因此在 `TreatWarningsAsErrors` 下触发 CS8602 编译失败；改动位置 `mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs:67` 改为 `prefs.Edit()!.Clear()!` 恢复链式非空标注。设备提示效果仍待设备复核，节点保持 `check`。已配对账户、会话和本地投影不受影响，配对失败只影响小组件展示，不新增数据库或配置迁移。
+
 ## 原生 Android 待同步明细与详情操作（2026-12-04）
 
 - 根因位置。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:489` 的 `SyncStatusBar` 只显示待同步计数，没有入口；`TaskDetailScreen.kt` 的 `TaskDetailActions` 把完成、归档、删除以同权重按钮并列，窄屏和 TalkBack 下难以区分主次。
