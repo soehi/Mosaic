@@ -894,7 +894,10 @@
       "files": [
         "mobile/src/Mosaic.Mobile.App/Platform/PairingLinkActivity.cs",
         "mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs",
-        "mobile/tests/Mosaic.Mobile.Tests/PairingLinkTests.cs"
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs",
+        "mobile/src/Mosaic.Mobile.Core/Cards/WidgetPairingPresentation.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/PairingLinkTests.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/WidgetTests.cs"
       ],
       "readonly": [
         "mobile/README.md",
@@ -905,9 +908,9 @@
       "deps": [
         "SERVER-PAIRING"
       ],
-      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests；使用 0.3.17 设备复测扫码与 App Link。",
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests；使用 0.3.17 设备复测扫码与 App Link，并确认已登录配对失效提示。",
       "commit": "",
-      "note": "5470d9d 及 2026-11-30 实施记录包含既有配对证据。待使用现行服务复验。"
+      "note": "5470d9d 及 2026-11-30 实施记录包含既有配对证据。2026-12-05 修复已登录配对失效无反馈：WidgetRenderer.PairingText 原仅在未登录时返回错误；现经 WidgetPairingPresentation.Select 保留账户摘要并显示过期/已消费/拒绝文案与扫码重试入口，10 分钟后回到任务列表。dotnet test mobile/tests/Mosaic.Mobile.Tests 104/104 通过；本机缺 Android SDK（XA5300），设备提示效果与 App Link 复测待有 SDK 环境完成。"
     },
     {
       "id": "LEGACY-SYNC",

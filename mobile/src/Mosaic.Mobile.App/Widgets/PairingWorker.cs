@@ -24,6 +24,7 @@ internal static class PendingPairingStore
     private const string ExpiresKey = "expires";
     private const string LinkKey = "link";
     private const string ErrorKey = "error";
+    private const string ErrorAtKey = "errorAt";
     private static readonly object Gate = new();
 
     private static ISharedPreferences Prefs(Context context) =>
@@ -63,19 +64,29 @@ internal static class PendingPairingStore
         {
             var prefs = Prefs(context);
             if (!OwnsLink(prefs, workId)) return false;
-            prefs.Edit()!.Clear()!.PutString(ErrorKey, error)!.Apply();
+            var edit = prefs.Edit()!.Clear();
+            if (!string.IsNullOrEmpty(error))
+            {
+                // The timestamp lets a signed-in account stop showing a stale
+                // failure after the recovery window; old records without it
+                // are treated as stale.
+                edit.PutString(ErrorKey, error)!.PutLong(ErrorAtKey, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            }
+            edit.Apply();
             return true;
         }
     }
 
-    public static (string? Code, bool IsPairing, string? Error) Presentation(Context context)
+    public static (string? Code, bool IsPairing, string? Error, DateTimeOffset? ErrorAt) Presentation(Context context)
     {
         lock (Gate)
         {
             var prefs = Prefs(context);
             var expires = prefs.GetLong(ExpiresKey, 0);
             var code = expires > DateTimeOffset.UtcNow.ToUnixTimeSeconds() ? prefs.GetString(CodeKey, null) : null;
-            return (code, prefs.Contains(LinkKey) && expires == 0, prefs.GetString(ErrorKey, null));
+            var errorAt = prefs.GetLong(ErrorAtKey, 0);
+            return (code, prefs.Contains(LinkKey) && expires == 0, prefs.GetString(ErrorKey, null),
+                errorAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(errorAt) : null);
         }
     }
 
@@ -87,7 +98,6 @@ internal static class PendingPairingStore
 internal static class PairingRunner
 {
     private const string PairingGateName = "mosaic.pairing";
-    private const string ExpiredMessage = "配对已失效，请在电脑上打开新的二维码后重新扫码。";
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
     public static bool TryStart(Context context, string? value)
@@ -111,7 +121,7 @@ internal static class PairingRunner
             if (!TryResolveLink(context, link, out var canonicalUrl, out var reference)
                 || !ServerAddress.TryNormalize(new Uri(canonicalUrl).GetLeftPart(UriPartial.Authority), out var configuration))
             {
-                await FinishAsync(context, workId, ExpiredMessage).ConfigureAwait(false);
+                await FinishAsync(context, workId, WidgetPairingPresentation.ExpiredMessage).ConfigureAwait(false);
                 return true;
             }
 
@@ -139,8 +149,9 @@ internal static class PairingRunner
             catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
             {
                 Log.Warn("MosaicPairing", "pairing failed: " + exception.GetType().Name);
-                var message = exception is HttpRequestException { StatusCode: HttpStatusCode.NotFound } ? ExpiredMessage
-                    : "配对失败，请重新扫码或检查服务器连接。";
+                var message = exception is HttpRequestException { StatusCode: HttpStatusCode.NotFound }
+                    ? WidgetPairingPresentation.ExpiredMessage
+                    : WidgetPairingPresentation.FailedMessage;
                 await FinishAsync(context, workId, message).ConfigureAwait(false);
             }
             return true;
@@ -177,7 +188,7 @@ internal static class PairingRunner
         var remaining = DateTimeOffset.FromUnixTimeSeconds(claim.ExpiresAtUnixSeconds) - DateTimeOffset.UtcNow;
         if (remaining <= TimeSpan.Zero)
         {
-            await FinishAsync(context, workId, ExpiredMessage).ConfigureAwait(false);
+            await FinishAsync(context, workId, WidgetPairingPresentation.ExpiredMessage).ConfigureAwait(false);
             return;
         }
 
@@ -197,8 +208,14 @@ internal static class PairingRunner
                             ? Task.CompletedTask : SaveSessionAsync(context, configuration, session, ct), cancellationToken).ConfigureAwait(false);
                         await FinishAsync(context, workId, null).ConfigureAwait(false);
                         return;
-                    case DevicePollStatus.Expired or DevicePollStatus.Denied or DevicePollStatus.Consumed:
-                        await FinishAsync(context, workId, ExpiredMessage).ConfigureAwait(false);
+                    case DevicePollStatus.Expired:
+                        await FinishAsync(context, workId, WidgetPairingPresentation.ExpiredMessage).ConfigureAwait(false);
+                        return;
+                    case DevicePollStatus.Consumed:
+                        await FinishAsync(context, workId, WidgetPairingPresentation.ConsumedMessage).ConfigureAwait(false);
+                        return;
+                    case DevicePollStatus.Denied:
+                        await FinishAsync(context, workId, WidgetPairingPresentation.DeniedMessage).ConfigureAwait(false);
                         return;
                     case DevicePollStatus.SlowDown:
                         interval = Math.Max(poll.Interval, interval + 2);
@@ -213,7 +230,7 @@ internal static class PairingRunner
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            await FinishAsync(context, workId, ExpiredMessage).ConfigureAwait(false);
+            await FinishAsync(context, workId, WidgetPairingPresentation.ExpiredMessage).ConfigureAwait(false);
         }
     }
 

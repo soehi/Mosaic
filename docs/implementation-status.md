@@ -1,5 +1,11 @@
 # Mosaic：实施与验证记录
 
+## 旧版小组件已登录配对失效反馈（2026-12-05）
+
+- 根因位置。`mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs:167`（修复前）的 `WidgetRenderer.PairingText` 仅在 `signedOut` 为真时返回 `PendingPairingStore` 的 `Error`；已登录账户在配对码 `expired`、`denied` 或 `consumed` 后，错误被丢弃，小组件继续渲染任务列表，用户看不到失效原因和「重新配对」入口。
+- 改动位置。新增 `mobile/src/Mosaic.Mobile.Core/Cards/WidgetPairingPresentation.cs:1`：`WidgetPairingPresentation.Select` 统一决定配对通知，已登录失败保留 `CardModel.Headline`（账户/任务摘要）并给出错误副行与 `OffersRetry`，超过 `SignedInFailureWindow`（10 分钟）后回到账户视图；未登录路径保持原有常驻「配对未完成」提示。`WidgetRenderer.cs:23`、`:42`、`:70`、`:162`、`:178` 改用该选择器，`OffersRetry` 驱动「扫码绑定」按钮可见性。`mobile/src/Mosaic.Mobile.App/Widgets/PairingWorker.cs:27`、`:61`、`:80` 的 `PendingPairingStore` 记录 `errorAt` 时间戳并为无时间戳的旧记录按过期处理；`:211`-`:219` 的 `PairingRunner` 对 `expired`、`consumed`、`denied` 分别显示可恢复文案。新增 `mobile/tests/Mosaic.Mobile.Tests/WidgetTests.cs:1`，覆盖已登录过期、已登录已消费、未登录原路径、过期窗口及配对码/申请中展示。
+- 验收。`dotnet test mobile/tests/Mosaic.Mobile.Tests` 退出 0，104 项通过（基线 98，新增 6）。本机缺少 Android SDK（`dotnet build mobile/src/Mosaic.Mobile.App` 报 `XA5300`），Android 编译与设备提示效果待有 SDK 的环境复核；节点保持 `check`。已配对账户、会话和本地投影不受影响，配对失败只影响小组件展示，不新增数据库或配置迁移。
+
 ## 原生 Android 待同步明细与详情操作（2026-12-04）
 
 - 根因位置。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:489` 的 `SyncStatusBar` 只显示待同步计数，没有入口；`TaskDetailScreen.kt` 的 `TaskDetailActions` 把完成、归档、删除以同权重按钮并列，窄屏和 TalkBack 下难以区分主次。

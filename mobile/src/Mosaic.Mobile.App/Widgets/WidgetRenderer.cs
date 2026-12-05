@@ -20,7 +20,7 @@ internal static class WidgetRenderer
         try
         {
             Log.Info(WidgetDiagnostics.Tag, "Render start for id=" + appWidgetId);
-            var pairing = PairingText(context, IsSignedOut(model));
+            var pairing = PairingText(context, model);
             var views = detailId is { } taskId && model.OwnerKey is { } owner && pairing is null && model.State == CardState.Ready
                 ? BuildDetailViews(context, appWidgetId, owner, taskId, model)
                 : WidgetViewport.ForHost(context, manager, appWidgetId,
@@ -39,7 +39,7 @@ internal static class WidgetRenderer
     }
 
     private static RemoteViews BuildViews(Context context, int appWidgetId, WidgetViewport viewport, CardModel model,
-        (string Headline, string Detail, bool InProgress)? pairing)
+        (string Headline, string Detail, bool InProgress, bool OffersRetry)? pairing)
     {
         var views = new RemoteViews(context.PackageName, viewport.Rows == 2 ? Resource.Layout.widget_tasks_tall : Resource.Layout.widget_tasks);
         var signedOut = IsSignedOut(model);
@@ -67,7 +67,7 @@ internal static class WidgetRenderer
             BindAdapter(context, views, appWidgetId, owner, viewport.RowHeightPx, detailId: null);
             views.SetPendingIntentTemplate(Resource.Id.widget_list, TaskTemplate(context, appWidgetId, owner));
         }
-        views.SetViewVisibility(Resource.Id.widget_scan_button, pairing?.InProgress == true ? ViewStates.Gone : ViewStates.Visible);
+        views.SetViewVisibility(Resource.Id.widget_scan_button, pairing?.OffersRetry == false ? ViewStates.Gone : ViewStates.Visible);
         views.SetOnClickPendingIntent(Resource.Id.widget_scan_button, ScanPendingIntent(context, appWidgetId));
         BindServerStatus(context, views, model);
         return views;
@@ -159,20 +159,23 @@ internal static class WidgetRenderer
     private static bool IsSignedOut(CardModel model) =>
         model.State is CardState.NeedsConfiguration or CardState.NeedsSignIn or CardState.SessionExpired;
 
-    private static (string Headline, string Detail, bool InProgress)? PairingText(Context context, bool signedOut)
+    private static (string Headline, string Detail, bool InProgress, bool OffersRetry)? PairingText(Context context, CardModel model)
     {
-        var pairing = PendingPairingStore.Presentation(context);
-        if (pairing.Code is { } code) return ("配对码 " + code, "在电脑上输入这 6 位数字并批准", true);
-        if (pairing.IsPairing) return ("正在获取配对码…", "请保持电脑端配对窗口打开", true);
-        if (signedOut && pairing.Error is { } error) return ("配对未完成", error, false);
-        return null;
+        var pending = PendingPairingStore.Presentation(context);
+        var notice = WidgetPairingPresentation.Select(
+            IsSignedOut(model), pending.Code, pending.IsPairing, pending.Error, pending.ErrorAt, DateTimeOffset.UtcNow);
+        if (notice is null) return null;
+
+        // A signed-in failure keeps the account headline so the notice adds
+        // recovery information instead of replacing what the account shows.
+        return (notice.Headline ?? model.Headline, notice.Detail, notice.InProgress, notice.OffersRetry);
     }
 
     private static void RenderSafe(Context context, AppWidgetManager manager, int appWidgetId, CardModel model)
     {
         try
         {
-            var pairing = PairingText(context, IsSignedOut(model));
+            var pairing = PairingText(context, model);
             var views = new RemoteViews(context.PackageName, Resource.Layout.widget_tasks_safe);
             views.SetTextViewText(Resource.Id.safe_headline, pairing?.Headline ?? model.Headline);
             views.SetTextViewText(Resource.Id.safe_detail, pairing?.Detail ?? model.Detail);
