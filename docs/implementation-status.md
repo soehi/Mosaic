@@ -1,5 +1,12 @@
 # Mosaic：实施与验证记录
 
+## Windows 桌面快照重建与恢复写入服务端游标（2026-12-05）
+
+- 根因位置。`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:158/175/205-217`（修复前）只把 `(Records, Epoch)` 交给本地存储，`SyncSnapshot.Cursor` 仅用于展示（`:44`）；`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs:82`（修复前）的 `ReplaceSnapshotAsync` 把 cursor 硬编码 0，`:99-121` 的 `CommitRestoreAsync` 只更新 `epoch` 不更新 `cursor`。服务端已裁剪历史的账户（`floor>0`）在每次快照重建后仍从 0 拉取，必然再次 410，陷入整包重建循环。同一文件 `:134` 的 replace 分支与 `:165` 的 `WriteRecord` 还删除 `sync_outbox`，恢复路径 `:111` 同样删除，与 `SyncService.cs:166-168` 注释及 `docs/sync-recovery-plan.md:611`「保留 outbox，重建 v2 快照」相反。
+- 改动位置。`src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs:18-24` 的 `ILocalSyncStore` 把 `cursor` 加入 `ReplaceSnapshotAsync`、`PrepareRestoreAsync`、`CommitRestoreAsync`。`SyncService.cs:62-80` 的 `DownloadAndReplaceAsync` 从快照解析 cursor 并随 epoch 成对提交；`:161/176` 的快照重建把 `snapshot.Cursor` 传入存储；`:206-226` 的 `RebuildFromSnapshotAsync` 改为 `(Records, Epoch, Cursor)` 并新增游标解析，非法游标返回 `SYNC_SNAPSHOT_INVALID`。`SqliteTaskSyncRepository.cs:82` 的 `ReplaceSnapshotAsync` 在同一事务写入 cursor；`:84` 的 `PrepareRestoreAsync` 暂存 epoch/cursor；`:100` 的 `CommitRestoreAsync` 校验暂存对一致后同时写 `epoch` 与 `cursor`；`:117` 的 replace 分支与 `:160` 的 `WriteRecord` 不再删除 `sync_outbox`，`:106` 的恢复事务同样保留 outbox。`tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj` 删除 `EnableDefaultCompileItems=false`，恢复默认编译项，`SyncServiceTests.cs`、`AutomaticSyncTests.cs`、`Fakes.cs` 参与编译并按 v2 契约重写。新增/更新断言：`SyncV2ServiceTests.cs:113-150` 校验重建后本地 cursor 为快照 cursor 且 floor>0 的第二轮 pull 使用该 cursor；`SyncServiceTests.Download_restores_tasks_and_writes_the_snapshot_cursor` 校验恢复写 cursor 且保留 outbox；`Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs:65` 校验 SQLite 重建/恢复写 cursor 且 `sync_outbox` 不丢。
+- 影响旧数据。无 schema 迁移；已有 `sync_meta` / `sync_outbox` 数据原样保留。升级后首次重建会把真实快照 cursor 写入 `sync_meta`，此前固定在 0 的账户不再重复整包重建。
+- 验收项。`dotnet test tests/Mosaic.Sync.Core.Tests -c Release`（48 项通过）；`dotnet test tests/Mosaic.Storage.Sqlite.Tests -c Release`（32 项通过）；`dotnet build Mosaic.sln -c Release`（0 警告 0 错误）。
+
 ## 原生 Android 待同步明细与详情操作（2026-12-04）
 
 - 根因位置。`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt:489` 的 `SyncStatusBar` 只显示待同步计数，没有入口；`TaskDetailScreen.kt` 的 `TaskDetailActions` 把完成、归档、删除以同权重按钮并列，窄屏和 TalkBack 下难以区分主次。

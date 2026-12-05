@@ -17,6 +17,7 @@ public sealed class AutomaticSyncTests
         public FakeAuthApi Auth { get; } = new();
         public FakeSyncTransport Transport { get; } = new();
         public FakeTaskTransferApi Tasks { get; } = new();
+        public FakeSyncStore Store { get; } = new();
         public FakeTaskChangeSource Changes { get; } = new();
         public FakeSettings Settings { get; } = new();
         public Diagnostics Diagnostics { get; } = new();
@@ -28,17 +29,22 @@ public sealed class AutomaticSyncTests
             // 落盘值必须在激活前写入：激活时读取设置，后台循环按用户保存的间隔开始计时。
             if (intervalSeconds is { } seconds) Settings.Values["sync.autoIntervalSeconds"] = seconds;
             if (autoSyncEnabled is { } enabled) Settings.Values["sync.autoSyncEnabled"] = enabled;
+            Store.Epoch = "epoch";
             if (addTask) AddTask();
-            Module = new SyncModule(new(Auth, Transport, Tasks, Settings, new Gate(), Diagnostics, Clock, Changes));
+            Module = new SyncModule(new(Auth, Transport, Tasks, Store, Settings, new Gate(), Diagnostics, Clock: Clock, TaskChanges: Changes));
             await Module.ActivateAsync();
             await Settings.ApplySourcesAsync();
             return this;
         }
 
-        public void AddTask(string title = "任务") =>
-            Tasks.Tasks.Add(new(TaskId, title, "", false,
+        public void AddTask(string title = "任务")
+        {
+            var task = new TaskItemDto(TaskId, title, "", false,
                 new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero),
-                new DateTimeOffset(2026, 11, 25, 9, 0, 0, TimeSpan.Zero), 7));
+                new DateTimeOffset(2026, 11, 25, 9, 0, 0, TimeSpan.Zero), 7);
+            Tasks.Tasks.Add(task);
+            Store.AddTask(task);
+        }
 
         public void RaiseSignedIn()
         {
@@ -93,29 +99,28 @@ public sealed class AutomaticSyncTests
         await Task.Delay(50);
     }
 
-    private static void AssertUploadedOnce(Fixture fixture)
+    private static void AssertSyncedOnce(Fixture fixture)
     {
-        Assert.Equal(1, fixture.Transport.Uploads);
+        Assert.Equal(1, fixture.Transport.Runs);
+        Assert.Equal(1, fixture.Transport.Pulls);
         Assert.Empty(fixture.Diagnostics.Reported);
-        // 自动备份只上传任务与可移植设置：不下载快照、不列附件清单、不传附件。
-        Assert.Equal(0, fixture.Transport.DownloadRequests);
-        Assert.Equal(0, fixture.Transport.ListAttachmentRequests);
-        Assert.Empty(fixture.Transport.UploadedAttachments);
-        Assert.All(fixture.Transport.LastUpload!, item => Assert.True(item.Kind is SyncItemKinds.Task or SyncItemKinds.Setting));
+        // 自动同步只推送任务 outbox 并拉取增量，不额外取快照。
+        Assert.Equal(0, fixture.Transport.Snapshots);
+        Assert.All(fixture.Transport.Commands, command => Assert.Equal(SyncItemKinds.Task, command.Kind));
     }
 
     [Fact]
-    public async Task Automatic_backup_does_not_replace_a_task_backup_with_settings_only()
+    public async Task Automatic_backup_does_not_touch_a_task_backup_with_settings_only()
     {
         var fixture = await new Fixture().StartAsync(addTask: false);
-        fixture.Transport.LatestResult =
-            OperationResult<BackupSnapshotDto?>.Success(FakeSyncTransport.Snapshot("snap-with-tasks", taskCount: 2));
 
         fixture.RaiseSignedIn();
         await Task.Delay(150);
 
-        Assert.Equal(0, fixture.Transport.Uploads);
-        Assert.Equal("snap-with-tasks", fixture.Module!.Api.State.LatestSnapshot!.SnapshotId);
+        Assert.Equal(1, fixture.Transport.Runs);
+        Assert.Equal(0, fixture.Transport.Pushes);
+        Assert.Null(fixture.Module!.Api.State.LatestSnapshot);
+        Assert.Equal(0, fixture.Transport.Snapshots);
         Assert.Empty(fixture.Diagnostics.Reported);
     }
 
@@ -124,43 +129,39 @@ public sealed class AutomaticSyncTests
     {
         var fixture = await new Fixture().StartAsync();
         await Task.Delay(50);
-        Assert.Equal(0, fixture.Transport.Uploads);
+        Assert.Equal(0, fixture.Transport.Runs);
 
         fixture.AddTask("刚保存的任务");
         fixture.Changes.Publish(new(TaskId, 8, TaskChangeKind.Created));
 
-        await WaitUntilAsync(() => fixture.Transport.Uploads == 1, "任务保存后应立即上传，不能等下一个 60 秒周期");
-        AssertUploadedOnce(fixture);
-        var saved = fixture.Transport.LastUpload!.Single(item =>
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "任务保存后应立即上传，不能等下一个 60 秒周期");
+        AssertSyncedOnce(fixture);
+        var saved = fixture.Transport.Commands.Single(command =>
         {
-            if (item.Kind != SyncItemKinds.Task) return false;
-            using var document = System.Text.Json.JsonDocument.Parse(item.Payload);
+            using var document = System.Text.Json.JsonDocument.Parse(command.Payload!.Value.GetRawText());
             return document.RootElement.GetProperty("title").GetString() == "刚保存的任务";
         });
-        Assert.Equal(7, saved.Revision);
+        Assert.Equal(7, saved.ClientRevision);
     }
 
     [Fact]
     public async Task Saving_a_task_during_a_failed_upload_is_retried_on_the_next_change()
     {
         var fixture = await new Fixture().StartAsync();
-        fixture.Transport.UploadResult = OperationResult<BackupSnapshotDto>.Failure(
-            new(SyncErrorCodes.NetworkUnavailable, "连接中断"));
+        fixture.Transport.CommandFailure = new(SyncErrorCodes.NetworkUnavailable, "连接中断");
         fixture.RaiseSignedIn();
-        await WaitUntilAsync(() => fixture.Transport.Uploads == 1, "首次上传失败也应完成一次请求");
+        await WaitUntilAsync(() => fixture.Transport.Pushes == 1 && !fixture.Module!.Api.State.IsBusy, "首次上传失败也应完成一次请求");
+        Assert.Single(fixture.Store.Pending);
 
-        fixture.Transport.UploadResult = OperationResult<BackupSnapshotDto>.Success(
-            FakeSyncTransport.Snapshot("snap-2"));
+        fixture.Transport.CommandFailure = null;
         fixture.AddTask("失败后保存的任务");
         fixture.Changes.Publish(new(TaskId, 8, TaskChangeKind.Created));
 
-        await WaitUntilAsync(() => fixture.Transport.Uploads == 2, "失败后的任务变更应重新排队上传");
-        Assert.Contains(fixture.Transport.LastUpload!, item =>
+        await WaitUntilAsync(() => fixture.Transport.Commands.Any(command =>
         {
-            if (item.Kind != SyncItemKinds.Task) return false;
-            using var document = System.Text.Json.JsonDocument.Parse(item.Payload);
+            using var document = System.Text.Json.JsonDocument.Parse(command.Payload!.Value.GetRawText());
             return document.RootElement.GetProperty("title").GetString() == "失败后保存的任务";
-        });
+        }), "失败后的任务变更应重新排队上传");
     }
 
     [Fact]
@@ -172,7 +173,7 @@ public sealed class AutomaticSyncTests
         fixture.Changes.Publish(new(TaskId, 8, TaskChangeKind.Updated));
         await Task.Delay(150);
 
-        Assert.Equal(0, fixture.Transport.Uploads);
+        Assert.Equal(0, fixture.Transport.Runs);
         Assert.Empty(fixture.Diagnostics.Reported);
     }
 
@@ -185,7 +186,7 @@ public sealed class AutomaticSyncTests
         fixture.Changes.Publish(new(TaskId, 8, TaskChangeKind.Updated));
         await Task.Delay(150);
 
-        Assert.Equal(0, fixture.Transport.Uploads);
+        Assert.Equal(0, fixture.Transport.Runs);
         Assert.Empty(fixture.Diagnostics.Reported);
     }
 
@@ -196,8 +197,9 @@ public sealed class AutomaticSyncTests
 
         await Task.Delay(50);
 
-        Assert.Equal(0, fixture.Transport.Uploads);
-        Assert.Equal(0, fixture.Transport.DownloadRequests);
+        Assert.Equal(0, fixture.Transport.Runs);
+        Assert.Equal(0, fixture.Transport.Pulls);
+        Assert.Equal(0, fixture.Transport.Snapshots);
     }
 
     [Fact]
@@ -207,8 +209,10 @@ public sealed class AutomaticSyncTests
 
         fixture.RaiseSignedIn();
 
-        await WaitUntilAsync(() => fixture.Transport.Uploads == 1, "登录后应立即备份一次");
-        AssertUploadedOnce(fixture);
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "登录后应立即同步一次");
+        AssertSyncedOnce(fixture);
+        Assert.Equal(1, fixture.Transport.Pushes);
+        Assert.Empty(fixture.Store.Pending);
     }
 
     [Fact]
@@ -216,12 +220,12 @@ public sealed class AutomaticSyncTests
     {
         var fixture = await new Fixture().StartAsync();
         fixture.RaiseSignedIn();
-        await WaitUntilAsync(() => fixture.Transport.Uploads == 1, "登录后应立即备份一次");
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "登录后应立即同步一次");
 
-        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Uploads >= 2, "第一个 60 秒间隔到点应再备份一次");
-        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Uploads >= 3, "第二个 60 秒间隔到点应再备份一次");
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Pulls >= 2, "第一个 60 秒间隔到点应再同步一次");
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Pulls >= 3, "第二个 60 秒间隔到点应再同步一次");
 
-        Assert.Equal(3, fixture.Transport.Uploads);
+        Assert.Equal(3, fixture.Transport.Runs);
         Assert.Empty(fixture.Diagnostics.Reported);
     }
 
@@ -232,11 +236,11 @@ public sealed class AutomaticSyncTests
 
         fixture.Clock.Advance(TimeSpan.FromSeconds(14));
         await Task.Delay(50);
-        Assert.Equal(0, fixture.Transport.Uploads);
+        Assert.Equal(0, fixture.Transport.Runs);
 
         fixture.Clock.Advance(TimeSpan.FromSeconds(1));
-        await WaitUntilAsync(() => fixture.Transport.Uploads == 1, "15 秒到点应备份");
-        AssertUploadedOnce(fixture);
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "15 秒到点应同步");
+        AssertSyncedOnce(fixture);
     }
 
     [Fact]
@@ -246,11 +250,11 @@ public sealed class AutomaticSyncTests
         fixture.RaiseSignedOut();
 
         await AdvanceForAsync(fixture.Clock, 130);
-        Assert.Equal(0, fixture.Transport.Uploads);
+        Assert.Equal(0, fixture.Transport.Runs);
 
         fixture.RaiseSignedIn();
-        await WaitUntilAsync(() => fixture.Transport.Uploads == 1, "重新登录后应立即备份一次");
-        AssertUploadedOnce(fixture);
+        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "重新登录后应立即同步一次");
+        AssertSyncedOnce(fixture);
     }
 
     [Fact]
@@ -260,25 +264,25 @@ public sealed class AutomaticSyncTests
         await fixture.CommitAsync("sync.autoSyncEnabled", false);
 
         await AdvanceForAsync(fixture.Clock, 130);
-        Assert.Equal(0, fixture.Transport.Uploads);
+        Assert.Equal(0, fixture.Transport.Runs);
         Assert.Empty(fixture.Diagnostics.Reported);
 
         await fixture.CommitAsync("sync.autoSyncEnabled", true);
-        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Uploads == 1, "重新开启后下一个间隔到点应备份");
-        AssertUploadedOnce(fixture);
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Pulls == 1, "重新开启后下一个间隔到点应同步");
+        AssertSyncedOnce(fixture);
     }
 
     [Fact]
     public async Task Shortening_the_interval_retimes_the_pending_wait()
     {
         var fixture = await new Fixture().StartAsync();
-        // 先走过 30 秒；此时若仍在按 60 秒计时，剩余的 30 秒内不会备份。
+        // 先走过 30 秒；此时若仍在按 60 秒计时，剩余的 30 秒内不会同步。
         fixture.Clock.Advance(TimeSpan.FromSeconds(30));
 
         await fixture.CommitAsync("sync.autoIntervalSeconds", 15);
 
-        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Uploads == 1, "改小间隔后应按新间隔重新计时并备份", maxSeconds: 16);
-        AssertUploadedOnce(fixture);
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.Pulls == 1, "改小间隔后应按新间隔重新计时并同步", maxSeconds: 16);
+        AssertSyncedOnce(fixture);
     }
 
     [Fact]
@@ -291,7 +295,7 @@ public sealed class AutomaticSyncTests
         Assert.Empty(fixture.Settings.Sources);
         fixture.Clock.Advance(TimeSpan.FromSeconds(600));
         await Task.Delay(50);
-        Assert.Equal(0, fixture.Transport.Uploads);
+        Assert.Equal(0, fixture.Transport.Runs);
         Assert.Empty(fixture.Diagnostics.Reported);
     }
 }

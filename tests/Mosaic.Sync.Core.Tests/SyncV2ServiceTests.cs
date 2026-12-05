@@ -124,6 +124,31 @@ public sealed class SyncV2ServiceTests
         Assert.True(result.IsSuccess, result.Error?.Message);
         Assert.Equal(1, result.Value.Pulled);
         Assert.Equal("pull:snapshot", string.Join(':', transport.Calls));
+        // 重建必须落库服务端快照游标，而不是硬编码 0；否则 floor>0 的账户下一次 pull 仍会 409。
+        Assert.Equal(1, store.ReplaceCalls);
+        Assert.Equal(5, store.LastReplaceCursor);
+        Assert.Equal(5, store.Cursor);
+    }
+
+    [Fact]
+    public async Task Floor_account_second_pull_uses_rebuilt_snapshot_cursor()
+    {
+        using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"远端任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store();
+        var transport = new Transport
+        {
+            PullError = new("sync.cursor_invalid", "游标失效"),
+            Snapshot = new SyncSnapshot("s", 1, "epoch", "5", "2", [new("task", Id.ToString("D"), 1, false, payload.RootElement, [], 1)], []),
+        };
+        var service = Create(store, transport);
+        Assert.True((await service.SynchronizeAsync()).IsSuccess);
+        Assert.Equal(5, store.Cursor);
+
+        // 第二轮 pull 必须从重建后的快照游标 5 开始，而不是 0。
+        transport.PullError = null; transport.Calls.Clear();
+        Assert.True((await service.SynchronizeAsync()).IsSuccess);
+        Assert.Equal("5", transport.LastPullAfter);
+        Assert.Equal("pull", string.Join(':', transport.Calls));
     }
 
     [Fact]
@@ -205,7 +230,8 @@ public sealed class SyncV2ServiceTests
             return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, "1", "1", null, []), "1", "1", [item], null, "epoch"));
         }
         public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => throw new NotImplementedException();
-        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); return PullError is null ? Result(new SyncPage([], long.Parse(after), false, 0, epoch)) : Task.FromResult(OperationResult<SyncPage>.Failure(PullError)); }
+        public string? LastPullAfter;
+        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); LastPullAfter = after; return PullError is null ? Result(new SyncPage([], long.Parse(after), false, 0, epoch)) : Task.FromResult(OperationResult<SyncPage>.Failure(PullError)); }
         public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) { Calls.Add("snapshot"); Snapshots++; return Result(Snapshot); }
         public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => Result(Snapshot);
         public SyncSnapshot Snapshot { get; set; } = new("s", 1, "epoch", "0", "0", [], []);
@@ -233,17 +259,21 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> Pending() => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncPending>>.Success(_pending));
         public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> ListPendingAsync(CancellationToken t = default) => Pending();
         public Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken t = default) => Task.FromResult(OperationResult<TaskSyncRecord?>.Success(_records.FirstOrDefault()));
-        public Task<OperationResult<long>> GetCursorAsync(CancellationToken t = default) => Task.FromResult(OperationResult<long>.Success(0));
+        public long Cursor;
+        public int ReplaceCalls;
+        public long LastReplaceCursor = -1;
+        public Task<OperationResult<long>> GetCursorAsync(CancellationToken t = default) => Task.FromResult(OperationResult<long>.Success(Cursor));
         public Task<OperationResult<string?>> GetEpochAsync(CancellationToken t = default) => Task.FromResult(OperationResult<string?>.Success("epoch"));
         public Task<OperationResult> MarkPushedAsync(string id, long revision, CancellationToken t = default) { Revision = revision; if (_records.FirstOrDefault()?.Task.Revision == revision) _pending.RemoveAll(p => p.OperationId == id); return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> RenamePendingAsync(string oldId, string newId, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == oldId); if (i >= 0) _pending[i] = _pending[i] with { OperationId = newId }; return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> UpdatePendingPayloadAsync(string operationId, string payloadJson, CancellationToken t = default) { var i = _pending.FindIndex(p => p.OperationId == operationId); if (i >= 0) _pending[i] = _pending[i] with { PayloadJson = payloadJson }; return Task.FromResult(OperationResult.Success()); }
         public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> r, long c, string e, string? snapshotId, CancellationToken t = default) { if (ProtectPending && _pending.Count > 0) ConflictCount++; return Task.FromResult(OperationResult.Success()); }
         public List<TaskSyncRecord> Replaced = [];
-        public Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) { Replaced.AddRange(r); return Task.FromResult(OperationResult.Success()); }
-        public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> r, string e, CancellationToken t = default) { _records.Clear(); _records.AddRange(r); return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, long cursor, CancellationToken t = default) { Replaced.AddRange(r); StagedCursor = cursor; return Task.FromResult(OperationResult.Success()); }
+        public Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> r, string e, long cursor, CancellationToken t = default) { ReplaceCalls++; LastReplaceCursor = cursor; Cursor = cursor; _records.Clear(); _records.AddRange(r); return Task.FromResult(OperationResult.Success()); }
+        public long StagedCursor;
         public Task<OperationResult<int>> ConflictsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<int>.Success(ConflictCount));
-        public Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, Mosaic.Settings.Contracts.SettingsRestoreOperation? settings, Mosaic.Settings.Contracts.ISettingsRestoreTransaction? settingsRestore, CancellationToken t = default) => Task.FromResult(OperationResult.Success());
+        public Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> r, string e, long cursor, Mosaic.Settings.Contracts.SettingsRestoreOperation? settings, Mosaic.Settings.Contracts.ISettingsRestoreTransaction? settingsRestore, CancellationToken t = default) { Cursor = cursor; return Task.FromResult(OperationResult.Success()); }
     }
     private sealed class Auth : IAuthApi
     {

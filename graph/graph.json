@@ -667,7 +667,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；以隔离旧账户核对迁移、同步和恢复。",
       "commit": "",
-      "note": "0.19.17 三端契约实施记录为桌面同步测试 12/12，发布基线 4567f3e。待联调复核。"
+      "note": "2026-12-05 修复快照重建/恢复的 cursor 落库与 outbox 保留；SyncServiceTests 48 项、Storage.Sqlite.Tests 32 项通过，待独立复核。"
     },
     {
       "id": "WIN-MAINTENANCE",

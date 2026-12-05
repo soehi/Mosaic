@@ -19,8 +19,11 @@ public interface ILocalSyncStore
     Task<OperationResult<string?>> GetEpochAsync(CancellationToken cancellationToken = default);
     Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, CancellationToken cancellationToken = default);
     Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, string? snapshotId, CancellationToken cancellationToken = default);
-    Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
+    /// <summary>Rebuilds the local projection from a server snapshot at <paramref name="cursor"/>; the durable outbox is preserved.</summary>
+    Task<OperationResult> ReplaceSnapshotAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, CancellationToken cancellationToken = default);
     Task<OperationResult<int>> ConflictsAsync(CancellationToken cancellationToken = default);
-    Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, CancellationToken cancellationToken = default);
-    Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, SettingsRestoreOperation? settings, ISettingsRestoreTransaction? settingsRestore, CancellationToken cancellationToken = default);
+    /// <summary>Stages the snapshot with its epoch/cursor pair so the commit can verify both before writing.</summary>
+    Task<OperationResult> PrepareRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, CancellationToken cancellationToken = default);
+    /// <summary>Commits the staged snapshot with the same epoch/cursor pair; the durable outbox is preserved.</summary>
+    Task<OperationResult> CommitRestoreAsync(IReadOnlyList<TaskSyncRecord> records, string epoch, long cursor, SettingsRestoreOperation? settings, ISettingsRestoreTransaction? settingsRestore, CancellationToken cancellationToken = default);
 }

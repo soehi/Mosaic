@@ -41,7 +41,7 @@ internal sealed class SyncService(
         if (!access.IsSuccess) return OperationResult<BackupSnapshotDto?>.Failure(access.Error!);
         var snapshot = await transport.CreateSnapshotAsync(new(auth.State.Server), access.Value, DeviceId, token).ConfigureAwait(false);
         if (!snapshot.IsSuccess) return OperationResult<BackupSnapshotDto?>.Failure(snapshot.Error!);
-        var dto = new BackupSnapshotDto(snapshot.Value.SnapshotId, clock.GetUtcNow(), snapshot.Value.Items.Count, 0, long.Parse(snapshot.Value.Cursor, System.Globalization.CultureInfo.InvariantCulture));
+        var dto = new BackupSnapshotDto(snapshot.Value.SnapshotId, clock.GetUtcNow(), snapshot.Value.Items.Count, 0, ParseCursorOrZero(snapshot.Value.Cursor));
         State = State with { LatestSnapshot = dto }; StateChanged?.Invoke(this, EventArgs.Empty);
         return OperationResult<BackupSnapshotDto?>.Success(dto);
     }
@@ -58,6 +58,9 @@ internal sealed class SyncService(
         if (!snapshot.IsSuccess) return OperationResult<RestoreSummary>.Failure(snapshot.Error!);
         var records = Records(snapshot.Value.Items);
         if (!records.IsSuccess) return OperationResult<RestoreSummary>.Failure(records.Error!);
+        // 快照的 epoch 与 cursor 是同一对坐标：恢复后必须一起落库，否则下一次 pull 会从 0 开始并反复触发整包重建。
+        if (!TryParseCursor(snapshot.Value.Cursor, out var snapshotCursor))
+            return OperationResult<RestoreSummary>.Failure(new(SyncErrorCodes.SnapshotInvalid, "服务器快照游标无效。"));
         var settingsOperation = snapshot.Value.Settings is null ? null
             : new SettingsRestoreOperation(snapshot.Value.SnapshotId, snapshot.Value.Settings);
         if (settingsOperation is not null)
@@ -68,13 +71,13 @@ internal sealed class SyncService(
             if (!prepared.IsSuccess) return OperationResult<RestoreSummary>.Failure(prepared.Error!);
             settingsOperation = prepared.Value;
         }
-        var staged = await store.PrepareRestoreAsync(records.Value, snapshot.Value.Epoch, token).ConfigureAwait(false);
+        var staged = await store.PrepareRestoreAsync(records.Value, snapshot.Value.Epoch, snapshotCursor, token).ConfigureAwait(false);
         if (!staged.IsSuccess)
         {
             if (settingsOperation is not null) await settingsRestore!.RollbackAsync(token).ConfigureAwait(false);
             return OperationResult<RestoreSummary>.Failure(staged.Error!);
         }
-        var committed = await store.CommitRestoreAsync(records.Value, snapshot.Value.Epoch, settingsOperation, settingsRestore, token).ConfigureAwait(false);
+        var committed = await store.CommitRestoreAsync(records.Value, snapshot.Value.Epoch, snapshotCursor, settingsOperation, settingsRestore, token).ConfigureAwait(false);
         if (!committed.IsSuccess) return OperationResult<RestoreSummary>.Failure(committed.Error!);
         var summary = new RestoreSummary(records.Value.Count, settingsOperation?.Values.Count ?? 0, snapshot.Value.Attachments.Count);
         State = State with { LastRestore = summary }; StateChanged?.Invoke(this, EventArgs.Empty);
@@ -155,7 +158,7 @@ internal sealed class SyncService(
                     if (!epoch.IsSuccess) return Failed<SyncRunSummary>(epoch.Error!);
                     if (string.IsNullOrEmpty(epoch.Value))
                     {
-                        var rebuilt = await RebuildFromSnapshotAsync(endpoint, access.Value, snapshot => store.ReplaceSnapshotAsync(snapshot.Records, snapshot.Epoch, token), token).ConfigureAwait(false);
+                        var rebuilt = await RebuildFromSnapshotAsync(endpoint, access.Value, snapshot => store.ReplaceSnapshotAsync(snapshot.Records, snapshot.Epoch, snapshot.Cursor, token), token).ConfigureAwait(false);
                         if (!rebuilt.IsSuccess) return Failed<SyncRunSummary>(rebuilt.Error!);
                         pulled += rebuilt.Value;
                         break;
@@ -168,11 +171,9 @@ internal sealed class SyncService(
                         // durable outbox on the way (ReplaceSnapshotAsync is store-owned).
                         if (page.Error!.Code is not (SyncErrorCodes.CursorInvalid or "sync.cursor_reset"))
                             return Failed<SyncRunSummary>(page.Error!);
-                        var queued = await store.ListPendingAsync(token).ConfigureAwait(false);
-                        if (!queued.IsSuccess) return Failed<SyncRunSummary>(queued.Error!);
-                        if (queued.Value.Count != 0)
-                            return Failed<SyncRunSummary>(new(SyncErrorCodes.CursorInvalid, "同步游标已失效且存在未同步操作，未自动重建本地数据。"));
-                        var rebuilt = await RebuildFromSnapshotAsync(endpoint, access.Value, snapshot => store.ReplaceSnapshotAsync(snapshot.Records, snapshot.Epoch, token), token).ConfigureAwait(false);
+                        // 410/游标重置：按 docs/sync-recovery-plan.md「保留 outbox，重建 v2 快照」处理，
+                        // 待发操作留在本地，重建后由后续推送按冲突流程对账。
+                        var rebuilt = await RebuildFromSnapshotAsync(endpoint, access.Value, snapshot => store.ReplaceSnapshotAsync(snapshot.Records, snapshot.Epoch, snapshot.Cursor, token), token).ConfigureAwait(false);
                         if (!rebuilt.IsSuccess) return Failed<SyncRunSummary>(rebuilt.Error!);
                         pulled += rebuilt.Value;
                         break;
@@ -205,17 +206,24 @@ internal sealed class SyncService(
     private async Task<OperationResult<int>> RebuildFromSnapshotAsync(
         ServerEndpoint endpoint,
         string accessToken,
-        Func<(IReadOnlyList<TaskSyncRecord> Records, string Epoch), Task<OperationResult>> replace,
+        Func<(IReadOnlyList<TaskSyncRecord> Records, string Epoch, long Cursor), Task<OperationResult>> replace,
         CancellationToken token)
     {
         var snapshot = await transport.CreateSnapshotAsync(endpoint, accessToken, DeviceId, token).ConfigureAwait(false);
         if (!snapshot.IsSuccess) return OperationResult<int>.Failure(snapshot.Error!);
         var records = Records(snapshot.Value.Items);
         if (!records.IsSuccess) return OperationResult<int>.Failure(records.Error!);
-        var replaced = await replace((records.Value, snapshot.Value.Epoch)).ConfigureAwait(false);
+        if (!TryParseCursor(snapshot.Value.Cursor, out var cursor))
+            return OperationResult<int>.Failure(new(SyncErrorCodes.SnapshotInvalid, "服务器快照游标无效。"));
+        var replaced = await replace((records.Value, snapshot.Value.Epoch, cursor)).ConfigureAwait(false);
         if (!replaced.IsSuccess) return OperationResult<int>.Failure(replaced.Error!);
         return OperationResult<int>.Success(records.Value.Count);
     }
+
+    private static bool TryParseCursor(string? value, out long cursor) =>
+        long.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out cursor);
+
+    private static long ParseCursorOrZero(string? value) => TryParseCursor(value, out var cursor) ? cursor : 0;
 
     private async Task<OperationResult<SyncCommand>> BuildCommandAsync(TaskSyncPending pending, CancellationToken token)
     {
