@@ -198,6 +198,15 @@
     <string name="settings_language_system">跟随系统</string>
     <string name="settings_language_zh">中文</string>
     <string name="settings_language_en">English</string>
+    <string name="settings_sync">同步</string>
+    <string name="settings_sync_mode">后台同步</string>
+    <string name="settings_sync_mode_automatic">自动</string>
+    <string name="settings_sync_mode_manual">仅手动</string>
+    <string name="settings_sync_manual_note">使用应用时仍会立即同步。</string>
+    <string name="settings_sync_interval">自动同步周期</string>
+    <string name="settings_sync_interval_minutes">%1$d 分钟</string>
+    <string name="settings_sync_wifi_only">仅 Wi-Fi</string>
+    <string name="settings_sync_wifi_only_note">计划同步在计费网络下跳过本次窗口，等待下一次。</string>
     <string name="settings_data">本地数据</string>
     <string name="settings_clear_cache">清除本地缓存</string>
     <string name="settings_clear_cache_confirm">清除本地任务缓存？</string>

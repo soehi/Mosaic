@@ -45,6 +45,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.mosaic.tasks.R
 import app.mosaic.tasks.prefs.LanguageMode
+import app.mosaic.tasks.prefs.SyncMode
+import app.mosaic.tasks.prefs.SyncPreferences
 import app.mosaic.tasks.prefs.ThemeMode
 import app.mosaic.tasks.ui.MosaicViewModelFactory
 import app.mosaic.tasks.ui.common.ConfirmDialog
@@ -173,6 +175,102 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            item { SectionTitle(stringResource(R.string.settings_sync)) }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_sync_mode),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SyncMode.entries.forEachIndexed { index, mode ->
+                                SegmentedButton(
+                                    selected = preferences.sync.mode == mode,
+                                    onClick = { viewModel.setSyncMode(mode) },
+                                    shape = SegmentedButtonDefaults.itemShape(index, SyncMode.entries.size),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            when (mode) {
+                                                SyncMode.AUTOMATIC -> R.string.settings_sync_mode_automatic
+                                                SyncMode.MANUAL -> R.string.settings_sync_mode_manual
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (preferences.sync.mode == SyncMode.MANUAL) {
+                            Text(
+                                text = stringResource(R.string.settings_sync_manual_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        Text(
+                            text = stringResource(R.string.settings_sync_interval),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SyncPreferences.INTERVAL_MINUTES.forEachIndexed { index, minutes ->
+                                SegmentedButton(
+                                    selected = preferences.sync.intervalMinutes == minutes,
+                                    onClick = { viewModel.setSyncInterval(minutes) },
+                                    enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index,
+                                        SyncPreferences.INTERVAL_MINUTES.size,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.settings_sync_interval_minutes,
+                                            minutes,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_sync_wifi_only),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_sync_wifi_only_note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Switch(
+                                checked = preferences.sync.wifiOnly,
+                                onCheckedChange = viewModel::setSyncWifiOnly,
+                                enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
+                            )
                         }
                     }
                 }
