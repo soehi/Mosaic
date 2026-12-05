@@ -12,16 +12,22 @@ RUN dotnet publish src/Mosaic.Server/Mosaic.Server.csproj -c Release -o /app --n
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
+# 端口以非前缀 URLS 为准：appsettings.json 的 "Urls" 会压过 ASPNETCORE_URLS，
+# 而环境变量层的 URLS 在配置优先级上高于 appsettings.json。两者同值，保留 ASPNETCORE_URLS 只为兼容既有探针。
 ENV ASPNETCORE_URLS=http://0.0.0.0:8080 \
+    URLS=http://0.0.0.0:8080 \
     MOSAIC_DATA_DIR=/data \
     MOSAIC_PUBLIC_URL=http://localhost:8080 \
+    MOSAIC_MOBILE_RELEASE_MANIFEST=/opt/mosaic-mobile/release.json \
     DOTNET_EnableDiagnostics=0
 
 RUN mkdir -p /data && chown -R $APP_UID:$APP_UID /data
 
 COPY --from=build /app .
-COPY deploy/mosaic-mobile-0.3.6-release.apk /opt/mosaic-mobile/mosaic-mobile-0.3.6-release.apk
-COPY deploy/release.json /opt/mosaic-mobile/release.json
+# 清单、APK 与资产链接一起进镜像：只复制固定版本 APK 会在清单升级后与 apk 字段脱节，
+# 服务端因此禁用手机组件（/device/mobile.apk 404、配对返回 503 mobile.unavailable）。
+COPY deploy/release.json deploy/assetlinks.json /opt/mosaic-mobile/
+COPY deploy/mosaic-mobile-*-release.apk /opt/mosaic-mobile/
 USER $APP_UID
 
 EXPOSE 8080
