@@ -458,3 +458,18 @@ Coolify 应用 `mosaic-server`（`gykt2qbykphjomgnffily3ng`）的 `git_repositor
 ### 已知遗留
 
 - GitHub `main` 仍未合并 `fix/peek-detach-0.18.8`，Coolify 也仍跟该分支；合并与切回 `main` 属独立变更（冲突文件同「其六」）。
+
+
+## 0.1.10（2026-12-05）实时同步通道与任务版本存档停用
+
+### 根因与改动位置
+
+- N5 实时同步通道（新增）：`server/src/Mosaic.Server/Sync/SyncStreamHub.cs`（单例按 userId 存连接、`RunAsync`/`BroadcastChange`/`TryReserve`）；`Sync/SyncEndpoints.cs`（`GET /v1/sync/stream`，Bearer 鉴权、非升级 426、每账号 4 条超限 429，capabilities `features` 加 `stream`）；广播点：`Sync/V2CommandExecutor.cs`（命令提交后）、`Sync/SyncService.cs`（legacy 导入提交后、`StreamStateAsync`）、`Attachments/AttachmentEndpoints.cs`（PUT 暂存提交后，keys 为所属任务 UUID）、`Backups/BackupEndpoints.cs`（恢复提交后，keys 为空）；心跳与空闲超时在 `ServerOptions.cs` 可配（默认 25s/60s）；`ServerApplication.cs` 注册 `SyncStreamHub` 并 `UseWebSockets`。
+- N14 任务版本存档停用：删除 `Sync/V2CommandExecutor.cs:106` 与 `Sync/SyncService.cs:380` 的 `TaskVersionHistory.RecordAsync` 调用；`Sync/TaskVersionHistory.cs` 删除 `RecordAsync` 与 `Retention`（保留 `FindAsync`/`HasSameContent`）；`Sync/SyncEndpoints.cs:23` 的 `features` 去掉 `taskVersions`；`GET /v1/sync/items/{kind}/{key}?version=N` 保留，停用前的历史行仍可读，未记录的新版本返回 404 `sync.task_version_not_found`（提示文案改为「没有该版本的历史记录。」）；`sync_task_versions` 表与既有行不删（`Data/Schema.cs` 未改）。
+- 迁移：本次无 schema 变更，无需迁移逻辑；`taskVersion` 字段在回执/增量/快照中保留，旧客户端按缺失兼容为 null。
+
+### 验收
+
+- `dotnet build server/Mosaic.Server.sln -c Release` → 0 警告 0 错误；`dotnet test server/tests/Mosaic.Server.Tests -c Release` → 138/138。
+- 部署后：`GET /health` 版本应为 `0.1.10`；`GET /v1/sync/capabilities` 的 features 含 `stream`、不含 `taskVersions`（需 Bearer）。
+- 回滚：在 Coolify 对上一份成功部署重新 Deploy 即回到 0.1.9；数据库无需回退，`sync_task_versions` 旧行保留；仓库侧 `git revert` N14/N5 对应提交即可。
