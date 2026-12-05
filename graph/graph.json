@@ -1178,9 +1178,9 @@
       "id": "CROSS-PLATFORM-ATTACHMENTS",
       "title": "Windows 与 Android 附件双向同步",
       "type": "task",
-      "status": "review",
+      "status": "doing",
       "goal": "在同一服务端、同一账号的 Windows 和原生 Android 任务详情中，互相查看、下载并打开对端添加的附件。",
-      "contract": "1. 桌面端出站命令携带附件清单：SyncTaskFlatten.Flat（SqliteTaskRepository.cs:122-131）把 task_attachments 的活动附件写进 payload.attachments（id/taskId/fileName/sizeBytes/sha256 小写 hex），SyncService.cs:274-279/300 不再注入空数组与空附件变更；编辑服务端已有附件的任务不再被 409 sync.attachment_conflict 拒。\n2. 桌面端上传：新增 PUT /v1/attachments/{id}?taskId=&fileName=（头 X-Mosaic-Sha256、body 原始字节）的传输方法与 TaskAttachmentService 上传入口；上传前本地计算 SHA-256 与大小、按 GET /v1/attachments 的 usageBytes/quotaBytes 校验超限；上传成功后才在任务命令里引用。\n3. 桌面端下载：新增 GET /v1/attachments/{id} 传输方法与本地落盘（写 .part、校验 sizeBytes 与 SHA-256、原子改名）；快照恢复 PrepareRestoreAsync 的 attachments_json 写入快照真实清单（修复 SqliteTaskSyncRepository.cs:151 写死 []），并投影到 task_attachments。\n4. 双向一致：原生 Android 上传的附件在桌面能列出并下载打开；桌面新增的附件在 Android 能下载（Android 链路已存在）；同一附件 id 与 SHA-256 两端一致。\n5. 不改 v2 协议字段，不改服务端（AttachmentEndpoints.cs、V2SnapshotService.cs 只读）。",
+      "contract": "1. 出站清单：payload.attachments 写真实活动附件（id/taskId/fileName/sizeBytes/sha256 小写 hex/addedAtUtc），不注入空数组；服务端已有但本地无投影的附件仍被引用；显式删除携带原 server_revision 与 deleted=true。\n2. 上传：PUT /v1/attachments/{id}?taskId=&fileName=（X-Mosaic-Sha256、原始字节）；本地流与 SHA-256 由 ITaskTransferApi.OpenAttachmentAsync 提供（Tasks.Core 不能引用 Sync.Contracts，编排放 SyncService 属允许落位，不必改 TaskAttachmentService）；按服务端 usageBytes/quotaBytes 预检；上传失败不发送任务命令。\n3. 下载与恢复：.part + size/SHA-256 + 原子改名；快照恢复把真实附件写入 task_attachments 且 UPSERT 不覆盖 stored_path；**快照恢复不得删除 server_revision=0 或仍被待发 outbox 引用的本地附件行**（修复 ClearProjectionKeepingPending 后无条件 ProjectAttachments 删除），并补「服务端已有任务存在待发 outbox 时恢复」用例断言附件行与 outbox 保留。\n4. 墓碑与基线：DeleteAsync 对已上传字节但命令未提交（server_revision=0）的附件也必须记墓碑、不得物理删行；PrepareAttachmentsAsync 必须排除墓碑 id（避免删除被静默恢复）；MarkPushedAsync 只清理本次冻结命令包含的墓碑，不得按任务清空全部墓碑。\n5. 409 恢复：sync.attachment.conflict / attachment.revision_conflict 不得进入无限退避；按服务端当前附件重新拉取并处置本地引用后重试一次，仍失败转终止冲突。补用例。\n6. 验收需含真实服务端链路：临时 MOSAIC_DATA_DIR 起 Mosaic.Server → 桌面 HttpSyncTransport 上传→快照恢复→下载校验 SHA-256 一致、task_attachments 行数与 attachments_json 与快照一致、带附件任务编辑不再 409；模拟器不可用时 Android 仪器测试并入 N15 说明。\n7. 不改 v2 协议字段与服务端。",
       "files": [
         "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
         "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
@@ -1206,9 +1206,9 @@
         "ANDROID-M3-ATTACHMENTS",
         "WIN-SYNC-RECOVERY"
       ],
-      "accept": "本地起 Mosaic.Server 0.1.9 临时实例（MOSAIC_DATA_DIR 指向临时目录）后用桌面 HttpSyncTransport 集成验证：上传附件→快照恢复→下载校验 SHA-256 一致；恢复后 task_attachments 行数与 attachments_json 与快照清单一致；带附件任务编辑不再 409。dotnet test tests/Mosaic.Sync.Core.Tests -c Release 与 dotnet test tests/Mosaic.Tasks.Core.Tests -c Release 退出码 0；Android 侧跑 AttachmentChainInstrumentedTest（本地 5080）不回归。",
+      "accept": "dotnet build Mosaic.sln -c Release 0 警告；tests/Mosaic.Sync.Core.Tests、tests/Mosaic.Tasks.Core.Tests、tests/Mosaic.Architecture.Tests、tests/Mosaic.Storage.Sqlite.Tests 全绿；另附真实服务端链路脚本与原始输出（上传→恢复→下载 SHA-256、行数与 attachments_json 一致、编辑不 409）",
       "commit": "",
-      "note": "2026-12-05 任命复核·跨端附件（opus），基准 f304045。",
+      "note": "2026-12-05 返工派发执行（sonnet），沿用分支 graph/CROSS-PLATFORM-ATTACHMENTS 工作树追加提交。",
       "parent": "SERVER-ATTACHMENTS"
     },
     {
