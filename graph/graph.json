@@ -1748,7 +1748,7 @@
       "id": "N9",
       "title": "原生 Android 实时同步（WebSocket 订阅）",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "原生 Android 进程存活期间订阅服务端变更通知，收到后立即同步。",
       "contract": "1. 仅在 capabilities.features 含 \"stream\" 且存在活动会话时连接 GET /v1/sync/stream（WebSocket，握手带 Authorization: Bearer 访问令牌），应用进程存活期间（前台或后台）保持连接，进程被杀后由 WorkManager 定时同步兜底，退出登录立即断开。\n2. 收到 change 且（epoch 与本地不同 或 cursor 大于本地游标）且 originDeviceId 不是本机设备时，触发一次常规同步（500 毫秒防抖并合并；同步进行中只标记脏，结束后补跑一次）；收到 hello 或断线重连成功后立即完整同步一次。\n3. 断线按 1、2、4…30 秒指数退避（±20% 抖动）重连；关闭码 4001 时刷新令牌后重连，4002 或服务端未声明 stream 时停止连接，只保留原有定时同步；任何 stream 异常不得影响现有定时同步与手动同步。\n4. 消息字段与 graph/contracts.json 的 sync.stream 条目逐字一致；不新增 HTTP 同步端点，不改服务端，不改 v2 协议字段。\n5. WebSocket 客户端库只能来自本机 Gradle 离线缓存中已有的依赖；若缓存里没有可用库，用 Socket 手写最小 RFC 6455 客户端，不新增需要联网下载的依赖。",
       "files": [
@@ -1769,7 +1769,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.SyncStreamInstrumentedTest（退出码 0；新增用例覆盖 change 触发同步、本机来源不触发、未声明 stream 时不连接、重连退避）",
       "commit": "",
-      "note": "",
+      "note": "2026-12-05 规划代理派发执行·N9（sonnet），独立工作树分支 graph/N9。",
       "parent": "N5"
     },
     {
@@ -1829,7 +1829,7 @@
       "id": "N12",
       "title": "桌面恢复时间与归档时间不一致的命令卡住同步",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "未归档任务不再产生恢复命令；服务端拒绝的单条命令转为终止冲突并继续后续同步，不再每分钟重试卡死队列。",
       "contract": "1. TaskService.ChangeAsync 只在任务当前确实已归档（archivedAt 非空）时写入 RestoredAtUtc；对未归档任务执行恢复请求按幂等无操作处理，不产生 restoredAt 非空而 archivedAt 为空的非法状态（根因：TaskService.cs:110 无条件写 RestoredAtUtc=now）。\n2. SyncService 推送循环遇到不可重试的服务端拒绝（sync.invalid、sync.validation*、sync.payload_invalid、sync.forbidden 等 4xx 校验类错误）时，用既有 ISyncOutboxQuarantine.QuarantinePendingAsync 把该队列项转为终止冲突并记录服务端消息，然后继续推送后续队列项，不再整轮 Failed 退出（根因：SyncService.cs 推送循环仅在 OrphanPendingCode 时隔离，其余错误直接 return Failed，导致队首永久重试、后续命令永不发送）。\n3. 可重试错误（网络、超时、5xx、rate limited）保持重试，但每轮递增 outbox 的 attempts 并按既有退避策略退避；不删除本地数据。\n4. 冲突/终止项计入状态 ConflictCount 与界面同步状态，用户能看到失败原因；不改 v2 协议字段，不改服务端。",
       "files": [
@@ -1848,14 +1848,14 @@
       ],
       "accept": "dotnet test tests/Mosaic.Tasks.Core.Tests -c Release 与 dotnet test tests/Mosaic.Sync.Core.Tests -c Release 均退出码 0；新增用例覆盖：未归档任务恢复请求不写 restoredAt、非法命令被隔离且后续命令仍被推送、可重试失败递增 attempts",
       "commit": "",
-      "note": "",
+      "note": "2026-12-05 规划代理派发执行·N12（sonnet），独立工作树分支 graph/N12。",
       "parent": "WIN-SYNC"
     },
     {
       "id": "N13",
       "title": "旧版移动端附件查看与下载",
       "type": "task",
-      "status": "check",
+      "status": "review",
       "goal": "旧版移动端任务详情可看到附件清单，点击可下载校验并打开，解决手机上完全看不到附件的问题。",
       "contract": "1. 任务详情（小组件展开 ReadWidgetDetailAsync 路径）在备注之后列出该任务的附件：文件名与大小；无附件时不显示该区块（现状：GetAttachmentsAsync 已存在但无调用方，附件元数据已按快照投影落库）。\n2. 附件行点击触发下载：GET /v1/attachments/{attachmentId}（Bearer 访问令牌，服务端路由见 AttachmentEndpoints.cs:82），先写 .part 临时文件，校验 sizeBytes 与 SHA-256（附件表已有 sha256 列）后原子改名；校验失败或网络错误给出可见提示并保留重试入口，不产生半截文件。\n3. 下载成功后通过系统 Intent（FileProvider + ACTION_VIEW，按扩展名取 MIME）打开文件；无可用应用时提示已保存路径。\n4. 未登录、离线或附件已被删除（404）时提示明确原因；不实现上传（旧版客户端保持只读同步语义），不改服务端 v2 协议。\n5. 手机端要真正可用还依赖线上服务端升级到 0.1.9（0.1.8 缺 78af4f5 的附件提交修复），验收记录需注明线上版本。",
       "files": [
@@ -1880,7 +1880,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0，含附件清单渲染、下载校验成功/失败、404 提示用例；APK 在模拟器安装后手动核对附件区块与打开流程",
       "commit": "",
-      "note": "2026-12-05 执行·N13（sonnet）提交 12773f3+fe9ba6c：附件清单行、下载校验（.part+size+SHA-256+原子改名）、FileProvider 打开、点击 fill-in intent→WidgetActionReceiver→EnqueueAttachmentDownload 全部接线，Mobile.Tests 123/123、APK 构建 0 错误。缺口：接收器到 WorkManager 的真实广播分发与真机可读性未验证。证据 .graph/evidence/N13/。待复核·N13（opus）。",
+      "note": "2026-12-05 任命复核·N13（opus），基准 85f52b3。",
       "parent": "LEGACY-PAIRING"
     },
     {
