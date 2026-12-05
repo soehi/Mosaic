@@ -1568,7 +1568,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；dotnet test tests/Mosaic.Wpf.Tests -c Release。真实场景：登录前创建任务后登录，点击并编辑该任务、断网保存。",
       "commit": "5815bc0",
-      "note": "复核通过。",
+      "note": "复核通过。 2026-12-05 契约4 补修 f654539（方案B）：TaskService.ChangeAsync 将 SYNC_NETWORK 核对失败改写为 Tasks.Error.NetworkDeferred，文案「网络不可用，暂无法核对最新版本；修改未保存，请恢复网络后重试。」；新增 Core 与 WPF 用例；Core 40/40、WPF 214/214、Sync.Core 53/53。 2026-12-05 契约4 补修 f654539（方案B）：TaskService.ChangeAsync 将 SYNC_NETWORK 核对失败改写为 Tasks.Error.NetworkDeferred，文案「网络不可用，暂无法核对最新版本；修改未保存，请恢复网络后重试。」；新增 Core 与 WPF 用例；Core 40/40、WPF 214/214、Sync.Core 53/53、构建 0/0。",
       "parent": "SERVER-SYNC"
     }
   ]
