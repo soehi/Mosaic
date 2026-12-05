@@ -1716,7 +1716,7 @@
       "id": "N8",
       "title": "桌面端实时同步（WebSocket 订阅）",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "桌面进程存活期间订阅服务端变更通知，收到后立即同步，取代等待定时器。",
       "contract": "1. 仅在 capabilities.features 含 \"stream\" 且存在活动会话时连接 GET /v1/sync/stream（WebSocket，握手带 Authorization: Bearer 访问令牌），应用进程存活期间保持连接，退出登录立即断开。\n2. 收到 change 且（epoch 与本地不同 或 cursor 大于本地游标）且 originDeviceId 不是本机设备时，触发一次常规同步（500 毫秒防抖并合并；同步进行中只标记脏，结束后补跑一次）；收到 hello 或断线重连成功后立即完整同步一次。\n3. 断线按 1、2、4…30 秒指数退避（±20% 抖动）重连；关闭码 4001 时刷新令牌后重连，4002 或服务端未声明 stream 时停止连接，只保留原有定时同步；任何 stream 异常不得影响现有定时同步与手动同步。\n4. 消息字段与 graph/contracts.json 的 sync.stream 条目逐字一致；不新增 HTTP 同步端点，不改服务端，不改 v2 协议字段。",
       "files": [
@@ -1739,7 +1739,7 @@
       ],
       "accept": "dotnet build Mosaic.sln -c Release、dotnet test tests/Mosaic.Sync.Core.Tests -c Release、dotnet test tests/Mosaic.Auth.Http.Tests -c Release 均退出码 0（新增用例覆盖 change 触发同步、originDeviceId 为本机时不触发、重连后完整同步、未声明 stream 时不连接）",
       "commit": "",
-      "note": "",
+      "note": "2026-12-05 规划代理派发执行·N8（sonnet），独立工作树分支 graph/N8。",
       "parent": "N5"
     },
     {
@@ -1987,6 +1987,28 @@
       "commit": "",
       "note": "2026-12-05 任命复核·N18（opus），基准 85f52b3。",
       "parent": "N13"
+    },
+    {
+      "id": "N19",
+      "title": "桌面同步对迁移冲突/epoch 下界错误不再整轮失败",
+      "type": "task",
+      "status": "align",
+      "goal": "把 sync.migration_conflict 与 sync.epoch_floor_mismatch 从整轮 Failed 改为可恢复处理，避免跳过 pull 形成死循环。",
+      "contract": "1. sync.migration_conflict 与 sync.epoch_floor_mismatch 命中时按既有能力（重新拉取快照/触发 migration）处理，不得整轮 Failed 且跳过 pull。2. 处理失败时按可重试退避并暴露可见状态，不静默。3. 补用例覆盖两种错误码的可恢复路径。4. 不改服务端、不改 v2 协议字段。",
+      "files": [
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs"
+      ],
+      "readonly": [
+        "server/src/Mosaic.Server/Sync/V2State.cs"
+      ],
+      "deps": [
+        "N12"
+      ],
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release 退出码 0（含两种错误码可恢复用例）",
+      "commit": "",
+      "note": "图外任务（N12）",
+      "parent": "N12"
     }
   ]
 }
