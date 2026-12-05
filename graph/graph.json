@@ -1207,7 +1207,7 @@
       ],
       "accept": "连接同一测试服务端，以同一测试账号在 Windows 与原生 Android 打开已同步的同一任务。两端分别添加内容不同的合成文件，在对端通过增量同步看见并下载打开，核对任务 ID、附件 ID、名称、长度和 SHA-256。再以同账号的干净客户端从快照重复下载。模拟传输中断后重试，断言无重复且原本可打开的本地附件仍可打开；切换测试账号重验隔离。",
       "commit": "",
-      "note": "2026-12-03 登记用户反馈。桌面发送入口 SyncService.BuildCommandAsync 只为有 SHA-256 的附件构造附件变更，SqliteTaskSyncRepository.AttachmentsAsync 当前返回的 SHA-256 为空；接收路径的 WriteRecord 当前没有写入 task_attachments。实施时用双向联调确认实际失败环节。直接依赖均在 check。 2026-12-03 三项直接依赖均为 check。已通过接口证实桌面格式在一次公开上传后提交引用返回 409 sync.attachment_not_staged；Windows 本地 SHA-256 和接收投影还需沿正常入口联调。 2026-12-04 重构后阻塞链为 SERVER-ATTACHMENTS（check）→ ANDROID-M3-ATTACHMENTS（check）→ WIN-SYNC（check）。三方复核通过前保持 align，实施按“上传字节→引用提交→接收投影→按需下载”四段拆分验收。",
+      "note": "2026-12-03 登记用户反馈。桌面发送入口 SyncService.BuildCommandAsync 只为有 SHA-256 的附件构造附件变更，SqliteTaskSyncRepository.AttachmentsAsync 当前返回的 SHA-256 为空；接收路径的 WriteRecord 当前没有写入 task_attachments。实施时用双向联调确认实际失败环节。直接依赖均在 check。 2026-12-03 三项直接依赖均为 check。已通过接口证实桌面格式在一次公开上传后提交引用返回 409 sync.attachment_not_staged；Windows 本地 SHA-256 和接收投影还需沿正常入口联调。 2026-12-04 重构后阻塞链为 SERVER-ATTACHMENTS（check）→ ANDROID-M3-ATTACHMENTS（check）→ WIN-SYNC（check）。三方复核通过前保持 align，实施按“上传字节→引用提交→接收投影→按需下载”四段拆分验收。\n\n2026-12-05 诊断（Explore）：桌面端 src/ 无任何 /v1/attachments 调用；SyncTaskFlatten.Flat（SqliteTaskRepository.cs:122-131）不使用 attachments 形参、出站 payload 无 attachments 键；SyncService.cs:274-279/300 注入空数组与空附件变更，导致编辑服务端已有附件的任务被 409 sync.attachment_conflict；SqliteTaskSyncRepository.cs:151 恢复时 attachments_json 写死 '[]'。原生 Android 链路完整（AttachmentService/Ktor PUT/GET），仅受线上 0.1.8 缺 78af4f5 限制。旧版移动端零附件能力，已拆 N13。",
       "parent": "SERVER-ATTACHMENTS"
     },
     {
@@ -1813,11 +1813,67 @@
         "mobile/README.md"
       ],
       "deps": [
-        "N10"
+        "N13"
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增 conflict/blocked 后 Detail 保留提示与保存失败提示用例）",
       "commit": "",
       "note": "",
+      "parent": "LEGACY-PAIRING"
+    },
+    {
+      "id": "N12",
+      "title": "桌面恢复时间与归档时间不一致的命令卡住同步",
+      "type": "task",
+      "status": "align",
+      "goal": "未归档任务不再产生恢复命令；服务端拒绝的单条命令转为终止冲突并继续后续同步，不再每分钟重试卡死队列。",
+      "contract": "1. TaskService.ChangeAsync 只在任务当前确实已归档（archivedAt 非空）时写入 RestoredAtUtc；对未归档任务执行恢复请求按幂等无操作处理，不产生 restoredAt 非空而 archivedAt 为空的非法状态（根因：TaskService.cs:110 无条件写 RestoredAtUtc=now）。\n2. SyncService 推送循环遇到不可重试的服务端拒绝（sync.invalid、sync.validation*、sync.payload_invalid、sync.forbidden 等 4xx 校验类错误）时，用既有 ISyncOutboxQuarantine.QuarantinePendingAsync 把该队列项转为终止冲突并记录服务端消息，然后继续推送后续队列项，不再整轮 Failed 退出（根因：SyncService.cs 推送循环仅在 OrphanPendingCode 时隔离，其余错误直接 return Failed，导致队首永久重试、后续命令永不发送）。\n3. 可重试错误（网络、超时、5xx、rate limited）保持重试，但每轮递增 outbox 的 attempts 并按既有退避策略退避；不删除本地数据。\n4. 冲突/终止项计入状态 ConflictCount 与界面同步状态，用户能看到失败原因；不改 v2 协议字段，不改服务端。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "tests/Mosaic.Tasks.Core.Tests/TaskTests.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs"
+      ],
+      "readonly": [
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskContracts.cs",
+        "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
+        "docs/sync-recovery-plan.md"
+      ],
+      "deps": [
+        "WIN-SYNC-RECOVERY"
+      ],
+      "accept": "dotnet test tests/Mosaic.Tasks.Core.Tests -c Release 与 dotnet test tests/Mosaic.Sync.Core.Tests -c Release 均退出码 0；新增用例覆盖：未归档任务恢复请求不写 restoredAt、非法命令被隔离且后续命令仍被推送、可重试失败递增 attempts",
+      "commit": "",
+      "note": "",
+      "parent": "WIN-SYNC"
+    },
+    {
+      "id": "N13",
+      "title": "旧版移动端附件查看与下载",
+      "type": "task",
+      "status": "align",
+      "goal": "旧版移动端任务详情可看到附件清单，点击可下载校验并打开，解决手机上完全看不到附件的问题。",
+      "contract": "1. 任务详情（小组件展开 ReadWidgetDetailAsync 路径）在备注之后列出该任务的附件：文件名与大小；无附件时不显示该区块（现状：GetAttachmentsAsync 已存在但无调用方，附件元数据已按快照投影落库）。\n2. 附件行点击触发下载：GET /v1/attachments/{attachmentId}（Bearer 访问令牌，服务端路由见 AttachmentEndpoints.cs:82），先写 .part 临时文件，校验 sizeBytes 与 SHA-256（附件表已有 sha256 列）后原子改名；校验失败或网络错误给出可见提示并保留重试入口，不产生半截文件。\n3. 下载成功后通过系统 Intent（FileProvider + ACTION_VIEW，按扩展名取 MIME）打开文件；无可用应用时提示已保存路径。\n4. 未登录、离线或附件已被删除（404）时提示明确原因；不实现上传（旧版客户端保持只读同步语义），不改服务端 v2 协议。\n5. 手机端要真正可用还依赖线上服务端升级到 0.1.9（0.1.8 缺 78af4f5 的附件提交修复），验收记录需注明线上版本。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.Core/Sync/MosaicSyncTransport.cs",
+        "mobile/src/Mosaic.Mobile.Core/MobileKernel.cs",
+        "mobile/src/Mosaic.Mobile.Core/Projection/TaskProjection.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRuntime.cs",
+        "mobile/src/Mosaic.Mobile.App/Widgets/WidgetTaskActionWorker.cs",
+        "mobile/src/Mosaic.Mobile.App/Resources/values/strings.xml",
+        "mobile/src/Mosaic.Mobile.App/Resources/values-zh/strings.xml",
+        "mobile/tests/Mosaic.Mobile.Tests/SnapshotAttachmentTests.cs"
+      ],
+      "readonly": [
+        "server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs",
+        "mobile/README.md"
+      ],
+      "deps": [
+        "SERVER-ATTACHMENTS"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0，含附件清单渲染、下载校验成功/失败、404 提示用例；APK 在模拟器安装后手动核对附件区块与打开流程",
+      "commit": "",
+      "note": "图外任务（CROSS-PLATFORM-ATTACHMENTS）",
       "parent": "LEGACY-PAIRING"
     }
   ]
