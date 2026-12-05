@@ -78,6 +78,9 @@ internal static class WidgetRenderer
         var views = new RemoteViews(context.PackageName, Resource.Layout.widget_task_detail);
         BindAdapter(context, views, appWidgetId, owner, rowHeightPx: 0, taskId);
         BindServerStatus(context, views, model);
+        // Attachment rows carry a fill-in intent; without a template on the detail
+        // list the launcher has nothing to merge those extras into.
+        views.SetPendingIntentTemplate(Resource.Id.widget_list, TaskTemplate(context, appWidgetId, owner));
         views.SetOnClickPendingIntent(Resource.Id.widget_detail_collapse,
             ControlPendingIntent(context, appWidgetId, WidgetActionReceiver.ActionCollapse, "collapse", 0x4D4F3300));
         return views;

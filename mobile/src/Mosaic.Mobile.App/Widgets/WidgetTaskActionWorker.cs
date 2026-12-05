@@ -1,5 +1,6 @@
 using Android.Content;
 using AndroidX.Work;
+using Mosaic.Mobile.Core;
 using Mosaic.Mobile.Core.Cards;
 using Mosaic.Mobile.Core.Commands;
 
@@ -11,6 +12,7 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
     private const string UniqueWorkPrefix = "mosaic.widget.task.";
     private const string ExtraTaskId = "task_id";
     private const string ExtraDesiredCompletion = "desired_completion";
+    private const string ExtraAttachmentId = "attachment_id";
 
     internal static void Enqueue(Context context, Guid taskId, TaskAction action, string owner, bool? desiredCompletion = null)
     {
@@ -33,8 +35,28 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
         WorkManager.GetInstance(context).EnqueueUniqueWork(uniqueName, ExistingWorkPolicy.AppendOrReplace!, request);
     }
 
+    /// <summary>
+    /// Queues a read-only attachment download. It runs off the Launcher's broadcast
+    /// budget so a slow link cannot trip the widget's ANR window.
+    /// </summary>
+    internal static void EnqueueAttachmentDownload(Context context, string attachmentId, string owner)
+    {
+        var input = new Data.Builder()
+            .PutString(ExtraAttachmentId, attachmentId)
+            .PutString(WidgetActionReceiver.ExtraOwner, owner)
+            .Build();
+        var request = new OneTimeWorkRequest.Builder(typeof(WidgetTaskActionWorker)).SetInputData(input).Build();
+        WorkManager.GetInstance(context).EnqueueUniqueWork(
+            UniqueWorkPrefix + "attachment." + owner + "." + attachmentId, ExistingWorkPolicy.Replace!, request);
+    }
+
     public override Result DoWork()
     {
+        if (InputData.GetString(ExtraAttachmentId) is { Length: > 0 } attachmentId)
+        {
+            return DownloadAttachment(attachmentId);
+        }
+
         if (!Guid.TryParse(InputData.GetString(ExtraTaskId), out var taskId))
         {
             return Result.InvokeFailure();
@@ -61,6 +83,37 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
             }
 
             return result.Outcome == CommandOutcome.NotReady && RunAttemptCount < 3
+                ? Result.InvokeRetry() : Result.InvokeFailure();
+        }
+        catch (OperationCanceledException)
+        {
+            return Result.InvokeRetry();
+        }
+        catch (Exception)
+        {
+            return RunAttemptCount < 3 ? Result.InvokeRetry() : Result.InvokeFailure();
+        }
+    }
+
+    private Result DownloadAttachment(string attachmentId)
+    {
+        var owner = InputData.GetString(WidgetActionReceiver.ExtraOwner);
+        if (string.IsNullOrEmpty(owner))
+        {
+            return Result.InvokeFailure();
+        }
+
+        try
+        {
+            var result = WidgetRuntime
+                .DownloadAndOpenAttachmentAsync(ApplicationContext, attachmentId, owner, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            if (result.IsSuccess)
+            {
+                return Result.InvokeSuccess();
+            }
+
+            return result.Outcome == AttachmentDownloadOutcome.Offline && RunAttemptCount < 3
                 ? Result.InvokeRetry() : Result.InvokeFailure();
         }
         catch (OperationCanceledException)

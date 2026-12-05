@@ -14,6 +14,7 @@ public interface IMosaicSyncTransport
     Task<SyncTransportResult<SnapshotV2Dto>> CreateV2SnapshotAsync(string deviceId, CancellationToken cancellationToken);
     Task<SyncTransportResult<SnapshotV2Dto>> LatestV2SnapshotAsync(CancellationToken cancellationToken);
     Task<SyncTransportResult<SnapshotV2Dto>> DownloadV2SnapshotAsync(string snapshotId, CancellationToken cancellationToken);
+    Task<SyncTransportResult<byte[]>> DownloadAttachmentAsync(string attachmentId, long maxBytes, CancellationToken cancellationToken);
 }
 
 public enum SyncTransportFailure
@@ -176,6 +177,32 @@ public sealed class MosaicSyncTransport(IMosaicApi api, IAccessTokenSource token
         }
 
         var response = await api.GetAsync<SnapshotV2Dto>("v1/sync/snapshots/" + Uri.EscapeDataString(snapshotId), token, cancellationToken).ConfigureAwait(false);
+        return await ClassifyAsync(response, CommandDispatchStage.NotSent, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Read-only attachment download. <paramref name="maxBytes"/> is the declared
+    /// attachment size, so a body larger than the projection says is refused with
+    /// 413 before it is buffered; the caller verifies size and SHA-256 again
+    /// before publishing the file. A 404 means the server no longer holds it.
+    /// </summary>
+    public async Task<SyncTransportResult<byte[]>> DownloadAttachmentAsync(string attachmentId, long maxBytes, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(attachmentId);
+        var token = await tokens.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+        if (token is null)
+        {
+            return Failed<byte[]>(SyncTransportFailure.NotSent, 0, "sync.session_unavailable");
+        }
+
+        var response = await api
+            .GetBytesAsync("v1/attachments/" + Uri.EscapeDataString(attachmentId), maxBytes, token, cancellationToken)
+            .ConfigureAwait(false);
+        if (response.StatusCode == 404)
+        {
+            return Failed<byte[]>(SyncTransportFailure.Rejected, 404, response.Error?.Code ?? "attachment.not_found", response.Error);
+        }
+
         return await ClassifyAsync(response, CommandDispatchStage.NotSent, cancellationToken).ConfigureAwait(false);
     }
 

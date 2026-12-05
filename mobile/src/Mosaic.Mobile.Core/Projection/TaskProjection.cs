@@ -1127,6 +1127,34 @@ public sealed class TaskProjection : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Reads one live attachment row by its server id. Owner isolation and the
+    /// tombstone filter are part of the query, so a deleted or foreign
+    /// attachment is simply absent.
+    /// </summary>
+    public async Task<AttachmentMetadata?> GetAttachmentAsync(string attachmentId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(attachmentId);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = CreateCommand("""
+                SELECT id,task_id,file_name,size_bytes,sha256,added_at_utc,server_revision FROM attachments
+                WHERE owner_key=$owner AND id=$id AND deleted=0;
+                """, null);
+            command.Parameters.AddWithValue("$id", attachmentId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+                ? new AttachmentMetadata(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                    reader.GetInt64(3), reader.GetString(4), reader.GetString(5), reader.GetInt64(6))
+                : null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _connection.DisposeAsync().ConfigureAwait(false);

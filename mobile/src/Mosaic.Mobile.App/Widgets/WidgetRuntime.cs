@@ -257,6 +257,98 @@ internal static class WidgetRuntime
         }
     }
 
+    /// <summary>Cache folder whose subtree the manifest's FileProvider already exposes.</summary>
+    public const string AttachmentFolder = "mosaic-attachments";
+
+    /// <summary>
+    /// Downloads one attachment into the app cache, then opens it through the
+    /// FileProvider with ACTION_VIEW. Every failure path leaves a visible toast and
+    /// keeps the attachment row on screen, so the user can tap again to retry.
+    /// </summary>
+    public static async Task<AttachmentDownloadResult> DownloadAndOpenAttachmentAsync(
+        Context context, string attachmentId, string owner, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentException.ThrowIfNullOrWhiteSpace(attachmentId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+
+        var destination = System.IO.Path.Combine(context.CacheDir!.AbsolutePath!, AttachmentFolder);
+        AttachmentDownloadResult result;
+        try
+        {
+            result = await MobileServices.Kernel.DownloadAttachmentAsync(attachmentId, owner, destination, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new AttachmentDownloadResult(AttachmentDownloadOutcome.Cancelled, null, "attachment.cancelled", 0);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ShowToast(context, AttachmentPrompt(context, AttachmentDownloadOutcome.Failed));
+            return new AttachmentDownloadResult(AttachmentDownloadOutcome.Failed, null, "attachment.failed", 0);
+        }
+
+        if (!result.IsSuccess)
+        {
+            ShowToast(context, AttachmentPrompt(context, result.Outcome));
+            return result;
+        }
+
+        ShowToast(context, TryOpenAttachment(context, result.Path!)
+            ? context.GetString(Resource.String.attachment_opened)
+            : context.GetString(Resource.String.attachment_saved_to_cache));
+        return result;
+    }
+
+    private static string AttachmentPrompt(Context context, AttachmentDownloadOutcome outcome) => outcome switch
+    {
+        AttachmentDownloadOutcome.NotFound => context.GetString(Resource.String.attachment_not_found),
+        AttachmentDownloadOutcome.NotConfigured => context.GetString(Resource.String.attachment_not_configured),
+        AttachmentDownloadOutcome.NotSignedIn => context.GetString(Resource.String.attachment_session_expired),
+        AttachmentDownloadOutcome.Offline => context.GetString(Resource.String.attachment_offline),
+        AttachmentDownloadOutcome.TooLarge => context.GetString(Resource.String.attachment_too_large),
+        AttachmentDownloadOutcome.VerificationFailed => context.GetString(Resource.String.attachment_verification_failed),
+        _ => context.GetString(Resource.String.attachment_download_failed),
+    };
+
+    private static bool TryOpenAttachment(Context context, string path)
+    {
+        try
+        {
+            var file = new Java.IO.File(path);
+            var uri = AndroidX.Core.Content.FileProvider.GetUriForFile(context, context.PackageName + ".fileprovider", file);
+            if (uri is null)
+            {
+                return false;
+            }
+
+            var view = new Intent(Intent.ActionView);
+            view.SetDataAndType(uri, MimeTypeFor(path));
+            view.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.NewTask);
+            var packageManager = context.PackageManager;
+            if (packageManager is null || view.ResolveActivity(packageManager) is null)
+            {
+                return false;
+            }
+
+            context.StartActivity(view);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Background activity starts are restricted on Android 10+; the file is
+            // already verified in the cache and the toast reports where it landed.
+            return false;
+        }
+    }
+
+    private static string MimeTypeFor(string path)
+    {
+        var extension = System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        var mime = extension.Length == 0 ? null : Android.Webkit.MimeTypeMap.Singleton?.GetMimeTypeFromExtension(extension);
+        return string.IsNullOrEmpty(mime) ? "application/octet-stream" : mime;
+    }
+
     /// <summary>Keeps the last task rows visible when a background round trip fails.</summary>
     private static CardModel WithDetail(string detail)
     {

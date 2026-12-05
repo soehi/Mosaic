@@ -4,7 +4,9 @@ using Android.Content;
 using Android.OS;
 using Android.Util;
 using Android.Views;
+using Mosaic.Mobile.Core;
 using Mosaic.Mobile.Core.Cards;
+using Mosaic.Mobile.Core.Projection;
 
 namespace Mosaic.Mobile.App.Widgets;
 
@@ -27,10 +29,11 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
     : Java.Lang.Object, RemoteViewsService.IRemoteViewsFactory
 {
     private IReadOnlyList<CardTaskRow> _rows = [];
+    private IReadOnlyList<AttachmentMetadata> _attachments = [];
     private (string Title, string Notes)? _detail;
     private bool _archived;
 
-    public int Count => detailId is not null || _rows.Count == 0 ? 1 : _rows.Count;
+    public int Count => detailId is not null ? 1 + _attachments.Count : _rows.Count == 0 ? 1 : _rows.Count;
     public bool HasStableIds => true;
     public RemoteViews? LoadingView => null;
     public int ViewTypeCount => 3;
@@ -45,6 +48,7 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         if (detailId is { } taskId)
         {
             _detail = MobileServices.Kernel.ReadWidgetDetailAsync(taskId, owner, CancellationToken.None).GetAwaiter().GetResult();
+            _attachments = MobileServices.Kernel.ReadWidgetAttachmentsAsync(taskId, owner, CancellationToken.None).GetAwaiter().GetResult();
             return;
         }
 
@@ -55,12 +59,9 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
 
     public RemoteViews? GetViewAt(int position)
     {
-        if (detailId is not null)
+        if (detailId is { } taskId)
         {
-            var detail = new RemoteViews(context.PackageName, Resource.Layout.widget_task_detail_row);
-            detail.SetTextViewText(Resource.Id.widget_detail_title, _detail?.Title ?? context.GetString(Resource.String.widget_detail_unavailable));
-            detail.SetTextViewText(Resource.Id.widget_detail_notes, _detail?.Notes ?? string.Empty);
-            return detail;
+            return position <= 0 ? DetailRow() : AttachmentRow(taskId, position - 1);
         }
 
         var rows = _rows;
@@ -93,14 +94,64 @@ internal sealed class TaskRowFactory(Context context, int widgetId, string? owne
         return views;
     }
 
+    /// <summary>The notes header row that always occupies position 0 of the detail.</summary>
+    private RemoteViews DetailRow()
+    {
+        var detail = new RemoteViews(context.PackageName, Resource.Layout.widget_task_detail_row);
+        detail.SetTextViewText(Resource.Id.widget_detail_title, _detail?.Title ?? context.GetString(Resource.String.widget_detail_unavailable));
+        detail.SetTextViewText(Resource.Id.widget_detail_notes, _detail?.Notes ?? string.Empty);
+        return detail;
+    }
+
+    /// <summary>
+    /// One attachment row (file name + size). Reuses the detail row layout so no new
+    /// layout is needed; the whole row is a fill-in intent carrying task key and
+    /// attachment id, which the receiver turns into a background download.
+    /// </summary>
+    private RemoteViews? AttachmentRow(Guid taskId, int index)
+    {
+        if (index < 0 || index >= _attachments.Count) return null;
+
+        var attachment = _attachments[index];
+        var views = new RemoteViews(context.PackageName, Resource.Layout.widget_task_detail_row);
+        views.SetTextViewText(Resource.Id.widget_detail_title, AttachmentDisplay.SafeFileName(attachment.FileName));
+        views.SetTextViewText(Resource.Id.widget_detail_notes, AttachmentDisplay.FormatSize(attachment.SizeBytes));
+
+        var intent = new Intent();
+        intent.PutExtra(WidgetActionReceiver.ExtraAction, AttachmentActionCodec.Action);
+        foreach (var extra in AttachmentActionCodec.BuildFillInExtras(taskId, attachment.Id))
+        {
+            intent.PutExtra(extra.Key, extra.Value);
+        }
+
+        views.SetOnClickFillInIntent(Resource.Id.widget_detail_title, intent);
+        views.SetOnClickFillInIntent(Resource.Id.widget_detail_notes, intent);
+        return views;
+    }
+
     public long GetItemId(int position)
     {
+        if (detailId is not null)
+        {
+            return position <= 0 || position - 1 >= _attachments.Count ? 0 : HashId(_attachments[position - 1].Id);
+        }
+
         var rows = _rows;
         if (position < 0 || position >= rows.Count) return 0;
+        return HashId(rows[position].Id.ToString("D"));
+    }
 
+    private static long HashId(Guid id)
+    {
         Span<byte> bytes = stackalloc byte[16];
-        rows[position].Id.TryWriteBytes(bytes);
+        id.TryWriteBytes(bytes);
         return BitConverter.ToInt64(bytes[..8]) ^ BitConverter.ToInt64(bytes[8..]);
+    }
+
+    private static long HashId(string id)
+    {
+        if (!Guid.TryParse(id, out var parsed)) return 0;
+        return HashId(parsed);
     }
 
     private static Intent CircleAction(Guid id, bool completed)

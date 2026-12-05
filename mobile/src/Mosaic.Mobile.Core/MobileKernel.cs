@@ -15,6 +15,168 @@ public sealed record CardActionResult(CommandOutcome Outcome, string Message, Ca
 }
 public sealed record WidgetRefreshResult(CardModel Model, IReadOnlyList<WidgetTaskItem>? WidgetItems);
 
+/// <summary>Why an attachment download did or did not produce a local file.</summary>
+public enum AttachmentDownloadOutcome
+{
+    Completed = 0,
+    NotFound,
+    NotConfigured,
+    NotSignedIn,
+    Offline,
+    TooLarge,
+    VerificationFailed,
+    Failed,
+    Cancelled,
+}
+
+/// <summary>
+/// Result of a read-only attachment download. <see cref="Path"/> is only set for
+/// <see cref="AttachmentDownloadOutcome.Completed"/> and always points at a fully
+/// verified, atomically renamed file.
+/// </summary>
+public sealed record AttachmentDownloadResult(
+    AttachmentDownloadOutcome Outcome,
+    string? Path,
+    string? ErrorCode,
+    long SizeBytes)
+{
+    public bool IsSuccess => Outcome == AttachmentDownloadOutcome.Completed && Path is not null;
+}
+
+/// <summary>
+/// Formatting helpers for the widget attachment rows. Kept in the shared core so
+/// the launcher row and its unit tests agree on the exact file name and size text.
+/// </summary>
+public static class AttachmentDisplay
+{
+    /// <summary>One attachment row's text: sanitized file name and localized size.</summary>
+    public static string RowLabel(AttachmentMetadata attachment)
+    {
+        ArgumentNullException.ThrowIfNull(attachment);
+        return SafeFileName(attachment.FileName) + " · " + FormatSize(attachment.SizeBytes);
+    }
+
+    /// <summary>Human-readable byte size with a single fractional digit at most.</summary>
+    public static string FormatSize(long bytes)
+    {
+        if (bytes <= 0)
+        {
+            return "0 B";
+        }
+
+        const double kilo = 1024d;
+        if (bytes < kilo)
+        {
+            return bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " B";
+        }
+
+        var value = bytes / kilo;
+        var unit = "KB";
+        if (value >= kilo)
+        {
+            value /= kilo;
+            unit = "MB";
+        }
+        if (value >= kilo)
+        {
+            value /= kilo;
+            unit = "GB";
+        }
+        if (value >= kilo)
+        {
+            value /= kilo;
+            unit = "TB";
+        }
+
+        return value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " " + unit;
+    }
+
+    /// <summary>
+    /// Strips any directory component and unsafe characters, so a server-supplied
+    /// name can never escape its download folder.
+    /// </summary>
+    public static string SafeFileName(string? fileName)
+    {
+        var name = Path.GetFileName((fileName ?? string.Empty).Trim());
+        if (name.Length == 0)
+        {
+            return "attachment.bin";
+        }
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var builder = new System.Text.StringBuilder(name.Length);
+        foreach (var character in name)
+        {
+            builder.Append(Array.IndexOf(invalid, character) >= 0 || character is '/' or '\\' ? '_' : character);
+        }
+
+        var cleaned = builder.ToString().Trim().Trim('.', ' ');
+        if (cleaned.Length == 0)
+        {
+            return "attachment.bin";
+        }
+
+        if (cleaned.Length > 120)
+        {
+            var extension = Path.GetExtension(cleaned);
+            var keep = extension.Length < 20 ? 120 - extension.Length : 120;
+            cleaned = cleaned[..keep] + (extension.Length < 20 ? extension : string.Empty);
+        }
+
+        return cleaned;
+    }
+}
+
+/// <summary>
+/// Wire shape shared by the widget attachment row (fill-in intent) and the click
+/// receiver. Living in the core keeps the intent extras verifiable in unit tests
+/// without an Android runtime.
+/// </summary>
+public static class AttachmentActionCodec
+{
+    /// <summary>Value stored in the widget row's <c>action</c> extra for an attachment tap.</summary>
+    public const string Action = "attachment_download";
+    public const string ExtraTaskKey = "task_key";
+    public const string ExtraAttachmentId = "attachment_id";
+
+    /// <summary>Extras an attachment row attaches to its fill-in intent.</summary>
+    public static IReadOnlyDictionary<string, string> BuildFillInExtras(Guid taskKey, string attachmentId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(attachmentId);
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [ExtraTaskKey] = taskKey.ToString("D"),
+            [ExtraAttachmentId] = attachmentId,
+        };
+    }
+
+    /// <summary>
+    /// Strictly decodes an attachment tap: the action must match and both the task
+    /// key and attachment id must be well-formed GUIDs, so a stray fill-in extra
+    /// cannot reach the downloader.
+    /// </summary>
+    public static bool TryParse(string? action, string? taskKey, string? attachmentId, out AttachmentDownloadRequest request)
+    {
+        request = null!;
+        if (!string.Equals(action, Action, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!Guid.TryParse(taskKey, out var taskId) || string.IsNullOrWhiteSpace(attachmentId) || !Guid.TryParse(attachmentId, out _))
+        {
+            return false;
+        }
+
+        request = new AttachmentDownloadRequest(taskId, attachmentId);
+        return true;
+    }
+}
+
+/// <summary>A decoded attachment-row click.</summary>
+public sealed record AttachmentDownloadRequest(Guid TaskKey, string AttachmentId);
+
+
 public interface IFluidCloudAdapterFactory
 {
     Mosaic.Mobile.Core.Cards.IFluidCloudAdapter Create();
@@ -168,6 +330,12 @@ public sealed class MobileKernel
         }
     }
 
+    /// <summary>
+    /// Header of the expanded widget detail. Notes only; attachments are rendered
+    /// as their own tappable rows by <see cref="ReadWidgetAttachmentsAsync"/>. A
+    /// task with neither notes nor attachments has no detail, matching the
+    /// pre-attachment behaviour.
+    /// </summary>
     public async Task<(string Title, string Notes)?> ReadWidgetDetailAsync(Guid taskId, string owner, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -176,16 +344,184 @@ public sealed class MobileKernel
             var (_, _, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
             var task = projection is not null && projection.OwnerKey == owner
                 ? await projection.FindAsync(taskId, cancellationToken).ConfigureAwait(false) : null;
-            if (task is null || task.IsArchived || TaskPayload.ReadNotes(task.PayloadJson) is not { } notes)
+            if (task is null || task.IsArchived)
             {
                 return null;
             }
 
-            return (task.Title, notes);
+            var notes = TaskPayload.ReadNotes(task.PayloadJson);
+            var attachments = await projection!.GetAttachmentsAsync(taskId, cancellationToken).ConfigureAwait(false);
+            if (notes is null && attachments.Count == 0)
+            {
+                return null;
+            }
+
+            return (task.Title, notes ?? string.Empty);
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Attachment rows for the expanded widget detail, in projection order. Empty
+    /// when the task is missing, archived, owned by someone else, or has none.
+    /// </summary>
+    public async Task<IReadOnlyList<AttachmentMetadata>> ReadWidgetAttachmentsAsync(
+        Guid taskId, string owner, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (_, _, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
+            var task = projection is not null && projection.OwnerKey == owner
+                ? await projection.FindAsync(taskId, cancellationToken).ConfigureAwait(false) : null;
+            if (task is null || task.IsArchived)
+            {
+                return [];
+            }
+
+            return await projection!.GetAttachmentsAsync(taskId, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Downloads one attachment into <paramref name="destinationDirectory"/> using
+    /// the stored session, verifies the declared size and SHA-256, then renames the
+    /// <c>.part</c> temp file into place. A verification failure or transport error
+    /// leaves no partial file behind and reports a retryable outcome.
+    /// </summary>
+    public async Task<AttachmentDownloadResult> DownloadAttachmentAsync(
+        string attachmentId, string owner, string destinationDirectory, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(attachmentId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+
+        AttachmentMetadata? attachment;
+        ServerConfiguration? configuration;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (openedConfiguration, _, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
+            configuration = openedConfiguration;
+            attachment = projection is not null && projection.OwnerKey == owner
+                ? await projection.GetAttachmentAsync(attachmentId, cancellationToken).ConfigureAwait(false) : null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        if (configuration is null)
+        {
+            return new AttachmentDownloadResult(AttachmentDownloadOutcome.NotConfigured, null, "attachment.not_configured", 0);
+        }
+
+        // The projection row is the only source of the expected size and hash.
+        if (attachment is null)
+        {
+            return new AttachmentDownloadResult(AttachmentDownloadOutcome.NotFound, null, "attachment.not_found", 0);
+        }
+
+        if (!Guid.TryParse(attachment.Id, out var parsedId))
+        {
+            return new AttachmentDownloadResult(AttachmentDownloadOutcome.NotFound, null, "attachment.id_invalid", 0);
+        }
+
+        var restore = await _session.RestoreAsync(configuration, cancellationToken).ConfigureAwait(false);
+        if (restore.State != SessionState.SignedIn)
+        {
+            var outcome = restore.State switch
+            {
+                SessionState.Expired or SessionState.SignedOut => AttachmentDownloadOutcome.NotSignedIn,
+                _ => AttachmentDownloadOutcome.Failed,
+            };
+            return new AttachmentDownloadResult(outcome, null, restore.ErrorCode ?? "attachment.session_unavailable", attachment.SizeBytes);
+        }
+
+        var transport = new MosaicSyncTransport(_apiFactory.Create(configuration.BaseUri), _session);
+        var response = await transport
+            .DownloadAttachmentAsync(attachment.Id, attachment.SizeBytes, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!response.IsSuccess || response.Value is null)
+        {
+            return new AttachmentDownloadResult(MapDownloadFailure(response), null, response.ErrorCode, attachment.SizeBytes);
+        }
+
+        var bytes = response.Value;
+        var folder = Path.Combine(destinationDirectory, parsedId.ToString("N"));
+        var fileName = AttachmentDisplay.SafeFileName(attachment.FileName);
+        var finalPath = Path.Combine(folder, fileName);
+        var partPath = finalPath + ".part";
+
+        try
+        {
+            Directory.CreateDirectory(folder);
+            await File.WriteAllBytesAsync(partPath, bytes, cancellationToken).ConfigureAwait(false);
+
+            var length = new FileInfo(partPath).Length;
+            if (length != attachment.SizeBytes)
+            {
+                TryDelete(partPath);
+                return new AttachmentDownloadResult(AttachmentDownloadOutcome.VerificationFailed, null, "attachment.size_mismatch", length);
+            }
+
+            string actual;
+            await using (var stream = new FileStream(partPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
+            {
+                actual = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false))
+                    .ToLowerInvariant();
+            }
+
+            if (!string.Equals(actual, attachment.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                TryDelete(partPath);
+                return new AttachmentDownloadResult(AttachmentDownloadOutcome.VerificationFailed, null, "attachment.hash_mismatch", length);
+            }
+
+            File.Move(partPath, finalPath, overwrite: true);
+            return new AttachmentDownloadResult(AttachmentDownloadOutcome.Completed, finalPath, null, length);
+        }
+        catch (OperationCanceledException)
+        {
+            TryDelete(partPath);
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            TryDelete(partPath);
+            return new AttachmentDownloadResult(AttachmentDownloadOutcome.Failed, null, "attachment.write_failed", attachment.SizeBytes);
+        }
+    }
+
+    private static AttachmentDownloadOutcome MapDownloadFailure<T>(SyncTransportResult<T> response) => response.Failure switch
+    {
+        SyncTransportFailure.Cancelled => AttachmentDownloadOutcome.Cancelled,
+        SyncTransportFailure.SessionExpired => AttachmentDownloadOutcome.NotSignedIn,
+        SyncTransportFailure.Rejected when response.StatusCode == 404 => AttachmentDownloadOutcome.NotFound,
+        SyncTransportFailure.Rejected when response.StatusCode == 413 => AttachmentDownloadOutcome.TooLarge,
+        SyncTransportFailure.NotSent when response.StatusCode == 0 => AttachmentDownloadOutcome.Offline,
+        _ => AttachmentDownloadOutcome.Failed,
+    };
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 

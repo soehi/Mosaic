@@ -37,4 +37,15 @@
   <string name="widget_server_status_disconnected">未连接服务器，显示手机已保存的数据</string>
   <string name="widget_task_completed_toggle">已完成；轻触圆圈标记为未完成</string>
   <string name="widget_task_pending_toggle">未完成；轻触圆圈标记为完成</string>
+  <!-- Attachment copy: the English text is the default resource, values-zh holds the Chinese copy. -->
+  <string name="attachment_opened">Attachment opened</string>
+  <string name="attachment_downloading">Downloading attachment…</string>
+  <string name="attachment_saved_to_cache">Attachment verified and saved to cache; no app can open it</string>
+  <string name="attachment_download_failed">Attachment download failed, tap again to retry</string>
+  <string name="attachment_not_found">Attachment no longer exists</string>
+  <string name="attachment_not_configured">No server configured</string>
+  <string name="attachment_session_expired">Session expired, scan the pairing code again</string>
+  <string name="attachment_offline">Offline, attachment cannot be downloaded now</string>
+  <string name="attachment_too_large">Attachment is larger than recorded, download refused</string>
+  <string name="attachment_verification_failed">Attachment failed size or checksum verification and was discarded, tap again to retry</string>
 </resources>

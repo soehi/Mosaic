@@ -1,6 +1,7 @@
 using Android.App;
 using Android.Content;
 using Android.OS;
+using Mosaic.Mobile.Core;
 using Mosaic.Mobile.Core.Cards;
 
 namespace Mosaic.Mobile.App.Widgets;
@@ -50,6 +51,26 @@ public sealed class WidgetActionReceiver : BroadcastReceiver
         {
             ForgetWidget(widgetId);
             WidgetRuntime.ToggleArchived(appContext, widgetId);
+            return;
+        }
+
+        // Attachment rows reuse the task template, so the action stays ActionTask and
+        // the variant is carried by ExtraAction. Acknowledge the tap immediately; the
+        // download itself runs in the worker so the broadcast budget is never at risk.
+        if (intent.Action == ActionTask
+            && AttachmentActionCodec.TryParse(
+                intent.GetStringExtra(ExtraAction),
+                intent.GetStringExtra(AttachmentActionCodec.ExtraTaskKey),
+                intent.GetStringExtra(AttachmentActionCodec.ExtraAttachmentId),
+                out var attachmentRequest))
+        {
+            var attachmentOwner = intent.GetStringExtra(ExtraOwner);
+            if (widgetId >= 0 && !string.IsNullOrEmpty(attachmentOwner))
+            {
+                ForgetWidget(widgetId);
+                WidgetTaskActionWorker.EnqueueAttachmentDownload(appContext, attachmentRequest.AttachmentId, attachmentOwner);
+                WidgetRuntime.ShowToast(appContext, appContext.GetString(Resource.String.attachment_downloading));
+            }
             return;
         }
 
