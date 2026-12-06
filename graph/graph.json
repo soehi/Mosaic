@@ -1694,7 +1694,7 @@
       "id": "N7",
       "title": "Android 同步失败与离线提示",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "手机端离线或同步失败时给出真实状态，不再用「待同步」掩盖失败，也不再静默保存。",
       "contract": "1. 状态栏不再用「N 条离线修改待同步」掩盖失败：outbox 中存在 failed 或 conflict 状态项时，优先显示「N 条修改同步失败/存在冲突」并可进入查看；只有 pending 项时才显示待同步计数（root: TasksScreen.kt:542-547 与 :209 配合 Daos.kt:103-104、Outbox.kt:129-132）。\n2. 详情页保存后按同步结果提示：成功不提示或提示已同步；离线或可重试失败提示「已保存在本机，联网后自动同步」；不可重试失败或冲突提示「同步失败：<原因>，修改已保留在本机」；不再丢弃 syncRunner.run() 的返回值（root: TaskDetailViewModel.kt:141-150），并捕获异常。\n3. 中英文案齐全，不新增需要联网下载的依赖；不改 core 模块的同步协议与队列状态机。",
       "files": [
@@ -1714,7 +1714,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.SyncFeedbackInstrumentedTest（退出码 0；新增用例覆盖 failed/conflict 时状态栏显示失败、pending 时显示待同步、详情页离线保存与冲突提示）",
       "commit": "",
-      "note": "2026-12-06 规划代理派发执行（sonnet），独立工作树分支 graph/N7。",
+      "note": "2026-12-06 任命复核·N7（opus），基准 85f52b3。",
       "parent": "ANDROID-M4-WIDGET"
     },
     {
