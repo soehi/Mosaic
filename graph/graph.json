@@ -377,7 +377,7 @@
       "id": "ANDROID-M5",
       "title": "M5 同签名覆盖升级与正式发布",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "交付可覆盖 0.3.17 的原生 Android 正式版，并核对下载与同步。",
       "contract": "1. 包名 app.mosaic.tasks，目标 0.4.0 / versionCode 23，使用与现有正式版一致的证书签名。\n2. 覆盖安装后重新登录并同步。发布说明记录旧本地投影与令牌的处理及小组件重新添加步骤。\n3. 下载页、发布清单、App Link 与正式 APK 元数据一致，校验在线下载的 SHA-256。",
       "files": [
@@ -396,12 +396,11 @@
       ],
       "deps": [
         "ANDROID-SYNC-ITEMS",
-        "ANDROID-M4-UI",
-        "DELIVERY-ANDROID"
+        "ANDROID-M4-UI"
       ],
       "accept": "用 apksigner verify --print-certs 比对正式包与 0.3.17 的证书摘要，用 apkanalyzer 核对包名及版本。备用设备从 0.3.17 覆盖升级，验证重新登录、同步、重新添加小组件与 App Link。核对发布下载的 SHA-256，并用发布环境测试账号完成任务同步烟测。",
       "commit": "",
-      "note": "待前置节点完成并确认签名材料可用。签名私钥和口令只从环境读取。当前无新客户端正式发行和生产环境同步验收证据。",
+      "note": "2026-12-06 规划代理派发执行（sonnet）：签名库已验证（E:/keystore/mosaic-release.keystore，PKCS12，alias mosaic-release，证书 SHA-256 33486EFA…D601）。独立工作树分支 graph/ANDROID-M5。",
       "parent": "ANDROID-M4-UI"
     },
     {
@@ -1932,7 +1931,7 @@
       "id": "N15",
       "title": "旧版移动端 0.3.18 附件版构建与发布",
       "type": "task",
-      "status": "doing",
+      "status": "align",
       "goal": "把 N13 的附件查看与下载能力打进旧版移动端 0.3.18 签名 APK 并更新下载清单。",
       "contract": "1. 版本号提升到 0.3.18（app csproj DisplayVersion 与 versionCode 递增），包名保持 app.mosaic.tasks，签名证书与 0.3.17 相同（同一指纹），可覆盖升级。\n2. 产出 deploy/mosaic-mobile-0.3.18-release.apk，deploy/release.json 的 fileName/version/size/sha256/releasedAt 与新包一致；旧 0.3.17 包保留。\n3. apksigner verify --print-certs 通过，versionCode 大于 22；sha256 与 release.json 一致。\n4. 不改服务端；线上 /device/mobile.apk 换版需要 DELIVERY-SERVER 再次部署，本节点只产出工件与清单，部署动作在交付记录中写明。\n5. 交付必须记录发布说明与部署：新增 docs/releases/v0.3.18-mobile.md（版本、证书指纹、sha256、用户可见改动、线上 /device/mobile.apk 需 DELIVERY-SERVER 重新部署、回滚方式）；运行期验收为「模拟器或真机安装 0.3.18 后核对版本/签名，并以 adb 广播触发接收器→Worker 链路不崩溃」；登录态下「附件行显示→下载→打开」由用户在真机验收并记录在案。",
       "files": [
@@ -1953,7 +1952,7 @@
       ],
       "accept": "apksigner verify --print-certs deploy/mosaic-mobile-0.3.18-release.apk 通过且证书 SHA-256=33486EFA…D601（与 0.3.17 同一张发布证书）、versionCode>22；sha256sum 与 deploy/release.json 一致；dotnet build -c Release 退出码 0；在无线调试设备上安装（ANDROID_SERIAL 锁定）后 dumpsys package 显示 versionCode/versionName 与证书一致、无崩溃",
       "commit": "",
-      "note": "2026-12-06 返工派发执行（sonnet），沿用分支 graph/N15 工作树追加提交。",
+      "note": "2026-12-06 返工派发执行（sonnet），沿用分支 graph/N15 工作树追加提交。\n\n2026-12-06 用户澄清其手机使用原生 Android 应用，旧版 .NET 0.3.18 不是使用路径。0.3.18 工件（deploy/mosaic-mobile-0.3.18-release.apk，已签名，sha 46af464f…）保留在分支 graph/N15 作为旧版可选交付；本节点暂缓，优先 ANDROID-M5。",
       "parent": "N13"
     },
     {
