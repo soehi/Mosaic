@@ -1217,7 +1217,7 @@
       "id": "ANDROID-TASK-DETAIL-ACTIONS",
       "title": "手机任务详情操作按钮优化",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "让原生 Android 任务详情的常用操作易于辨认和点击，降低误删风险。",
       "contract": "1. 使用 Material 3 Expressive 组件建立操作层级。完成或恢复未完成为主操作，编辑保留直接入口，归档或还原及删除放在清晰标注的更多菜单内；删除继续二次确认。\n2. 控件触摸目标至少 48dp。窄屏和大字体下标签仍可读且控制项可达，TalkBack 读出操作名称及随任务状态变化的含义。\n3. 编辑取消、删除取消及关闭菜单均回到原详情。按钮继续调用现有任务写入入口；附件添加和下载保持可达，沿用原有进度反馈。",
       "files": [
@@ -1238,8 +1238,8 @@
         "SERVER-TASK-RESTORE"
       ],
       "accept": "在 Android 15 上以 320dp 窄屏、系统字体 200% 检查布局，再用 TalkBack 验证可读、可聚焦、可激活。依次实测编辑保存及取消、完成及反向切换、归档及还原、删除取消及确认、附件进度反馈；用普通返回和手势返回分别确认关闭菜单后仍在当前任务详情。",
-      "commit": "",
-      "note": "2026-12-06 任命复核·ANDROID-TASK-DETAIL-ACTIONS（opus），基准 67e87be。",
+      "commit": "789ca42",
+      "note": "2026-12-06 复核·ANDROID-TASK-DETAIL-ACTIONS-TB（opus）通过：仅新增 508 行 instrumented 测试、无生产代码改动；三用例真实断言（控件名称/角色/可点击、语义点击双向并读 Room、临时开 TalkBack 后遍历真实节点树 44 节点且 finally/@After 双重复原）；独立重跑 EXIT 0、tests=3 failures=0，跑后设备设置复原（enabled_accessibility_services=null、accessibility_enabled=0）；证据节点树含真实坐标 1264x2780 与中文文案，非硬编码。非阻塞：证据旁路 runCatching 静默未留存、findByLabel 的 contains 匹配可收紧。",
       "parent": "SERVER-TASK-RESTORE"
     },
     {
