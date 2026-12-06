@@ -1178,7 +1178,7 @@
       "id": "CROSS-PLATFORM-ATTACHMENTS",
       "title": "Windows 与 Android 附件双向同步",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "在同一服务端、同一账号的 Windows 和原生 Android 任务详情中，互相查看、下载并打开对端添加的附件。",
       "contract": "1. 出站清单：payload.attachments 写真实活动附件（id/taskId/fileName/sizeBytes/sha256 小写 hex/addedAtUtc），不注入空数组；服务端已有但本地无投影的附件仍被引用；显式删除携带原 server_revision 与 deleted=true。\n2. 上传：PUT /v1/attachments/{id}?taskId=&fileName=（X-Mosaic-Sha256、原始字节）；本地流与 SHA-256 由 ITaskTransferApi.OpenAttachmentAsync 提供（Tasks.Core 不能引用 Sync.Contracts，编排放 SyncService 属允许落位，不必改 TaskAttachmentService）；按服务端 usageBytes/quotaBytes 预检；上传失败不发送任务命令。\n3. 下载与恢复：.part + size/SHA-256 + 原子改名；快照恢复把真实附件写入 task_attachments 且 UPSERT 不覆盖 stored_path；**快照恢复不得删除 server_revision=0 或仍被待发 outbox 引用的本地附件行**（修复 ClearProjectionKeepingPending 后无条件 ProjectAttachments 删除），并补「服务端已有任务存在待发 outbox 时恢复」用例断言附件行与 outbox 保留。\n4. 墓碑与基线：DeleteAsync 对已上传字节但命令未提交（server_revision=0）的附件也必须记墓碑、不得物理删行；PrepareAttachmentsAsync 必须排除墓碑 id（避免删除被静默恢复）；MarkPushedAsync 只清理本次冻结命令包含的墓碑，不得按任务清空全部墓碑。\n5. 409 恢复：sync.attachment.conflict / attachment.revision_conflict 不得进入无限退避；按服务端当前附件重新拉取并处置本地引用后重试一次，仍失败转终止冲突。补用例。\n6. 验收需含真实服务端链路：临时 MOSAIC_DATA_DIR 起 Mosaic.Server → 桌面 HttpSyncTransport 上传→快照恢复→下载校验 SHA-256 一致、task_attachments 行数与 attachments_json 与快照一致、带附件任务编辑不再 409；模拟器不可用时 Android 仪器测试并入 N15 说明。\n7. 不改 v2 协议字段与服务端。",
       "files": [
@@ -1208,8 +1208,8 @@
         "WIN-SYNC-RECOVERY"
       ],
       "accept": "dotnet build Mosaic.sln -c Release 0 警告；tests/Mosaic.Sync.Core.Tests、tests/Mosaic.Tasks.Core.Tests、tests/Mosaic.Architecture.Tests、tests/Mosaic.Storage.Sqlite.Tests 全绿；另附真实服务端链路脚本与原始输出（上传→恢复→下载 SHA-256、行数与 attachments_json 一致、编辑不 409）",
-      "commit": "",
-      "note": "2026-12-05 任命复核·跨端附件-R3（opus），基准 f304045。",
+      "commit": "631e80e",
+      "note": "2026-12-05 复核·跨端附件-R3（opus）通过：上传 409 命中 AttachmentConflictCodes 后 reconcile→ignoreFrozen 重建→重试一次，二次 409/重建失败/远端已删均 StopConflictedKey，无无限退避；变异检验两项（409 分支改回退避、扁平解析改嵌套）均使用例变红；respectPendingOutbox 仅两个调用点且默认行为不变；扁平/嵌套载荷解析与真实 outbox 形态一致；R2 三项未改坏；Architecture 5/5；e2e 上传 409 独立复跑 PASS；build 0 警告、Sync 97/97、Tasks 41/41、Storage 44/44。",
       "parent": "SERVER-ATTACHMENTS"
     },
     {
