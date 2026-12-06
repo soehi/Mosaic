@@ -343,7 +343,7 @@
       "id": "ANDROID-M4-UI",
       "title": "M4 Material 3 Expressive 与无障碍",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "完成主要手机流程的交互、无障碍和性能验收。",
       "contract": "1. 触控目标：所有可点击控件（列表行、圆圈切换、附件按钮、TopAppBar 图标、设置项、对话框按钮）在 1.0 与 1.3 字体缩放下命中区域均不小于 48dp，用 instrumented 测试断言最小尺寸。\n2. 无障碍标签：所有 IconButton/无文字按钮都有非空 contentDescription；列表行、详情、搜索、设置关键控件通过 AccessiblityNodeInfo 暴露可读文本与角色（用 compose test rule 断言不存在 contentDescription 为空的 clickable 节点）。\n3. 字体缩放：1.0/1.3/2.0 三档下登录、任务列表、任务详情、搜索、设置五个页面不出现文字截断或控件重叠（instrumented 断言关键文本节点可见且高度大于 0、无重叠）。\n4. 动效与状态：任务完成/归档切换、列表进入详情、离线/冲突横幅出现均有不超过 300ms 的过渡且不阻塞交互（以现有实现为准，不引入新依赖，不改业务逻辑）。\n5. 只改 UI 与无障碍相关文件；不改 core 同步协议、不改服务端；中英文案齐全。",
       "files": [
@@ -369,7 +369,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AccessibilityInstrumentedTest（退出码 0；覆盖最小触控尺寸、contentDescription 完整性、三档字体缩放无截断、五个主流程可导航）",
       "commit": "",
-      "note": "待 M3 页面及小组件稳定后，选定参考设备、数据集和性能阈值。",
+      "note": "2026-12-06 规划代理派发执行（sonnet），独立工作树分支 graph/ANDROID-M4-UI；需要模拟器时用 D:/Android/Sdk 那台，串行。",
       "parent": "ANDROID-M4-WIDGET"
     },
     {
@@ -1588,7 +1588,7 @@
       "id": "N3",
       "title": "并行交付记录汇总（恢复/旧版/小组件）",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "把三个并行节点的根因位置、改动位置与验收记录汇总进实施记录与变更日志。",
       "contract": "1. 三个节点各写明根因位置（文件:行号 或 类型.方法）与改动位置（每个被修改文件及其类型/方法/行号，新增文件同样列出）。2. changelog 增加对应条目。3. 只改两个文档文件，不改源码。",
       "files": [
@@ -1605,7 +1605,7 @@
       ],
       "accept": "git diff --name-only 只含 docs/implementation-status.md 与 docs/releases/changelog.md；grep 能查到 N2、WIN-SYNC-RECOVERY、ANDROID-M4-WIDGET 三个节点标识",
       "commit": "",
-      "note": "2026-12-06 规划代理派发执行（sonnet），独立工作树分支 graph/N3；只改文档。",
+      "note": "2026-12-06 任命复核·N3（opus），基准 1a054ac。",
       "parent": "WIN-SYNC-RECOVERY"
     },
     {
