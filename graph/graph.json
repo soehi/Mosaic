@@ -2032,7 +2032,7 @@
       "id": "N21",
       "title": "移除任务版本相关代码（WebSocket 实时同步后）",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "删除服务端与桌面端残留的任务版本历史/查询代码，协议不再携带 taskVersion。",
       "contract": "1. 服务端删除 TaskVersionHistory（含 FindAsync）与 GET /v1/sync/items/{kind}/{key}?version=N 端点及 sync.invalid_task_version / sync.task_version_not_found 错误码；快照、回执与增量不再输出 taskVersion；sync_task_versions 表与既有数据保留（只读，不做破坏性迁移），代码不再读写。\n2. 桌面删除 ITaskVersionApi 与任务版本查询调用（含 WPF 版本历史 UI：HistoryCommand/History 面板、编辑标题「版本 N」显示、RefreshForEdit 的版本查询；RefreshForEdit 改为走普通刷新/拉取）；TaskVersionBridge 整文件删除；SyncCommand/SyncAuthoritative/SyncService 不再携带或存储 taskVersion；MarkPushedAsync 去掉 taskVersion 参数；task_sync_state.task_version 列保留但不再写入（注释说明）。\n3. 原生 Android 不改（已忽略未知字段）。\n4. 兼容说明写入 docs/sync-recovery-plan.md：0.19.23 及更早桌面/0.3.x 旧版对缺失 taskVersion 均可空兼容；服务端忽略未知字段。\n5. 不改 v2 其余字段与语义；不改 WebSocket。",
       "files": [
@@ -2089,8 +2089,8 @@
         "N14"
       ],
       "accept": "dotnet build server/Mosaic.Server.sln -c Release 与 dotnet build Mosaic.sln -c Release 0 警告；server 测试（退出码 0，含「版本端点 404、快照无 taskVersion」新断言）、tests/Mosaic.Sync.Core.Tests、tests/Mosaic.Tasks.Core.Tests、tests/Mosaic.Architecture.Tests 全绿",
-      "commit": "",
-      "note": "2026-12-06 任命复核·N21-R3 增量（opus），基准 86edd39。",
+      "commit": "64f5530",
+      "note": "2026-12-06 复核·N21-R3（opus）增量通过：拉取入口复用既有 SynchronizeAsync（无新端点/字段）、2s 超时 await 不阻塞 UI、未登录/离线判定正确、失败仅写诊断；用例断言 pulls 1/0 且两种都进入编辑；README 错误码表与 N21 段一致；Sync 波动确认为 N8 引入的既有 ManualTimeProvider+Task.Delay 时序竞争（基线连跑 5 次也失败 1 次），非本次引入。build 0/0、Wpf 210、Server 138、Architecture 5、Sync 98。",
       "parent": "N14"
     }
   ]
