@@ -19,6 +19,47 @@ internal sealed class Gate : IModuleExecutionGate, IDisposable
     public void Dispose() { }
 }
 
+/// <summary>计数信号：测试等待假组件累计到第 N 次事件，不需要靠真实时间轮询。</summary>
+internal sealed class CountSignal
+{
+    private readonly object _sync = new();
+    private readonly List<(int Threshold, TaskCompletionSource Completion)> _waiters = [];
+    private int _count;
+
+    public int Count
+    {
+        get { lock (_sync) return _count; }
+    }
+
+    public void Increment()
+    {
+        List<TaskCompletionSource> ready = [];
+        lock (_sync)
+        {
+            _count++;
+            for (var index = _waiters.Count - 1; index >= 0; index--)
+            {
+                if (_waiters[index].Threshold > _count) continue;
+                ready.Add(_waiters[index].Completion);
+                _waiters.RemoveAt(index);
+            }
+        }
+        foreach (var completion in ready) completion.TrySetResult();
+    }
+
+    /// <summary>等到计数达到阈值；已达成时同步返回。调用方负责加超时作为失败边界。</summary>
+    public Task WaitForAsync(int threshold)
+    {
+        lock (_sync)
+        {
+            if (_count >= threshold) return Task.CompletedTask;
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _waiters.Add((threshold, completion));
+            return completion.Task;
+        }
+    }
+}
+
 internal sealed class Diagnostics : IDiagnosticSink
 {
     public List<Exception> Reported { get; } = [];
@@ -98,6 +139,7 @@ internal sealed class FakeSyncTransport : ISyncTransport, ISyncStreamClient
     public int Runs { get; private set; }
     public int Pushes { get; private set; }
     public int Pulls { get; private set; }
+    public CountSignal PullSignal { get; } = new();
     public int Snapshots { get; private set; }
     public List<string> Calls { get; } = [];
     public List<SyncCommand> Commands { get; } = [];
@@ -159,6 +201,7 @@ internal sealed class FakeSyncTransport : ISyncTransport, ISyncStreamClient
     public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint endpoint, string accessToken, string deviceId, string after, string epoch, int limit, CancellationToken cancellationToken = default)
     {
         Pulls++;
+        PullSignal.Increment();
         Calls.Add("pull");
         return PullOutcomeAsync();
     }
@@ -236,6 +279,8 @@ internal sealed class FakeSyncStreamConnection : ISyncStreamConnection
     public int? CloseCode { get; private set; }
     public int Pongs { get; private set; }
     public int Disposals { get; private set; }
+    /// <summary>订阅循环已从通道取走的帧数；用于确认某条 change 之后的帧已被处理。</summary>
+    public CountSignal ReceivedSignal { get; } = new();
 
     public void Push(SyncStreamFrame frame) => _frames.Writer.TryWrite(frame);
 
@@ -256,7 +301,9 @@ internal sealed class FakeSyncStreamConnection : ISyncStreamConnection
         try
         {
             if (!await _frames.Reader.WaitToReadAsync(cancellationToken)) return null;
-            return await _frames.Reader.ReadAsync(cancellationToken);
+            var frame = await _frames.Reader.ReadAsync(cancellationToken);
+            ReceivedSignal.Increment();
+            return frame;
         }
         catch (ChannelClosedException)
         {
@@ -288,6 +335,10 @@ internal sealed class FakeSyncStore : ILocalSyncStore
     public int ConflictCount { get; set; }
     public int ReplaceCalls { get; private set; }
     public int CommitCalls { get; private set; }
+    /// <summary>change 过滤读取本地游标的次数；用于判定订阅循环已处理到指定帧之后。</summary>
+    public CountSignal CursorReadSignal { get; } = new();
+    /// <summary>拉取结果落盘的次数；用于确认一轮同步已提交游标再推 change。</summary>
+    public CountSignal ApplySignal { get; } = new();
     public List<TaskSyncRecord> Staged { get; } = [];
     public bool FailCommit { get; set; }
     private string? _stagedEpoch;
@@ -324,8 +375,11 @@ internal sealed class FakeSyncStore : ILocalSyncStore
     public Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult<TaskSyncRecord?>.Success(Records.FirstOrDefault(record => kind == "task" && "task." + record.Task.Id == key)));
 
-    public Task<OperationResult<long>> GetCursorAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult<long>.Success(Cursor));
+    public Task<OperationResult<long>> GetCursorAsync(CancellationToken cancellationToken = default)
+    {
+        CursorReadSignal.Increment();
+        return Task.FromResult(OperationResult<long>.Success(Cursor));
+    }
 
     public Task<OperationResult<string?>> GetEpochAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult<string?>.Success(Epoch));
@@ -370,6 +424,7 @@ internal sealed class FakeSyncStore : ILocalSyncStore
         }
         Cursor = cursor;
         Epoch = epoch;
+        ApplySignal.Increment();
         return Task.FromResult(OperationResult.Success());
     }
 

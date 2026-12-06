@@ -1488,17 +1488,28 @@ public sealed class SyncStreamTests
     {
         var fixture = await ConnectedAsync();
         var stream = fixture.Transport.LastStream!;
+        var signalTimeout = TimeSpan.FromSeconds(5);
         stream.PushHello();
-        await WaitUntilAsync(() => fixture.Transport.Pulls == 1, "hello 后应完整同步一次");
+        await fixture.Transport.PullSignal.WaitForAsync(1).WaitAsync(signalTimeout);
+        // 等这一轮 pull 的游标落盘再推 change：push 回执会先把本地游标改成 revision，
+        // 在 ApplyChanges 提交 1000 之前的窗口里任何 change 都会被误判为远端前进。
+        await fixture.Store.ApplySignal.WaitForAsync(1).WaitAsync(signalTimeout);
+        var cursorReads = fixture.Store.CursorReadSignal.Count;
 
         // 本机发起的变更由 push 回执立即确认，不需要再拉一轮。
         stream.PushChange(originDeviceId: fixture.Auth.DeviceId.ToString("N"), cursor: 2000);
         // cursor 未前进（等于本地 1000）的远端通知也不应触发。
         stream.PushChange(originDeviceId: "other-device", cursor: 1000);
-        for (var second = 0; second < 3; second++)
+        // 同游标的哨兵帧：等订阅循环读到它，说明前两条 change 已经进入过滤流程；不靠真实延时。
+        stream.PushChange(originDeviceId: "other-device", cursor: 1000);
+        await fixture.Store.CursorReadSignal.WaitForAsync(cursorReads + 2).WaitAsync(signalTimeout);
+
+        // 受控时钟推进：若错误的 change 入队，订阅同步循环的 500ms 防抖会拉出第二轮。
+        // 用 Yield 让出线程等同步循环消费队列并注册计时器，不使用真实延时。
+        for (var second = 0; second < 200; second++)
         {
             fixture.Clock.Advance(TimeSpan.FromSeconds(1));
-            await Task.Delay(50);
+            await Task.Yield();
         }
 
         Assert.Equal(1, fixture.Transport.Pulls);
