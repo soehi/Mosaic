@@ -99,6 +99,11 @@
     <string name="tasks_sort_by_title">Title</string>
     <string name="tasks_new_task">New task</string>
     <string name="tasks_offline_pending">%1$d offline change(s) waiting to sync</string>
+    <string name="tasks_sync_attention">%1$d change(s) failed to sync or conflict</string>
+    <string name="sync_saved_local">Saved on this device. It will sync automatically when online.</string>
+    <string name="sync_failed_kept_local">Sync failed: %1$s. Your change is kept on this device.</string>
+    <string name="sync_conflict_kept_local">Sync failed: conflict with a newer server version. Your change is kept on this device.</string>
+    <string name="sync_auth_kept_local">Sync failed: session expired. Your change is kept on this device.</string>
     <string name="outbox_title">Changes to sync</string>
     <string name="outbox_empty">All changes are synced.</string>
     <string name="outbox_task_key">Task %1$s</string>

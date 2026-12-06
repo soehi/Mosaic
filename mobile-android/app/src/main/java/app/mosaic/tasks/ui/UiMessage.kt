@@ -62,5 +62,15 @@ object ErrorMessages {
         }
     }
 
+    /**
+     * 同步结果是否只是暂时不可达（离线或反代 502/503/504），命令仍留在 outbox 可重试。
+     * 这类结果对用户按「已保存在本机，联网后自动同步」处理，而不是同步失败。
+     */
+    fun isTransient(outcome: SyncOutcome): Boolean = when (outcome) {
+        is SyncOutcome.Offline -> true
+        is SyncOutcome.Failed -> outcome.code in GATEWAY_CODES
+        else -> false
+    }
+
     private val GATEWAY_CODES = setOf("http.502", "http.503", "http.504")
 }

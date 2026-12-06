@@ -9,7 +9,9 @@ import app.mosaic.tasks.R
 import app.mosaic.tasks.core.auth.SessionState
 import app.mosaic.tasks.core.data.AttachmentException
 import app.mosaic.tasks.core.data.db.AttachmentEntity
+import app.mosaic.tasks.core.data.db.OutboxEntity
 import app.mosaic.tasks.core.data.db.TaskEntity
+import app.mosaic.tasks.core.sync.SyncOutcome
 import app.mosaic.tasks.core.sync.TaskCommands
 import app.mosaic.tasks.ui.ErrorMessages
 import app.mosaic.tasks.ui.UiMessage
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -137,15 +140,53 @@ class TaskDetailViewModel(
         }
     }
 
-    /** 本地先落库，再尝试同步；离线时命令留在 outbox，恢复网络后自动补发。 */
+    /**
+     * 本地先落库，再尝试同步；离线时命令留在 outbox，恢复网络后自动补发。
+     *
+     * 保存必须把 [SyncRunner.run] 的结果如实带回界面：离线/可重试只说「已保存在本机」，
+     * 不可重试失败与冲突则给出原因；本地写入与同步本身的异常也要转成提示，不能静默吞掉。
+     */
     private fun mutate(block: suspend () -> Boolean) {
         viewModelScope.launch {
-            if (!block()) return@launch
-            container.refreshTaskWidget()
-            if (container.session.state.value is SessionState.Active) {
-                cache.syncRunner.run()
-                container.refreshTaskWidget()
+            val applied = try {
+                block()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _message.value = ErrorMessages.of(error)
+                return@launch
             }
+            if (!applied) return@launch
+            container.refreshTaskWidget()
+            if (container.session.state.value !is SessionState.Active) return@launch
+            val outcome = try {
+                cache.syncRunner.run()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _message.value = ErrorMessages.of(error)
+                return@launch
+            }
+            container.refreshTaskWidget()
+            syncFeedback(outcome)?.let { _message.value = it }
         }
     }
+
+    /** 保存后的同步结果：成功静默；暂时不可达提示已存本机；失败/冲突给出原因。 */
+    private suspend fun syncFeedback(outcome: SyncOutcome): UiMessage? {
+        if (taskHasConflict()) return UiMessage.code(R.string.sync_conflict_kept_local)
+        return when {
+            outcome is SyncOutcome.Success -> null
+            outcome == SyncOutcome.AuthRequired -> UiMessage.code(R.string.sync_auth_kept_local)
+            ErrorMessages.isTransient(outcome) -> UiMessage.code(R.string.sync_saved_local)
+            outcome is SyncOutcome.Failed -> UiMessage.detail(R.string.sync_failed_kept_local, outcome.code)
+            else -> null
+        }
+    }
+
+    /** 冲突在 outbox 中占位时不随本轮同步消失，需单独识别才能提示用户处理。 */
+    private suspend fun taskHasConflict(): Boolean =
+        cache.repository.observeOutbox().first().any {
+            it.taskKey == taskKey && it.status == OutboxEntity.CONFLICT
+        }
 }

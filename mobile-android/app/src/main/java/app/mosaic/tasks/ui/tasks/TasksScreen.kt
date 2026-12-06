@@ -214,7 +214,12 @@ fun TasksScreen(
         SyncStatusBar(
             syncState = syncState,
             syncing = syncing,
-            pendingCount = visibleOutbox.size,
+            failedCount = visibleOutbox.count {
+                it.status == OutboxEntity.FAILED || it.status == OutboxEntity.CONFLICT
+            },
+            pendingCount = visibleOutbox.count {
+                it.status == OutboxEntity.PENDING || it.status == OutboxEntity.SENDING
+            },
             onOpenOutbox = { showingOutbox = true },
             error = syncError,
             degraded = degraded,
@@ -534,9 +539,10 @@ internal fun OutboxDetailsDialog(operations: List<OutboxEntity>, onDismiss: () -
 }
 
 @Composable
-private fun SyncStatusBar(
+internal fun SyncStatusBar(
     syncState: SyncStateEntity?,
     syncing: Boolean,
+    failedCount: Int,
     pendingCount: Int,
     onOpenOutbox: () -> Unit,
     error: UiMessage?,
@@ -546,6 +552,14 @@ private fun SyncStatusBar(
     val locale = LocalConfiguration.current.locales[0]
     val lastErrorCode = syncState?.lastErrorCode
     val (icon, text, container, content) = when {
+        // 失败与冲突优先：只要 outbox 里有真实错误，就不能再用「待同步」把它们盖住。
+        failedCount > 0 -> SyncBarSpec(
+            Icons.Outlined.ErrorOutline,
+            stringResource(R.string.tasks_sync_attention, failedCount),
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
+
         syncing -> SyncBarSpec(
             Icons.Outlined.Sync,
             stringResource(R.string.tasks_sync_running),
@@ -599,7 +613,8 @@ private fun SyncStatusBar(
         )
     }
 
-    val actionModifier = if (pendingCount > 0) {
+    val openable = failedCount > 0 || pendingCount > 0
+    val actionModifier = if (openable) {
         Modifier.heightIn(min = 48.dp).testTag("outbox_open").clickable(
             onClickLabel = stringResource(R.string.outbox_title),
             role = Role.Button,
@@ -629,7 +644,7 @@ private fun SyncStatusBar(
                     )
                 }
             }
-            if (pendingCount > 0) Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+            if (openable) Icon(Icons.Outlined.ChevronRight, contentDescription = null)
         }
     }
 }

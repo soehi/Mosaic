@@ -99,6 +99,11 @@
     <string name="tasks_sort_by_title">标题</string>
     <string name="tasks_new_task">新建任务</string>
     <string name="tasks_offline_pending">%1$d 条离线修改待同步</string>
+    <string name="tasks_sync_attention">%1$d 条修改同步失败或存在冲突</string>
+    <string name="sync_saved_local">已保存在本机，联网后自动同步</string>
+    <string name="sync_failed_kept_local">同步失败：%1$s，修改已保留在本机</string>
+    <string name="sync_conflict_kept_local">同步失败：与服务器版本存在冲突，修改已保留在本机</string>
+    <string name="sync_auth_kept_local">同步失败：登录状态已过期，修改已保留在本机</string>
     <string name="outbox_title">待同步的修改</string>
     <string name="outbox_empty">所有修改已同步。</string>
     <string name="outbox_task_key">任务 %1$s</string>
