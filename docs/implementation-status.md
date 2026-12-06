@@ -1,5 +1,12 @@
 # Mosaic：实施与验证记录
 
+## Android 小组件默认 2 行 4 列（0.4.3，2026-12-06）
+
+- 根因位置：`mobile-android/app/src/main/res/xml/task_widget_info.xml:6/10` 声明 `minWidth="180dp"`、`targetCellWidth="3"`，默认仅 3 列宽。
+- 改动位置：`task_widget_info.xml:6` `minWidth` 改为 250dp（4 列 = 70dp×4−30dp）、`:10` `targetCellWidth` 改为 4；`minHeight=110dp`/`targetCellHeight=2` 不变；`build.gradle.kts` 版本 26/0.4.3；`deploy/release.json` 与 `deploy/mosaic-mobile-0.4.3-release.apk`。
+- 验收：`assembleRelease` 成功；`aapt2` versionCode 26/0.4.3；`apksigner` 证书 `33486efa…d601`；APK SHA-256 `d01ea927…1d00`。
+- 回滚：覆盖安装 0.4.2 或改回 `deploy/release.json`；无数据迁移。
+
 ## Android 小组件按尺寸自适应（0.4.2，2026-12-06）
 
 - 根因位置：`mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt` 固定渲染 3 行与底部提示，不读取宿主下发的 `OPTION_APPWIDGET_MIN/MAX_HEIGHT/WIDTH`；2 格高度下固定内容（约 165dp）超出可用高度，`widget_status` 被裁切。0.4.1 仅用 `minHeight=180dp` 规避，压回 2 格仍复现。
