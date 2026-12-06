@@ -139,8 +139,8 @@ public static class V2State
     public static async Task<CurrentItemDto> CurrentAsync(SqliteConnection connection, SqliteTransaction? tx, string userId, string kind, string key, CancellationToken token)
     {
         var current = await connection.SingleAsync(tx,
-            "SELECT server_revision,deleted,payload_json,task_version FROM sync_items WHERE user_id=$user AND kind=$kind AND item_key=$key",
-            r => new { Revision = r.Long("server_revision"), Deleted = r.Flag("deleted"), Payload = r.NullableStr("payload_json"), Version = r.IsDBNull(r.GetOrdinal("task_version")) ? (long?)null : r.Long("task_version") }, token,
+            "SELECT server_revision,deleted,payload_json FROM sync_items WHERE user_id=$user AND kind=$kind AND item_key=$key",
+            r => new { Revision = r.Long("server_revision"), Deleted = r.Flag("deleted"), Payload = r.NullableStr("payload_json") }, token,
             ("$user", userId), ("$kind", kind), ("$key", key)).ConfigureAwait(false);
         if (current is null) throw new ApiException(404, "sync.item_not_found", "项目从未存在。");
         var payload = Parse(current.Payload);
@@ -149,7 +149,7 @@ public static class V2State
             "SELECT id,task_id,sha256,size_bytes,file_name,deleted,server_revision,added_at_utc FROM attachments WHERE user_id=$user AND task_id=$task ORDER BY id",
             r => new AttachmentRef(r.Str("id"), r.NullableStr("task_id"), r.Str("file_name"), r.Long("size_bytes"), r.Str("sha256"), r.NullableStr("added_at_utc") ?? "1970-01-01T00:00:00.0000000Z", r.Long("server_revision"), r.Flag("deleted")), token,
             ("$user", userId), ("$task", taskId)).ConfigureAwait(false);
-        return new(kind, key, current.Revision, current.Deleted, payload, attachments, current.Version);
+        return new(kind, key, current.Revision, current.Deleted, payload, attachments);
     }
 
 }

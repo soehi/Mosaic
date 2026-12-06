@@ -47,7 +47,7 @@ public sealed class SyncV2Tests
     }
 
     [Fact]
-    public async Task Task_writes_stop_archiving_versions_and_legacy_versions_stay_readable()
+    public async Task Task_writes_no_longer_archive_versions_and_version_queries_are_gone()
     {
         await using var server = await TestServerHost.StartAsync();
         var token = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
@@ -60,57 +60,61 @@ public sealed class SyncV2Tests
         Assert.DoesNotContain("taskVersions", features);
         Assert.Contains("stream", features);
 
-        // 第一次写入：新任务没有可递增的版本，回执字段保留为 null，历史表不新增行。
+        // 新写入不再输出 taskVersion，也不写历史表。
         var created = await server.PostAsync("/v1/sync/changes",
             Command(key, Guid.NewGuid().ToString("N"), 0, TaskPayload(id, "新任务")), token);
         Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
         var createdBody = await TestServerHost.JsonAsync(created);
-        Assert.Equal(JsonValueKind.Null, createdBody.GetProperty("change").GetProperty("taskVersion").ValueKind);
+        Assert.False(createdBody.GetProperty("change").TryGetProperty("taskVersion", out _));
         Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_task_versions")));
 
-        // 模拟 N14 之前的安装：当前项停在版本 6，历史表留有 6 个版本（旧 Retention=4 已裁剪到 3..6 之外的场景也应继续可读）。
+        // 快照 JSON 整体不再包含 taskVersion。
+        var snapshot = await server.PostAsync("/v1/sync/snapshots", new { deviceId = "desktop-a" }, token);
+        Assert.Equal(HttpStatusCode.OK, snapshot.StatusCode);
+        var snapshotBody = await TestServerHost.JsonAsync(snapshot);
+        Assert.DoesNotContain("taskVersion", snapshotBody.GetRawText());
+
+        // 既有历史行只读保留：手工插入旧版本行后，代码既不读取也不裁剪。
         var userId = (string)(await ScalarAsync(server, $"SELECT user_id FROM sync_items WHERE item_key='{storedKey}'"))!;
-        for (var version = 1; version <= 6; version++)
-        {
-            await ExecuteSqlAsync(server, """
-                INSERT INTO sync_task_versions(user_id,task_key,version,server_revision,deleted,payload_json,attachments_json)
-                VALUES($user,$key,$version,$revision,0,$payload,'[]')
-                """, ("$user", userId), ("$key", storedKey), ("$version", (long)version), ("$revision", (long)version),
-                ("$payload", JsonSerializer.Serialize(TaskPayload(id, $"历史 {version}", version))));
-        }
-        await ExecuteSqlAsync(server, "UPDATE sync_items SET task_version=6 WHERE user_id=$user AND kind='task' AND item_key=$key",
-            ("$user", userId), ("$key", storedKey));
+        await ExecuteSqlAsync(server, """
+            INSERT INTO sync_task_versions(user_id,task_key,version,server_revision,deleted,payload_json,attachments_json)
+            VALUES($user,$key,6,6,0,$payload,'[]')
+            """, ("$user", userId), ("$key", storedKey), ("$payload", JsonSerializer.Serialize(TaskPayload(id, "历史 6", 6))));
 
-        // 新写入沿用既有版本号而不递增；既不插入也不裁剪历史表。
-        var write = await server.PostAsync("/v1/sync/changes",
-            Command(key, Guid.NewGuid().ToString("N"), 1, TaskPayload(id, "冻结后", 2), clientRevision: 2), token);
-        Assert.True(write.IsSuccessStatusCode, await write.Content.ReadAsStringAsync());
-        var writeBody = await TestServerHost.JsonAsync(write);
-        Assert.Equal(6, writeBody.GetProperty("change").GetProperty("taskVersion").GetInt64());
-        Assert.Equal(6, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_task_versions")));
-        Assert.Equal(6, Convert.ToInt64(await ScalarAsync(server, $"SELECT task_version FROM sync_items WHERE item_key='{storedKey}'")));
-
-        // 既有历史行仍可读，且不再因保留策略被裁剪。
-        for (var version = 1; version <= 6; version++)
-        {
-            var history = await server.GetAsync($"/v1/sync/items/task/{key}?version={version}", token);
-            Assert.Equal(HttpStatusCode.OK, history.StatusCode);
-            var item = (await TestServerHost.JsonAsync(history)).GetProperty("item");
-            Assert.Equal(version, item.GetProperty("taskVersion").GetInt64());
-            Assert.Equal($"历史 {version}", item.GetProperty("payload").GetProperty("title").GetString());
-        }
-
-        // 不再记录的新版本按原语义 404。
-        var missing = await server.GetAsync($"/v1/sync/items/task/{key}?version=7", token);
-        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-        var missingBody = await TestServerHost.JsonAsync(missing);
-        Assert.Equal("sync.task_version_not_found", missingBody.GetProperty("code").GetString());
-        Assert.Equal("没有该版本的历史记录。", missingBody.GetProperty("message").GetString());
+        // ?version=N 端点已删除，统一返回 404。
+        var versionQuery = await server.GetAsync($"/v1/sync/items/task/{key}?version=1", token);
+        Assert.Equal(HttpStatusCode.NotFound, versionQuery.StatusCode);
+        Assert.Equal("sync.item_not_found", (await TestServerHost.JsonAsync(versionQuery)).GetProperty("code").GetString());
 
         var other = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
         Assert.Equal(HttpStatusCode.NotFound, (await server.GetAsync($"/v1/sync/items/task/{key}?version=6", other)).StatusCode);
-        Assert.Equal(6, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_task_versions")));
-        Assert.Equal(2, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_changes")));
+        // 只读：既有行仍在，且写入未新增历史行。
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_task_versions")));
+    }
+
+    [Fact]
+    public async Task Task_version_query_is_removed_for_every_value()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var token = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
+        var id = Guid.NewGuid();
+        var key = $"task.{id}";
+        var created = await server.PostAsync("/v1/sync/changes",
+            Command(key, Guid.NewGuid().ToString("N"), 0, TaskPayload(id)), token);
+        Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+
+        foreach (var path in new[]
+        {
+            $"/v1/sync/items/task/{key}?version=1",
+            $"/v1/sync/items/task/{key}?version=abc",
+            $"/v1/sync/items/task/{key}?version=0",
+            $"/v1/sync/items/setting/theme?version=1"
+        })
+        {
+            var response = await server.GetAsync(path, token);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("sync.item_not_found", (await TestServerHost.JsonAsync(response)).GetProperty("code").GetString());
+        }
     }
 
     [Fact]
@@ -138,39 +142,13 @@ public sealed class SyncV2Tests
             Assert.Empty(body.GetProperty("changes").EnumerateArray());
             Assert.Equal("1", body.GetProperty("ackCursor").GetString());
             Assert.Equal(1, body.GetProperty("change").GetProperty("serverRevision").GetInt64());
-            Assert.Equal(JsonValueKind.Null, body.GetProperty("change").GetProperty("taskVersion").ValueKind);
+            Assert.False(body.GetProperty("change").TryGetProperty("taskVersion", out _));
             Assert.False(string.IsNullOrEmpty(body.GetProperty("epoch").GetString()));
         }
 
         Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_changes")));
         Assert.Equal(2, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_commands")));
         Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_task_versions")));
-    }
-
-    [Fact]
-    public async Task Task_version_query_rejects_non_numeric_and_non_task_kind()
-    {
-        await using var server = await TestServerHost.StartAsync();
-        var token = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
-        var id = Guid.NewGuid();
-        var key = $"task.{id}";
-        var created = await server.PostAsync("/v1/sync/changes",
-            Command(key, Guid.NewGuid().ToString("N"), 0, TaskPayload(id)), token);
-        Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
-
-        foreach (var path in new[]
-        {
-            $"/v1/sync/items/task/{key}?version=abc",
-            $"/v1/sync/items/task/{key}?version=0",
-            $"/v1/sync/items/task/{key}?version=",
-            $"/v1/sync/items/setting/theme?version=1"
-        })
-        {
-            var response = await server.GetAsync(path, token);
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            var body = await TestServerHost.JsonAsync(response);
-            Assert.Equal("sync.invalid_task_version", body.GetProperty("code").GetString());
-        }
     }
 
     [Fact]

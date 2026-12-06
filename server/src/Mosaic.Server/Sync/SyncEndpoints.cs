@@ -19,7 +19,7 @@ public static class SyncEndpoints
                 protocol = 2, minClientProtocol = 2, epoch = state.Epoch,
                 migrationState = SyncService.MigrationStateForWire(state.MigrationState),
                 migrationStateDetail = state.MigrationState,
-                // N14：taskVersions 能力已撤下；GET ?version=N 端点与既有历史行保持可读。
+                // N21：任务版本历史已移除；taskVersions 能力与 GET ?version=N 端点都不再提供。
                 features = new[] { "commands", "reconcile", "materializedSnapshots", "attachmentVersions", "legacyRead", "stream" },
                 legacyWritesAccepted = false, serverVersion = HealthEndpoints.Version,
             });
@@ -72,8 +72,8 @@ public static class SyncEndpoints
                 receipt,
                 cursor = result.AckCursor,
                 ackCursor = result.AckCursor,
-                changes = result.Changes.Select(c => (object)new { c.Cursor, c.ServerRevision, revision = c.ServerRevision, c.Kind, c.Key, c.Deleted, c.Payload, c.DeviceId, c.CreatedAt, c.OriginOperationId, c.Epoch, c.TaskVersion }).ToArray(),
-                change = new { cursor = result.AckCursor, serverRevision = result.Change.ServerRevision, revision = result.Change.ServerRevision, kind = result.Change.Kind, key = result.Change.Key, deleted = result.Change.Deleted, payload = result.Change.Payload, attachments = result.Change.Attachments, taskVersion = result.Change.TaskVersion },
+                changes = result.Changes.Select(c => (object)new { c.Cursor, c.ServerRevision, revision = c.ServerRevision, c.Kind, c.Key, c.Deleted, c.Payload, c.DeviceId, c.CreatedAt, c.OriginOperationId, c.Epoch }).ToArray(),
+                change = new { cursor = result.AckCursor, serverRevision = result.Change.ServerRevision, revision = result.Change.ServerRevision, kind = result.Change.Kind, key = result.Change.Key, deleted = result.Change.Deleted, payload = result.Change.Payload, attachments = result.Change.Attachments },
                 epoch = result.Epoch ?? result.Changes.LastOrDefault()?.Epoch,
             });
         });
@@ -95,24 +95,10 @@ public static class SyncEndpoints
         app.MapGet("/v1/sync/items/{kind}/{key}", async (string kind, string key, HttpContext http, SessionService sessions, SyncService sync, CancellationToken token) =>
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
-            // 框架默认的 long? 绑定会把 ?version=abc 变成通用 400 且没有业务错误码，
-            // 这里显式解析，保证非法值与非 task kind 都返回 sync.invalid_task_version。
-            long? version = null;
-            if (http.Request.Query.TryGetValue("version", out var raw))
-            {
-                if (raw.Count != 1
-                    || !long.TryParse(raw[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
-                    || kind != V2Validation.TaskKind
-                    || parsed < 1)
-                    throw new ApiException(400, "sync.invalid_task_version", "任务版本号必须是正整数。");
-                version = parsed;
-            }
-            if (version is { } number)
-            {
-                var historical = await sync.TaskVersionAsync(user.Id, key, number, token).ConfigureAwait(false)
-                    ?? throw new ApiException(404, "sync.task_version_not_found", "没有该版本的历史记录。");
-                return Results.Ok(new { item = historical });
-            }
+            // N21：任务版本历史端点已删除。?version=N 不再支持，统一按“版本查询已移除”返回 404，
+            // 避免旧客户端把它当作仍可读取历史的契约。
+            if (http.Request.Query.ContainsKey("version"))
+                throw new ApiException(404, "sync.item_not_found", "任务版本历史已移除。");
             var item = await sync.CurrentItemAsync(user.Id, kind, key, token).ConfigureAwait(false)
                 ?? throw new ApiException(404, "sync.item_not_found", "项目从未存在。");
             var epoch = await sync.EpochAsync(user.Id, token).ConfigureAwait(false);
@@ -173,7 +159,7 @@ public static class SyncEndpoints
     {
         operationId = r.OperationId, requestSha256 = r.RequestSha256, outcome = r.Outcome,
         serverRevision = r.ServerRevision, cursor = r.AckCursor, ackCursor = r.AckCursor,
-        change = new { cursor = r.Cursor, r.Change.ServerRevision, revision = r.Change.ServerRevision, r.Change.Kind, r.Change.Key, r.Change.Deleted, r.Change.Payload, r.Change.Attachments, r.Change.TaskVersion },
-        changes = r.Changes.Select(c => (object)new { c.Cursor, c.ServerRevision, revision = c.ServerRevision, c.Kind, c.Key, c.Deleted, c.Payload, c.DeviceId, c.CreatedAt, c.OriginOperationId, c.Epoch, c.TaskVersion }).ToArray(),
+        change = new { cursor = r.Cursor, r.Change.ServerRevision, revision = r.Change.ServerRevision, r.Change.Kind, r.Change.Key, r.Change.Deleted, r.Change.Payload, r.Change.Attachments },
+        changes = r.Changes.Select(c => (object)new { c.Cursor, c.ServerRevision, revision = c.ServerRevision, c.Kind, c.Key, c.Deleted, c.Payload, c.DeviceId, c.CreatedAt, c.OriginOperationId, c.Epoch }).ToArray(),
     };
 }

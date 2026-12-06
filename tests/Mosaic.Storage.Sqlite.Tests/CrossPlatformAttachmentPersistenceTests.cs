@@ -101,7 +101,7 @@ public sealed class CrossPlatformAttachmentPersistenceTests
                 deleted = false, baseServerRevision = 0, clientRevision = 2, clientOperationId = pending.OperationId,
             });
             Assert.True((await tasks.SyncStore.FreezePendingCommandAsync(pending.OperationId, command, "account")).IsSuccess);
-            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 5, 1)).IsSuccess);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 5)).IsSuccess);
 
             var exported = Assert.Single((await tasks.Sync.ExportAsync()).Value);
             Assert.Equal(5, Assert.Single(exported.Attachments).ServerRevision);
@@ -271,7 +271,7 @@ public sealed class CrossPlatformAttachmentPersistenceTests
                 attachments = new[] { new { id = first.ToString("D"), baseServerRevision = 4, deleted = true } },
             });
             Assert.True((await tasks.SyncStore.FreezePendingCommandAsync(pending.OperationId, command, "account")).IsSuccess);
-            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 6, 1)).IsSuccess);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 6)).IsSuccess);
 
             var exported = Assert.Single((await tasks.Sync.ExportAsync()).Value);
             var remaining = Assert.Single(exported.Attachments);

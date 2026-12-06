@@ -1,3 +1,4 @@
+using Mosaic.Auth.Contracts;
 using Mosaic.Auth.Core;
 using Mosaic.Auth.Http;
 using Mosaic.Auth.Windows;
@@ -66,7 +67,6 @@ internal sealed class ModuleRuntimeContext(
     internal AuthModule? Auth { get; set; }
     internal HttpSyncModule? SyncTransport { get; set; }
     internal SyncModule? Sync { get; set; }
-    internal ITaskVersionApi TaskVersions => new TaskVersionBridge(() => Sync?.TaskVersions);
     internal WindowsMaintenanceService? Maintenance { get; set; }
     internal IApplicationLifecycle? Lifecycle { get; init; }
 }
@@ -109,7 +109,7 @@ internal static class BuiltInModuleCatalog
                 context.Settings?.Api,
                 context.Repository?.TransferRepository,
                 context.Repository?.AttachmentRepository,
-                Path.Combine(context.Paths.Root, "Attachments"), context.TaskVersions));
+                Path.Combine(context.Paths.Root, "Attachments")));
             return context.Tasks;
         }),
         [TasksUiModule.Definition.Id] = new(TasksUiModule.Definition, context =>
@@ -119,7 +119,10 @@ internal static class BuiltInModuleCatalog
                 context.Dispatcher,
                 context.Dialogs,
                 context.Diagnostics,
-                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments, Versions: context.TaskVersions));
+                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments,
+                RefreshBeforeEdit: token => context.Sync?.Api.SynchronizeAsync(token) ?? Task.CompletedTask,
+                CanRefreshBeforeEdit: () => context.Sync?.Api is not null
+                    && context.Auth?.Api.State is { Status: AuthStatus.SignedIn, Server: not null }));
             context.FloatingFactory=module.FloatingFactory;
             context.DetachSource=module.DetachSource;
             context.CompanionFactory = module.CompanionFactory;

@@ -35,7 +35,7 @@ public sealed record SyncAttachmentManifest(IReadOnlyList<SyncAttachmentManifest
 public sealed record SyncAttachmentUploadResult(bool Duplicate);
 public sealed record SyncCommand(int Protocol, string DeviceId, string Kind, string Key, JsonElement? Payload, bool Deleted,
     long BaseServerRevision, long ClientRevision, string ClientOperationId, string IdempotencyKey, JsonElement? BaseProof, IReadOnlyList<SyncAttachmentChange> Attachments);
-public sealed record SyncAuthoritative(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<SyncAttachmentRef> Attachments, long Revision = 0, long? TaskVersion = null)
+public sealed record SyncAuthoritative(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<SyncAttachmentRef> Attachments, long Revision = 0)
 {
     public IReadOnlyList<SyncAttachmentRef> AttachmentList => Attachments ?? [];
 }
@@ -58,7 +58,7 @@ public sealed record SyncMigrationConflict(string Kind, string Key, long BaseSer
     string? Source, string? Provenance, string ConflictId, JsonElement? LocalIntent, long? LocalClientRevision);
 public interface ISyncTransport
 {
-    Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint endpoint, string accessToken, Guid taskId, long? version, CancellationToken cancellationToken = default) =>
+    Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint endpoint, string accessToken, Guid taskId, CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult<SyncItemResponse>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持按任务读取。")));
     Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken cancellationToken = default);

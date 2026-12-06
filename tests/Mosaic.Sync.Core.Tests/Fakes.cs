@@ -336,13 +336,13 @@ internal sealed class FakeSyncStore : ILocalSyncStore
         if (index >= 0) Pending[index] = Pending[index] with { FrozenCommandJson = commandJson, FrozenAccount = account };
         return Task.FromResult(OperationResult.Success());
     }
-    public Task<OperationResult> MarkPushedAsync(string operationId, long revision, long? taskVersion, CancellationToken cancellationToken = default)
+    public Task<OperationResult> MarkPushedAsync(string operationId, long revision, CancellationToken cancellationToken = default)
     {
         var pending = Pending.FirstOrDefault(item => item.OperationId == operationId);
         if (pending is null) return Task.FromResult(OperationResult.Success());
         Pending.RemoveAll(item => item.OperationId == operationId);
         var index = Records.FindIndex(record => "task." + record.Task.Id == pending.Key);
-        if (index >= 0) Records[index] = Records[index] with { ServerRevision = revision, TaskVersion = taskVersion };
+        if (index >= 0) Records[index] = Records[index] with { ServerRevision = revision };
         Cursor = revision;
         return Task.FromResult(OperationResult.Success());
     }

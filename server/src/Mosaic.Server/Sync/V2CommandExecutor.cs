@@ -57,7 +57,7 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
                         current = new
                         {
                             kind = current.Kind, key = current.Key, serverRevision = current.ServerRevision,
-                            deleted = current.Deleted, payload = current.Payload, attachments = current.Attachments, taskVersion = current.TaskVersion,
+                            deleted = current.Deleted, payload = current.Payload, attachments = current.Attachments,
                         },
                     });
                 }
@@ -67,43 +67,39 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
             var changes = await AttachmentsAsync(connection, tx, userId, command, previous?.ServerRevision ?? 0, mainRevision, ct).ConfigureAwait(false);
             var payload = command.Deleted ? null : command.Payload.GetRawText();
             var now = clock.GetUtcNow().ToUnixTimeSeconds();
-            long? taskVersion = null;
             if (command.Kind == V2Validation.TaskKind)
             {
                 var current = previous is null ? null : await V2State.CurrentAsync(connection, tx, userId, command.Kind, command.Key!, ct).ConfigureAwait(false);
                 if (current is not null && current.Deleted == command.Deleted && changes.Count == 0 &&
-                    (command.Deleted || TaskVersionHistory.HasSameContent(current.Payload.GetValueOrDefault(), command.Payload)))
+                    (command.Deleted || HasSameContent(current.Payload.GetValueOrDefault(), command.Payload)))
                 {
                     var cursor = current.ServerRevision.ToString(CultureInfo.InvariantCulture);
                     var unchanged = new V2Receipt(operationId, digest, "applied", current.ServerRevision, cursor, cursor, current, [], Epoch: state.Epoch);
                     await ReadProofAsync(connection, tx, userId, deviceId, command, current.ServerRevision, current.Payload?.GetRawText(), ct).ConfigureAwait(false);
                     return await SaveReceiptAsync(connection, tx, userId, deviceId, command, unchanged, now, ct).ConfigureAwait(false);
                 }
-                // N14：任务版本存档已停用。taskVersion 字段保留在协议里，但不再为新写入递增，
-                // 既有项沿用原值，新任务保持 null（缺失时旧客户端按 null 兼容）。
-                taskVersion = current?.TaskVersion;
             }
+            // N21：任务版本历史已整体移除。sync_items/sync_changes 的 task_version 列保留（只读），
+            // 写入不再携带该列：既有行沿用原值，新行为 null；快照、回执与增量均不再输出 taskVersion。
             await connection.ExecuteAsync(tx, """
-                INSERT INTO sync_items(user_id,kind,item_key,server_revision,payload_json,deleted,client_revision,device_id,updated_at,origin_operation_id,schema_version,task_version)
-                VALUES($user,$kind,$key,$mainRevision,$payload,$deleted,$client,$device,$now,$operation,2,$taskVersion)
+                INSERT INTO sync_items(user_id,kind,item_key,server_revision,payload_json,deleted,client_revision,device_id,updated_at,origin_operation_id,schema_version)
+                VALUES($user,$kind,$key,$mainRevision,$payload,$deleted,$client,$device,$now,$operation,2)
                 ON CONFLICT(user_id,kind,item_key) DO UPDATE SET
                     server_revision=excluded.server_revision,payload_json=excluded.payload_json,
                     deleted=excluded.deleted,client_revision=excluded.client_revision,device_id=excluded.device_id,
-                    updated_at=excluded.updated_at,origin_operation_id=excluded.origin_operation_id,schema_version=2,
-                    task_version=excluded.task_version
+                    updated_at=excluded.updated_at,origin_operation_id=excluded.origin_operation_id,schema_version=2
                 """, ct, ("$user", userId), ("$kind", command.Kind), ("$key", command.Key), ("$mainRevision", mainRevision),
                 ("$payload", payload), ("$deleted", command.Deleted ? 1 : 0), ("$client", command.ClientRevision),
-                ("$device", deviceId), ("$now", now), ("$operation", operationId), ("$taskVersion", taskVersion)).ConfigureAwait(false);
+                ("$device", deviceId), ("$now", now), ("$operation", operationId)).ConfigureAwait(false);
             await connection.ExecuteAsync(tx, """
-                INSERT INTO sync_changes(user_id,server_revision,kind,item_key,deleted,payload_json,device_id,created_at,epoch,origin_operation_id,schema_version,task_version)
-                VALUES($user,$mainRevision,$kind,$key,$deleted,$payload,$device,$now,$epoch,$operation,2,$taskVersion)
+                INSERT INTO sync_changes(user_id,server_revision,kind,item_key,deleted,payload_json,device_id,created_at,epoch,origin_operation_id,schema_version)
+                VALUES($user,$mainRevision,$kind,$key,$deleted,$payload,$device,$now,$epoch,$operation,2)
                 """, ct, ("$user", userId), ("$mainRevision", mainRevision), ("$kind", command.Kind), ("$key", command.Key),
-                ("$deleted", command.Deleted ? 1 : 0), ("$payload", payload), ("$device", deviceId), ("$now", now), ("$epoch", state.Epoch), ("$operation", operationId), ("$taskVersion", taskVersion)).ConfigureAwait(false);
+                ("$deleted", command.Deleted ? 1 : 0), ("$payload", payload), ("$device", deviceId), ("$now", now), ("$epoch", state.Epoch), ("$operation", operationId)).ConfigureAwait(false);
             await V2State.RecordProgressAsync(connection, tx, userId, deviceId, mainRevision, now, ct).ConfigureAwait(false);
             await ReadProofAsync(connection, tx, userId, deviceId, command, mainRevision, payload, ct).ConfigureAwait(false);
-            changes.Add(new PageChange(mainRevision.ToString(CultureInfo.InvariantCulture), mainRevision, command.Kind!, command.Key!, command.Deleted, command.Deleted ? null : command.Payload, deviceId, TimeFormat.Iso(now), operationId, state.Epoch, taskVersion));
+            changes.Add(new PageChange(mainRevision.ToString(CultureInfo.InvariantCulture), mainRevision, command.Kind!, command.Key!, command.Deleted, command.Deleted ? null : command.Payload, deviceId, TimeFormat.Iso(now), operationId, state.Epoch));
             var ack = changes[^1].Cursor;
-            // N14：不再调用 TaskVersionHistory.RecordAsync，既不插入也不裁剪 sync_task_versions。
             var currentItem = await V2State.CurrentAsync(connection, tx, userId, command.Kind!, command.Key!, ct).ConfigureAwait(false);
             var result = new V2Receipt(operationId, digest, "applied", mainRevision, ack, ack, currentItem, changes, Epoch: state.Epoch);
             return await SaveReceiptAsync(connection, tx, userId, deviceId, command, result, now, ct).ConfigureAwait(false);
@@ -263,6 +259,61 @@ public sealed class V2CommandExecutor(Database database, TimeProvider timeProvid
         new(revision.ToString(CultureInfo.InvariantCulture), revision, "attachment", item.Id, deleted,
             JsonSerializer.SerializeToElement(new { item.Id, item.TaskId, item.FileName, item.SizeBytes, item.Sha256, addedAtUtc = TimeFormat.Iso(item.CreatedAt) }, V2Json.Options),
             V2Validation.DeviceId(command.DeviceId), TimeFormat.Iso(item.UpdatedAt), V2Validation.OperationId(command.ClientOperationId, "clientOperationId"), "v2");
+
+    // N21：版本历史移除后，重复写入判等（内容未变则回放原回执）仍需忽略 revision/时间戳等
+    // 每次写入都会变化的字段，因此把原先 TaskVersionHistory 内的规整逻辑收进命令执行器。
+    private static bool HasSameContent(JsonElement current, JsonElement submitted)
+    {
+        if (current.ValueKind != JsonValueKind.Object || submitted.ValueKind != JsonValueKind.Object)
+            return JsonElement.DeepEquals(current, submitted);
+        return JsonElement.DeepEquals(Content(current), Content(submitted));
+    }
+
+    private static JsonElement Content(JsonElement payload)
+    {
+        var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var field in payload.EnumerateObject())
+        {
+            if (field.Name is "revision" or "updatedAtUtc" or "attachmentCount" or "hasAttachments") continue;
+            fields[field.Name] = field.Name switch
+            {
+                "id" => NormalizeId(field.Value),
+                "createdAtUtc" or "completedAtUtc" or "archivedAtUtc" or "restoredAtUtc" => NormalizeDate(field.Value),
+                "attachments" when field.Value.ValueKind == JsonValueKind.Array => JsonSerializer.SerializeToElement(
+                    field.Value.EnumerateArray().Select(AttachmentContent)
+                        .OrderBy(attachment => attachment.GetProperty("id").GetString(), StringComparer.Ordinal)),
+                _ => field.Value,
+            };
+        }
+        var nullValue = V2State.Parse(null);
+        foreach (var date in new[] { "completedAtUtc", "archivedAtUtc", "restoredAtUtc" }) fields.TryAdd(date, nullValue);
+        fields.TryAdd("attachments", JsonSerializer.SerializeToElement(Array.Empty<object>()));
+        return JsonSerializer.SerializeToElement(fields);
+    }
+
+    private static JsonElement AttachmentContent(JsonElement value)
+    {
+        var fields = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var field in value.EnumerateObject())
+        {
+            if (field.Name == "serverRevision") continue;
+            fields[field.Name] = field.Name switch
+            {
+                "id" or "taskId" => NormalizeId(field.Value),
+                "addedAtUtc" => NormalizeDate(field.Value),
+                _ => field.Value,
+            };
+        }
+        return JsonSerializer.SerializeToElement(fields);
+    }
+
+    private static JsonElement NormalizeId(JsonElement value) =>
+        value.ValueKind == JsonValueKind.String && Guid.TryParse(value.GetString(), out var id)
+            ? JsonSerializer.SerializeToElement(id.ToString("D")) : value;
+
+    private static JsonElement NormalizeDate(JsonElement value) =>
+        value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date)
+            ? JsonSerializer.SerializeToElement(date.UtcDateTime) : value;
 
 }
 

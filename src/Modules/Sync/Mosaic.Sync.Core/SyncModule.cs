@@ -63,7 +63,7 @@ public sealed class SyncModule : IModuleActivation
         _streamClient = dependencies.Transport as ISyncStreamClient;
         _store = dependencies.Store;
         _service = new(dependencies.Auth, dependencies.Transport, dependencies.Store, _clock, dependencies.Settings, dependencies.SettingsRestore, dependencies.SettingsValidator, dependencies.Tasks);
-        _api = new GuardedSyncApi(_service, dependencies.Gate, dependencies.Diagnostics, _options);
+        _api = new GuardedSyncApi(_service, dependencies.Gate, dependencies.Diagnostics);
     }
 
     public static ModuleManifest Definition { get; } = new(
@@ -75,7 +75,6 @@ public sealed class SyncModule : IModuleActivation
     public ModuleManifest Manifest => Definition;
 
     public ISyncApi Api => _api;
-    public ITaskVersionApi TaskVersions => _api;
 
     public async Task ActivateAsync(CancellationToken cancellationToken = default)
     {

@@ -36,7 +36,7 @@
     <sys:String x:Key="Tasks.Editor.New">新建任务</sys:String>
     <sys:String x:Key="Tasks.Editor.Details">任务详情</sys:String>
     <sys:String x:Key="Tasks.Editor.EmptyMetadata">记录一个想法，开始下一步。</sys:String>
-    <sys:String x:Key="Tasks.Editor.Created">创建于 {0}  ·  版本 {1}</sys:String>
+    <sys:String x:Key="Tasks.Editor.Created">创建于 {0}</sys:String>
     <sys:String x:Key="Tasks.Editor.Limit">{0} · 最多 {1:N0} 个字符</sys:String>
     <sys:String x:Key="Tasks.Editor.TitleRequiredError">请输入任务标题。</sys:String>
     <sys:String x:Key="Tasks.Editor.TitleMaxError">标题最多 {0:N0} 个字符。</sys:String>

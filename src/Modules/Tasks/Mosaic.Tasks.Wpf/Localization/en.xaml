@@ -36,7 +36,7 @@
     <sys:String x:Key="Tasks.Editor.New">New task</sys:String>
     <sys:String x:Key="Tasks.Editor.Details">Task details</sys:String>
     <sys:String x:Key="Tasks.Editor.EmptyMetadata">Capture an idea and start the next step.</sys:String>
-    <sys:String x:Key="Tasks.Editor.Created">Created {0}  ·  Version {1}</sys:String>
+    <sys:String x:Key="Tasks.Editor.Created">Created {0}</sys:String>
     <sys:String x:Key="Tasks.Editor.Limit">{0} · up to {1:N0} characters</sys:String>
     <sys:String x:Key="Tasks.Editor.TitleRequiredError">Enter a task title.</sys:String>
     <sys:String x:Key="Tasks.Editor.TitleMaxError">Title can be at most {0:N0} characters.</sys:String>

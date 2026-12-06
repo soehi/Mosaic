@@ -12,7 +12,10 @@ public sealed record TasksUiDependencies(
     IDiagnosticSink Diagnostics,
     Mosaic.Settings.Contracts.ISettingsCore? Settings = null,
     ITaskChangeSource? Changes = null, IFloatingDetachSource? Detach = null,
-    ITaskAttachmentApi? Attachments = null, ITaskVersionApi? Versions = null);
+    ITaskAttachmentApi? Attachments = null,
+    // N21：编辑前刷新入口。桌面组合根注入既有同步拉取；为空时直接读本地。
+    Func<CancellationToken, Task>? RefreshBeforeEdit = null,
+    Func<bool>? CanRefreshBeforeEdit = null);
 
 public sealed class TasksUiModule(TasksUiDependencies dependencies) : IModuleActivation, IUiModule
 {

@@ -239,7 +239,6 @@ Mosaic.Tasks.Contracts.ITaskChangeSource
 Mosaic.Tasks.Contracts.ITaskCreateOnceApi
 Mosaic.Tasks.Contracts.ITaskSyncApi
 Mosaic.Tasks.Contracts.ITaskTransferApi
-Mosaic.Tasks.Contracts.ITaskVersionApi
 Mosaic.Tasks.Contracts.ITasksApi
 Mosaic.Tasks.Contracts.RemoveTaskAttachmentRequest
 Mosaic.Tasks.Contracts.SetTaskArchivedRequest

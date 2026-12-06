@@ -259,65 +259,6 @@ public sealed class SyncV2ServiceTests
     }
 
     [Fact]
-    public async Task Refresh_item_not_found_allows_editing()
-    {
-        // 从未上传过的本地任务：服务端 GET 返回 404 sync.item_not_found，本地是权威，放行编辑。
-        var store = new Store(); await store.AddAsync();
-        var transport = new Transport
-        {
-            ItemResult = OperationResult<SyncItemResponse>.Failure(new("sync.item_not_found", "项目从未存在。")),
-        };
-        var service = Create(store, transport);
-        var result = await service.RefreshTaskForEditAsync(Id);
-        Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.False(result.Value);
-    }
-
-    [Fact]
-    public async Task Refresh_deleted_tombstone_blocks_editing()
-    {
-        // 服务端已删除（200 + deleted=true 墓碑）仍阻止编辑，给出独立的“已在其他设备删除”错误码。
-        var store = new Store(); await store.AddAsync();
-        var transport = new Transport
-        {
-            ItemResult = OperationResult<SyncItemResponse>.Success(
-                new SyncItemResponse(new SyncAuthoritative("task", "task." + Id.ToString("D"), 2, true, null, [], 2), "epoch")),
-        };
-        var service = Create(store, transport);
-        var result = await service.RefreshTaskForEditAsync(Id);
-        Assert.False(result.IsSuccess);
-        Assert.Equal("sync.item_deleted", result.Error!.Code);
-    }
-
-    [Fact]
-    public async Task Refresh_for_edit_respects_pending_outbox_and_records_conflict()
-    {
-        // 编辑前刷新不得用服务端投影覆盖尚未送达的本地编辑：仍有待发 outbox 且服务端版本更高时，
-        // 只记一条冲突、保留本地任务投影，并返回 true（有更新）阻止用户基于旧基线编辑。
-        var store = new Store(); await store.AddAsync();
-        var serverTask = JsonSerializer.SerializeToElement(new
-        {
-            id = Id, title = "服务端任务", notes = "", isCompleted = false,
-            createdAtUtc = "1970-01-01T00:00:00Z", updatedAtUtc = "1970-01-01T00:00:00Z", revision = 2,
-            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
-        }, SyncCanonicalJson.Options);
-        var transport = new Transport
-        {
-            ItemResult = OperationResult<SyncItemResponse>.Success(new SyncItemResponse(
-                new SyncAuthoritative("task", "task." + Id.ToString("D"), 2, false, serverTask, [], 2), "epoch")),
-        };
-        var service = Create(store, transport);
-        var result = await service.RefreshTaskForEditAsync(Id);
-
-        Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.True(result.Value);                                  // 服务端更高版本 → 阻止基于旧基线编辑
-        Assert.Empty(store.AppliedCurrent);                         // 未强制重投影
-        Assert.Equal(1, (await store.ConflictsAsync()).Value);      // 记一条冲突
-        var kept = Assert.Single((await store.ListItemsAsync()).Value);
-        Assert.Equal("离线任务", kept.Task.Title);                   // 本地待发编辑未被覆盖
-    }
-
-    [Fact]
     public void Golden_request_digest_matches_contract()
     {
         using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
@@ -1186,7 +1127,6 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult<RestoreSummary>> DownloadAndReplaceAsync() => (Task<OperationResult<RestoreSummary>>)inner.GetType().GetMethod("DownloadAndReplaceAsync")!.Invoke(inner, [CancellationToken.None])!;
         public Task<OperationResult<SyncRunSummary>> UploadTasksAsync() => (Task<OperationResult<SyncRunSummary>>)inner.GetType().GetMethod("UploadTasksAsync")!.Invoke(inner, [CancellationToken.None])!;
         public Task<OperationResult<SyncStatus>> GetStatusAsync() => (Task<OperationResult<SyncStatus>>)inner.GetType().GetMethod("GetStatusAsync")!.Invoke(inner, [CancellationToken.None])!;
-        public Task<OperationResult<bool>> RefreshTaskForEditAsync(Guid id) => (Task<OperationResult<bool>>)inner.GetType().GetMethod("RefreshTaskForEditAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(inner, [id, CancellationToken.None])!;
     }
     private sealed class Transport : ISyncTransport
     {
@@ -1221,7 +1161,7 @@ public sealed class SyncV2ServiceTests
             return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, AckCursor, AckCursor, null, []), AckCursor, AckCursor, [item], null, "epoch"));
         }
         public OperationResult<SyncItemResponse>? ItemResult;
-        public Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint e, string t, Guid taskId, long? version, CancellationToken c = default) =>
+        public Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint e, string t, Guid taskId, CancellationToken c = default) =>
             Task.FromResult(ItemResult ?? OperationResult<SyncItemResponse>.Failure(new(ErrorCodes.CapabilityUnavailable, "no item")));
         public Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint e, string t, string id, CancellationToken c = default)
         {
@@ -1346,7 +1286,7 @@ public sealed class SyncV2ServiceTests
         public long LastReplaceCursor = -1;
         public Task<OperationResult<long>> GetCursorAsync(CancellationToken t = default) => Task.FromResult(OperationResult<long>.Success(Cursor));
         public Task<OperationResult<string?>> GetEpochAsync(CancellationToken t = default) => Task.FromResult(OperationResult<string?>.Success("epoch"));
-        public Task<OperationResult> MarkPushedAsync(string id, long revision, long? taskVersion, CancellationToken t = default)
+        public Task<OperationResult> MarkPushedAsync(string id, long revision, CancellationToken t = default)
         {
             Revision = revision;
             var pending = _pending.FirstOrDefault(p => p.OperationId == id);
@@ -1354,7 +1294,7 @@ public sealed class SyncV2ServiceTests
             if (pending is not null)
             {
                 var index = _records.FindIndex(r => "task." + r.Task.Id == pending.Key);
-                if (index >= 0) _records[index] = _records[index] with { ServerRevision = revision, SourceOperation = id, TaskVersion = taskVersion };
+                if (index >= 0) _records[index] = _records[index] with { ServerRevision = revision, SourceOperation = id };
             }
             return Task.FromResult(OperationResult.Success());
         }

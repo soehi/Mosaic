@@ -16,7 +16,7 @@ public interface ILocalSyncStore
     Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken cancellationToken = default);
     Task<OperationResult<long>> GetCursorAsync(CancellationToken cancellationToken = default);
     Task<OperationResult<string?>> GetEpochAsync(CancellationToken cancellationToken = default);
-    Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, long? taskVersion, CancellationToken cancellationToken = default);
+    Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, CancellationToken cancellationToken = default);
     /// <summary>
     /// 应用单条权威任务。默认强制重投影（供附件冲突恢复重建基线使用）；<paramref name="respectPendingOutbox"/>
     /// 为 true 时必须遵守 outbox 跳过/冲突语义：该任务仍有待发编辑时不得覆盖本地投影，只记一次冲突。

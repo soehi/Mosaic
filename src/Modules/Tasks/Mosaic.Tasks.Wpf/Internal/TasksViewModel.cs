@@ -12,14 +12,6 @@ namespace Mosaic.Tasks.Wpf.Internal;
 internal sealed class TasksViewModel : ObservableObject, IPageController
 {
     private readonly ITasksApi _api;
-    private readonly ITaskVersionApi? _versions;
-    private string _historyVersion = "";
-    private string _historyText = "";
-
-    public bool HasVersionService => _versions is not null;
-    public string HistoryVersion { get => _historyVersion; set => SetProperty(ref _historyVersion, value); }
-    public string HistoryText { get => _historyText; private set => SetProperty(ref _historyText, value); }
-    public IAsyncRelayCommand ReadHistoryCommand { get; }
     private readonly IDisposable? _changeSubscription;
     private bool _changeRefresh,_changePending;
     private readonly IUiDispatcher _dispatcher;
@@ -27,6 +19,9 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private readonly IDiagnosticSink _diagnostics;
     private readonly Mosaic.Settings.Contracts.ISettingsApi? _settings;
     private readonly TaskUiSettingsTarget? _settingsTarget;
+    private readonly Func<CancellationToken, Task>? _refreshBeforeEdit;
+    private readonly Func<bool>? _canRefreshBeforeEdit;
+    private static readonly TimeSpan RefreshBeforeEditTimeout = TimeSpan.FromSeconds(2);
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _query;
     private long _queryVersion;
@@ -70,12 +65,14 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         IDiagnosticSink diagnostics,
         Mosaic.Settings.Contracts.ISettingsApi? settings = null,
         TaskUiSettingsTarget? settingsTarget = null, ITaskChangeSource? changes = null, bool archivedOnly = false,
-        ITaskAttachmentApi? attachments = null, ITaskVersionApi? versions = null)
+        ITaskAttachmentApi? attachments = null,
+        Func<CancellationToken, Task>? refreshBeforeEdit = null, Func<bool>? canRefreshBeforeEdit = null)
     {
         _archivedOnly = archivedOnly;
+        _refreshBeforeEdit = refreshBeforeEdit;
+        _canRefreshBeforeEdit = canRefreshBeforeEdit;
         if (archivedOnly) _filter = 3;
         _api = api;
-        _versions = versions;
         _changeSubscription=changes?.Subscribe(change=>_ = dispatcher.InvokeAsync(()=>
         {
             if(_disposed)return;_changePending=true;if(_changeRefresh)return;
@@ -87,7 +84,6 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         _settings = settings;
         _settingsTarget = settingsTarget;
         Editor = new(attachments, dispatcher);
-        ReadHistoryCommand = new AsyncRelayCommand(ReadHistoryAsync, () => _versions is not null && Editor.HasTask && !IsBusy);
         LoadCommand = new AsyncRelayCommand(LoadAsync, AsyncRelayCommandOptions.AllowConcurrentExecutions);
         NewCommand = new AsyncRelayCommand(NewAsync, () => !IsBusy && !_archivedOnly);
         SelectCommand = new AsyncRelayCommand<TaskItemDto>(SelectFromCommandAsync, _ => !IsBusy);
@@ -517,20 +513,12 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         EnterBusy(TasksFeedbackKind.Loading);
         try
         {
-            if (_versions is not null)
-            {
-                var refreshed = await _versions.RefreshForEditAsync(task.Id, _lifetime.Token);
-                if (!refreshed.IsSuccess)
-                {
-                    ShowRefreshFailure(refreshed.Error!);
-                    return false;
-                }
-            }
+            // N21：编辑前不再查询版本，改为有活动登录会话且在线时先走一次普通同步拉取，
+            // 让编辑器读到最新本地副本；离线、超时或拉取失败都静默回退到本地打开。
+            await RefreshBeforeEditAsync();
             var result = await _api.GetAsync(task.Id, _lifetime.Token);
             if (result.IsSuccess)
             {
-                HistoryVersion = "";
-                HistoryText = "";
                 Editor.Load(result.Value);
                 SetSelectedItem(Items.FirstOrDefault(item => item.Id == result.Value.Id));
                 IsEditorOpen = true;
@@ -559,36 +547,28 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         }
     }
 
-    private async Task ReadHistoryAsync()
+    private async Task RefreshBeforeEditAsync()
     {
-        if (_versions is null || Editor.Current is not { } current || IsBusy) return;
-        long? version = null;
-        if (!string.IsNullOrWhiteSpace(HistoryVersion))
+        if (_refreshBeforeEdit is null || _canRefreshBeforeEdit?.Invoke() != true) return;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        timeout.CancelAfter(RefreshBeforeEditTimeout);
+        try
         {
-            if (!long.TryParse(HistoryVersion, out var number) || number < 1)
-            {
-                HistoryText = TaskLocalization.Localize("Tasks.History.InvalidVersion", "请输入正整数版本号。");
-                return;
-            }
-            version = number;
+            await _refreshBeforeEdit(timeout.Token).ConfigureAwait(true);
         }
-        HistoryText = "";
-        var result = await _versions.ReadVersionAsync(current.Id, version, _lifetime.Token);
-        if (_disposed || Editor.Current?.Id != current.Id) return;
-        if (!result.IsSuccess)
+        catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
         {
-            HistoryText = result.Error!.Message;
-            return;
+            // 拉取超时：本次编辑按离线处理，直接读本地副本。
         }
-        var record = result.Value;
-        var heading = string.Format(TaskLocalization.Localize("Tasks.History.Version", "版本 {0}"), record.TaskVersion);
-        var state = record.Deleted ? TaskLocalization.Localize("Tasks.History.Deleted", "已删除")
-            : record.Task.IsArchived ? TaskLocalization.Localize("Tasks.History.Archived", "已归档")
-            : record.Task.IsCompleted ? TaskLocalization.Localize("Tasks.History.Completed", "已完成")
-            : TaskLocalization.Localize("Tasks.History.Open", "未完成");
-        HistoryText = string.Join(Environment.NewLine, new[] { heading, state, record.Task.Title, record.Task.Notes }
-            .Concat(record.Attachments.Where(attachment => !attachment.Deleted).Select(attachment => attachment.FileName))
-            .Where(line => !string.IsNullOrWhiteSpace(line)));
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // 拉取失败不影响打开：记录诊断后继续读本地副本。
+            Report(ex);
+        }
     }
 
     private async Task<bool> SaveAsync()
@@ -1070,32 +1050,12 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         SelectCommand.NotifyCanExecuteChanged();
         BackToListCommand.NotifyCanExecuteChanged();
         SaveCommand.NotifyCanExecuteChanged();
-        ReadHistoryCommand.NotifyCanExecuteChanged();
         ToggleCommand.NotifyCanExecuteChanged();
         ArchiveCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(IsArchived));
         OnPropertyChanged(nameof(ArchiveLabel));
         DeleteCommand.NotifyCanExecuteChanged();
         ReloadCommand.NotifyCanExecuteChanged();
-    }
-
-    // 编辑前刷新失败必须给出可区分的原因并阻止进入编辑：未登录 / 任务不存在 /
-    // 网络不可用 / 版本服务缺失各自显示对应文案，而不是静默按成功处理。
-    private void ShowRefreshFailure(OperationError error)
-    {
-        Message = "";
-        _messageKind = TasksFeedbackKind.None;
-        HasConflict = false;
-        var (key, fallback) = error.Code switch
-        {
-            "SYNC_NOT_SIGNED_IN" => ("Tasks.Refresh.NotSignedIn", "请先登录账号后再编辑任务。"),
-            "sync.item_deleted" => ("Tasks.Refresh.DeletedElsewhere", "任务已在其他设备删除，无法进入编辑。"),
-            "sync.item_not_found" or "TASK_NOT_FOUND" or "NotFound" => ("Tasks.Refresh.NotFound", "任务不存在或已删除，无法进入编辑。"),
-            "SYNC_NETWORK" => ("Tasks.Refresh.NetworkUnavailable", "网络不可用，无法刷新任务，未进入编辑。"),
-            "CAPABILITY_UNAVAILABLE" => ("Tasks.Refresh.Unavailable", "版本服务不可用，暂时无法进入编辑。"),
-            _ => ("Tasks.Refresh.Failed", "无法刷新任务，未进入编辑。")
-        };
-        SetError(TasksFeedbackKind.Api, TaskLocalization.Localize(key, fallback), error.CorrelationId);
     }
 
     private void ShowError(OperationError error)

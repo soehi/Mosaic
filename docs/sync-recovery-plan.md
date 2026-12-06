@@ -348,6 +348,13 @@ command_queue(
 - 客户端不改：桌面端 `taskVersion` 已是可空解析，缺能力时不再有版本历史入口；旧 Android 只做可选字段解析，忽略未知 `taskVersion`。v2 协议字段与错误码不变。
 - 回滚方式：本节点不删除表、不删除既有行，回滚只需用 `git revert <N14 提交>` 恢复 `V2CommandExecutor` 的 `+1` 与 `RecordAsync` 调用、`SyncService` 的迁移存档调用、`TaskVersionHistory.RecordAsync`/`Retention` 以及 capabilities 的 `taskVersions`。回滚后新写入会从当前 `task_version`（既有项为停用时的值，新任务为 `null`→下一次写出 `1`）继续递增并重新插入历史；旧行仍在原表中，无需数据迁移。停用期间产生的 `task_version=null` 项在回滚后被当作无版本，首次新写入即补上版本号。
 
+**任务版本相关代码移除（N21，2026-12-06）**：
+
+- 根因位置：N14 只停用了写入侧，读取端点与客户端入口仍在——`server/src/Mosaic.Server/Sync/SyncEndpoints.cs` 的 `?version=N` 分支与 `sync.invalid_task_version`/`sync.task_version_not_found` 错误码、`server/src/Mosaic.Server/Sync/TaskVersionHistory.cs` 的 `FindAsync`、`src/Mosaic.Desktop/TaskVersionBridge.cs` 的 `ITaskVersionApi` 桥接、`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs` 的编辑前版本核对（`SelectAsync`）与历史面板（`ReadHistoryAsync`/`HasVersionService`），以及 `TaskService.CheckLatestAsync` 的写前版本核对。WebSocket 实时同步落地后这些入口已无消费方，反而保留了一个会误以为仍可查询历史的协议。
+- 改动位置：删除 `server/src/Mosaic.Server/Sync/TaskVersionHistory.cs`；`SyncEndpoints.cs` 移除 `?version=N` 分支（任何 `version` 查询统一 `404 sync.item_not_found`）并从回执/增量输出去掉 `taskVersion`；`V2Contracts.cs`/`V2State.cs`/`V2SnapshotService.cs`/`SyncService.cs`/`V2CommandExecutor.cs` 删除 `TaskVersion` 字段、查询与写入（`HasSameContent` 判等逻辑移入 `V2CommandExecutor`）；桌面删除 `ITaskVersionApi`、`TaskVersionBridge.cs`、`SyncModule.TaskVersions`、`GuardedSyncApi` 的两个版本方法、`TasksUiModule.Versions`、`TaskViewFactory` 传参、`TasksViewModel` 的历史命令/状态与版本核对刷新（编辑前改为既有普通同步拉取：`TasksUiDependencies.RefreshBeforeEdit`/`CanRefreshBeforeEdit` 由 `BuiltInModuleCatalog` 注入 `ISyncApi.SynchronizeAsync` 与登录态判断，`SelectAsync` 打开前执行，最多等待 2 秒）、`TaskEditorViewModel.Metadata` 的「版本 N」、`TaskEditorView.xaml` 的历史面板；`TaskService` 去掉 `Versions` 依赖与 `CheckLatestAsync`；`ILocalSyncStore.MarkPushedAsync` 去掉 `taskVersion` 参数，`SyncService`/`SyncAuthoritative`/`TaskSyncRecord` 不再携带 `taskVersion`；`SqliteTaskSyncRepository` 不再读写 `task_sync_state.task_version`（列保留）。
+- 兼容与迁移：`sync_task_versions`、`sync_items.task_version`、`task_sync_state.task_version` 表/列及既有数据保留只读，不做破坏性迁移；旧客户端收到的回执、增量、快照不再含 `taskVersion`，按缺失兼容；旧客户端请求 `?version=N` 得到 404，需视为历史已不可用。编辑前不再做同步版本核对，改为在存在活动登录会话且在线时先执行一次普通同步拉取（`ISyncApi.SynchronizeAsync`，最多等待 2 秒）后读取本地副本；离线、超时或拉取失败时直接打开本地副本且不报错，冲突仍由既有 v2 拉取/实时通知流程在处理中暴露。
+- 回滚方式：`git revert <N21 提交>` 恢复上述文件；表与列从未删除，历史行仍在，恢复代码后即可重新读取既有版本，无需数据迁移。回滚后新写入的 `task_version` 从既有值继续，`null` 行按无版本处理。
+
 ### 3.5 请求摘要与 canonical JSON
 
 `requestSha256 = lowercaseHex(SHA256(UTF8(CanonicalCommandV2(request))))`。参与摘要的对象严格为（`baseProof` 与其值都参与摘要；任一来源证明变化就是不同请求）：

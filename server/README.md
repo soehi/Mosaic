@@ -330,13 +330,15 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 - 拉取响应 `{changes:[...], nextCursor:"12", hasMore:false}`；`cursor` 为上一页 `nextCursor`，`limit` 1–500（默认 200）。附带 `deviceId` 时服务器记录该设备游标。
 - 变更日志按 `MOSAIC_SYNC_HISTORY_DAYS` 保留；推送时清理更早的行并记录清理水位。游标早于水位时返回 `410 sync.cursor_invalid`，错误信封附带 `details.requiresSnapshot=true` 与 `details.floor`，客户端应先下载最新备份快照再继续增量；`cursor` 非法（非数字/负数）返回 `400 sync.invalid`，同样带 `details.requiresSnapshot=true`。
 
-**任务版本历史（已停用，仅保留旧数据读取）**
+**任务版本历史（N21 起整体移除，旧数据只读保留）**
 
-- 能力协商：`GET /v1/sync/capabilities` 的 `features` 不再声明 `taskVersions`；实时同步通道（`stream`）负责变更通知，客户端不再依赖版本历史服务决定编辑前是否刷新。
-- 新写入不再生成、不再存档历史版本，`sync_task_versions` 不新增也不裁剪；回执、增量与快照项中的 `taskVersion` 字段保留用于旧客户端兼容，但不再递增（既有任务沿用停用时的值，新任务为 `null`，客户端按缺失兼容）。
-- 历史查询：`GET /v1/sync/items/task/{key}?version=N` 仍可读取停用前的历史版本，响应含 `item,epoch`；停用后未记录的新版本返回 `404 sync.task_version_not_found`。
-- 错误码：版本从未生成或停用后不再记录返回 `404 sync.task_version_not_found`；`version` 非正整数（含 `abc`、空值、`0`）或对非 `task` kind 使用 `version` 返回 `400 sync.invalid_task_version`；不带 `version` 时仍返回当前项，当前项从未存在才 `404 sync.item_not_found`，tombstone 返回 200。
-- 旧客户端可忽略 `taskVersion`/历史字段，不影响原有增量与快照解析。
+- 能力协商：`GET /v1/sync/capabilities` 的 `features` 不声明 `taskVersions`；实时同步通道（`stream`）负责变更通知，客户端不再依赖版本历史决定编辑前是否刷新。
+- 协议：成功回执、增量与快照项不再输出 `taskVersion` 字段。旧客户端忽略缺失字段，行为不受影响；服务端也忽略响应/命令中出现的未知 `taskVersion`。
+- 新写入不生成、不存档历史版本；`sync_task_versions` 表与既有行保留只读，代码不再插入、裁剪或读取。
+- 历史查询：`GET /v1/sync/items/task/{key}?version=N` 端点已删除。任何带 `version` 查询的请求统一返回 `404 sync.item_not_found`（提示「任务版本历史已移除。」），不再返回 `400 sync.invalid_task_version` / `404 sync.task_version_not_found`。
+- 不带 `version` 的当前项查询保持原语义：从未存在返回 `404 sync.item_not_found`，tombstone 返回 200。
+- 迁移：无破坏性迁移。`sync_items.task_version` 与 `sync_task_versions` 的既有数据原样保留，仅代码侧停止读写；回滚需恢复被删除的端点、错误码与写入逻辑。
+
 
 ### 管理与健康
 
@@ -411,9 +413,7 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 | 400 | `sync.invalid` | 推送/拉取参数非法，含非白名单 `setting` 键与非法游标（后者带 `details.requiresSnapshot=true`） |
 | 409 | `sync.conflict` | `baseServerRevision` 与服务器当前版本不符，响应附带 `details.current` |
 | 410 | `sync.cursor_invalid` | 游标早于已清理的历史水位，响应附带 `details.requiresSnapshot=true` 与 `details.floor`；客户端应先恢复最新备份快照 |
-| 400 | `sync.invalid_task_version` | 任务版本查询参数非正整数，或对非 `task` kind 使用 `?version=N` |
-| 404 | `sync.task_version_not_found` | 请求的任务版本从未生成，或属于停用后不再记录的新版本 |
-| 404 | `sync.item_not_found` | 未带版本查询且该任务从未存在；tombstone 返回 200 |
+| 404 | `sync.item_not_found` | 请求的条目从未存在；tombstone 返回 200。带 `version` 查询的请求统一返回此码（任务版本历史已移除） |
 | 400 | `request.invalid` | 请求体无法解析或缺少必填字段 |
 | 503 | `email.not_configured` | SMTP 未配置；对所有地址统一返回，不泄露上游错误 |
 | 503 | `email.delivery_failed` | SMTP 已配置但投递失败；同样对所有地址统一返回 |

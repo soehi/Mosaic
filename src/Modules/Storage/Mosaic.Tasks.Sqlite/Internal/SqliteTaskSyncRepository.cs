@@ -24,7 +24,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             : OperationResult.Failure(cursor.Error!);
     }
 
-    private const string SyncStateColumns = "task_id,server_revision,deleted,payload_json,source_operation,base_proof_json,snapshot_id,task_version";
+    private const string SyncStateColumns = "task_id,server_revision,deleted,payload_json,source_operation,base_proof_json,snapshot_id";
 
     public async Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken cancellationToken = default)
     {
@@ -87,7 +87,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
 
     private static TaskSyncRecord ReadRecord(SqlRow row, TaskItemDto task, IReadOnlyList<TaskSyncAttachment> attachments) =>
         new(task, row.Int64("deleted") == 1, row.Int64("server_revision"), row.NullableString("source_operation"), attachments,
-            row.NullableString("base_proof_json"), row.NullableString("snapshot_id"), row.Int64("task_version") is > 0 and var number ? number : null);
+            row.NullableString("base_proof_json"), row.NullableString("snapshot_id"));
 
     public async Task<OperationResult<long>> GetCursorAsync(CancellationToken cancellationToken = default)
     {
@@ -95,14 +95,11 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         return meta.IsSuccess ? OperationResult<long>.Success(long.TryParse(meta.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cursor) ? cursor : 0) : OperationResult<long>.Failure(meta.Error!);
     }
     public Task<OperationResult<string?>> GetEpochAsync(CancellationToken cancellationToken = default) => MetaAsync("epoch", cancellationToken);
-    public Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, CancellationToken cancellationToken = default) =>
-        MarkPushedAsync(operationId, serverRevision, null, cancellationToken);
-
-    public async Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, long? taskVersion, CancellationToken cancellationToken = default)
+    public async Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, CancellationToken cancellationToken = default)
     {
         var result = await database.TransactionAsync(session =>
         {
-            var values = new Dictionary<string, object?> { ["$operation"] = operationId, ["$revision"] = serverRevision, ["$version"] = taskVersion };
+            var values = new Dictionary<string, object?> { ["$operation"] = operationId, ["$revision"] = serverRevision };
             // 上传成功的新附件在本地仍记 0；命令提交后服务端把它的 server_revision 设为任务主版本。
             // 这里同步本机基线，避免下一次编辑重发 base=0 变更，也保证删除时能带上正确基准。
             var command = session.Query(new("SELECT COALESCE(frozen_command_json,command_json) AS command_json FROM sync_outbox WHERE operation_id=$operation AND kind='task' LIMIT 1", values)).FirstOrDefault();
@@ -131,7 +128,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             }
             session.Execute(new("""
                 UPDATE task_sync_state SET server_revision=$revision,source_operation=$operation,
-                    task_version=COALESCE($version,task_version),base_proof_json=NULL,snapshot_id=NULL
+                    base_proof_json=NULL,snapshot_id=NULL
                 WHERE server_revision<=$revision AND task_id=(
                     SELECT substr(item_key,6) FROM sync_outbox WHERE operation_id=$operation AND kind='task')
                 """, values));
@@ -322,14 +319,13 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             foreach (var record in records)
             {
                 var id = record.Task.Id.ToString();
-                var local = session.Query(new("SELECT server_revision,payload_json,task_version FROM task_sync_state WHERE task_id=$id", new Dictionary<string, object?> { ["$id"] = id }));
+                var local = session.Query(new("SELECT server_revision,payload_json FROM task_sync_state WHERE task_id=$id", new Dictionary<string, object?> { ["$id"] = id }));
                 var newer = true;
                 if (local.Count > 0)
                 {
                     var localRevision = local[0].Int64("server_revision");
-                    var localVersion = local[0].Int64("task_version");
                     if (record.Deleted && localRevision > 0 && local[0].Int64("deleted") == 0) continue;
-                    if (record.ServerRevision < localRevision || (record.TaskVersion is { } version && version < localVersion)) continue;
+                    if (record.ServerRevision < localRevision) continue;
                     newer = record.ServerRevision > localRevision;
                     var pending = session.Query(new("SELECT operation_id FROM sync_outbox WHERE item_key=$key ORDER BY sequence LIMIT 1", new Dictionary<string, object?> { ["$key"] = "task." + id }));
                     if (!replace && pending.Count > 0 && record.ServerRevision >= localRevision)
@@ -370,20 +366,21 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                 """, values));
         }
         ProjectAttachments(session, record, protectPending);
+        // task_sync_state.task_version 列保留（迁移 007），但 N21 起不再写入，仅留既有值只读。
         session.Execute(new("""
-            INSERT INTO task_sync_state(task_id,server_revision,deleted,tombstone_revision,source_operation,payload_json,updated_at,base_proof_json,snapshot_id,task_version)
-            VALUES($id,$revision,$deleted,$tombstone,$source,$payload,$now,$baseProof,$snapshot,$version)
+            INSERT INTO task_sync_state(task_id,server_revision,deleted,tombstone_revision,source_operation,payload_json,updated_at,base_proof_json,snapshot_id)
+            VALUES($id,$revision,$deleted,$tombstone,$source,$payload,$now,$baseProof,$snapshot)
             ON CONFLICT(task_id) DO UPDATE SET server_revision=excluded.server_revision,deleted=excluded.deleted,
                 tombstone_revision=MAX(task_sync_state.tombstone_revision,excluded.tombstone_revision),
                 source_operation=excluded.source_operation,payload_json=excluded.payload_json,updated_at=excluded.updated_at,
-                base_proof_json=excluded.base_proof_json,snapshot_id=excluded.snapshot_id,task_version=excluded.task_version
+                base_proof_json=excluded.base_proof_json,snapshot_id=excluded.snapshot_id
             """, new Dictionary<string, object?>
             {
                 ["$id"] = id, ["$revision"] = record.ServerRevision, ["$deleted"] = record.Deleted,
                 ["$tombstone"] = record.Deleted ? record.ServerRevision : 0L, ["$source"] = record.SourceOperation,
                 ["$payload"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options),
                 ["$now"] = DateTimeOffset.UtcNow.ToString("O"), ["$baseProof"] = record.BaseProofJson,
-                ["$snapshot"] = record.SnapshotId, ["$version"] = record.TaskVersion,
+                ["$snapshot"] = record.SnapshotId,
             }));
     }
 

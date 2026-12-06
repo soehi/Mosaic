@@ -22,6 +22,7 @@ public sealed class HttpSyncTransportTests
         public int StatusCode { get; set; } = 200;
         public string? ErrorBody { get; set; }
         public string? CapabilitiesBody { get; set; }
+        public string? ItemBody { get; set; }
         public Exception? Throw { get; set; }
         public string? Method { get; private set; }
         public string? Path { get; private set; }
@@ -44,6 +45,7 @@ public sealed class HttpSyncTransportTests
                 "/v1/sync/migrations/conflicts" => """{"items":[{"kind":"task","key":"task.k","baseServerRevision":3,"current":{"kind":"task","key":"task.k","serverRevision":4,"deleted":false,"payload":{"id":"k","title":"t"},"attachments":[],"taskVersion":2},"source":"legacy","provenance":"archive-1","conflictId":"conflict-1","localIntent":{"title":"local"},"localClientRevision":2}]}""",
                 "/v1/sync/pull" => """{"protocol":2,"epoch":"0123456789abcdef0123456789abcdef","changes":[],"nextCursor":"3","hasMore":false,"floor":"0","snapshotId":null}""",
                 "/v1/sync/snapshots" or "/v1/sync/snapshots/snap-1" => """{"protocol":2,"format":"mosaic-sync-snapshot-v2","snapshotId":"snap-1","sequence":1,"epoch":"0123456789abcdef0123456789abcdef","floor":"0","cursor":"3","contentSha256":"abc","items":[],"pendingConflictCount":0}""",
+                _ when Path!.StartsWith("/v1/sync/items/task/", StringComparison.Ordinal) => ItemBody ?? "{}",
                 _ => "{}",
             };
             if (StatusCode != 200)
@@ -137,7 +139,26 @@ public sealed class HttpSyncTransportTests
         Assert.Equal(2, conflict.LocalClientRevision);
         Assert.Equal("local", conflict.LocalIntent!.Value.GetProperty("title").GetString());
         Assert.Equal(4, conflict.Current!.ServerRevision);
-        Assert.Equal(2, conflict.Current.TaskVersion);
+        // 服务端仍可能返回旧字段 taskVersion；客户端模型已删除该字段，解析必须忽略它。
+    }
+
+    [Fact]
+    public async Task Unknown_task_version_in_item_response_is_ignored()
+    {
+        var (transport, handler) = Transport();
+        var id = Guid.NewGuid();
+        handler.ItemBody = $$"""
+            {"item":{"kind":"task","key":"task.{{id:D}}","serverRevision":7,"deleted":false,
+             "payload":{"id":"{{id:D}}","title":"t"},"attachments":[],"taskVersion":9},
+             "epoch":"0123456789abcdef0123456789abcdef"}
+            """;
+
+        var result = await transport.GetTaskAsync(new(Server), "access", id, CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(7, result.Value.Item.ServerRevision);
+        // N21：请求不再带 ?version=，未知 taskVersion 字段被反序列化忽略。
+        Assert.Equal($"/v1/sync/items/task/task.{id:D}", handler.Path);
     }
 
     [Fact]

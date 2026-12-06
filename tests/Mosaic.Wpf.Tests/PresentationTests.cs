@@ -75,24 +75,6 @@ public sealed class PresentationTests
                 : OperationResult<TaskCountsDto>.Failure(listed.Error!);
         }
 }
-    private sealed class VersionApi : ITaskVersionApi
-    {
-        internal OperationError? RefreshError;
-        internal TaskSyncRecord? Record;
-        internal Guid? LastVersionId;
-        internal long? LastVersion;
-        public Task<OperationResult<bool>> RefreshForEditAsync(Guid taskId, CancellationToken token = default) =>
-            Task.FromResult(RefreshError is null ? OperationResult<bool>.Success(false) : OperationResult<bool>.Failure(RefreshError));
-        public Task<OperationResult<TaskSyncRecord>> ReadVersionAsync(Guid taskId, long? version, CancellationToken token = default)
-        {
-            LastVersionId = taskId;
-            LastVersion = version;
-            return Task.FromResult(Record is null
-                ? OperationResult<TaskSyncRecord>.Failure(new("sync.task_version_not_found", "该任务版本不存在。"))
-                : OperationResult<TaskSyncRecord>.Success(Record));
-        }
-    }
-
     private sealed class AttachmentApi : ITaskAttachmentApi
     {
         internal int Adds;
@@ -189,10 +171,10 @@ public sealed class PresentationTests
     private static void Set(object model, string property, object value) => model.GetType().GetProperty(property)!.SetValue(model, value);
     private static IReadOnlyList<object> Items(object model) => ((IEnumerable)Get<object>(model, "Items")).Cast<object>().ToArray();
     private static async Task<ViewPage> Page(Api api, Dialogs dialogs, Diagnostics? diagnostics = null,
-        ITaskVersionApi? versions = null, ITaskAttachmentApi? attachments = null)
+        ITaskAttachmentApi? attachments = null)
     {
         var module = new TasksUiModule(new(api, new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, diagnostics ?? new Diagnostics(),
-            Attachments: attachments, Versions: versions));
+            Attachments: attachments));
         Assert.Empty(module.Views); await module.ActivateAsync();
         return Assert.Single(module.Views, view => view.Id == "tasks.list").Factory.Create();
     }
@@ -244,55 +226,20 @@ public sealed class PresentationTests
         await Get<IAsyncRelayCommand>(model, "DeleteCommand").ExecuteAsync(null); Assert.Equal(0, api.Deletes);
         await page.Controller.DisposeAsync();
     });
-    [Theory]
-    [InlineData("SYNC_NOT_SIGNED_IN", "请先登录账号后再编辑任务。")]
-    [InlineData("sync.item_deleted", "任务已在其他设备删除，无法进入编辑。")]
-    [InlineData("sync.item_not_found", "任务不存在或已删除，无法进入编辑。")]
-    [InlineData("SYNC_NETWORK", "网络不可用，无法刷新任务，未进入编辑。")]
-    [InlineData("CAPABILITY_UNAVAILABLE", "版本服务不可用，暂时无法进入编辑。")]
-    public Task Refresh_failure_blocks_editor_and_shows_reason(string code, string expected) => Sta.Run(async () =>
-    {
-        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
-        var api = new Api();
-        var versions = new VersionApi { RefreshError = new(code, "upstream failure") };
-        var page = await Page(api, new(), versions: versions);
-        await page.Controller.InitializeAsync();
-        var model = page.View.DataContext;
-        await Get<IAsyncRelayCommand>(model, "SelectCommand").ExecuteAsync(api.Item);
-        Assert.False(Get<bool>(model, "IsEditorOpen"));
-        var editor = Get<object>(model, "Editor");
-        Assert.Null(editor.GetType().GetProperty("Current")!.GetValue(editor));
-        Assert.Contains(expected, Get<string>(model, "Error"));
-        await page.Controller.DisposeAsync();
-    });
-
     [Fact]
-    public Task History_pane_shows_title_notes_state_and_attachment_names() => Sta.Run(async () =>
+    public Task Version_history_entry_no_longer_exists_on_the_view_model() => Sta.Run(async () =>
     {
         MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
         var api = new Api();
-        var id = Guid.NewGuid();
-        var versions = new VersionApi
-        {
-            Record = new TaskSyncRecord(
-                new TaskItemDto(id, "历史标题", "历史备注", true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 3),
-                false, 7, null,
-                [new TaskSyncAttachment("a1", "季度报告.pdf", "", 42, DateTimeOffset.UtcNow)],
-                TaskVersion: 3)
-        };
-        var page = await Page(api, new(), versions: versions);
+        var page = await Page(api, new());
         await page.Controller.InitializeAsync();
         var model = page.View.DataContext;
-        await Get<IAsyncRelayCommand>(model, "SelectCommand").ExecuteAsync(api.Item);
-        Set(model, "HistoryVersion", "3");
-        await Get<IAsyncRelayCommand>(model, "ReadHistoryCommand").ExecuteAsync(null);
-        var text = Get<string>(model, "HistoryText");
-        Assert.Contains("版本 3", text);
-        Assert.Contains("已完成", text);
-        Assert.Contains("历史标题", text);
-        Assert.Contains("历史备注", text);
-        Assert.Contains("季度报告.pdf", text);
-        Assert.Equal(3L, versions.LastVersion);
+
+        // N21：任务版本历史整块移除，视图模型不再暴露历史入口或状态。
+        Assert.Null(model.GetType().GetProperty("HasVersionService"));
+        Assert.Null(model.GetType().GetProperty("ReadHistoryCommand"));
+        Assert.Null(model.GetType().GetProperty("HistoryVersion"));
+        Assert.Null(model.GetType().GetProperty("HistoryText"));
         await page.Controller.DisposeAsync();
     });
 
@@ -330,11 +277,9 @@ public sealed class PresentationTests
     [Fact]
     public Task Unsynced_task_can_enter_edit() => Sta.Run(async () =>
     {
-        // RefreshForEditAsync 返回 Success(false)（服务端 sync.item_not_found 的放行语义）时，
-        // 从未同步过的本地任务必须能进入编辑而不是被拦下。
+        // N21 起编辑前不再有版本核对，从未同步过的本地任务直接进入编辑。
         var api = new Api();
-        var versions = new VersionApi();
-        var page = await Page(api, new(), versions: versions);
+        var page = await Page(api, new());
         await page.Controller.InitializeAsync();
         var model = page.View.DataContext;
         await Get<IAsyncRelayCommand>(model, "SelectCommand").ExecuteAsync(api.Item);
@@ -344,12 +289,52 @@ public sealed class PresentationTests
     });
 
     [Fact]
+    public Task Opening_task_pulls_latest_before_edit_when_online_and_skips_it_when_offline() => Sta.Run(async () =>
+    {
+        // N21：在线且存在活动登录会话时，打开编辑前触发一次普通同步拉取；离线时跳过拉取并直接打开本地副本。
+        var online = new Api();
+        var pulls = 0;
+        var onlineModel = new TasksViewModel(online, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics(),
+            refreshBeforeEdit: _ => { pulls++; return Task.CompletedTask; },
+            canRefreshBeforeEdit: () => true);
+        try
+        {
+            await onlineModel.InitializeAsync();
+            await Get<IAsyncRelayCommand<TaskItemDto>>(onlineModel, "SelectCommand").ExecuteAsync(online.Item);
+            Assert.Equal(1, pulls);
+            Assert.True(Get<bool>(onlineModel, "IsEditorOpen"));
+            Assert.Empty(Get<string>(onlineModel, "Error"));
+        }
+        finally
+        {
+            await onlineModel.DisposeAsync();
+        }
+
+        var offline = new Api();
+        var offlinePulls = 0;
+        var offlineModel = new TasksViewModel(offline, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics(),
+            refreshBeforeEdit: _ => { offlinePulls++; return Task.CompletedTask; },
+            canRefreshBeforeEdit: () => false);
+        try
+        {
+            await offlineModel.InitializeAsync();
+            await Get<IAsyncRelayCommand<TaskItemDto>>(offlineModel, "SelectCommand").ExecuteAsync(offline.Item);
+            Assert.Equal(0, offlinePulls);
+            Assert.True(Get<bool>(offlineModel, "IsEditorOpen"));
+            Assert.Empty(Get<string>(offlineModel, "Error"));
+        }
+        finally
+        {
+            await offlineModel.DisposeAsync();
+        }
+    });
+
+    [Fact]
     public Task Unsynced_task_can_save() => Sta.Run(async () =>
     {
         MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
         var api = new Api();
-        var versions = new VersionApi();
-        var page = await Page(api, new(), versions: versions);
+        var page = await Page(api, new());
         await page.Controller.InitializeAsync();
         var model = page.View.DataContext;
         await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
@@ -381,12 +366,11 @@ public sealed class PresentationTests
     [Fact]
     public Task Update_network_check_failure_reports_not_saved() => Sta.Run(async () =>
     {
-        // 更新路径：编辑前核对最新版本时断网（TaskService 返回带 Tasks.Error.NetworkDeferred 的 SYNC_NETWORK），
-        // 此时修改发生在写盘之前、并未落盘，文案必须明确“未保存”，不能沿用“已保存在本机”。
+        // 更新路径保存失败（SYNC_NETWORK + Tasks.Error.NetworkDeferred）时文案必须明确“未保存”，
+        // 不能沿用“已保存在本机”；N21 起编辑前不再有版本核对步骤。
         MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
         var api = new Api { SaveError = new("SYNC_NETWORK", "网络请求失败。", MessageKey: "Tasks.Error.NetworkDeferred") };
-        var versions = new VersionApi();
-        var page = await Page(api, new(), versions: versions);
+        var page = await Page(api, new());
         await page.Controller.InitializeAsync();
         var model = page.View.DataContext;
         await Get<IAsyncRelayCommand>(model, "SelectCommand").ExecuteAsync(api.Item);

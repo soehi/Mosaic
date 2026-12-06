@@ -94,9 +94,8 @@ internal sealed class TaskEditorViewModel : ObservableObject
         ? TaskLocalization.Localize("Tasks.Editor.EmptyMetadata", "记录一个想法，开始下一步。")
         : TaskLocalization.Format(
             "Tasks.Editor.Created",
-            "创建于 {0}  ·  版本 {1}",
-            _current.CreatedAtUtc.ToLocalTime().ToString("MM-dd HH:mm"),
-            _current.Revision);
+            "创建于 {0}",
+            _current.CreatedAtUtc.ToLocalTime().ToString("MM-dd HH:mm"));
     public string TitleHelpText => TaskLocalization.Format(
         "Tasks.Editor.Limit",
         "{0} · 最多 {1:N0} 个字符",
