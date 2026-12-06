@@ -119,10 +119,7 @@ internal static class BuiltInModuleCatalog
                 context.Dispatcher,
                 context.Dialogs,
                 context.Diagnostics,
-                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments,
-                RefreshBeforeEdit: token => context.Sync?.Api.SynchronizeAsync(token) ?? Task.CompletedTask,
-                CanRefreshBeforeEdit: () => context.Sync?.Api is not null
-                    && context.Auth?.Api.State is { Status: AuthStatus.SignedIn, Server: not null }));
+                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments));
             context.FloatingFactory=module.FloatingFactory;
             context.DetachSource=module.DetachSource;
             context.CompanionFactory = module.CompanionFactory;

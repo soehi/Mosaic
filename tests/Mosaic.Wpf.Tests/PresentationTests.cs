@@ -37,7 +37,9 @@ public sealed class PresentationTests
     {
         internal Func<TaskQuery, Task<OperationResult<IReadOnlyList<TaskItemDto>>>> Query = _ => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success([]));
         internal OperationError? SaveError;
+        internal int Gets;
         internal int Creates;
+        internal int Updates;
         internal int Deletes;
         internal Func<CreateTaskRequest, Task<OperationResult<TaskItemDto>>>? Creator;
         // Get 替身按 id 回查最近一次 List 结果：与真实服务行为一致，避免与 Query 各回一份。
@@ -46,6 +48,7 @@ public sealed class PresentationTests
         public Task<OperationResult<TaskItemDto>> CreateAsync(CreateTaskRequest request, CancellationToken cancellationToken = default) { Creates++; return Creator?.Invoke(request) ?? Task.FromResult(SaveError is null ? OperationResult<TaskItemDto>.Success(Item with { Title = request.Title, Notes = request.Notes }) : OperationResult<TaskItemDto>.Failure(SaveError)); }
         public Task<OperationResult<TaskItemDto>> GetAsync(Guid id, CancellationToken cancellationToken = default)
         {
+            Gets++;
             var match = _lastList?.FirstOrDefault(task => task.Id == id);
             return Task.FromResult(match is { } dto
                 ? OperationResult<TaskItemDto>.Success(dto)
@@ -57,7 +60,7 @@ public sealed class PresentationTests
             if (result.IsSuccess) _lastList = result.Value;
             return result;
         }
-        public Task<OperationResult<TaskItemDto>> UpdateAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default) => Task.FromResult(SaveError is null ? OperationResult<TaskItemDto>.Success(Item with { Title = request.Title, Revision = request.ExpectedRevision + 1 }) : OperationResult<TaskItemDto>.Failure(SaveError));
+        public Task<OperationResult<TaskItemDto>> UpdateAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default) { Updates++; return Task.FromResult(SaveError is null ? OperationResult<TaskItemDto>.Success(Item with { Title = request.Title, Revision = request.ExpectedRevision + 1 }) : OperationResult<TaskItemDto>.Failure(SaveError)); }
         public Task<OperationResult<TaskItemDto>> SetCompletedAsync(SetTaskCompletedRequest request, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult<TaskItemDto>.Success(Item with { IsCompleted = request.IsCompleted }));
         internal Func<SetTaskArchivedRequest, Task<OperationResult<TaskItemDto>>>? Archive;
         public Task<OperationResult<TaskItemDto>> SetArchivedAsync(SetTaskArchivedRequest request, CancellationToken cancellationToken = default) => Archive?.Invoke(request) ?? throw new NotSupportedException();
@@ -289,44 +292,20 @@ public sealed class PresentationTests
     });
 
     [Fact]
-    public Task Opening_task_pulls_latest_before_edit_when_online_and_skips_it_when_offline() => Sta.Run(async () =>
+    public Task Opening_task_reads_local_copy_without_extra_pull() => Sta.Run(async () =>
     {
-        // N21：在线且存在活动登录会话时，打开编辑前触发一次普通同步拉取；离线时跳过拉取并直接打开本地副本。
-        var online = new Api();
-        var pulls = 0;
-        var onlineModel = new TasksViewModel(online, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics(),
-            refreshBeforeEdit: _ => { pulls++; return Task.CompletedTask; },
-            canRefreshBeforeEdit: () => true);
-        try
-        {
-            await onlineModel.InitializeAsync();
-            await Get<IAsyncRelayCommand<TaskItemDto>>(onlineModel, "SelectCommand").ExecuteAsync(online.Item);
-            Assert.Equal(1, pulls);
-            Assert.True(Get<bool>(onlineModel, "IsEditorOpen"));
-            Assert.Empty(Get<string>(onlineModel, "Error"));
-        }
-        finally
-        {
-            await onlineModel.DisposeAsync();
-        }
-
-        var offline = new Api();
-        var offlinePulls = 0;
-        var offlineModel = new TasksViewModel(offline, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics(),
-            refreshBeforeEdit: _ => { offlinePulls++; return Task.CompletedTask; },
-            canRefreshBeforeEdit: () => false);
-        try
-        {
-            await offlineModel.InitializeAsync();
-            await Get<IAsyncRelayCommand<TaskItemDto>>(offlineModel, "SelectCommand").ExecuteAsync(offline.Item);
-            Assert.Equal(0, offlinePulls);
-            Assert.True(Get<bool>(offlineModel, "IsEditorOpen"));
-            Assert.Empty(Get<string>(offlineModel, "Error"));
-        }
-        finally
-        {
-            await offlineModel.DisposeAsync();
-        }
+        // 点选任务只读本地副本；实时同步由 stream 推送驱动，选择时不再触发任何同步拉取。
+        var api = new Api();
+        var page = await Page(api, new());
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand<TaskItemDto>>(model, "SelectCommand").ExecuteAsync(api.Item);
+        Assert.Equal(1, api.Gets);
+        Assert.Equal(0, api.Updates);
+        Assert.Equal(0, api.Creates);
+        Assert.True(Get<bool>(model, "IsEditorOpen"));
+        Assert.Empty(Get<string>(model, "Error"));
+        await page.Controller.DisposeAsync();
     });
 
     [Fact]

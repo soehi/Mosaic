@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.24",
+  "currentReleaseId": "mosaic-0.19.25",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1312,6 +1312,20 @@
         "旧客户端忽略缺失的 taskVersion，原有增量与快照解析不受影响；task_sync_versions 表与 sync_items/task_sync_state 的 task_version 列及数据保留只读，不做破坏性迁移。"
       ],
       "contentSha256": "F1F9B06D045E2E67D784AC859E81AE19C28D79283F6CC52B3ABADAC93B06E6EE"
+    },
+    {
+      "releaseId": "mosaic-0.19.25",
+      "version": "0.19.25",
+      "releasedOn": "2026-12-06",
+      "previousReleaseId": "mosaic-0.19.24",
+      "added": [],
+      "improved": [],
+      "fixed": [
+        "点选任务后直接读取本地副本并打开编辑器，不再在打开前触发最长 2 秒的同步拉取，消除连续点选时的卡顿。",
+        "实时同步仍由 WebSocket stream 推送驱动，在线时其他设备的修改仍会即时反映；离线与在线行为一致，无新增错误提示。",
+        "仅桌面客户端行为变更，无协议、服务端或数据目录变更，升级安装即可生效。"
+      ],
+      "contentSha256": "288ABDAF5423928659487A9286659514EBB3F71878D773E8AFCA2F2E70C22FD8"
     }
   ]
 }

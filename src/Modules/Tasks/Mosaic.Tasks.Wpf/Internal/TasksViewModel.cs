@@ -19,9 +19,6 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private readonly IDiagnosticSink _diagnostics;
     private readonly Mosaic.Settings.Contracts.ISettingsApi? _settings;
     private readonly TaskUiSettingsTarget? _settingsTarget;
-    private readonly Func<CancellationToken, Task>? _refreshBeforeEdit;
-    private readonly Func<bool>? _canRefreshBeforeEdit;
-    private static readonly TimeSpan RefreshBeforeEditTimeout = TimeSpan.FromSeconds(2);
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _query;
     private long _queryVersion;
@@ -65,12 +62,9 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         IDiagnosticSink diagnostics,
         Mosaic.Settings.Contracts.ISettingsApi? settings = null,
         TaskUiSettingsTarget? settingsTarget = null, ITaskChangeSource? changes = null, bool archivedOnly = false,
-        ITaskAttachmentApi? attachments = null,
-        Func<CancellationToken, Task>? refreshBeforeEdit = null, Func<bool>? canRefreshBeforeEdit = null)
+        ITaskAttachmentApi? attachments = null)
     {
         _archivedOnly = archivedOnly;
-        _refreshBeforeEdit = refreshBeforeEdit;
-        _canRefreshBeforeEdit = canRefreshBeforeEdit;
         if (archivedOnly) _filter = 3;
         _api = api;
         _changeSubscription=changes?.Subscribe(change=>_ = dispatcher.InvokeAsync(()=>
@@ -513,9 +507,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         EnterBusy(TasksFeedbackKind.Loading);
         try
         {
-            // N21：编辑前不再查询版本，改为有活动登录会话且在线时先走一次普通同步拉取，
-            // 让编辑器读到最新本地副本；离线、超时或拉取失败都静默回退到本地打开。
-            await RefreshBeforeEditAsync();
+            // 点选任务只读本地副本；实时同步由 stream 推送驱动，打开编辑器前不再触发同步拉取。
             var result = await _api.GetAsync(task.Id, _lifetime.Token);
             if (result.IsSuccess)
             {
@@ -544,30 +536,6 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         finally
         {
             ExitBusy();
-        }
-    }
-
-    private async Task RefreshBeforeEditAsync()
-    {
-        if (_refreshBeforeEdit is null || _canRefreshBeforeEdit?.Invoke() != true) return;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        timeout.CancelAfter(RefreshBeforeEditTimeout);
-        try
-        {
-            await _refreshBeforeEdit(timeout.Token).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
-        {
-            // 拉取超时：本次编辑按离线处理，直接读本地副本。
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            // 拉取失败不影响打开：记录诊断后继续读本地副本。
-            Report(ex);
         }
     }
 

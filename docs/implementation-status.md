@@ -1,5 +1,13 @@
 # Mosaic：实施与验证记录
 
+## 点选任务不再触发同步拉取（0.19.25，2026-12-06）
+
+- 根因位置：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:518` 的 `SelectAsync` 在读取本地副本前调用 `await RefreshBeforeEditAsync();`；该方法（原 `:550-572`）依据构造参数 `_refreshBeforeEdit`/`_canRefreshBeforeEdit`（原 `:22-24`、`:69-73`）在线且已登录时执行 `ISyncApi.SynchronizeAsync`，最长等待 `RefreshBeforeEditTimeout`（2 秒）。WebSocket 实时同步已落地后，每次点选仍先做一次最长 2 秒的整轮同步拉取，导致点击发卡。注入链为 `TaskViewFactory.cs:11` → `TasksUiModule.cs:17-18` 的 `TasksUiDependencies.RefreshBeforeEdit`/`CanRefreshBeforeEdit` → `src/Mosaic.Desktop/BuiltInModuleCatalog.cs:123-125` 注入 `context.Sync.Api.SynchronizeAsync` 与 `AuthStatus.SignedIn` 判断。
+- 改动位置（桌面）：`TasksViewModel.cs` 删除 `_refreshBeforeEdit`/`_canRefreshBeforeEdit` 字段、`RefreshBeforeEditTimeout` 常量、构造参数及赋值、`SelectAsync` 中的调用与 `RefreshBeforeEditAsync` 方法本体；选择处注释改为「点选任务只读本地副本；实时同步由 stream 推送驱动，打开编辑器前不再触发同步拉取」，`SelectAsync` 直接 `_api.GetAsync` 读取本地副本。`TaskViewFactory.cs:11` 删除对应实参；`TasksUiModule.cs:8-18` 的 `TasksUiDependencies` 删除 `RefreshBeforeEdit`/`CanRefreshBeforeEdit` 参数及 N21 注释；`src/Mosaic.Desktop/BuiltInModuleCatalog.cs:115-125` 删除两处注入实参。
+- 测试：`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 的 `Opening_task_pulls_latest_before_edit_when_online_and_skips_it_when_offline` 更名为 `Opening_task_reads_local_copy_without_extra_pull`，断言点选只做一次本地 `Api.GetAsync`（`Gets == 1`），`Updates == 0`、`Creates == 0`，编辑区打开且无错误；测试替身 `Api` 新增 `Gets`/`Updates` 计数。保留 `Unsynced_task_can_enter_edit`。
+- 契约对照：点选任务只读本地副本并打开编辑器，不触发任何同步拉取；实时同步仍由 WebSocket stream 推送驱动，与其他设备保持一致；离线/在线行为一致，无新增错误提示。无协议、服务端、存储与数据目录变更，升级安装即可生效。
+- 验收（串行，未设 `DOTNET_CLI_UI_LANGUAGE`）：`dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` 共 6 轮，其中 5 轮退出码 0、210 项全部通过；第 2 轮出现一次与本改动无关的 `PresenceTests.Peek_repeated_drags_never_stack_drag_hint_adorners` 失败（依赖真实鼠标左键状态，`Expected 0 Actual 1`），该用例孤立复跑 5 次与随后 4 轮全量均通过，判定为既有环境相关抖动，本次未改动该用例。
+
 ## 任务版本相关代码移除（N21，2026-12-06）
 
 - 根因位置：N14 只停了写入侧，读取侧与客户端入口仍在。`server/src/Mosaic.Server/Sync/SyncEndpoints.cs` 的 `GET /v1/sync/items/{kind}/{key}?version=N` 分支及 `sync.invalid_task_version`（400）/`sync.task_version_not_found`（404）错误码仍对外宣告可查历史；`server/src/Mosaic.Server/Sync/TaskVersionHistory.cs` 的 `FindAsync` 仍读 `sync_task_versions`；桌面 `src/Mosaic.Desktop/TaskVersionBridge.cs` 的 `ITaskVersionApi` 桥接、`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs` 的 `SelectAsync` 编辑前版本核对刷新与 `ReadHistoryAsync` 历史面板/`HasVersionService`、`TaskEditorViewModel.Metadata` 的「版本 N」、`TasksView`/`TaskEditorView.xaml` 的历史面板仍在；`src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs` 的 `CheckLatestAsync` 仍做写前版本核对。WebSocket 实时同步落地后已无消费方，这些残留让协议与 UI 仍暗示历史可用。
