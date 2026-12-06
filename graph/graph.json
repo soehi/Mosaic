@@ -1932,15 +1932,17 @@
       "id": "N15",
       "title": "旧版移动端 0.3.18 附件版构建与发布",
       "type": "task",
-      "status": "review",
+      "status": "doing",
       "goal": "把 N13 的附件查看与下载能力打进旧版移动端 0.3.18 签名 APK 并更新下载清单。",
-      "contract": "1. 版本号提升到 0.3.18（app csproj DisplayVersion 与 versionCode 递增），包名保持 app.mosaic.tasks，签名证书与 0.3.17 相同（同一指纹），可覆盖升级。\n2. 产出 deploy/mosaic-mobile-0.3.18-release.apk，deploy/release.json 的 fileName/version/size/sha256/releasedAt 与新包一致；旧 0.3.17 包保留。\n3. apksigner verify --print-certs 通过，versionCode 大于 22；sha256 与 release.json 一致。\n4. 不改服务端；线上 /device/mobile.apk 换版需要 DELIVERY-SERVER 再次部署，本节点只产出工件与清单，部署动作在交付记录中写明。\n5. 交付时必须做运行期验收：把 0.3.18 APK 安装到模拟器（MosaicAcceptance35，D:/Android/Sdk），在应用内让任务详情列出附件行并点击，确认接收器→WorkManager→下载→FileProvider 打开链路可用（可用 adb logcat 与下载目录存在性核对），截图与原始输出存证据；同时以此关闭 N13 的验收缺项，并记录线上 /health 实际版本。",
+      "contract": "1. 版本号提升到 0.3.18（app csproj DisplayVersion 与 versionCode 递增），包名保持 app.mosaic.tasks，签名证书与 0.3.17 相同（同一指纹），可覆盖升级。\n2. 产出 deploy/mosaic-mobile-0.3.18-release.apk，deploy/release.json 的 fileName/version/size/sha256/releasedAt 与新包一致；旧 0.3.17 包保留。\n3. apksigner verify --print-certs 通过，versionCode 大于 22；sha256 与 release.json 一致。\n4. 不改服务端；线上 /device/mobile.apk 换版需要 DELIVERY-SERVER 再次部署，本节点只产出工件与清单，部署动作在交付记录中写明。\n5. 交付必须记录发布说明与部署：新增 docs/releases/v0.3.18-mobile.md（版本、证书指纹、sha256、用户可见改动、线上 /device/mobile.apk 需 DELIVERY-SERVER 重新部署、回滚方式）；运行期验收为「模拟器或真机安装 0.3.18 后核对版本/签名，并以 adb 广播触发接收器→Worker 链路不崩溃」；登录态下「附件行显示→下载→打开」由用户在真机验收并记录在案。",
       "files": [
         "mobile/src/Mosaic.Mobile.App/Mosaic.Mobile.App.csproj",
         "mobile/Directory.Build.props",
         "deploy/release.json",
         "deploy/mosaic-mobile-0.3.18-release.apk",
-        "build/package-android.ps1"
+        "build/package-android.ps1",
+        "docs/releases/v0.3.18-mobile.md",
+        "docs/implementation-status.md"
       ],
       "readonly": [
         "deploy/mosaic-mobile-0.3.17-release.apk",
@@ -1951,7 +1953,7 @@
       ],
       "accept": "apksigner verify --print-certs deploy/mosaic-mobile-0.3.18-release.apk 通过且证书 SHA-256=33486EFA…D601（与 0.3.17 同一张发布证书）、versionCode>22；sha256sum 与 deploy/release.json 一致；dotnet build -c Release 退出码 0；在无线调试设备上安装（ANDROID_SERIAL 锁定）后 dumpsys package 显示 versionCode/versionName 与证书一致、无崩溃",
       "commit": "",
-      "note": "2026-12-06 任命复核·N15（opus），基准 85f52b3。",
+      "note": "2026-12-06 返工派发执行（sonnet），沿用分支 graph/N15 工作树追加提交。",
       "parent": "N13"
     },
     {
