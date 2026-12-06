@@ -2097,7 +2097,7 @@
       "id": "N22",
       "title": "稳定 SyncStream 触发用例的时序竞争",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "消除 Change_from_this_device_or_stale_cursor_does_not_trigger_sync 的偶发失败，不依赖真实 Task.Delay。",
       "contract": "1. 用例改为受控时钟（ManualTimeProvider 驱动全部延迟）或事件信号，去除真实 Task.Delay 竞争。2. 连续运行 10 次全部通过。3. 不改生产代码、不改协议。",
       "files": [
@@ -2110,7 +2110,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release --filter Change_from_this_device_or_stale_cursor_does_not_trigger_sync 连续 10 次全绿",
       "commit": "",
-      "note": "图外任务（N21）",
+      "note": "2026-12-06 规划代理派发执行（sonnet），独立工作树分支 graph/N22；串行跑 dotnet。",
       "parent": "N8"
     }
   ]
