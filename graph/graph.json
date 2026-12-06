@@ -1807,16 +1807,22 @@
       "id": "N11",
       "title": "旧版移动端同步失败提示",
       "type": "task",
-      "status": "review",
+      "status": "doing",
       "goal": "旧版移动端小组件在冲突或被拒时保留可见提示，不再被默认文案覆盖。",
-      "contract": "1. 队列项进入 conflict 或 blocked 后，同步重绘不再把小组件的 Detail 覆盖为默认文案，改为显示「同步失败，已保留本地操作」并保留到用户下次操作（root: SyncScheduler.cs:108-117 与 MobileKernel.cs:95-100 配合 WidgetRenderer 的默认 Detail）。\n2. 保存失败或存储未就绪时给出用户可见提示（复用 WidgetRuntime.ShowToast 或等价入口），不再静默结束（root: WidgetTaskActionWorker.cs:63-73）。\n3. 不改只读同步语义，不改服务端，不改 v2 协议字段。",
+      "contract": "1. 队列项进入 conflict 或 blocked 后，同步重绘不再把小组件的 Detail 覆盖为默认文案，改为显示「同步失败，已保留本地操作」，且**在已登录的列表/Ready 小组件上真实可见**（不是只在操作终态 Toast），保留到用户下次操作（root: SyncScheduler.cs:108-117 与 MobileKernel.cs:95-100 配合 WidgetRenderer 的默认 Detail）。\n2. 保存失败或存储未就绪时给出用户可见提示（复用 WidgetRuntime.ShowToast 或等价入口），不再静默结束（root: WidgetTaskActionWorker.cs:63-73）。\n3. 不改只读同步语义，不改服务端，不改 v2 协议字段。",
       "files": [
         "mobile/src/Mosaic.Mobile.Core/MobileKernel.cs",
         "mobile/src/Mosaic.Mobile.App/Widgets/SyncScheduler.cs",
         "mobile/src/Mosaic.Mobile.App/Widgets/WidgetTaskActionWorker.cs",
         "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRenderer.cs",
         "mobile/src/Mosaic.Mobile.App/Widgets/WidgetRuntime.cs",
-        "mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs"
+        "mobile/tests/Mosaic.Mobile.Tests/KernelTests.cs",
+        "mobile/src/Mosaic.Mobile.App/Resources/layout/widget_tasks.xml",
+        "mobile/src/Mosaic.Mobile.App/Resources/layout/widget_tasks_safe.xml",
+        "mobile/src/Mosaic.Mobile.App/Resources/layout/widget_tasks_tall.xml",
+        "mobile/src/Mosaic.Mobile.App/Resources/layout/widget_tasks_preview.xml",
+        "mobile/src/Mosaic.Mobile.App/Resources/values/strings.xml",
+        "mobile/src/Mosaic.Mobile.App/Resources/values-zh/strings.xml"
       ],
       "readonly": [
         "mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs",
@@ -1827,7 +1833,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增 conflict/blocked 后 Detail 保留提示与保存失败提示用例）",
       "commit": "",
-      "note": "2026-12-06 任命复核·N11（opus），基准 85f52b3。",
+      "note": "2026-12-06 返工派发执行（sonnet），沿用分支 graph/N11 工作树追加提交。",
       "parent": "N13"
     },
     {
@@ -2025,6 +2031,29 @@
       "commit": "d076408",
       "note": "2026-12-05 复核·N19（opus）通过：两类错误不再整轮 Failed 且随后 pull；epoch 重建保留 pending outbox、二次同错转终止不循环；migration 冲突表幂等且不删真实待发；可恢复分支均写 LastError/Detail；变异检验把两分支改回整轮失败→4/4 全红。build 0 警告、Sync 101/101、Architecture 5/5。非阻断：冲突列表拉取失败分支缺专项用例。",
       "parent": "N12"
+    },
+    {
+      "id": "N20",
+      "title": "旧版 blocked 队列项自动重试与收敛",
+      "type": "task",
+      "status": "align",
+      "goal": "让被服务端阻塞的旧版队列项在条件恢复后重新入队，避免 fresh_snapshot_required 永久卡住任务。",
+      "contract": "1. blocked 行在触发条件消失（如完成一次成功快照/epoch 对齐）后自动回到 pending 或 ready，无需用户手工丢弃。2. fresh_snapshot_required 导致的 blocked 不得永久滞留：下一次成功快照后重试。3. 仍失败的保留可见状态并计入统计，不静默。4. 不改服务端与 v2 协议。",
+      "files": [
+        "mobile/src/Mosaic.Mobile.Core/Sync/SyncCoordinator.cs",
+        "mobile/src/Mosaic.Mobile.Core/Projection/TaskProjection.cs",
+        "mobile/tests/Mosaic.Mobile.Tests/SyncTests.cs"
+      ],
+      "readonly": [
+        "mobile/src/Mosaic.Mobile.Core/MobileKernel.cs"
+      ],
+      "deps": [
+        "N11"
+      ],
+      "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0，含 blocked→成功快照→重试成功与持续失败保留可见状态用例",
+      "commit": "",
+      "note": "图外任务（N11）",
+      "parent": "N11"
     }
   ]
 }
