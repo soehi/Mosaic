@@ -2112,6 +2112,34 @@
       "commit": "a1b9088",
       "note": "2026-12-06 复核·N22（opus）通过：仅两测试文件、生产零改动；CountSignal 线程安全单调无丢/重；Pull 入口信号由 ApplyChangesAsync 后的 ApplySignal 补齐封住根因窗口；CursorReadSignal 与过期帧+哨兵帧精确对应；三处等待均 WaitAsync(5s) 超时明确失败、无真实 Task.Delay、时钟推进有限；变异实验（过滤恒真→4 次红、去掉游标读取→超时红）证明非恒真。目标用例连跑 10 次 exit=0、全量 98/98。",
       "parent": "N8"
+    },
+    {
+      "id": "N23",
+      "title": "手机小组件按尺寸自适应",
+      "type": "task",
+      "status": "done",
+      "goal": "桌面小组件按宿主分配的宽高自动调整显示行数、内边距与提示文案，任何尺寸下都不裁切内容。",
+      "contract": "1. 新增纯函数 TaskWidgetSizing（Kotlin，无 Android 依赖）：根据 AppWidgetManager.OPTION_APPWIDGET_MIN/MAX_WIDTH、MIN/MAX_HEIGHT 的 dp 值决定可见任务行数（1/2/3）、是否显示底部提示行、以及横向/纵向内边距档位；高度 <120dp 显示 1 行，<170dp 显示 2 行，否则 3 行；宽度 <200dp 用短提示「点按打开」，否则「点按查看全部」。\n2. TaskWidgetProvider 在 onUpdate 与 onAppWidgetOptionsChanged 中读取 options，按上述结果设置 widget_row_2/widget_row_3 可见性与底部提示文本，并调整根布局 padding；RemoteViews 只能改既有 view，不新增可空布局。\n3. task_widget.xml 的 widget_status 改为 maxLines=2、ellipsize=end、行距紧凑，保证短提示与长提示都不被裁切；task_widget_info.xml 恢复 minHeight=110dp、targetCellHeight=2，由自适应逻辑保证小尺寸可用，默认仍可拉到 3 格显示 3 行。\n4. 单元测试 TaskWidgetSizingTest 覆盖 1/2/3 行边界（110/160/180dp）与窄宽文案选择；仪表测试在 110dp/180dp 高度下测量布局，断言底部提示行完整可见（bottom<=height）且第 3 行在 110dp 时隐藏。\n5. 不改变点击/完成/归档行为、数据源、同步协议、包名与签名；不修改 task_widget_background 与行内按钮布局。",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetSizing.kt",
+        "mobile-android/app/src/main/res/layout/task_widget.xml",
+        "mobile-android/app/src/main/res/xml/task_widget_info.xml",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/test/java/app/mosaic/tasks/TaskWidgetSizingTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskWidgetInstrumentedTest.kt"
+      ],
+      "readonly": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgets.kt"
+      ],
+      "deps": [
+        "ANDROID-M4-WIDGET"
+      ],
+      "accept": "cd mobile-android && ./gradlew.bat :app:testDebugUnitTest --tests \"app.mosaic.tasks.TaskWidgetSizingTest\" && ./gradlew.bat :app:assembleDebugAndroidTest；模拟器 MosaicAcceptance35 上运行 TaskWidgetInstrumentedTest 中尺寸用例通过（110dp 无裁切且只显示 1 行，180dp 显示 3 行且提示完整）",
+      "commit": "0eb0eb6",
+      "note": "复核·N23（opus，基准 ab550d6）通过：6 条契约全过；TaskWidgetSizing 纯函数、onUpdate/onAppWidgetOptionsChanged/refresh 三路径均套用；单测 7/7、仪表 110/180dp 两用例在 MosaicAcceptance35 实跑通过；仅 8 个允许文件。证据 .graph/evidence/N23/。",
+      "parent": "ANDROID-M4-WIDGET"
     }
   ]
 }
