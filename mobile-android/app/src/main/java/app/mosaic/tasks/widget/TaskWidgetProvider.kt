@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -49,10 +50,41 @@ class TaskWidgetProvider : AppWidgetProvider() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val snapshot = TaskWidgets.snapshot(context)
-                val views = TaskWidgets.render(context, snapshot)
-                appWidgetIds.forEach { id -> appWidgetManager.updateAppWidget(id, views) }
+                appWidgetIds.forEach { id ->
+                    val sizing = sizingFor(appWidgetManager.getAppWidgetOptions(id))
+                    appWidgetManager.updateAppWidget(
+                        id,
+                        TaskWidgets.render(context, snapshot, sizing),
+                    )
+                }
             } catch (_: Throwable) {
                 // 组件刷新失败不影响应用；下次同步、系统刷新或重新添加时重试。
+            } finally {
+                result.finish()
+            }
+        }
+    }
+
+    /**
+     * 宿主调整大小时立即按新尺寸重渲染：可见行数、提示文案与根布局内边距都跟着变，
+     * 避免小尺寸下沿用 3 行布局把底部提示挤出组件。
+     */
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        val result = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val snapshot = TaskWidgets.snapshot(context)
+                appWidgetManager.updateAppWidget(
+                    appWidgetId,
+                    TaskWidgets.render(context, snapshot, sizingFor(newOptions)),
+                )
+            } catch (_: Throwable) {
+                // 与 onUpdate 一致：失败保留旧内容，等下次系统刷新重试。
             } finally {
                 result.finish()
             }
@@ -84,6 +116,14 @@ class TaskWidgetProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         TaskWidgets.refresh(context)
     }
+
+    private fun sizingFor(options: Bundle): TaskWidgetSizing.Sizing =
+        TaskWidgetSizing.sizingFor(
+            minWidthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
+            minHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+            maxWidthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
+            maxHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
+        )
 }
 
 internal object TaskWidgets {
@@ -116,8 +156,16 @@ internal object TaskWidgets {
             val ids = manager.getAppWidgetIds(ComponentName(appContext, TaskWidgetProvider::class.java))
             if (ids.isEmpty()) return@launch
             val snapshot = snapshot(appContext)
-            val views = render(appContext, snapshot)
-            ids.forEach { id -> manager.updateAppWidget(id, views) }
+            ids.forEach { id ->
+                val options = manager.getAppWidgetOptions(id)
+                val sizing = TaskWidgetSizing.sizingFor(
+                    minWidthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
+                    minHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+                    maxWidthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
+                    maxHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
+                )
+                manager.updateAppWidget(id, render(appContext, snapshot, sizing))
+            }
         }
     }
 
@@ -172,9 +220,25 @@ internal object TaskWidgets {
         return applied
     }
 
-    fun render(context: Context, snapshot: Snapshot): RemoteViews {
+    fun render(
+        context: Context,
+        snapshot: Snapshot,
+        sizing: TaskWidgetSizing.Sizing = TaskWidgetSizing.Default,
+    ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.task_widget)
         views.setOnClickPendingIntent(R.id.widget_root, openIntent(context))
+
+        // RemoteViews 不能改 XML 已声明的 padding 值，按尺寸档位在运行时覆盖根布局内边距。
+        val density = context.resources.displayMetrics.density
+        val horizontalPadding = (sizing.horizontalPaddingDp * density).toInt()
+        val verticalPadding = (sizing.verticalPaddingDp * density).toInt()
+        views.setViewPadding(
+            R.id.widget_root,
+            horizontalPadding,
+            verticalPadding,
+            horizontalPadding,
+            verticalPadding,
+        )
 
         val rows = intArrayOf(R.id.widget_row_1, R.id.widget_row_2, R.id.widget_row_3)
         val completeButtons = intArrayOf(
@@ -194,6 +258,10 @@ internal object TaskWidgets {
             completeButtons.forEach { views.setViewVisibility(it, View.GONE) }
             archiveButtons.forEach { views.setViewVisibility(it, View.GONE) }
             views.setTextViewText(R.id.widget_status, context.getString(R.string.widget_signed_out))
+            views.setViewVisibility(
+                R.id.widget_status,
+                if (sizing.showBottomHint) View.VISIBLE else View.GONE,
+            )
             return views
         }
 
@@ -202,8 +270,9 @@ internal object TaskWidgets {
             context.getString(R.string.widget_pending_count, snapshot.pendingCount),
         )
         rows.forEachIndexed { index, rowId ->
-            val title = snapshot.titles.getOrNull(index)
-            val key = snapshot.keys.getOrNull(index)
+            // 超过当前高度档位的行直接隐藏，只保留放得下的任务。
+            val title = if (index < sizing.visibleRows) snapshot.titles.getOrNull(index) else null
+            val key = if (index < sizing.visibleRows) snapshot.keys.getOrNull(index) else null
             if (title == null || key == null) {
                 views.setViewVisibility(rowId, View.GONE)
                 views.setViewVisibility(completeButtons[index], View.GONE)
@@ -226,8 +295,16 @@ internal object TaskWidgets {
         views.setTextViewText(
             R.id.widget_status,
             context.getString(
-                if (snapshot.pendingCount == 0) R.string.widget_empty else R.string.widget_open_hint,
+                when {
+                    snapshot.pendingCount == 0 -> R.string.widget_empty
+                    sizing.shortHint -> R.string.widget_open_hint_short
+                    else -> R.string.widget_open_hint
+                },
             ),
+        )
+        views.setViewVisibility(
+            R.id.widget_status,
+            if (sizing.showBottomHint) View.VISIBLE else View.GONE,
         )
         return views
     }

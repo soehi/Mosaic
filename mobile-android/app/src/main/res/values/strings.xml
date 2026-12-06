@@ -80,6 +80,7 @@
     <string name="widget_pending_count">%1$d open</string>
     <string name="widget_empty">No open tasks</string>
     <string name="widget_open_hint">Tap to view all</string>
+    <string name="widget_open_hint_short">Tap to open</string>
     <string name="widget_signed_out">Open the app to sign in</string>
     <string name="widget_signed_out_count">Signed out</string>
     <string name="widget_action_complete">Done</string>

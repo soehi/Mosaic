@@ -80,6 +80,7 @@
     <string name="widget_pending_count">%1$d 个未完成</string>
     <string name="widget_empty">没有未完成任务</string>
     <string name="widget_open_hint">点按查看全部</string>
+    <string name="widget_open_hint_short">点按打开</string>
     <string name="widget_signed_out">打开应用完成登录</string>
     <string name="widget_signed_out_count">未登录</string>
     <string name="widget_action_complete">完成</string>

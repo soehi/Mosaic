@@ -13,6 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.mosaic.tasks.core.auth.SessionState
 import app.mosaic.tasks.core.data.db.OutboxEntity
 import app.mosaic.tasks.widget.TaskWidgetProvider
+import app.mosaic.tasks.widget.TaskWidgetSizing
 import app.mosaic.tasks.widget.TaskWidgets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -69,31 +70,59 @@ class TaskWidgetInstrumentedTest {
         )
     }
 
-    /** 组件尺寸：按 3 格（180dp）高渲染时「点按查看全部」完整可见，不被截断。 */
+    /** 组件尺寸：110dp 高时只显示 1 行，底部提示完整可见。 */
     @Test
-    fun widgetStatusFitsThreeCellHeight() {
-        val view = android.view.LayoutInflater.from(context).inflate(R.layout.task_widget, null)
-        view.findViewById<TextView>(R.id.widget_status).text =
-            context.getString(R.string.widget_open_hint)
+    fun widgetStatusFitsOneCellHeightAt110Dp() {
+        val view = renderAdaptive(180, 110)
+        val height = (110 * context.resources.displayMetrics.density).toInt()
+
+        assertEquals(View.VISIBLE, view.findViewById<View>(R.id.widget_row_1).visibility)
+        assertEquals(View.GONE, view.findViewById<View>(R.id.widget_row_2).visibility)
+        assertEquals(View.GONE, view.findViewById<View>(R.id.widget_row_3).visibility)
+
+        val status = view.findViewById<TextView>(R.id.widget_status)
+        assertEquals(View.VISIBLE, status.visibility)
+        assertTrue("status 应有可见高度", status.height > 0)
+        assertTrue("status 底边 ${status.bottom} 应不超出组件高度 $height", status.bottom <= height)
+        assertEquals(context.getString(R.string.widget_open_hint_short), status.text.toString())
+    }
+
+    /** 组件尺寸：180dp 高、220dp 宽时显示 3 行，底部提示完整可见。 */
+    @Test
+    fun widgetStatusFitsThreeCellHeightAt180Dp() {
+        val view = renderAdaptive(220, 180)
+        val height = (180 * context.resources.displayMetrics.density).toInt()
+
+        assertEquals(View.VISIBLE, view.findViewById<View>(R.id.widget_row_1).visibility)
+        assertEquals(View.VISIBLE, view.findViewById<View>(R.id.widget_row_2).visibility)
+        assertEquals(View.VISIBLE, view.findViewById<View>(R.id.widget_row_3).visibility)
+
+        val status = view.findViewById<TextView>(R.id.widget_status)
+        assertEquals(View.VISIBLE, status.visibility)
+        assertTrue("status 应有可见高度", status.height > 0)
+        assertTrue("status 底边 ${status.bottom} 应不超出组件高度 $height", status.bottom <= height)
+        assertEquals(context.getString(R.string.widget_open_hint), status.text.toString())
+    }
+
+    private fun renderAdaptive(widthDp: Int, heightDp: Int): View {
+        val snapshot = TaskWidgets.Snapshot(
+            signedIn = true,
+            pendingCount = 3,
+            titles = listOf("任务一", "任务二", "任务三"),
+            keys = listOf("key-1", "key-2", "key-3"),
+        )
+        val sizing = TaskWidgetSizing.sizingFor(widthDp, heightDp)
+        val view = TaskWidgets.render(context, snapshot, sizing)
+            .apply(context, FrameLayout(context))
         val density = context.resources.displayMetrics.density
-        val width = (180 * density).toInt()
-        val info = android.appwidget.AppWidgetManager.getInstance(context)
-            .installedProviders
-            .first { it.provider.className == TaskWidgetProvider::class.java.name }
-        val height = info.minHeight
+        val width = (widthDp * density).toInt()
+        val height = (heightDp * density).toInt()
         view.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
         )
         view.layout(0, 0, width, height)
-
-        val status = view.findViewById<TextView>(R.id.widget_status)
-        assertTrue("status 应有可见高度", status.height > 0)
-        assertTrue(
-            "status 底边 ${status.bottom} 应不超出组件高度 $height",
-            status.bottom <= height,
-        )
-        assertEquals(context.getString(R.string.widget_open_hint), status.text.toString())
+        return view
     }
 
     /** 未登录：组件不渲染任何行内动作按钮。 */
