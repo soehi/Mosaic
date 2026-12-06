@@ -198,7 +198,10 @@ Mosaic.Sync.Contracts.ISyncTransport
 Mosaic.Sync.Contracts.RestoreSummary
 Mosaic.Sync.Contracts.ServerEndpoint
 Mosaic.Sync.Contracts.SyncAttachmentChange
+Mosaic.Sync.Contracts.SyncAttachmentManifest
+Mosaic.Sync.Contracts.SyncAttachmentManifestItem
 Mosaic.Sync.Contracts.SyncAttachmentRef
+Mosaic.Sync.Contracts.SyncAttachmentUploadResult
 Mosaic.Sync.Contracts.SyncAuthoritative
 Mosaic.Sync.Contracts.SyncCanonicalJson
 Mosaic.Sync.Contracts.SyncCapabilities

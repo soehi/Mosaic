@@ -17,7 +17,11 @@ public interface ILocalSyncStore
     Task<OperationResult<long>> GetCursorAsync(CancellationToken cancellationToken = default);
     Task<OperationResult<string?>> GetEpochAsync(CancellationToken cancellationToken = default);
     Task<OperationResult> MarkPushedAsync(string operationId, long serverRevision, long? taskVersion, CancellationToken cancellationToken = default);
-    Task<OperationResult> ApplyCurrentTaskAsync(TaskSyncRecord record, string epoch, CancellationToken cancellationToken = default) =>
+    /// <summary>
+    /// 应用单条权威任务。默认强制重投影（供附件冲突恢复重建基线使用）；<paramref name="respectPendingOutbox"/>
+    /// 为 true 时必须遵守 outbox 跳过/冲突语义：该任务仍有待发编辑时不得覆盖本地投影，只记一次冲突。
+    /// </summary>
+    Task<OperationResult> ApplyCurrentTaskAsync(TaskSyncRecord record, string epoch, CancellationToken cancellationToken = default, bool respectPendingOutbox = false) =>
         Task.FromResult(OperationResult.Failure(new(ErrorCodes.CapabilityUnavailable, "存储不支持单任务同步。")));
     Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> records, long cursor, string epoch, string? snapshotId, CancellationToken cancellationToken = default);
     /// <summary>Rebuilds the local projection from a server snapshot at <paramref name="cursor"/>; the durable outbox is preserved.</summary>

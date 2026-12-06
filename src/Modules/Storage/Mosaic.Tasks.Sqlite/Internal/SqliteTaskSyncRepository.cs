@@ -103,12 +103,42 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         var result = await database.TransactionAsync(session =>
         {
             var values = new Dictionary<string, object?> { ["$operation"] = operationId, ["$revision"] = serverRevision, ["$version"] = taskVersion };
+            // 上传成功的新附件在本地仍记 0；命令提交后服务端把它的 server_revision 设为任务主版本。
+            // 这里同步本机基线，避免下一次编辑重发 base=0 变更，也保证删除时能带上正确基准。
+            var command = session.Query(new("SELECT COALESCE(frozen_command_json,command_json) AS command_json FROM sync_outbox WHERE operation_id=$operation AND kind='task' LIMIT 1", values)).FirstOrDefault();
+            var committedTombstones = new List<string>();
+            if (command is not null)
+            {
+                try
+                {
+                    using var document = JsonDocument.Parse(command.String("command_json"));
+                    if (document.RootElement.TryGetProperty("payload", out var payload) && payload.ValueKind == JsonValueKind.Object
+                        && payload.TryGetProperty("attachments", out var attachments) && attachments.ValueKind == JsonValueKind.Array)
+                        foreach (var attachment in attachments.EnumerateArray())
+                            if (attachment.TryGetProperty("id", out var id) && Guid.TryParse(id.GetString(), out var attachmentId))
+                                session.Execute(new("UPDATE task_attachments SET server_revision=$revision WHERE id=$id AND server_revision=0",
+                                    new Dictionary<string, object?> { ["$revision"] = serverRevision, ["$id"] = attachmentId.ToString("D") }));
+                    // 只清理本次冻结命令确实携带的删除变更：命令在途期间用户新增的删除意图
+                    // 不在本次命令里，必须保留到下一轮发送，否则会丢删除而复活附件。
+                    if (document.RootElement.TryGetProperty("attachments", out var changes) && changes.ValueKind == JsonValueKind.Array)
+                        foreach (var change in changes.EnumerateArray())
+                            if (change.ValueKind == JsonValueKind.Object
+                                && change.TryGetProperty("id", out var changeId) && Guid.TryParse(changeId.GetString(), out var tombstoneId)
+                                && change.TryGetProperty("deleted", out var deleted) && deleted.ValueKind == JsonValueKind.True)
+                                committedTombstones.Add(tombstoneId.ToString("D"));
+                }
+                catch (JsonException) { /* 冻结命令损坏时保持原基线，下一轮按墓碑/清单规则处理。 */ }
+            }
             session.Execute(new("""
                 UPDATE task_sync_state SET server_revision=$revision,source_operation=$operation,
                     task_version=COALESCE($version,task_version),base_proof_json=NULL,snapshot_id=NULL
                 WHERE server_revision<=$revision AND task_id=(
                     SELECT substr(item_key,6) FROM sync_outbox WHERE operation_id=$operation AND kind='task')
                 """, values));
+            // 附件删除变更已随任务命令提交；只清理本次命令包含的墓碑行，其余保持到下一轮。
+            foreach (var tombstoneId in committedTombstones)
+                session.Execute(new("DELETE FROM task_attachments WHERE id=$id AND stored_path LIKE $tombstone",
+                    new Dictionary<string, object?> { ["$id"] = tombstoneId, ["$tombstone"] = SqliteTaskAttachmentRepository.TombstonePrefix + "%" }));
             session.Execute(new("DELETE FROM sync_outbox WHERE operation_id=$operation", values));
             return OperationResult.Success();
         }, cancellationToken).ConfigureAwait(false);
@@ -190,7 +220,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         var stagedAttachments = staged.Value.ToDictionary(row => row.String("item_key"), row => row.String("attachments_json"), StringComparer.Ordinal);
         foreach (var record in records)
         {
-            if (!stagedAttachments.TryGetValue("task." + record.Task.Id, out var attachmentsJson) || !SameAttachmentIds(attachmentsJson, record.Attachments))
+            if (!stagedAttachments.TryGetValue("task." + record.Task.Id, out var attachmentsJson) || !SameAttachmentIds(attachmentsJson, record.Attachments.Where(attachment => !attachment.Deleted).ToArray()))
                 return OperationResult.Failure(new(ErrorCodes.ValidationFailed, "恢复附件集合与暂存不一致。"));
         }
         // epoch 与 cursor 是服务端快照的同一对坐标：提交时必须与暂存值一致，避免恢复后游标回退或跳变。
@@ -227,8 +257,52 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         return result.Map();
     }
 
-    public Task<OperationResult> ApplyCurrentTaskAsync(TaskSyncRecord record, string epoch, CancellationToken cancellationToken = default) =>
-        ApplyCoreAsync([record], null, epoch, null, false, cancellationToken);
+    public async Task<OperationResult> ApplyCurrentTaskAsync(TaskSyncRecord record, string epoch, CancellationToken cancellationToken = default, bool respectPendingOutbox = false)
+    {
+        // 附件冲突恢复 / 编辑前刷新用。默认（respectPendingOutbox=false）以服务端当前附件为准强制重投影该任务，
+        // 绕过“存在 outbox 项即跳过或转冲突”的增量路径——这是附件 409 恢复明确需要的，服务端已删的附件行
+        // 会被清除、已变的附件基线随 upsert 前进、本地未上传（server_revision=0）的新附件必须保留。
+        // respectPendingOutbox=true（编辑前刷新）必须遵守既有 outbox 跳过/冲突语义：该任务仍有待发编辑时
+        // 不得覆盖本地投影，服务端更新更高时只记一条冲突交由既有冲突入口暴露，避免覆盖尚未送达的本地编辑。
+        // 不回退：服务端主版本低于本地时直接成功返回，旧数据不动。
+        var result = await database.TransactionAsync(session =>
+        {
+            if (GetMeta(session, "epoch") is { } previousEpoch && previousEpoch != epoch)
+                return OperationResult.Failure(new(ErrorCodes.Conflict, "同步基线发生变化，请先完整同步。"));
+            var id = record.Task.Id.ToString();
+            var local = session.Query(new("SELECT server_revision,payload_json FROM task_sync_state WHERE task_id=$id", new Dictionary<string, object?> { ["$id"] = id }));
+            if (local.Count > 0 && record.ServerRevision < local[0].Int64("server_revision"))
+                return OperationResult.Success();
+            if (respectPendingOutbox)
+            {
+                var pending = session.Query(new("SELECT operation_id FROM sync_outbox WHERE item_key=$key ORDER BY sequence LIMIT 1", new Dictionary<string, object?> { ["$key"] = "task." + id }));
+                var localRevision = local.Count > 0 ? local[0].Int64("server_revision") : 0;
+                if (pending.Count > 0 && record.ServerRevision >= localRevision)
+                {
+                    // 无更新：保留本地投影，不写盘也不记冲突。
+                    if (record.ServerRevision == localRevision)
+                    {
+                        SetMeta(session, "epoch", epoch);
+                        return OperationResult.Success();
+                    }
+                    // 服务端已有更高版本与本地待发编辑冲突：写入冲突行、保留本地投影，等待用户处理。
+                    session.Execute(new("INSERT OR IGNORE INTO sync_conflicts(operation_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,created_at) VALUES($operation,'task',$key,$base,$authoritative,$local,$now)", new Dictionary<string, object?>
+                    {
+                        ["$operation"] = pending[0].String("operation_id"), ["$key"] = "task." + id, ["$base"] = record.ServerRevision,
+                        ["$authoritative"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options),
+                        ["$local"] = local.Count > 0 ? local[0].NullableString("payload_json") : null,
+                        ["$now"] = DateTimeOffset.UtcNow.ToString("O"),
+                    }));
+                    SetMeta(session, "epoch", epoch);
+                    return OperationResult.Success();
+                }
+            }
+            WriteRecord(session, record, newer: false, protectPending: false);
+            SetMeta(session, "epoch", epoch);
+            return OperationResult.Success();
+        }, cancellationToken).ConfigureAwait(false);
+        return result.Map();
+    }
 
     private async Task<OperationResult> ApplyCoreAsync(IReadOnlyList<TaskSyncRecord> records, long? cursor, string epoch, string? snapshotId, bool replace, CancellationToken token)
     {
@@ -274,10 +348,14 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         return result.Map();
     }
 
-    private static void WriteRecord(ITransactionSession session, TaskSyncRecord record, bool newer = true)
+    private static void WriteRecord(ITransactionSession session, TaskSyncRecord record, bool newer = true, bool protectPending = true)
     {
         var id = record.Task.Id.ToString();
-        if (record.Deleted) session.Execute(new("DELETE FROM tasks WHERE id=$id", new Dictionary<string, object?> { ["$id"] = id }));
+        if (record.Deleted)
+        {
+            session.Execute(new("DELETE FROM task_attachments WHERE task_id=$id", new Dictionary<string, object?> { ["$id"] = id }));
+            session.Execute(new("DELETE FROM tasks WHERE id=$id", new Dictionary<string, object?> { ["$id"] = id }));
+        }
         else
         {
             var values = SqliteTaskRepository.Values(record.Task);
@@ -291,6 +369,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                     completed_at=excluded.completed_at,archived_at=excluded.archived_at,restored_at=excluded.restored_at
                 """, values));
         }
+        ProjectAttachments(session, record, protectPending);
         session.Execute(new("""
             INSERT INTO task_sync_state(task_id,server_revision,deleted,tombstone_revision,source_operation,payload_json,updated_at,base_proof_json,snapshot_id,task_version)
             VALUES($id,$revision,$deleted,$tombstone,$source,$payload,$now,$baseProof,$snapshot,$version)
@@ -309,6 +388,94 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
     }
 
     /// <summary>
+    /// 快照/增量里的附件元数据投影到 task_attachments，任务详情才能列出对端附件。
+    /// 只写元数据（stored_path 留空），字节由同步下载阶段导入；已存在的本地行保留路径，
+    /// 避免权威回执覆盖掉本机已落盘文件的定位。
+    /// 删除只针对“服务端已知且不在本次清单”的附件：server_revision=0 的本地新附件
+    /// （outbox 仍引用其字节）必须保留；protectPending 时，仍被待发 outbox 载荷引用的
+    /// 服务端附件也保留，避免快照恢复误删尚未送达的上传意图。
+    /// </summary>
+    private static void ProjectAttachments(ITransactionSession session, TaskSyncRecord record, bool protectPending = true)
+    {
+        var taskId = record.Task.Id.ToString("D");
+        if (record.Deleted) return;
+        var active = record.Attachments.Where(attachment => !attachment.Deleted).ToArray();
+        var keep = new Dictionary<string, object?> { ["$task"] = taskId, ["$tombstone"] = SqliteTaskAttachmentRepository.TombstonePrefix + "%" };
+        var excluded = new List<string>();
+        if (protectPending)
+        {
+            var pending = PendingOutboxAttachmentIds(session, taskId);
+            var index = 0;
+            foreach (var attachmentId in pending)
+            {
+                keep["$hold" + index] = attachmentId;
+                excluded.Add("$hold" + index);
+                index++;
+            }
+        }
+        var notHeld = excluded.Count == 0 ? "" : $" AND id NOT IN ({string.Join(',', excluded)})";
+        if (active.Length == 0)
+        {
+            session.Execute(new($"DELETE FROM task_attachments WHERE task_id=$task AND server_revision>0 AND stored_path NOT LIKE $tombstone{notHeld}",
+                keep));
+            return;
+        }
+        var placeholders = new List<string>(active.Length);
+        for (var index = 0; index < active.Length; index++)
+        {
+            keep["$keep" + index] = active[index].Id;
+            placeholders.Add("$keep" + index);
+        }
+        session.Execute(new($"DELETE FROM task_attachments WHERE task_id=$task AND server_revision>0 AND id NOT IN ({string.Join(',', placeholders)}) AND stored_path NOT LIKE $tombstone{notHeld}", keep));
+        foreach (var attachment in active)
+        {
+            session.Execute(new("""
+                INSERT INTO task_attachments(id,task_id,file_name,stored_path,size_bytes,added_at,server_revision)
+                VALUES($id,$task,$name,'',$size,$added,$revision)
+                ON CONFLICT(id) DO UPDATE SET task_id=excluded.task_id,file_name=excluded.file_name,
+                    size_bytes=excluded.size_bytes,added_at=excluded.added_at,server_revision=excluded.server_revision
+                """, new Dictionary<string, object?>
+            {
+                ["$id"] = attachment.Id, ["$task"] = taskId, ["$name"] = attachment.FileName,
+                ["$size"] = attachment.SizeBytes,
+                ["$added"] = attachment.AddedAtUtc == DateTimeOffset.MinValue ? DateTimeOffset.UnixEpoch.ToString("O", CultureInfo.InvariantCulture) : attachment.AddedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                ["$revision"] = attachment.ServerRevision,
+            }));
+        }
+    }
+
+    /// <summary>待发任务命令载荷里引用的附件 id：快照恢复不得删除这些服务端附件的本地投影。</summary>
+    private static HashSet<string> PendingOutboxAttachmentIds(ITransactionSession session, string taskId)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rows = session.Query(new("SELECT COALESCE(frozen_command_json,command_json) AS command_json FROM sync_outbox WHERE kind='task' AND item_key=$key",
+            new Dictionary<string, object?> { ["$key"] = "task." + taskId }));
+        foreach (var row in rows)
+        {
+            var json = row.NullableString("command_json");
+            if (string.IsNullOrEmpty(json)) continue;
+            try
+            {
+                using var document = JsonDocument.Parse(json);
+                if (document.RootElement.ValueKind != JsonValueKind.Object) continue;
+                // command_json 有两种形态：待发命令是扁平任务载荷（attachments 在根），冻结命令是
+                // SyncCommand（attachments 嵌在 payload 下）。两种都必须解析，否则非冻结的待发编辑
+                // 引用的 rev>0 服务端附件会在快照恢复时被误删。
+                var scope = document.RootElement;
+                if (document.RootElement.TryGetProperty("payload", out var nested) && nested.ValueKind == JsonValueKind.Object)
+                    scope = nested;
+                if (scope.TryGetProperty("attachments", out var attachments) && attachments.ValueKind == JsonValueKind.Array)
+                    foreach (var attachment in attachments.EnumerateArray())
+                        if (attachment.ValueKind == JsonValueKind.Object && attachment.TryGetProperty("id", out var id)
+                            && Guid.TryParse(id.GetString(), out var parsed))
+                            ids.Add(parsed.ToString("D"));
+            }
+            catch (JsonException) { /* 损坏的冻结命令交给后续上传阶段处理，这里不阻断恢复。 */ }
+        }
+        return ids;
+    }
+
+    /// <summary>
     /// 清除任务投影，但保留仍有未确认 outbox 项的任务行及其附件。本地待发意图（新建/修改/删除）
     /// 必须能在恢复后继续上传；只清投影会把队列项变成孤儿，令整轮同步永久失败。
     /// </summary>
@@ -323,7 +490,13 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         var table = await database.QueryAsync(new("SELECT name FROM sqlite_master WHERE type='table' AND name='task_attachments'"), token).ConfigureAwait(false);
         if (table.IsSuccess && table.Value.Count == 0) return OperationResult<IReadOnlyList<TaskSyncAttachment>>.Success([]);
         var result = await database.QueryAsync(new("SELECT id,file_name,stored_path,size_bytes,added_at,server_revision FROM task_attachments WHERE task_id=$id ORDER BY added_at,id", new Dictionary<string, object?> { ["$id"] = id.ToString() }), token).ConfigureAwait(false);
-        return result.IsSuccess ? OperationResult<IReadOnlyList<TaskSyncAttachment>>.Success(result.Value.Select(r => new TaskSyncAttachment(r.String("id"), r.String("file_name"), r.String("stored_path"), r.Int64("size_bytes"), DateTimeOffset.Parse(r.String("added_at"), CultureInfo.InvariantCulture), null, false, r.Int64("server_revision"))).ToArray()) : OperationResult<IReadOnlyList<TaskSyncAttachment>>.Failure(result.Error!);
+        return result.IsSuccess ? OperationResult<IReadOnlyList<TaskSyncAttachment>>.Success(result.Value.Select(r =>
+        {
+            var storedPath = r.String("stored_path");
+            var deleted = SqliteTaskAttachmentRepository.IsTombstone(storedPath);
+            return new TaskSyncAttachment(r.String("id"), r.String("file_name"), deleted ? "" : storedPath, r.Int64("size_bytes"),
+                DateTimeOffset.Parse(r.String("added_at"), CultureInfo.InvariantCulture), null, deleted, r.Int64("server_revision"));
+        }).ToArray()) : OperationResult<IReadOnlyList<TaskSyncAttachment>>.Failure(result.Error!);
     }
     private static TaskItemDto ParseTask(string json)
     {

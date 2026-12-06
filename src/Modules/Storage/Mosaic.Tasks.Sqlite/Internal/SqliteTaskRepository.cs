@@ -126,7 +126,32 @@ internal static class SyncTaskFlatten
         ["id"] = task.Id.ToString(), ["title"] = task.Title, ["notes"] = task.Notes, ["isCompleted"] = task.IsCompleted,
         ["createdAtUtc"] = WireDate(task.CreatedAtUtc), ["updatedAtUtc"] = WireDate(task.UpdatedAtUtc), ["revision"] = task.Revision,
         ["completedAtUtc"] = task.CompletedAtUtc is null ? null : WireDate(task.CompletedAtUtc.Value), ["archivedAtUtc"] = task.ArchivedAtUtc is null ? null : WireDate(task.ArchivedAtUtc.Value), ["restoredAtUtc"] = task.RestoredAtUtc is null ? null : WireDate(task.RestoredAtUtc.Value),
+        // v2 任务命令的附件清单：服务端按 id 校验任务引用集合，编辑带服务端附件的任务时必须完整携带。
+        ["attachments"] = (attachments ?? []).Where(attachment => !attachment.Deleted)
+            .OrderBy(attachment => attachment.AddedAtUtc).ThenBy(attachment => attachment.Id, StringComparer.Ordinal)
+            .Select(attachment => new
+            {
+                id = attachment.Id,
+                taskId = task.Id.ToString("D"),
+                fileName = attachment.FileName,
+                sizeBytes = attachment.SizeBytes,
+                sha256 = AttachmentSha256(attachment),
+                addedAtUtc = WireDate(attachment.AddedAtUtc),
+            }).ToArray(),
     };
+    /// <summary>优先使用已记录的哈希；本地已落盘的附件在构建快照时按文件内容算一次小写 hex。</summary>
+    private static string AttachmentSha256(TaskSyncAttachment attachment)
+    {
+        if (!string.IsNullOrWhiteSpace(attachment.Sha256)) return attachment.Sha256.ToLowerInvariant();
+        if (string.IsNullOrEmpty(attachment.StoredPath) || !File.Exists(attachment.StoredPath)) return "";
+        try
+        {
+            using var stream = File.OpenRead(attachment.StoredPath);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
+        }
+        catch (IOException) { return ""; }
+        catch (UnauthorizedAccessException) { return ""; }
+    }
     private static string WireDate(DateTimeOffset value) => value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 }
 internal static class SyncMutation
@@ -135,8 +160,14 @@ internal static class SyncMutation
     {
         var id = task.Id.ToString();
         var operationId = Guid.NewGuid().ToString("N");
-        var attachments = session.Query(new("SELECT id,file_name,stored_path,size_bytes,added_at FROM task_attachments WHERE task_id=$task ORDER BY added_at,id", new Dictionary<string, object?> { ["$task"] = task.Id.ToString() }))
-            .Select(r => new TaskSyncAttachment(r.String("id"), r.String("file_name"), r.String("stored_path"), r.Int64("size_bytes"), DateTimeOffset.Parse(r.String("added_at"), CultureInfo.InvariantCulture))).ToArray();
+        var attachments = session.Query(new("SELECT id,file_name,stored_path,size_bytes,added_at,server_revision FROM task_attachments WHERE task_id=$task ORDER BY added_at,id", new Dictionary<string, object?> { ["$task"] = task.Id.ToString() }))
+            .Select(row =>
+            {
+                var storedPath = row.String("stored_path");
+                var deleted = SqliteTaskAttachmentRepository.IsTombstone(storedPath);
+                return new TaskSyncAttachment(row.String("id"), row.String("file_name"), deleted ? "" : storedPath, row.Int64("size_bytes"),
+                    DateTimeOffset.Parse(row.String("added_at"), CultureInfo.InvariantCulture), null, deleted, row.Int64("server_revision"));
+            }).ToArray();
         var payload = JsonSerializer.Serialize(SyncTaskFlatten.Flat(task, attachments), SyncJson.Options);
         var now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
         var values = new Dictionary<string, object?>

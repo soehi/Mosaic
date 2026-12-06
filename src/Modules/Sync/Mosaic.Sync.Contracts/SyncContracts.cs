@@ -27,6 +27,12 @@ public static class SyncErrorCodes
 }
 public sealed record SyncAttachmentRef(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, string AddedAtUtc, bool Deleted, long ServerRevision = 0);
 public sealed record SyncAttachmentChange(string Id, long BaseServerRevision, bool? Deleted, JsonElement? Payload);
+/// <summary>GET /v1/attachments 的条目；sha256 为服务端已提交字节的小写十六进制。</summary>
+public sealed record SyncAttachmentManifestItem(string Id, string? TaskId, string FileName, long SizeBytes, string Sha256, DateTimeOffset CreatedAtUtc);
+/// <summary>账号级附件清单与配额；客户端上传前用 usageBytes/quotaBytes 预检。</summary>
+public sealed record SyncAttachmentManifest(IReadOnlyList<SyncAttachmentManifestItem> Items, long UsageBytes, long QuotaBytes, long MaxBytes);
+/// <summary>PUT /v1/attachments/{id} 的提交结果；duplicate=true 表示同 id 同 hash 已存在。</summary>
+public sealed record SyncAttachmentUploadResult(bool Duplicate);
 public sealed record SyncCommand(int Protocol, string DeviceId, string Kind, string Key, JsonElement? Payload, bool Deleted,
     long BaseServerRevision, long ClientRevision, string ClientOperationId, string IdempotencyKey, JsonElement? BaseProof, IReadOnlyList<SyncAttachmentChange> Attachments);
 public sealed record SyncAuthoritative(string Kind, string Key, long ServerRevision, bool Deleted, JsonElement? Payload, IReadOnlyList<SyncAttachmentRef> Attachments, long Revision = 0, long? TaskVersion = null)
@@ -68,6 +74,17 @@ public interface ISyncTransport
     /// <summary>Reads the still-pending migration takeover conflicts from GET /v1/sync/migrations/conflicts.</summary>
     Task<OperationResult<IReadOnlyList<SyncMigrationConflict>>> GetMigrationConflictsAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult<IReadOnlyList<SyncMigrationConflict>>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持读取迁移冲突。")));
+    /// <summary>账号附件清单（GET /v1/attachments），上传前用于去重与配额预检。</summary>
+    Task<OperationResult<SyncAttachmentManifest>> GetAttachmentManifestAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<SyncAttachmentManifest>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持附件清单。")));
+    /// <summary>上传附件原始字节（PUT /v1/attachments/{id}?taskId=&amp;fileName=，头 X-Mosaic-Sha256）。</summary>
+    Task<OperationResult<SyncAttachmentUploadResult>> UploadAttachmentAsync(ServerEndpoint endpoint, string accessToken, Guid attachmentId, Guid taskId,
+        string fileName, string sha256, long sizeBytes, Stream content, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<SyncAttachmentUploadResult>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持附件上传。")));
+    /// <summary>下载附件原始字节（GET /v1/attachments/{id}）：写 destination.part，校验长度与 SHA-256 后原子改名。</summary>
+    Task<OperationResult> DownloadAttachmentAsync(ServerEndpoint endpoint, string accessToken, Guid attachmentId,
+        string destinationPath, string expectedSha256, long expectedSizeBytes, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持附件下载。")));
 }
 public sealed record ServerEndpoint(Uri BaseAddress);
 

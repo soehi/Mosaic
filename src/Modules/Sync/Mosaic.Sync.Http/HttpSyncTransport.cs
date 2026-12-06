@@ -195,4 +195,138 @@ public sealed class HttpSyncTransport : ISyncTransport, ISyncStreamClient
         catch (HttpRequestException e) { return OperationResult<T>.Failure(new(SyncErrorCodes.NetworkUnavailable, e.Message)); }
         catch (JsonException) { return OperationResult<T>.Failure(new(SyncErrorCodes.InvalidResponse, "同步服务响应无效。")); }
     }
+
+    // 附件端点可能传输几十兆字节，独立于 JSON 的 30 分钟截止时间；超时同样属于“结果未知”。
+    private static readonly TimeSpan AttachmentTimeout = TimeSpan.FromMinutes(30);
+
+    public async Task<OperationResult<SyncAttachmentManifest>> GetAttachmentManifestAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<JsonElement>(endpoint, accessToken, HttpMethod.Get, "/v1/attachments", null, cancellationToken).ConfigureAwait(false);
+        if (!result.IsSuccess) return OperationResult<SyncAttachmentManifest>.Failure(result.Error!);
+        try
+        {
+            var root = result.Value;
+            var items = root.GetProperty("items").EnumerateArray().Select(item => new SyncAttachmentManifestItem(
+                item.GetProperty("id").GetString()!,
+                item.TryGetProperty("taskId", out var taskId) && taskId.ValueKind == JsonValueKind.String ? taskId.GetString() : null,
+                item.GetProperty("fileName").GetString()!,
+                item.GetProperty("sizeBytes").GetInt64(),
+                item.GetProperty("sha256").GetString()!.ToLowerInvariant(),
+                ReadTimestamp(item, "createdAt"))).ToArray();
+            return OperationResult<SyncAttachmentManifest>.Success(new(items,
+                root.GetProperty("usageBytes").GetInt64(),
+                root.GetProperty("quotaBytes").GetInt64(),
+                root.TryGetProperty("maxBytes", out var maxBytes) ? maxBytes.GetInt64() : 0));
+        }
+        catch (KeyNotFoundException) { return OperationResult<SyncAttachmentManifest>.Failure(new(SyncErrorCodes.InvalidResponse, "附件清单缺少必要字段。")); }
+        catch (InvalidOperationException) { return OperationResult<SyncAttachmentManifest>.Failure(new(SyncErrorCodes.InvalidResponse, "附件清单字段类型无效。")); }
+    }
+
+    public async Task<OperationResult<SyncAttachmentUploadResult>> UploadAttachmentAsync(ServerEndpoint endpoint, string accessToken, Guid attachmentId, Guid taskId,
+        string fileName, string sha256, long sizeBytes, Stream content, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(AttachmentTimeout);
+            using var request = new HttpRequestMessage(HttpMethod.Put, AttachmentUri(endpoint, attachmentId, taskId, fileName));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            request.Headers.TryAddWithoutValidation("X-Mosaic-Sha256", sha256);
+            request.Content = new StreamContent(content);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            request.Content.Headers.ContentLength = sizeBytes;
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return OperationResult<SyncAttachmentUploadResult>.Failure(ErrorFrom(response.StatusCode, text, "附件上传"));
+            var duplicate = false;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                try { using var document = JsonDocument.Parse(text); duplicate = document.RootElement.TryGetProperty("duplicate", out var flag) && flag.ValueKind == JsonValueKind.True; }
+                catch (JsonException) { duplicate = false; }
+            }
+            return OperationResult<SyncAttachmentUploadResult>.Success(new(duplicate));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return OperationResult<SyncAttachmentUploadResult>.Failure(new(ErrorCodes.Canceled, "同步已取消。")); }
+        catch (OperationCanceledException) { return OperationResult<SyncAttachmentUploadResult>.Failure(new(SyncErrorCodes.RequestTimeout, "附件上传超时，结果未知。")); }
+        catch (HttpRequestException e) { return OperationResult<SyncAttachmentUploadResult>.Failure(new(SyncErrorCodes.NetworkUnavailable, e.Message)); }
+    }
+
+    public async Task<OperationResult> DownloadAttachmentAsync(ServerEndpoint endpoint, string accessToken, Guid attachmentId,
+        string destinationPath, string expectedSha256, long expectedSizeBytes, CancellationToken cancellationToken = default)
+    {
+        var part = destinationPath + ".part";
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(AttachmentTimeout);
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(endpoint.BaseAddress, "/v1/attachments/" + attachmentId.ToString("D")));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+                return OperationResult.Failure(ErrorFrom(response.StatusCode, text, "附件下载"));
+            }
+            var directory = Path.GetDirectoryName(Path.GetFullPath(destinationPath));
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            await using (var source = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false))
+            await using (var file = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            using (var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
+            {
+                var buffer = new byte[81920];
+                long total = 0;
+                int read;
+                while ((read = await source.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) > 0)
+                {
+                    hash.AppendData(buffer, 0, read);
+                    await file.WriteAsync(buffer.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
+                    total += read;
+                }
+                var actual = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+                if ((expectedSizeBytes >= 0 && total != expectedSizeBytes) || (!string.IsNullOrEmpty(expectedSha256) && !string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase)))
+                {
+                    TryDeleteFile(part);
+                    return OperationResult.Failure(new(SyncErrorCodes.InvalidResponse, "附件下载内容与清单不一致，已丢弃。"));
+                }
+            }
+            File.Move(part, destinationPath, overwrite: true);
+            return OperationResult.Success();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { TryDeleteFile(part); return OperationResult.Failure(new(ErrorCodes.Canceled, "同步已取消。")); }
+        catch (OperationCanceledException) { TryDeleteFile(part); return OperationResult.Failure(new(SyncErrorCodes.RequestTimeout, "附件下载超时，结果未知。")); }
+        catch (HttpRequestException e) { TryDeleteFile(part); return OperationResult.Failure(new(SyncErrorCodes.NetworkUnavailable, e.Message)); }
+        catch (IOException e) { TryDeleteFile(part); return OperationResult.Failure(new(SyncErrorCodes.InvalidResponse, "附件写入本地失败：" + e.Message)); }
+    }
+
+    private static Uri AttachmentUri(ServerEndpoint endpoint, Guid attachmentId, Guid taskId, string fileName) =>
+        new(endpoint.BaseAddress, "/v1/attachments/" + attachmentId.ToString("D")
+            + "?taskId=" + taskId.ToString("D")
+            + "&fileName=" + Uri.EscapeDataString(fileName));
+
+    private static OperationError ErrorFrom(HttpStatusCode status, string text, string operation)
+    {
+        if ((int)status >= 500)
+            return new(SyncErrorCodes.ServerUnavailable, $"{operation}服务暂不可用（{(int)status}），结果未知。");
+        try
+        {
+            using var error = JsonDocument.Parse(text);
+            var code = error.RootElement.TryGetProperty("code", out var c) ? c.GetString() ?? status.ToString() : status.ToString();
+            var message = error.RootElement.TryGetProperty("message", out var m) ? m.GetString() ?? $"{operation}失败。" : $"{operation}失败。";
+            return new(code, message);
+        }
+        catch (JsonException) { return new(status.ToString(), $"{operation}返回了无效错误响应。"); }
+    }
+
+    private static DateTimeOffset ReadTimestamp(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+        && DateTimeOffset.TryParse(value.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed)
+            ? parsed
+            : DateTimeOffset.UnixEpoch;
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
 }

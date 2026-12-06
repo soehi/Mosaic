@@ -290,6 +290,34 @@ public sealed class SyncV2ServiceTests
     }
 
     [Fact]
+    public async Task Refresh_for_edit_respects_pending_outbox_and_records_conflict()
+    {
+        // 编辑前刷新不得用服务端投影覆盖尚未送达的本地编辑：仍有待发 outbox 且服务端版本更高时，
+        // 只记一条冲突、保留本地任务投影，并返回 true（有更新）阻止用户基于旧基线编辑。
+        var store = new Store(); await store.AddAsync();
+        var serverTask = JsonSerializer.SerializeToElement(new
+        {
+            id = Id, title = "服务端任务", notes = "", isCompleted = false,
+            createdAtUtc = "1970-01-01T00:00:00Z", updatedAtUtc = "1970-01-01T00:00:00Z", revision = 2,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+        }, SyncCanonicalJson.Options);
+        var transport = new Transport
+        {
+            ItemResult = OperationResult<SyncItemResponse>.Success(new SyncItemResponse(
+                new SyncAuthoritative("task", "task." + Id.ToString("D"), 2, false, serverTask, [], 2), "epoch")),
+        };
+        var service = Create(store, transport);
+        var result = await service.RefreshTaskForEditAsync(Id);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.True(result.Value);                                  // 服务端更高版本 → 阻止基于旧基线编辑
+        Assert.Empty(store.AppliedCurrent);                         // 未强制重投影
+        Assert.Equal(1, (await store.ConflictsAsync()).Value);      // 记一条冲突
+        var kept = Assert.Single((await store.ListItemsAsync()).Value);
+        Assert.Equal("离线任务", kept.Task.Title);                   // 本地待发编辑未被覆盖
+    }
+
+    [Fact]
     public void Golden_request_digest_matches_contract()
     {
         using var payload = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
@@ -650,13 +678,369 @@ public sealed class SyncV2ServiceTests
         Assert.Single((await store.Pending()).Value);
     }
 
-    private static SyncService Create(Store store, Transport transport)
+    [Fact]
+    public async Task Push_uploads_new_attachment_and_sends_full_attachment_list()
+    {
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var bytes = System.Text.Encoding.UTF8.GetBytes("cross-platform attachment");
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        var dto = new TaskAttachmentDto(attachmentId, Id, "report.txt", bytes.Length, DateTimeOffset.UnixEpoch);
+        var tasks = new FakeTaskTransfer();
+        tasks.Contents[attachmentId] = (dto, bytes);
+        tasks.LocalAttachments.Add(dto);
+        var transport = new Transport { AttachmentManifest = new([], 0, 4096, 4096) };
+        store.SetAttachments(Id, [], new
+        {
+            id = attachmentId.ToString("D"), taskId = Id.ToString("D"), fileName = "report.txt",
+            sizeBytes = bytes.Length, sha256 = "", addedAtUtc = "1970-01-01T00:00:00Z",
+        });
+
+        var result = await Create(store, transport, tasks).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess);
+        var upload = Assert.Single(transport.Uploaded);
+        Assert.Equal(attachmentId, upload.Id);
+        Assert.Equal(sha, upload.Sha256);
+        var command = Assert.Single(transport.Commands);
+        var change = Assert.Single(command.Attachments);
+        Assert.Equal(0, change.BaseServerRevision);
+        Assert.False(change.Deleted);
+        Assert.Equal(sha, change.Payload!.Value.GetProperty("sha256").GetString());
+        var payloadItem = Assert.Single(command.Payload!.Value.GetProperty("attachments").EnumerateArray());
+        Assert.Equal(attachmentId.ToString("D"), payloadItem.GetProperty("id").GetString());
+        Assert.Equal(sha, payloadItem.GetProperty("sha256").GetString());
+    }
+
+    [Fact]
+    public async Task Push_keeps_server_attachment_reference_for_tasks_without_local_projection()
+    {
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var sha = new string('a', 64);
+        var transport = new Transport
+        {
+            AttachmentManifest = new([new(attachmentId.ToString("D"), Id.ToString("D"), "from-phone.txt", 12, sha, DateTimeOffset.UnixEpoch)], 12, 4096, 4096),
+        };
+
+        var result = await Create(store, transport).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(transport.Uploaded);
+        var command = Assert.Single(transport.Commands);
+        Assert.Empty(command.Attachments);
+        var payloadItem = Assert.Single(command.Payload!.Value.GetProperty("attachments").EnumerateArray());
+        Assert.Equal(attachmentId.ToString("D"), payloadItem.GetProperty("id").GetString());
+        Assert.Equal(sha, payloadItem.GetProperty("sha256").GetString());
+    }
+
+    [Fact]
+    public async Task Push_sends_tombstoned_attachment_with_original_server_revision()
+    {
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var sha = new string('b', 64);
+        store.SetAttachments(Id, [new TaskSyncAttachment(attachmentId.ToString("D"), "gone.txt", "", 5, DateTimeOffset.UnixEpoch, sha, true, 7)]);
+        var transport = new Transport
+        {
+            AttachmentManifest = new([new(attachmentId.ToString("D"), Id.ToString("D"), "gone.txt", 5, sha, DateTimeOffset.UnixEpoch)], 5, 4096, 4096),
+        };
+
+        var result = await Create(store, transport).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess);
+        var command = Assert.Single(transport.Commands);
+        var change = Assert.Single(command.Attachments);
+        Assert.Equal(7, change.BaseServerRevision);
+        Assert.True(change.Deleted);
+        Assert.Null(change.Payload);
+        Assert.Empty(command.Payload!.Value.GetProperty("attachments").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Attachment_conflict_refetches_server_attachments_and_retries_once()
+    {
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var sha = new string('c', 64);
+        store.SetAttachments(Id,
+            [new TaskSyncAttachment(attachmentId.ToString("D"), "stale.txt", "/tmp/stale", 3, DateTimeOffset.UnixEpoch, sha, false, 2)],
+            new { id = attachmentId.ToString("D"), taskId = Id.ToString("D"), fileName = "stale.txt", sizeBytes = 3, sha256 = sha, addedAtUtc = "1970-01-01T00:00:00Z" });
+        var transport = new Transport { AttachmentManifest = new([], 0, 4096, 4096) };
+        transport.CommandErrors.Enqueue(new("sync.attachment_conflict", "附件版本冲突"));
+        var serverTask = JsonSerializer.SerializeToElement(new
+        {
+            id = Id, title = "服务端任务", notes = "", isCompleted = false,
+            createdAtUtc = "1970-01-01T00:00:00Z", updatedAtUtc = "1970-01-01T00:00:00Z", revision = 2,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+        }, SyncCanonicalJson.Options);
+        transport.ItemResult = OperationResult<SyncItemResponse>.Success(new SyncItemResponse(
+            new SyncAuthoritative("task", "task." + Id, 2, false, serverTask, [], 2), "epoch"));
+
+        var result = await Create(store, transport).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(2, transport.Commands.Count);
+        var retried = transport.Commands[1];
+        Assert.Empty(retried.Attachments);
+        Assert.Empty(retried.Payload!.Value.GetProperty("attachments").EnumerateArray());
+        var applied = Assert.Single(store.AppliedCurrent);
+        Assert.Empty(applied.Attachments);
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal(3, store.Revision);
+    }
+
+    [Fact]
+    public async Task Upload_409_for_removed_server_attachment_reconciles_and_retries_once()
+    {
+        // 阻断回归：本地附件 server_revision>0（曾同步过），但服务端已被其他设备删除。
+        // PrepareAttachments 对同 id 重新 PUT → 服务端 409 attachment.revision_conflict。
+        // 旧实现把它当存储瞬时错误无限退避，永远到不了 reconcile。修复后必须 reconcile→重建→重试一次并成功。
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var sha = new string('f', 64);
+        var bytes = new byte[] { 1, 2, 3, 4 };
+        var dto = new TaskAttachmentDto(attachmentId, Id, "removed-on-server.txt", bytes.Length, DateTimeOffset.UnixEpoch);
+        store.SetAttachments(Id,
+            [new TaskSyncAttachment(attachmentId.ToString("D"), "removed-on-server.txt", "/tmp/local", bytes.Length, DateTimeOffset.UnixEpoch, sha, false, 2)],
+            new { id = attachmentId.ToString("D"), taskId = Id.ToString("D"), fileName = "removed-on-server.txt", sizeBytes = bytes.Length, sha256 = sha, addedAtUtc = "1970-01-01T00:00:00Z" });
+        var tasks = new FakeTaskTransfer();
+        var opens = 0;
+        // 首次 OpenAttachment 可读 → 触发真实 PUT；reconcile 清除本地行后再次打开返回 NotFound（模拟服务端已删）。
+        tasks.OpenHandler = _ => ++opens == 1
+            ? OperationResult<TaskAttachmentExportDto>.Success(new(dto, new MemoryStream(bytes, writable: false), sha))
+            : OperationResult<TaskAttachmentExportDto>.Failure(new(ErrorCodes.NotFound, "附件已被服务端删除。"));
+        var transport = new Transport { AttachmentManifest = new([], 0, 4096, 4096) };
+        transport.UploadConflicts.Add(attachmentId); // 首次 PUT 真实返回 409 attachment.revision_conflict
+        var serverTask = JsonSerializer.SerializeToElement(new
+        {
+            id = Id, title = "服务端任务", notes = "", isCompleted = false,
+            createdAtUtc = "1970-01-01T00:00:00Z", updatedAtUtc = "1970-01-01T00:00:00Z", revision = 2,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+        }, SyncCanonicalJson.Options);
+        transport.ItemResult = OperationResult<SyncItemResponse>.Success(new SyncItemResponse(
+            new SyncAuthoritative("task", "task." + Id, 2, false, serverTask, [], 2), "epoch"));
+
+        var service = Create(store, transport, tasks);
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        // 上传阶段确实发生过一次真实 PUT 409，随后按服务端状态 reconcile，再重试一次成功。
+        Assert.Equal([attachmentId], transport.UploadAttempts);
+        var command = Assert.Single(transport.Commands);                 // 只有 reconcile 后重试的这一次发送
+        Assert.Empty(command.Payload!.Value.GetProperty("attachments").EnumerateArray()); // 重试命令不再引用已删附件
+        var applied = Assert.Single(store.AppliedCurrent);                // reconcile 按服务端附件重投影基线
+        Assert.Empty(applied.Attachments);
+        Assert.Empty((await store.Pending()).Value);                     // 推送成功后队列清空，未无限退避
+        Assert.Equal(1, result.Value.Pushed);
+        Assert.Equal(0, (await service.GetStatusAsync()).Value.ConflictCount);
+        Assert.Equal(3, store.Revision);
+    }
+
+    [Fact]
+    public async Task Upload_409_persisting_after_reconcile_becomes_terminal_conflict_not_backoff()
+    {
+        // 重试一次后上传仍 409：必须转终止冲突（写冲突行、移出 outbox），不能再落回瞬时错误无限退避。
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var sha = new string('e', 64);
+        var bytes = new byte[] { 9, 9, 9 };
+        var dto = new TaskAttachmentDto(attachmentId, Id, "stuck.txt", bytes.Length, DateTimeOffset.UnixEpoch);
+        store.SetAttachments(Id,
+            [new TaskSyncAttachment(attachmentId.ToString("D"), "stuck.txt", "/tmp/local", bytes.Length, DateTimeOffset.UnixEpoch, sha, false, 3)],
+            new { id = attachmentId.ToString("D"), taskId = Id.ToString("D"), fileName = "stuck.txt", sizeBytes = bytes.Length, sha256 = sha, addedAtUtc = "1970-01-01T00:00:00Z" });
+        var tasks = new FakeTaskTransfer();
+        // 每次 OpenAttachment 都可读 → 每次重建都会真正 PUT → 每次 409。
+        tasks.OpenHandler = _ => OperationResult<TaskAttachmentExportDto>.Success(new(dto, new MemoryStream(bytes, writable: false), sha));
+        var transport = new Transport { AttachmentManifest = new([], 0, 4096, 4096) };
+        transport.UploadPersistentConflicts.Add(attachmentId);
+        var serverTask = JsonSerializer.SerializeToElement(new
+        {
+            id = Id, title = "服务端任务", notes = "", isCompleted = false,
+            createdAtUtc = "1970-01-01T00:00:00Z", updatedAtUtc = "1970-01-01T00:00:00Z", revision = 4,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+        }, SyncCanonicalJson.Options);
+        transport.ItemResult = OperationResult<SyncItemResponse>.Success(new SyncItemResponse(
+            new SyncAuthoritative("task", "task." + Id, 4, false, serverTask, [], 4), "epoch"));
+
+        var service = Create(store, transport, tasks);
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(0, result.Value.Pushed);
+        Assert.Single(store.Quarantined);                    // 转终止冲突，写冲突行
+        Assert.Empty((await store.Pending()).Value);         // 队列项移出，不再阻塞后续命令
+        Assert.Empty(store.RetryAttempts);                   // 未按瞬时错误退避
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+    }
+
+    [Fact]
+    public async Task Attachment_conflict_after_retry_quarantines_the_item()
+    {
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var sha = new string('d', 64);
+        store.SetAttachments(Id,
+            [new TaskSyncAttachment(attachmentId.ToString("D"), "x.txt", "", 3, DateTimeOffset.UnixEpoch, sha, false, 2)],
+            new { id = attachmentId.ToString("D"), taskId = Id.ToString("D"), fileName = "x.txt", sizeBytes = 3, sha256 = sha, addedAtUtc = "1970-01-01T00:00:00Z" });
+        var transport = new Transport { AttachmentManifest = new([], 0, 4096, 4096) };
+        transport.CommandErrors.Enqueue(new("sync.attachment_conflict", "第一次冲突"));
+        transport.CommandErrors.Enqueue(new("attachment.revision_conflict", "重试仍冲突"));
+        var serverTask = JsonSerializer.SerializeToElement(new
+        {
+            id = Id, title = "服务端任务", notes = "", isCompleted = false,
+            createdAtUtc = "1970-01-01T00:00:00Z", updatedAtUtc = "1970-01-01T00:00:00Z", revision = 2,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+        }, SyncCanonicalJson.Options);
+        transport.ItemResult = OperationResult<SyncItemResponse>.Success(new SyncItemResponse(
+            new SyncAuthoritative("task", "task." + Id, 2, false, serverTask, [], 2), "epoch"));
+
+        var result = await Create(store, transport).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(2, transport.Commands.Count);
+        Assert.Single(store.Quarantined);
+        Assert.Contains("重新拉取", Assert.Single(store.QuarantineReasons));
+        Assert.Empty((await store.Pending()).Value);
+    }
+
+    [Fact]
+    public async Task Push_excludes_revision_zero_tombstone_and_sends_deleted_change()
+    {
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var sha = new string('e', 64);
+        store.SetAttachments(Id,
+            [new TaskSyncAttachment(attachmentId.ToString("D"), "staged.txt", "", 4, DateTimeOffset.UnixEpoch, sha, true, 0)],
+            new { id = attachmentId.ToString("D"), taskId = Id.ToString("D"), fileName = "staged.txt", sizeBytes = 4, sha256 = sha, addedAtUtc = "1970-01-01T00:00:00Z" });
+        var transport = new Transport
+        {
+            AttachmentManifest = new([new(attachmentId.ToString("D"), Id.ToString("D"), "staged.txt", 4, sha, DateTimeOffset.UnixEpoch)], 4, 4096, 4096),
+        };
+
+        var result = await Create(store, transport).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var command = Assert.Single(transport.Commands);
+        var change = Assert.Single(command.Attachments);
+        Assert.Equal(attachmentId.ToString("D"), change.Id);
+        Assert.True(change.Deleted);
+        Assert.Equal(0, change.BaseServerRevision);
+        Assert.Empty(command.Payload!.Value.GetProperty("attachments").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Pull_downloads_missing_attachment_bytes_and_imports_them()
+    {
+        var store = new Store();
+        var attachmentId = Guid.NewGuid();
+        var bytes = System.Text.Encoding.UTF8.GetBytes("phone bytes");
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        var dto = new TaskAttachmentDto(attachmentId, Id, "phone.txt", bytes.Length, DateTimeOffset.UnixEpoch);
+        var tasks = new FakeTaskTransfer();
+        tasks.LocalAttachments.Add(dto);
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            id = Id, title = "phone task", notes = "", isCompleted = false,
+            createdAtUtc = "1970-01-01T00:00:00Z", updatedAtUtc = "1970-01-01T00:00:00Z", revision = 1,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+        }, SyncCanonicalJson.Options);
+        var transport = new Transport
+        {
+            PullItems = [new("task", "task." + Id, 1, false, payload,
+                [new(attachmentId.ToString("D"), Id.ToString("D"), "phone.txt", bytes.Length, sha, "1970-01-01T00:00:00Z", false, 4)], 1)],
+            PullNextCursor = 1,
+            AttachmentManifest = new([new(attachmentId.ToString("D"), Id.ToString("D"), "phone.txt", bytes.Length, sha, DateTimeOffset.UnixEpoch)], bytes.Length, 4096, 4096),
+        };
+        transport.DownloadBytes[attachmentId] = bytes;
+
+        var result = await Create(store, transport, tasks).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess);
+        Assert.Contains(attachmentId, transport.Downloads);
+        var imported = Assert.Single(tasks.Imported);
+        Assert.Equal(attachmentId, imported.Id);
+        Assert.Equal(bytes.Length, imported.SizeBytes);
+    }
+
+    [Fact]
+    public async Task Push_refuses_upload_when_account_quota_would_be_exceeded()
+    {
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var bytes = System.Text.Encoding.UTF8.GetBytes("too large for quota");
+        var dto = new TaskAttachmentDto(attachmentId, Id, "big.txt", bytes.Length, DateTimeOffset.UnixEpoch);
+        var tasks = new FakeTaskTransfer();
+        tasks.Contents[attachmentId] = (dto, bytes);
+        tasks.LocalAttachments.Add(dto);
+        var transport = new Transport { AttachmentManifest = new([], 0, 4, 4) };
+        store.SetAttachments(Id, [], new
+        {
+            id = attachmentId.ToString("D"), taskId = Id.ToString("D"), fileName = "big.txt",
+            sizeBytes = bytes.Length, sha256 = "", addedAtUtc = "1970-01-01T00:00:00Z",
+        });
+
+        var result = await Create(store, transport, tasks).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(transport.Uploaded);
+        Assert.Empty(transport.Commands);
+        Assert.NotEmpty(store.RetryAttempts);
+        var pending = await store.Pending();
+        Assert.Single(pending.Value);
+    }
+
+    [Fact]
+    public async Task Second_pending_item_in_same_run_reuses_uploaded_attachment_manifest()
+    {
+        var store = new Store();
+        await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var bytes = System.Text.Encoding.UTF8.GetBytes("same-run attachment");
+        var dto = new TaskAttachmentDto(attachmentId, Id, "same.txt", bytes.Length, DateTimeOffset.UnixEpoch);
+        var tasks = new FakeTaskTransfer();
+        tasks.Contents[attachmentId] = (dto, bytes);
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        store.SetAttachments(Id,
+            [new TaskSyncAttachment(attachmentId.ToString("D"), "same.txt", "/tmp/same", bytes.Length, DateTimeOffset.UnixEpoch, sha, false, 0)],
+            new { id = attachmentId.ToString("D"), taskId = Id.ToString("D"), fileName = "same.txt", sizeBytes = bytes.Length, sha256 = sha, addedAtUtc = "1970-01-01T00:00:00Z" });
+        store.AddPending(2);
+        var transport = new Transport { AttachmentManifest = new([], 0, 4096, 4096) };
+        var serverTask = JsonSerializer.SerializeToElement(new
+        {
+            id = Id, title = "离线任务", notes = "", isCompleted = false,
+            createdAtUtc = "1970-01-01T00:00:00Z", updatedAtUtc = "1970-01-01T00:00:00Z", revision = 1,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+        }, SyncCanonicalJson.Options);
+        transport.ItemResult = OperationResult<SyncItemResponse>.Success(new SyncItemResponse(
+            new SyncAuthoritative("task", "task." + Id, 1, false, serverTask,
+                [new(attachmentId.ToString("D"), "task." + Id, "same.txt", bytes.Length, sha, "1970-01-01T00:00:00Z", false, 1)], 1), "epoch"));
+
+        var result = await Create(store, transport, tasks).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(2, transport.Commands.Count);
+        // 第一条命令上传后，缓存清单必须带上该附件，第二条命令不能再次 PUT。
+        Assert.Single(transport.Uploaded);
+        Assert.Equal(attachmentId, transport.Uploaded[0].Id);
+    }
+
+    private static SyncService Create(Store store, Transport transport, FakeTaskTransfer? taskTransfer = null)
     {
         var auth = new Auth();
         var type = Type.GetType("Mosaic.Sync.Core.Internal.SyncService, Mosaic.Sync.Core")!;
         var constructor = type.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
             .Single(c => c.GetParameters().Length == 8 && c.GetParameters()[0].ParameterType == typeof(IAuthApi));
-        var fakeTasks = new FakeTaskTransfer();
+        var fakeTasks = taskTransfer ?? new FakeTaskTransfer();
         foreach (var record in store.ListItemsAsync().Result.Value) fakeTasks.Tasks.Add(record.Task);
         var service = constructor.Invoke([auth, transport, store, TimeProvider.System, null, null, null, fakeTasks]);
         return new SyncService(service);
@@ -664,12 +1048,28 @@ public sealed class SyncV2ServiceTests
     private sealed class FakeTaskTransfer : ITaskTransferApi
     {
         public List<TaskItemDto> Tasks { get; } = [];
+        public List<TaskAttachmentDto> LocalAttachments { get; } = [];
+        public Dictionary<Guid, (TaskAttachmentDto Dto, byte[] Bytes)> Contents { get; } = [];
+        /// <summary>可覆盖 OpenAttachmentAsync 的返回值：用于模拟恢复后本地行被清除（返回 NotFound）或首次可读。</summary>
+        public Func<Guid, OperationResult<TaskAttachmentExportDto>>? OpenHandler { get; set; }
+        public List<TaskAttachmentDto> Imported { get; } = [];
         public Task<OperationResult<IReadOnlyList<TaskItemDto>>> ExportAllAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success(Tasks.ToArray()));
         public Task<OperationResult> ReplaceAllAsync(IReadOnlyList<TaskItemDto> tasks, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult.Success());
-        public Task<OperationResult<IReadOnlyList<TaskAttachmentDto>>> ExportAttachmentsAsync(CancellationToken cancellationToken = default) => Task.FromResult(OperationResult<IReadOnlyList<TaskAttachmentDto>>.Success([]));
-        public Task<OperationResult<TaskAttachmentExportDto>> OpenAttachmentAsync(Guid attachmentId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<OperationResult> ImportAttachmentAsync(TaskAttachmentDto attachment, string sourcePath, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult.Success());
+        public Task<OperationResult<IReadOnlyList<TaskAttachmentDto>>> ExportAttachmentsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<IReadOnlyList<TaskAttachmentDto>>.Success(LocalAttachments.ToArray()));
+        public Task<OperationResult<TaskAttachmentExportDto>> OpenAttachmentAsync(Guid attachmentId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(OpenHandler is { } handler
+                ? handler(attachmentId)
+                : Contents.TryGetValue(attachmentId, out var content)
+                    ? OperationResult<TaskAttachmentExportDto>.Success(new(content.Dto, new MemoryStream(content.Bytes, writable: false),
+                        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content.Bytes)).ToLowerInvariant()))
+                    : OperationResult<TaskAttachmentExportDto>.Failure(new(ErrorCodes.NotFound, "附件不存在。")));
+        public Task<OperationResult> ImportAttachmentAsync(TaskAttachmentDto attachment, string sourcePath, CancellationToken cancellationToken = default)
+        {
+            Imported.Add(attachment);
+            return Task.FromResult(OperationResult.Success());
+        }
         public Task<OperationResult> DeleteAttachmentAsync(Guid attachmentId, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult.Success());
         public Task<OperationResult<int>> RemoveAttachmentsNotInAsync(IReadOnlyCollection<Guid> keepIds, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult<int>.Success(0));
         public Task<OperationResult<int>> SweepOrphanAttachmentsAsync(CancellationToken cancellationToken = default) => Task.FromResult(OperationResult<int>.Success(0));
@@ -734,6 +1134,42 @@ public sealed class SyncV2ServiceTests
             return Result(MigrationConflicts);
         }
         public string? LastPullAfter;
+        public SyncAttachmentManifest? AttachmentManifest;
+        public List<(Guid Id, Guid TaskId, string FileName, string Sha256, long Size)> Uploaded = [];
+        /// <summary>每次 PUT 尝试的附件 id（无论成功或 409），用于断言上传次数。</summary>
+        public List<Guid> UploadAttempts = [];
+        /// <summary>命中集合的附件 id 在 PUT 时返回 409 attachment.revision_conflict（服务端已删除）。</summary>
+        public HashSet<Guid> UploadConflicts = [];
+        /// <summary>命中集合的附件 id 每次 PUT 都返回 409（模拟重试后仍冲突，用于验证转终止冲突而非无限退避）。</summary>
+        public HashSet<Guid> UploadPersistentConflicts = [];
+        public Dictionary<Guid, byte[]> DownloadBytes = [];
+        public List<Guid> Downloads = [];
+        public Task<OperationResult<SyncAttachmentManifest>> GetAttachmentManifestAsync(ServerEndpoint e, string t, CancellationToken c = default) =>
+            Task.FromResult(AttachmentManifest is { } manifest
+                ? OperationResult<SyncAttachmentManifest>.Success(manifest)
+                : OperationResult<SyncAttachmentManifest>.Failure(new(ErrorCodes.CapabilityUnavailable, "no manifest")));
+        public async Task<OperationResult<SyncAttachmentUploadResult>> UploadAttachmentAsync(ServerEndpoint e, string t, Guid id, Guid taskId,
+            string fileName, string sha256, long sizeBytes, Stream content, CancellationToken c = default)
+        {
+            UploadAttempts.Add(id);
+            using var buffer = new MemoryStream();
+            await content.CopyToAsync(buffer, c);
+            if (UploadConflicts.Remove(id) || UploadPersistentConflicts.Contains(id))
+                return OperationResult<SyncAttachmentUploadResult>.Failure(new("attachment.revision_conflict", "附件版本冲突：服务端已删除该附件。"));
+            Uploaded.Add((id, taskId, fileName, sha256, buffer.Length));
+            return OperationResult<SyncAttachmentUploadResult>.Success(new(false));
+        }
+        public async Task<OperationResult> DownloadAttachmentAsync(ServerEndpoint e, string t, Guid id, string destinationPath,
+            string expectedSha256, long expectedSizeBytes, CancellationToken c = default)
+        {
+            Downloads.Add(id);
+            if (!DownloadBytes.TryGetValue(id, out var bytes)) return OperationResult.Failure(new(ErrorCodes.NotFound, "附件不存在。"));
+            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+            var part = destinationPath + ".part";
+            await File.WriteAllBytesAsync(part, bytes, c);
+            File.Move(part, destinationPath, overwrite: true);
+            return OperationResult.Success();
+        }
         public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); LastPullAfter = after; return PullError is null ? Result(new SyncPage(PullItems, PullNextCursor ?? long.Parse(after), false, 0, epoch)) : Task.FromResult(OperationResult<SyncPage>.Failure(PullError)); }
         public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) { Calls.Add("snapshot"); Snapshots++; return Result(Snapshot); }
         public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => Result(Snapshot);
@@ -772,6 +1208,17 @@ public sealed class SyncV2ServiceTests
             var key = "op-" + (revision > 0 ? revision.ToString() : id.ToString());
             _pending.Add(new(key, "task", "task." + task.Id, doc.RootElement.GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
         }
+        public void SetAttachments(Guid taskId, IReadOnlyList<TaskSyncAttachment> attachments, params object[] wire)
+        {
+            var index = _records.FindIndex(record => record.Task.Id == taskId);
+            if (index >= 0) _records[index] = _records[index] with { Attachments = attachments };
+            var pendingIndex = _pending.FindIndex(item => item.Key == "task." + taskId);
+            if (pendingIndex < 0) return;
+            using var document = JsonDocument.Parse(_pending[pendingIndex].PayloadJson);
+            var fields = document.RootElement.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone());
+            fields["attachments"] = JsonSerializer.SerializeToElement(wire, SyncCanonicalJson.Options);
+            _pending[pendingIndex] = _pending[pendingIndex] with { PayloadJson = JsonSerializer.Serialize(fields, SyncCanonicalJson.Options) };
+        }
         /// <summary>模拟历史恢复：任务投影被删掉，但仍留下待发 outbox 项。</summary>
         public void DropProjection() => _records.Clear();
         public Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(_records));
@@ -807,6 +1254,26 @@ public sealed class SyncV2ServiceTests
             return Task.FromResult(OperationResult.Success());
         }
         public List<TaskSyncRecord> Applied = [];
+        /// <summary>附件冲突恢复/编辑前刷新应用过的权威记录（按任务 id 索引）。</summary>
+        public List<TaskSyncRecord> AppliedCurrent = [];
+        public Task<OperationResult> ApplyCurrentTaskAsync(TaskSyncRecord record, string epoch, CancellationToken t = default, bool respectPendingOutbox = false)
+        {
+            var index = _records.FindIndex(r => r.Task.Id == record.Task.Id);
+            if (respectPendingOutbox)
+            {
+                var localRevision = index >= 0 ? _records[index].ServerRevision : 0;
+                var hasPending = _pending.Any(p => p.Key == "task." + record.Task.Id);
+                if (hasPending && record.ServerRevision >= localRevision)
+                {
+                    if (record.ServerRevision > localRevision) ConflictCount++;
+                    return Task.FromResult(OperationResult.Success());
+                }
+            }
+            if (index >= 0) _records[index] = record;
+            else _records.Add(record);
+            AppliedCurrent.Add(record);
+            return Task.FromResult(OperationResult.Success());
+        }
         public Task<OperationResult> ApplyChangesAsync(IReadOnlyList<TaskSyncRecord> r, long c, string e, string? snapshotId, CancellationToken t = default)
         {
             if (ProtectPending && _pending.Count > 0) ConflictCount++;

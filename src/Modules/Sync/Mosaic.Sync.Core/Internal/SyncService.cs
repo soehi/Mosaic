@@ -23,6 +23,11 @@ internal sealed class SyncService(
     ITaskTransferApi? tasks = null) : ISyncApi
 {
     private const string OrphanPendingCode = "sync.orphan_pending";
+    /// <summary>附件快照冲突码：可恢复，必须先按服务端当前附件重建基线再重试一次。</summary>
+    private static readonly HashSet<string> AttachmentConflictCodes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sync.attachment_conflict", "sync.attachment.conflict", "attachment.revision_conflict", "attachment.conflict",
+    };
     private static readonly TimeSpan MaxRetryBackoff = TimeSpan.FromSeconds(300);
     private readonly SemaphoreSlim _mutex = new(1, 1);
     /// <summary>
@@ -122,6 +127,7 @@ internal sealed class SyncService(
                 return Failed<SyncRunSummary>(new(SyncErrorCodes.Disabled, "服务端不支持 v2 同步，本地数据未删除。"));
             var pending = await store.ListPendingAsync(token).ConfigureAwait(false);
             if (!pending.IsSuccess) return Failed<SyncRunSummary>(pending.Error!);
+            var attachmentState = new AttachmentSyncState();
             var pushed = 0; var conflicts = 0;
             var conflicted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in pending.Value.ToArray())
@@ -132,7 +138,7 @@ internal sealed class SyncService(
                 if (_retry.TryGetValue(item.Key, out var retryState) && retryState.Payload == item.PayloadJson
                     && clock.GetUtcNow() < retryState.NextAttemptAtUtc) continue;
                 if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
-                var command = await BuildCommandAsync(item, account, token).ConfigureAwait(false);
+                var command = await BuildCommandAsync(item, account, endpoint, access.Value, attachmentState, token).ConfigureAwait(false);
                 if (!command.IsSuccess)
                 {
                     // 历史恢复/重建可能只留下 outbox 项却删掉了任务行。该项已无法从本地重建命令，
@@ -156,10 +162,55 @@ internal sealed class SyncService(
                         _retry.Remove(item.Key);
                         continue;
                     }
-                    // 其余为存储瞬时错误：记一次尝试并按退避策略延后，保留队列项，继续后续项。
-                    var buildBumped = await RecordRetryableFailureAsync(item, item.OperationId, token).ConfigureAwait(false);
-                    if (!buildBumped.IsSuccess) return Failed<SyncRunSummary>(buildBumped.Error!);
-                    continue;
+                    // 上传阶段 409（附件 server_revision>0，但服务端已被其他设备删除，重新 PUT 同 id 得到
+                    // attachment.revision_conflict）：必须进入与命令级附件 409 相同的 reconcile 流程，
+                    // 不能再落入下方“存储瞬时错误”分支无限退避，否则永远到不了 ReconcileAttachmentsAfterConflictAsync。
+                    if (AttachmentConflictCodes.Contains(command.Error!.Code))
+                    {
+                        var reconciled = await ReconcileAttachmentsAfterConflictAsync(item, endpoint, access.Value, attachmentState, token).ConfigureAwait(false);
+                        if (reconciled.IsSuccess)
+                        {
+                            // 按服务端当前附件基线重建命令（不覆盖已冻结命令）；重建成功后落到下方
+                            // 完整的发送/回执/终止冲突流程重试一次。
+                            var rebuilt = await BuildCommandAsync(item, account, endpoint, access.Value, attachmentState, token, ignoreFrozen: true).ConfigureAwait(false);
+                            if (rebuilt.IsSuccess)
+                            {
+                                command = rebuilt;
+                            }
+                            else
+                            {
+                                var rebuildStopped = await StopConflictedKeyAsync(item,
+                                    $"附件冲突恢复后本地重建失败（{rebuilt.Error!.Code}）：{rebuilt.Error!.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                                if (!rebuildStopped.IsSuccess) return Failed<SyncRunSummary>(rebuildStopped.Error!);
+                                if (!rebuildStopped.Value) return Failed<SyncRunSummary>(rebuilt.Error!);
+                                _retry.Remove(item.Key);
+                                continue;
+                            }
+                        }
+                        else if (reconciled.Error!.Code == "sync.item_deleted")
+                        {
+                            var removed = await StopConflictedKeyAsync(item,
+                                $"附件冲突恢复发现任务已在其他设备删除，队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                            if (!removed.IsSuccess) return Failed<SyncRunSummary>(removed.Error!);
+                            if (!removed.Value) return Failed<SyncRunSummary>(reconciled.Error!);
+                            _retry.Remove(item.Key);
+                            continue;
+                        }
+                        else
+                        {
+                            // 拉取失败（网络/服务端不可用）：保留队列项，按可重试失败延后，不进入冲突死循环。
+                            var reconcileBumped = await RecordRetryableFailureAsync(item, item.OperationId, token).ConfigureAwait(false);
+                            if (!reconcileBumped.IsSuccess) return Failed<SyncRunSummary>(reconcileBumped.Error!);
+                            return Failed<SyncRunSummary>(reconciled.Error!);
+                        }
+                    }
+                    else
+                    {
+                        // 其余为存储瞬时错误：记一次尝试并按退避策略延后，保留队列项，继续后续项。
+                        var buildBumped = await RecordRetryableFailureAsync(item, item.OperationId, token).ConfigureAwait(false);
+                        if (!buildBumped.IsSuccess) return Failed<SyncRunSummary>(buildBumped.Error!);
+                        continue;
+                    }
                 }
                 if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                 var result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
@@ -240,6 +291,61 @@ internal sealed class SyncService(
                     }
                     // 回执确实不存在（404）：服务端未接受过该 operationId，保留同一 operationId 重发一次。
                     result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
+                }
+                if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
+                if (!result.IsSuccess && AttachmentConflictCodes.Contains(result.Error!.Code))
+                {
+                    // 附件 409 不能进无限退避：按服务端当前附件重建本地基线，处置本地引用后重试一次。
+                    var reconciled = await ReconcileAttachmentsAfterConflictAsync(item, endpoint, access.Value, attachmentState, token).ConfigureAwait(false);
+                    if (reconciled.IsSuccess)
+                    {
+                        var operationId = command.Value.ClientOperationId;
+                        var rebuilt = await BuildCommandAsync(item with { OperationId = operationId }, account, endpoint, access.Value, attachmentState, token, ignoreFrozen: true).ConfigureAwait(false);
+                        if (rebuilt.IsSuccess)
+                        {
+                            command = rebuilt;
+                            if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
+                            result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            var rebuildStopped = await StopConflictedKeyAsync(item with { OperationId = operationId },
+                                $"附件冲突恢复后本地重建失败（{rebuilt.Error!.Code}）：{rebuilt.Error!.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                            if (!rebuildStopped.IsSuccess) return Failed<SyncRunSummary>(rebuildStopped.Error!);
+                            if (!rebuildStopped.Value) return Failed<SyncRunSummary>(rebuilt.Error!);
+                            _retry.Remove(item.Key);
+                            continue;
+                        }
+                    }
+                    else if (reconciled.Error!.Code == "sync.item_deleted")
+                    {
+                        var removed = await StopConflictedKeyAsync(item with { OperationId = command.Value.ClientOperationId },
+                            $"附件冲突恢复发现任务已在其他设备删除，队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                        if (!removed.IsSuccess) return Failed<SyncRunSummary>(removed.Error!);
+                        if (!removed.Value) return Failed<SyncRunSummary>(reconciled.Error!);
+                        _retry.Remove(item.Key);
+                        continue;
+                    }
+                    else
+                    {
+                        // 拉取失败（网络/服务端不可用）：保留队列项，按可重试失败延后，不进入冲突死循环。
+                        var reconcileBumped = await RecordRetryableFailureAsync(item, command.Value.ClientOperationId, token).ConfigureAwait(false);
+                        if (!reconcileBumped.IsSuccess) return Failed<SyncRunSummary>(reconcileBumped.Error!);
+                        return Failed<SyncRunSummary>(reconciled.Error!);
+                    }
+                    if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
+                    if (!result.IsSuccess && AttachmentConflictCodes.Contains(result.Error!.Code))
+                    {
+                        // 重新拉取并重试一次仍冲突：终止该键并写入可见冲突状态，保留可诊断载荷。
+                        var unresolved = await StopConflictedKeyAsync(item with { OperationId = command.Value.ClientOperationId },
+                            $"附件冲突在按服务端重新拉取并重试一次后仍未解决（{result.Error!.Code}）：{result.Error!.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                        if (!unresolved.IsSuccess) return Failed<SyncRunSummary>(unresolved.Error!);
+                        if (!unresolved.Value) return Failed<SyncRunSummary>(result.Error!);
+                        _retry.Remove(item.Key);
+                        conflicts++;
+                        conflicted.Add(item.Key);
+                        continue;
+                    }
                 }
                 if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                 if ((!result.IsSuccess && result.Error!.Code is "sync.conflict" or "sync.attachment_conflict") ||
@@ -333,11 +439,18 @@ internal sealed class SyncService(
                     if (!page.Value.HasMore || page.Value.Items.Count == 0) break;
                 }
             }
+            string? attachmentIssue = null;
+            if (!pushOnly && tasks is not null)
+            {
+                // 拉取后补齐缺失字节：恢复/增量只写附件元数据，视图打开仍需本地文件。
+                var contents = await EnsureAttachmentContentsAsync(endpoint, access.Value, attachmentState, token).ConfigureAwait(false);
+                if (!contents.IsSuccess) attachmentIssue = contents.Error!.Message;
+            }
             var pendingAfter = await store.ListPendingAsync(token).ConfigureAwait(false);
             var conflictCount = await store.ConflictsAsync(token).ConfigureAwait(false);
             var currentCursor = await store.GetCursorAsync(token).ConfigureAwait(false);
             Publish(_status with { IsRunning = false, PendingOperations = pendingAfter.Value?.Count ?? pending.Value.Count, ConflictCount = conflictCount.IsSuccess ? conflictCount.Value + conflicts : conflicts, Cursor = currentCursor.IsSuccess ? currentCursor.Value : 0, LastSuccessAtUtc = clock.GetUtcNow() });
-            return OperationResult<SyncRunSummary>.Success(new(pushed, pulled, conflicts, false));
+            return OperationResult<SyncRunSummary>.Success(new(pushed, pulled, conflicts, false, attachmentIssue));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -514,9 +627,10 @@ internal sealed class SyncService(
 
     private static long ParseCursorOrZero(string? value) => TryParseCursor(value, out var cursor) ? cursor : 0;
 
-    private async Task<OperationResult<SyncCommand>> BuildCommandAsync(TaskSyncPending pending, string account, CancellationToken token)
+    private async Task<OperationResult<SyncCommand>> BuildCommandAsync(TaskSyncPending pending, string account,
+        ServerEndpoint endpoint, string accessToken, AttachmentSyncState attachmentState, CancellationToken token, bool ignoreFrozen = false)
     {
-        if (pending.FrozenCommandJson is { } frozen)
+        if (!ignoreFrozen && pending.FrozenCommandJson is { } frozen)
         {
             if (pending.FrozenAccount != account) return OperationResult<SyncCommand>.Failure(AccountChanged);
             return OperationResult<SyncCommand>.Success(JsonSerializer.Deserialize<SyncCommand>(frozen, SyncCanonicalJson.Options)!);
@@ -529,13 +643,13 @@ internal sealed class SyncService(
 
         using var payload = JsonDocument.Parse(pending.PayloadJson);
         var clientRevision = payload.RootElement.GetProperty("revision").GetInt64();
-        JsonElement? body = pending.Deleted ? null : payload.RootElement.Clone();
-        if (body is { } task && !task.TryGetProperty("attachments", out _))
-        {
-            var fields = task.EnumerateObject().ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal);
-            fields["attachments"] = JsonSerializer.SerializeToElement(Array.Empty<object>(), SyncCanonicalJson.Options);
-            body = JsonSerializer.SerializeToElement(fields, SyncCanonicalJson.Options);
-        }
+        var prepared = pending.Kind == SyncItemKinds.Task
+            ? await PrepareAttachmentsAsync(pending, payload.RootElement, record.Attachments, endpoint, accessToken, attachmentState, token).ConfigureAwait(false)
+            : OperationResult<PreparedAttachments>.Success(PreparedAttachments.Empty);
+        if (!prepared.IsSuccess) return OperationResult<SyncCommand>.Failure(prepared.Error!);
+        JsonElement? body = pending.Deleted
+            ? null
+            : prepared.Value.HasPayload ? prepared.Value.Payload : payload.RootElement.Clone();
 
         JsonElement? proof = null;
         if (record.BaseProofJson is { } proofJson)
@@ -556,9 +670,317 @@ internal sealed class SyncService(
         }
 
         var command = new SyncCommand(2, DeviceId, pending.Kind, pending.Key, body, pending.Deleted,
-            record.ServerRevision, clientRevision, operationId, operationId, proof, []);
+            record.ServerRevision, clientRevision, operationId, operationId, proof, prepared.Value.Changes);
+        // 冲突恢复的重建不覆盖已冻结命令：本轮直接重发，崩溃后下一轮仍会从原冻结命令重试并再次对账。
+        if (ignoreFrozen) return OperationResult<SyncCommand>.Success(command);
         var persisted = await store.FreezePendingCommandAsync(operationId, JsonSerializer.Serialize(command, SyncCanonicalJson.Options), account, token).ConfigureAwait(false);
         return persisted.IsSuccess ? OperationResult<SyncCommand>.Success(command) : OperationResult<SyncCommand>.Failure(persisted.Error!);
+    }
+
+    /// <summary>
+    /// 附件 409 恢复：拉取服务端当前任务，按权威附件列表强制重投影本地基线。
+    /// 服务端已删的本地投影被清除、已变的基线随 upsert 前进、本地未上传（revision 0）
+    /// 的新附件保留；随后重试一次命令。任务已被对端删除时返回 sync.item_deleted。
+    /// </summary>
+    private async Task<OperationResult> ReconcileAttachmentsAfterConflictAsync(TaskSyncPending pending, ServerEndpoint endpoint,
+        string accessToken, AttachmentSyncState attachmentState, CancellationToken token)
+    {
+        if (tasks is null || !TryTaskId(pending.Key, out var taskId))
+            return OperationResult.Failure(new(ErrorCodes.CapabilityUnavailable, "当前环境不支持附件冲突恢复。"));
+        var current = await transport.GetTaskAsync(endpoint, accessToken, taskId, null, token).ConfigureAwait(false);
+        if (!current.IsSuccess) return OperationResult.Failure(current.Error!);
+        var parsed = Records([current.Value.Item]);
+        if (!parsed.IsSuccess || parsed.Value.Count != 1)
+            return OperationResult.Failure(parsed.IsSuccess ? new(SyncErrorCodes.InvalidResponse, "服务端任务响应无效。") : parsed.Error!);
+        var remote = parsed.Value[0];
+        if (remote.Deleted) return OperationResult.Failure(new("sync.item_deleted", "任务已在其他设备删除。"));
+        var local = await store.GetItemAsync(pending.Kind, pending.Key, token).ConfigureAwait(false);
+        if (!local.IsSuccess) return OperationResult.Failure(local.Error!);
+        // 保持本地任务字段（待发编辑仍在 outbox 载荷里），只用服务端的附件与主版本更新基线。
+        var record = local.Value is { } existing ? remote with { Task = existing.Task } : remote;
+        var epoch = current.Value.Epoch;
+        if (string.IsNullOrEmpty(epoch))
+        {
+            var storedEpoch = await store.GetEpochAsync(token).ConfigureAwait(false);
+            if (!storedEpoch.IsSuccess) return OperationResult.Failure(storedEpoch.Error!);
+            if (string.IsNullOrEmpty(storedEpoch.Value))
+                return OperationResult.Failure(new(SyncErrorCodes.InvalidResponse, "服务端任务响应缺少同步基线。"));
+            epoch = storedEpoch.Value!;
+        }
+        var applied = await store.ApplyCurrentTaskAsync(record, epoch!, token).ConfigureAwait(false);
+        if (!applied.IsSuccess) return applied;
+        // 服务端附件已变化：重试前丢弃缓存的清单，重新拉取。
+        attachmentState.Loaded = false;
+        attachmentState.Manifest = null;
+        return OperationResult.Success();
+    }
+
+    /// <summary>
+    /// 出站前把附件整理成服务端可校验的完整清单：本地新增先上传字节并按账号配额预检，
+    /// 服务端已有附件直接引用其权威元数据，本地墓碑则补发带原 server_revision 的 deleted 变更。
+    /// 未在清单中的服务端附件会让服务端以 409 sync.attachment_conflict 拒掉整条任务命令。
+    /// </summary>
+    private async Task<OperationResult<PreparedAttachments>> PrepareAttachmentsAsync(TaskSyncPending pending,
+        JsonElement payload, IReadOnlyList<TaskSyncAttachment> recordAttachments, ServerEndpoint endpoint,
+        string accessToken, AttachmentSyncState state, CancellationToken token)
+    {
+        if (tasks is null || !TryTaskId(pending.Key, out var taskId))
+            return OperationResult<PreparedAttachments>.Success(PreparedAttachments.Empty);
+        var manifestResult = await EnsureAttachmentManifestAsync(endpoint, accessToken, state, token).ConfigureAwait(false);
+        if (!manifestResult.IsSuccess) return OperationResult<PreparedAttachments>.Failure(manifestResult.Error!);
+        if (state.Manifest is not { } manifest)
+            return OperationResult<PreparedAttachments>.Success(PreparedAttachments.Empty);
+
+        var taskKey = taskId.ToString("D");
+        var serverItems = manifest.Items.Where(item => IsTask(item.TaskId, taskId)).ToArray();
+        var serverById = serverItems.ToDictionary(item => NormalizeId(item.Id), StringComparer.OrdinalIgnoreCase);
+        // 本地墓碑保存了删除前的 server_revision，不依赖额外网络往返。
+        var tombstoned = recordAttachments.Where(attachment => attachment.Deleted)
+            .ToDictionary(attachment => NormalizeId(attachment.Id), attachment => attachment.ServerRevision, StringComparer.OrdinalIgnoreCase);
+        var localRevisions = recordAttachments.Where(attachment => !attachment.Deleted)
+            .ToDictionary(attachment => NormalizeId(attachment.Id), attachment => attachment.ServerRevision, StringComparer.OrdinalIgnoreCase);
+        var local = pending.Deleted ? [] : ReadLocalAttachments(payload, taskId);
+        // 墓碑 id 无论在 outbox 载荷里是否出现都必须排除，否则删除意图会被下一轮上传覆盖。
+        local.RemoveAll(item => tombstoned.ContainsKey(NormalizeId(item.Id)));
+        if (!pending.Deleted)
+            foreach (var attachment in recordAttachments.Where(attachment => !attachment.Deleted))
+                if (!local.Any(item => string.Equals(NormalizeId(item.Id), NormalizeId(attachment.Id), StringComparison.OrdinalIgnoreCase)))
+                    local.Add(new SyncAttachmentManifestItem(NormalizeId(attachment.Id), taskKey, attachment.FileName,
+                        attachment.SizeBytes, attachment.Sha256?.ToLowerInvariant() ?? "", attachment.AddedAtUtc));
+        var effective = new List<SyncAttachmentManifestItem>();
+        var uploaded = new List<SyncAttachmentManifestItem>();
+        Dictionary<string, long>? serverRevisions = null;
+        foreach (var item in local)
+        {
+            var id = NormalizeId(item.Id);
+            if (serverById.TryGetValue(id, out var existing))
+            {
+                effective.Add(existing);
+                // 上次运行已上传但命令未提交（本地基线仍为 0）：补发 base=0 变更完成归属提交。
+                // 若服务端其实已提交过（例如上次回执后进程崩溃），先读权威版本，避免 base=0 被 409。
+                if (localRevisions.TryGetValue(id, out var revision) && revision == 0)
+                {
+                    if (serverRevisions is null)
+                    {
+                        var fetched = await ServerAttachmentRevisionsAsync(endpoint, accessToken, taskId, token).ConfigureAwait(false);
+                        if (!fetched.IsSuccess) return OperationResult<PreparedAttachments>.Failure(fetched.Error!);
+                        serverRevisions = fetched.Value;
+                    }
+                    if (!serverRevisions.TryGetValue(id, out var serverRevision) || serverRevision == 0) uploaded.Add(existing);
+                }
+                continue;
+            }
+            var opened = await tasks.OpenAttachmentAsync(Guid.Parse(id), token).ConfigureAwait(false);
+            // 只有元数据没有本地字节（例如恢复后尚未下载）的附件无法上传，先不引用它。
+            if (!opened.IsSuccess)
+            {
+                if (opened.Error!.Code == ErrorCodes.NotFound) continue;
+                return OperationResult<PreparedAttachments>.Failure(opened.Error!);
+            }
+            await using var content = opened.Value.Content;
+            var sha = opened.Value.Sha256.ToLowerInvariant();
+            var size = opened.Value.Attachment.SizeBytes;
+            if (sha.Length != 64 || size < 0)
+                return OperationResult<PreparedAttachments>.Failure(new(SyncErrorCodes.InvalidResponse, "本地附件哈希或大小无效，已停止上传。"));
+            if (manifest.QuotaBytes > 0 && state.UsageBytes + size > manifest.QuotaBytes)
+                return OperationResult<PreparedAttachments>.Failure(new("sync.attachment_quota_exceeded", "账号附件配额不足，任务尚未发送。"));
+            var upload = await transport.UploadAttachmentAsync(endpoint, accessToken, Guid.Parse(id), taskId,
+                opened.Value.Attachment.FileName, sha, size, content, token).ConfigureAwait(false);
+            if (!upload.IsSuccess) return OperationResult<PreparedAttachments>.Failure(upload.Error!);
+            if (!upload.Value.Duplicate) state.UsageBytes += size;
+            var uploadedItem = new SyncAttachmentManifestItem(id, taskKey, opened.Value.Attachment.FileName, size, sha, opened.Value.Attachment.AddedAtUtc);
+            effective.Add(uploadedItem);
+            uploaded.Add(uploadedItem);
+            // 同一轮里后续队列项会复用这份清单：不更新会让刚上传的附件再次 PUT，
+            // 服务端按已提交 revision 回 409 attachment.revision_conflict。
+            serverById[id] = uploadedItem;
+            if (state.Manifest is { } cached)
+                state.Manifest = cached with { Items = [.. cached.Items, uploadedItem] };
+        }
+
+        var changes = new List<SyncAttachmentChange>(uploaded.Count + tombstoned.Count);
+        foreach (var item in uploaded)
+            changes.Add(new SyncAttachmentChange(item.Id, 0, false, AttachmentPayload(item, taskKey)));
+
+        var effectiveIds = effective.Select(item => NormalizeId(item.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!pending.Deleted)
+        {
+            foreach (var item in serverItems)
+            {
+                if (effectiveIds.Contains(NormalizeId(item.Id))) continue;
+                // 有墓碑才代表用户删除了该附件；否则（例如旧安装未投影附件）必须继续引用，
+                // 否则服务端会以缺少既有附件为由 409 拒掉整条任务。
+                if (tombstoned.TryGetValue(NormalizeId(item.Id), out var revision))
+                    changes.Add(new SyncAttachmentChange(item.Id, revision, true, null));
+                else
+                    effective.Add(item);
+            }
+        }
+
+        if (pending.Deleted)
+        {
+            // 删除任务时一并删除其服务端附件；清单没有 revision 的条目再从当前任务权威项补齐。
+            var revisions = await ServerAttachmentRevisionsAsync(endpoint, accessToken, taskId, token).ConfigureAwait(false);
+            if (!revisions.IsSuccess) return OperationResult<PreparedAttachments>.Failure(revisions.Error!);
+            foreach (var item in serverItems)
+            {
+                var id = NormalizeId(item.Id);
+                var revision = tombstoned.TryGetValue(id, out var known) ? known : revisions.Value.GetValueOrDefault(id, -1);
+                if (revision >= 0) changes.Add(new SyncAttachmentChange(item.Id, revision, true, null));
+            }
+            return OperationResult<PreparedAttachments>.Success(new(default, changes));
+        }
+        var fields = payload.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone(), StringComparer.Ordinal);
+        fields["attachments"] = JsonSerializer.SerializeToElement(effective.Select(item => new
+        {
+            id = item.Id,
+            taskId = taskKey,
+            fileName = item.FileName,
+            sizeBytes = item.SizeBytes,
+            sha256 = item.Sha256,
+            addedAtUtc = WireDate(item.CreatedAtUtc),
+        }).ToArray(), SyncCanonicalJson.Options);
+        return OperationResult<PreparedAttachments>.Success(
+            new(JsonSerializer.SerializeToElement(fields, SyncCanonicalJson.Options), changes));
+    }
+
+    private async Task<OperationResult<bool>> EnsureAttachmentManifestAsync(ServerEndpoint endpoint, string accessToken,
+        AttachmentSyncState state, CancellationToken token)
+    {
+        if (state.Loaded) return OperationResult<bool>.Success(state.Manifest is not null);
+        var manifest = await transport.GetAttachmentManifestAsync(endpoint, accessToken, token).ConfigureAwait(false);
+        if (manifest.IsSuccess)
+        {
+            state.Manifest = manifest.Value;
+            state.Loaded = true;
+            state.UsageBytes = manifest.Value.UsageBytes;
+            return OperationResult<bool>.Success(true);
+        }
+        // 传输实现不支持附件清单时维持旧行为；真实 HTTP 传输必须支持。
+        if (manifest.Error!.Code == ErrorCodes.CapabilityUnavailable)
+        {
+            state.Loaded = true;
+            return OperationResult<bool>.Success(false);
+        }
+        return OperationResult<bool>.Failure(manifest.Error!);
+    }
+
+    private async Task<OperationResult<Dictionary<string, long>>> ServerAttachmentRevisionsAsync(
+        ServerEndpoint endpoint, string accessToken, Guid taskId, CancellationToken token)
+    {
+        var revisions = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var current = await transport.GetTaskAsync(endpoint, accessToken, taskId, null, token).ConfigureAwait(false);
+        if (!current.IsSuccess)
+        {
+            if (current.Error!.Code is "sync.item_not_found") return OperationResult<Dictionary<string, long>>.Success(revisions);
+            return OperationResult<Dictionary<string, long>>.Failure(current.Error!);
+        }
+        foreach (var attachment in current.Value.Item.AttachmentList)
+            if (!attachment.Deleted) revisions[NormalizeId(attachment.Id)] = attachment.ServerRevision;
+        return OperationResult<Dictionary<string, long>>.Success(revisions);
+    }
+
+    /// <summary>逐项检查本地附件能否打开；缺失的按清单下载到临时文件，校验后导入受管附件库。</summary>
+    private async Task<OperationResult> EnsureAttachmentContentsAsync(ServerEndpoint endpoint, string accessToken,
+        AttachmentSyncState state, CancellationToken token)
+    {
+        if (tasks is null) return OperationResult.Success();
+        var manifestResult = await EnsureAttachmentManifestAsync(endpoint, accessToken, state, token).ConfigureAwait(false);
+        if (!manifestResult.IsSuccess) return OperationResult.Failure(manifestResult.Error!);
+        if (state.Manifest is not { } manifest) return OperationResult.Success();
+        var local = await tasks.ExportAttachmentsAsync(token).ConfigureAwait(false);
+        if (!local.IsSuccess) return OperationResult.Failure(local.Error!);
+        var available = manifest.Items.ToDictionary(item => NormalizeId(item.Id), StringComparer.OrdinalIgnoreCase);
+        var directory = Path.Combine(Path.GetTempPath(), "Mosaic", "sync-attachments");
+        string? firstError = null;
+        foreach (var attachment in local.Value)
+        {
+            var opened = await tasks.OpenAttachmentAsync(attachment.Id, token).ConfigureAwait(false);
+            if (opened.IsSuccess)
+            {
+                await opened.Value.Content.DisposeAsync().ConfigureAwait(false);
+                continue;
+            }
+            if (!available.TryGetValue(attachment.Id.ToString("D"), out var item) || string.IsNullOrEmpty(item.Sha256)) continue;
+            Directory.CreateDirectory(directory);
+            var destination = Path.Combine(directory, attachment.Id.ToString("N") + "-" + Guid.NewGuid().ToString("N"));
+            var downloaded = await transport.DownloadAttachmentAsync(endpoint, accessToken, attachment.Id,
+                destination, item.Sha256, item.SizeBytes, token).ConfigureAwait(false);
+            if (!downloaded.IsSuccess)
+            {
+                firstError ??= downloaded.Error!.Message;
+                continue;
+            }
+            try
+            {
+                var imported = await tasks.ImportAttachmentAsync(attachment, destination, token).ConfigureAwait(false);
+                if (!imported.IsSuccess) firstError ??= imported.Error!.Message;
+            }
+            finally
+            {
+                try { if (File.Exists(destination)) File.Delete(destination); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        return firstError is null
+            ? OperationResult.Success()
+            : OperationResult.Failure(new("sync.attachment_download_failed", "部分附件未能下载：" + firstError));
+    }
+
+    private static List<SyncAttachmentManifestItem> ReadLocalAttachments(JsonElement payload, Guid taskId)
+    {
+        if (!payload.TryGetProperty("attachments", out var list) || list.ValueKind != JsonValueKind.Array) return [];
+        var result = new List<SyncAttachmentManifestItem>();
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("id", out var id) || !Guid.TryParse(id.GetString(), out var attachmentId)) continue;
+            var fileName = item.TryGetProperty("fileName", out var name) ? name.GetString() ?? "" : "";
+            var size = item.TryGetProperty("sizeBytes", out var bytes) && bytes.TryGetInt64(out var parsedSize) ? parsedSize : 0;
+            var sha = item.TryGetProperty("sha256", out var hash) ? (hash.GetString() ?? "").ToLowerInvariant() : "";
+            var addedAt = item.TryGetProperty("addedAtUtc", out var time) && DateTimeOffset.TryParse(time.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed)
+                ? parsed : DateTimeOffset.UnixEpoch;
+            result.Add(new SyncAttachmentManifestItem(attachmentId.ToString("D"), taskId.ToString("D"), fileName, size, sha, addedAt));
+        }
+        return result;
+    }
+
+    private static JsonElement AttachmentPayload(SyncAttachmentManifestItem item, string taskKey) =>
+        JsonSerializer.SerializeToElement(new
+        {
+            id = item.Id,
+            taskId = taskKey,
+            fileName = item.FileName,
+            sizeBytes = item.SizeBytes,
+            sha256 = item.Sha256,
+            addedAtUtc = WireDate(item.CreatedAtUtc),
+        }, SyncCanonicalJson.Options);
+
+    private static bool TryTaskId(string key, out Guid id)
+    {
+        id = Guid.Empty;
+        return key.StartsWith("task.", StringComparison.OrdinalIgnoreCase) && Guid.TryParse(key[5..], out id);
+    }
+
+    private static bool IsTask(string? value, Guid taskId) => Guid.TryParse(value, out var parsed) && parsed == taskId;
+
+    private static string NormalizeId(string value) => Guid.TryParse(value, out var id) ? id.ToString("D") : value;
+
+    private static string WireDate(DateTimeOffset value) =>
+        value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+
+    private sealed record PreparedAttachments(JsonElement Payload, IReadOnlyList<SyncAttachmentChange> Changes)
+    {
+        public static readonly PreparedAttachments Empty = new(default, []);
+        public bool HasPayload => Payload.ValueKind != JsonValueKind.Undefined;
+    }
+
+    private sealed class AttachmentSyncState
+    {
+        public bool Loaded;
+        public SyncAttachmentManifest? Manifest;
+        public long UsageBytes;
     }
     private static OperationResult<IReadOnlyList<TaskSyncRecord>> Records(IReadOnlyList<SyncAuthoritative> items)
     {
@@ -624,7 +1046,9 @@ internal sealed class SyncService(
                 return OperationResult<bool>.Failure(new("sync.item_deleted", "任务已在其他设备删除。"));
             var local = await store.GetItemAsync("task", $"task.{id:D}", token).ConfigureAwait(false);
             if (!local.IsSuccess) return OperationResult<bool>.Failure(local.Error!);
-            var applied = await store.ApplyCurrentTaskAsync(record.Value, response.Value.Epoch, token).ConfigureAwait(false);
+            // 编辑前刷新不得强制重投影：若该任务仍有待发 outbox 项，必须遵守既有“跳过/记冲突”语义，
+            // 否则会用服务端投影覆盖尚未送达的本地编辑（详见 ApplyCurrentTaskAsync 的 respectPendingOutbox）。
+            var applied = await store.ApplyCurrentTaskAsync(record.Value, response.Value.Epoch, token, respectPendingOutbox: true).ConfigureAwait(false);
             if (!applied.IsSuccess) return OperationResult<bool>.Failure(applied.Error!);
             return OperationResult<bool>.Success(record.Value.ServerRevision > (local.Value?.ServerRevision ?? 0));
         }
