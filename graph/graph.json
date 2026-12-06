@@ -377,7 +377,7 @@
       "id": "ANDROID-M5",
       "title": "M5 同签名覆盖升级与正式发布",
       "type": "task",
-      "status": "review",
+      "status": "todo",
       "goal": "交付可覆盖 0.3.17 的原生 Android 正式版，并核对下载与同步。",
       "contract": "1. 包名 app.mosaic.tasks，目标 0.4.0 / versionCode 23，使用与现有正式版一致的证书签名。\n2. 覆盖安装后重新登录并同步。发布说明记录旧本地投影与令牌的处理及小组件重新添加步骤。\n3. 下载页、发布清单、App Link 与正式 APK 元数据一致，校验在线下载的 SHA-256。",
       "files": [
@@ -400,7 +400,7 @@
       ],
       "accept": "用 apksigner verify --print-certs 比对正式包与 0.3.17 的证书摘要，用 apkanalyzer 核对包名及版本。备用设备从 0.3.17 覆盖升级，验证重新登录、同步、重新添加小组件与 App Link。核对发布下载的 SHA-256，并用发布环境测试账号完成任务同步烟测。",
       "commit": "",
-      "note": "2026-12-06 任命复核·M5（opus），基准 42f9f15。",
+      "note": "2026-12-06 复核·M5（opus）不通过：契约 1 通过（0.4.0/23、同证书 33486efa…、sha a3c68fe5…、原生包无 mono、无密钥）；阻断：①App Link host 落成默认 mosaic.example.com（构建未传 -Pmosaic.pairingHost），与线上 mosaic.bansonic.top 的 assetlinks 不一致，autoVerify 深链会失败；②0.4.0 尚未部署，线上 /device/mobile.apk 仍 0.3.17；③发布说明未写旧本地投影/令牌处理与小组件重新添加；④缺 diff.patch/accept.log；⑤模拟器预置 0.3.17 为 debug 签名导致覆盖安装失败（环境问题，已用正式 0.3.17→0.4.0 复验 Success）。；返工：修正 App Link host 为生产域名并重建发布包；补发布说明的令牌/投影/小组件迁移说明与证据文件；线上切换在合并后由规划代理部署核验。",
       "parent": "ANDROID-M4-UI"
     },
     {
