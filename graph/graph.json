@@ -1226,7 +1226,8 @@
         "mobile-android/app/src/main/res/values-zh/strings.xml",
         "mobile-android/app/src/androidTest/java/app/mosaic/tasks/OutboxAndDetailActionsInstrumentedTest.kt",
         "docs/implementation-status.md",
-        "docs/releases/changelog.md"
+        "docs/releases/changelog.md",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/DetailAccessibilityInstrumentedTest.kt"
       ],
       "readonly": [
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailViewModel.kt",
@@ -1238,7 +1239,7 @@
       ],
       "accept": "在 Android 15 上以 320dp 窄屏、系统字体 200% 检查布局，再用 TalkBack 验证可读、可聚焦、可激活。依次实测编辑保存及取消、完成及反向切换、归档及还原、删除取消及确认、附件进度反馈；用普通返回和手势返回分别确认关闭菜单后仍在当前任务详情。",
       "commit": "",
-      "note": "2026-12-03 登记用户反馈。TaskDetailScreen.TaskDetailContent 当前用两行同权重的 TextButton 显示四项操作。主操作与菜单布局为登记时的设计方案，待随详情实测复核。依赖 ANDROID-M2 处于 check。 2026-12-03 依赖 ANDROID-M2 保持 check。详情还原入口生成 archivedAtUtc=null、restoredAtUtc 非空，接口验收返回 400 sync.invalid。上游须通过还原同步和回读后推进现有按钮布局契约。 实施直接复用现有本地动作，跨端还原验收依赖 SERVER-TASK-RESTORE。 2026-12-04 完成主按钮、更多菜单归档/删除、删除确认和本机自动同步提示已实现；Android 15 Compose 回归 4/4。取消归档的真实设备入口、宽屏/大字/TalkBack 待复核。 2026-12-04 交付提交 67e87be。缺设备端验收：320dp 窄屏、200% 字体、TalkBack、还原真实请求与普通/手势返回。 2026-12-04 复核·ANDROID-TASK-DETAIL-ACTIONS（opus，基准 67e87be，交付 67e87be）判定过但保留 check：操作层级（TaskDetailScreen.kt:393-432 主按钮/编辑/更多菜单/删除二次确认、Theme.kt:83 MotionScheme.expressive）、48dp 触摸目标、320dp+200% 布局、写入入口与附件可达均成立；OutboxAndDetailActionsInstrumentedTest 4/4、退出 0，320dp+font_scale 2.0 重跑 4/4。缺项：TalkBack 实机朗读未验证（-no-audio 无法裁决播报，测试宿主窗口不进无障碍树）；编辑取消/删除取消/菜单 dismiss 无自动化用例。转 done 前需真机 TalkBack 抽检。证据 artifacts/graph-review/ANDROID-TASK-DETAIL-ACTIONS/。",
+      "note": "2026-12-03 登记用户反馈。TaskDetailScreen.TaskDetailContent 当前用两行同权重的 TextButton 显示四项操作。主操作与菜单布局为登记时的设计方案，待随详情实测复核。依赖 ANDROID-M2 处于 check。 2026-12-03 依赖 ANDROID-M2 保持 check。详情还原入口生成 archivedAtUtc=null、restoredAtUtc 非空，接口验收返回 400 sync.invalid。上游须通过还原同步和回读后推进现有按钮布局契约。 实施直接复用现有本地动作，跨端还原验收依赖 SERVER-TASK-RESTORE。 2026-12-04 完成主按钮、更多菜单归档/删除、删除确认和本机自动同步提示已实现；Android 15 Compose 回归 4/4。取消归档的真实设备入口、宽屏/大字/TalkBack 待复核。 2026-12-04 交付提交 67e87be。缺设备端验收：320dp 窄屏、200% 字体、TalkBack、还原真实请求与普通/手势返回。 2026-12-04 复核·ANDROID-TASK-DETAIL-ACTIONS（opus，基准 67e87be，交付 67e87be）判定过但保留 check：操作层级（TaskDetailScreen.kt:393-432 主按钮/编辑/更多菜单/删除二次确认、Theme.kt:83 MotionScheme.expressive）、48dp 触摸目标、320dp+200% 布局、写入入口与附件可达均成立；OutboxAndDetailActionsInstrumentedTest 4/4、退出 0，320dp+font_scale 2.0 重跑 4/4。缺项：TalkBack 实机朗读未验证（-no-audio 无法裁决播报，测试宿主窗口不进无障碍树）；编辑取消/删除取消/菜单 dismiss 无自动化用例。转 done 前需真机 TalkBack 抽检。证据 artifacts/graph-review/ANDROID-TASK-DETAIL-ACTIONS/。\n\n2026-12-06 用户要求用测试脚本而非 adb 逐个点击：改为新增 instrumented 测试 DetailAccessibilityInstrumentedTest（语义树断言名称/角色/可点击 + 主操作双向激活 + TalkBack 开启后无障碍节点树断言），在 PKG110 上跑。",
       "parent": "SERVER-TASK-RESTORE"
     },
     {
