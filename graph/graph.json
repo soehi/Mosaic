@@ -2007,7 +2007,7 @@
       "id": "N19",
       "title": "桌面同步对迁移冲突/epoch 下界错误不再整轮失败",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "把 sync.migration_conflict 与 sync.epoch_floor_mismatch 从整轮 Failed 改为可恢复处理，避免跳过 pull 形成死循环。",
       "contract": "1. sync.migration_conflict 与 sync.epoch_floor_mismatch 命中时按既有能力（重新拉取快照/触发 migration）处理，不得整轮 Failed 且跳过 pull。2. 处理失败时按可重试退避并暴露可见状态，不静默。3. 补用例覆盖两种错误码的可恢复路径。4. 不改服务端、不改 v2 协议字段。",
       "files": [
@@ -2021,8 +2021,8 @@
         "N12"
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release 退出码 0（含两种错误码可恢复用例）",
-      "commit": "",
-      "note": "2026-12-05 任命复核·N19（opus），基准 85f52b3。",
+      "commit": "d076408",
+      "note": "2026-12-05 复核·N19（opus）通过：两类错误不再整轮 Failed 且随后 pull；epoch 重建保留 pending outbox、二次同错转终止不循环；migration 冲突表幂等且不删真实待发；可恢复分支均写 LastError/Detail；变异检验把两分支改回整轮失败→4/4 全红。build 0 警告、Sync 101/101、Architecture 5/5。非阻断：冲突列表拉取失败分支缺专项用例。",
       "parent": "N12"
     }
   ]
