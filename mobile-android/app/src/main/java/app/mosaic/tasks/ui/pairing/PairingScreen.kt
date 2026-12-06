@@ -95,7 +95,7 @@ fun PairingScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.pairing_title)) },
                 navigationIcon = {
-                    IconButton(onClick = close) {
+                    IconButton(onClick = close, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = stringResource(R.string.action_back),

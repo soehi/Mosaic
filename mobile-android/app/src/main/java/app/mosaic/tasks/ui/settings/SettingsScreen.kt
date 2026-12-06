@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -42,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -100,6 +103,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                                     selected = preferences.themeMode == mode,
                                     onClick = { viewModel.setTheme(mode) },
                                     shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Text(
                                         text = stringResource(
@@ -116,7 +120,16 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(
+                                    value = preferences.dynamicColor,
+                                    enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                                    role = Role.Switch,
+                                    onValueChange = viewModel::setDynamicColor,
+                                )
+                                .testTag("settings_toggle_dynamic_color"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -133,7 +146,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                             Spacer(Modifier.width(12.dp))
                             Switch(
                                 checked = preferences.dynamicColor,
-                                onCheckedChange = viewModel::setDynamicColor,
+                                onCheckedChange = null,
                                 enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
                             )
                         }
@@ -164,6 +177,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                                         activity?.recreate()
                                     },
                                     shape = SegmentedButtonDefaults.itemShape(index, LanguageMode.entries.size),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Text(
                                         text = stringResource(
@@ -204,6 +218,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                                     selected = preferences.sync.mode == mode,
                                     onClick = { viewModel.setSyncMode(mode) },
                                     shape = SegmentedButtonDefaults.itemShape(index, SyncMode.entries.size),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Text(
                                         text = stringResource(
@@ -240,6 +255,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                                         index,
                                         SyncPreferences.INTERVAL_MINUTES.size,
                                     ),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Text(
                                         text = stringResource(
@@ -253,7 +269,16 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(
+                                    value = preferences.sync.wifiOnly,
+                                    enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
+                                    role = Role.Switch,
+                                    onValueChange = viewModel::setSyncWifiOnly,
+                                )
+                                .testTag("settings_toggle_wifi_only"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -270,7 +295,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                             Spacer(Modifier.width(12.dp))
                             Switch(
                                 checked = preferences.sync.wifiOnly,
-                                onCheckedChange = viewModel::setSyncWifiOnly,
+                                onCheckedChange = null,
                                 enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
                             )
                         }
@@ -298,7 +323,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                             )
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Outlined.Widgets, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -321,6 +346,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                     onClick = { confirmMode = LocalDataClearMode.KEEP_SESSION },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("settings_clear_keep"),
                 ) {
                     Icon(Icons.Outlined.DeleteSweep, contentDescription = null)
@@ -334,6 +360,7 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                     onClick = { confirmMode = LocalDataClearMode.SIGN_OUT },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("settings_clear_signout"),
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null)

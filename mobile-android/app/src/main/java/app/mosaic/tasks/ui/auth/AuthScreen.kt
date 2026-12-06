@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -164,6 +165,7 @@ private fun AuthScreen(
                     onClick = { viewModel.setMode(mode) },
                     shape = SegmentedButtonDefaults.itemShape(index, AuthMode.entries.size),
                     enabled = !state.busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(
                         when (mode) {
@@ -258,14 +260,20 @@ private fun AuthScreen(
                 PasswordVisualTransformation()
             },
             trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                IconButton(
+                    onClick = { passwordVisible = !passwordVisible },
+                    modifier = Modifier.size(48.dp),
+                ) {
                     Icon(
                         imageVector = if (passwordVisible) {
                             Icons.Outlined.VisibilityOff
                         } else {
                             Icons.Outlined.Visibility
                         },
-                        contentDescription = null,
+                        contentDescription = stringResource(
+                            if (passwordVisible) R.string.auth_password_hide
+                            else R.string.auth_password_show,
+                        ),
                     )
                 }
             },
@@ -301,14 +309,20 @@ private fun AuthScreen(
                     PasswordVisualTransformation()
                 },
                 trailingIcon = {
-                    IconButton(onClick = { confirmVisible = !confirmVisible }) {
+                    IconButton(
+                        onClick = { confirmVisible = !confirmVisible },
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         Icon(
                             imageVector = if (confirmVisible) {
                                 Icons.Outlined.VisibilityOff
                             } else {
                                 Icons.Outlined.Visibility
                             },
-                            contentDescription = null,
+                            contentDescription = stringResource(
+                                if (confirmVisible) R.string.auth_password_hide
+                                else R.string.auth_password_show,
+                            ),
                         )
                     }
                 },
@@ -353,7 +367,7 @@ private fun AuthScreen(
         if (state.mode == AuthMode.LOGIN) {
             TextButton(
                 onClick = onOpenPairing,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 enabled = !state.busy,
             ) {
                 Icon(

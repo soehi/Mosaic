@@ -35,6 +35,8 @@
     <string name="auth_email_label">Email</string>
     <string name="auth_password_label">Password</string>
     <string name="auth_password_confirm">Confirm password</string>
+    <string name="auth_password_show">Show password</string>
+    <string name="auth_password_hide">Hide password</string>
     <string name="auth_code_label">Email code</string>
     <string name="auth_send_register_code">Send email code</string>
     <string name="auth_send_reset_code">Send reset code</string>

@@ -138,7 +138,7 @@ fun TaskDetailScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.task_detail_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = stringResource(R.string.action_back),
@@ -324,7 +324,7 @@ private fun TaskDetailContent(
                         TextButton(
                             onClick = onAddAttachment,
                             enabled = !busy.uploading,
-                            modifier = Modifier.testTag("attachment_add"),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("attachment_add"),
                         ) {
                             Text(stringResource(R.string.attachment_add))
                         }
@@ -490,6 +490,7 @@ private fun AttachmentRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(enabled = !downloading, onClick = onDownload),
     ) {
         Icon(
@@ -522,7 +523,7 @@ private fun AttachmentRow(
                 strokeWidth = 2.dp,
             )
         } else {
-            IconButton(onClick = onDownload, modifier = Modifier.testTag("attachment_download_${attachment.id}")) {
+            IconButton(onClick = onDownload, modifier = Modifier.size(48.dp).testTag("attachment_download_${attachment.id}")) {
                 Icon(
                     imageVector = Icons.Outlined.Download,
                     contentDescription = stringResource(R.string.attachment_open),

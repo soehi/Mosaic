@@ -142,7 +142,11 @@ fun TasksScreen(
             title = { Text(stringResource(R.string.tasks_title)) },
             actions = {
                 SortToggleButton(sortOrder = sortOrder, onToggle = viewModel::toggleSortOrder)
-                IconButton(onClick = viewModel::refresh, enabled = !syncing) {
+                IconButton(
+                    onClick = viewModel::refresh,
+                    enabled = !syncing,
+                    modifier = Modifier.size(48.dp),
+                ) {
                     if (syncing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
@@ -168,7 +172,10 @@ fun TasksScreen(
             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
             trailingIcon = if (query.isNotEmpty()) {
                 {
-                    IconButton(onClick = { viewModel.setQuery("") }) {
+                    IconButton(
+                        onClick = { viewModel.setQuery("") },
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = stringResource(R.string.action_clear),
@@ -191,6 +198,7 @@ fun TasksScreen(
                     selected = scope == item,
                     onClick = { viewModel.selectScope(item) },
                     shape = SegmentedButtonDefaults.itemShape(index, TaskScope.entries.size),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(
                         when (item) {
@@ -299,7 +307,7 @@ fun TasksScreen(
 private fun SortToggleButton(sortOrder: TaskSortOrder, onToggle: () -> Unit) {
     TextButton(
         onClick = onToggle,
-        modifier = Modifier.testTag("tasks_sort_toggle"),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("tasks_sort_toggle"),
     ) {
         Icon(
             imageVector = if (sortOrder == TaskSortOrder.UPDATED) {
@@ -355,10 +363,16 @@ private fun ConflictBanner(
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = onUseServer) {
+                TextButton(
+                    onClick = onUseServer,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(stringResource(R.string.tasks_conflict_use_server))
                 }
-                TextButton(onClick = onKeepLocal) {
+                TextButton(
+                    onClick = onKeepLocal,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(stringResource(R.string.tasks_conflict_keep_local))
                 }
             }
@@ -376,7 +390,7 @@ internal fun TaskRow(
     val locale = LocalConfiguration.current.locales[0]
     Card(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth().testTag("task_row"),
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("task_row"),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),

@@ -3,9 +3,14 @@ package app.mosaic.tasks
 import android.content.Context
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -83,6 +88,7 @@ class LocalDataSettingsInstrumentedTest {
         preferences.setThemeMode(originalPreferences.themeMode)
         preferences.setDynamicColor(originalPreferences.dynamicColor)
         preferences.setLanguage(originalPreferences.language)
+        preferences.setSyncWifiOnly(originalPreferences.sync.wifiOnly)
         accounts.forEach { account ->
             val name = databaseName(account)
             listOf("", "-wal", "-shm").forEach { suffix ->
@@ -229,6 +235,68 @@ class LocalDataSettingsInstrumentedTest {
         assertEquals(originalPrefsSnapshot(), preferences.state.value)
     }
 
+    /**
+     * 两个整行开关（动态取色、仅 Wi-Fi 同步）真实点击后状态翻转并持久化：
+     * 新的 AppPreferences 实例读到新值，卸载再挂载设置页仍显示新值。
+     */
+    @Test
+    fun toggleRowsFlipAndPersistAcrossReentry() {
+        val account = newAccount()
+        val cache = container.cacheFor(account)
+        val gate = mutableStateOf(true)
+        compose.setContent {
+            val current by container.preferences.state.collectAsState()
+            MosaicTheme(current) {
+                if (gate.value) {
+                    SettingsScreen(MosaicViewModelFactory(container, cache))
+                }
+            }
+        }
+
+        val initialDynamic = container.preferences.state.value.dynamicColor
+        val initialWifi = container.preferences.state.value.sync.wifiOnly
+
+        // 动态取色整行开关
+        scrollTo("settings_toggle_dynamic_color")
+        compose.onNodeWithTag("settings_toggle_dynamic_color").performClick()
+        compose.waitForIdle()
+        assertEquals(
+            "动态取色偏好未翻转",
+            !initialDynamic,
+            container.preferences.state.value.dynamicColor,
+        )
+        assertToggleState("settings_toggle_dynamic_color", !initialDynamic)
+
+        // 仅 Wi-Fi 同步整行开关
+        scrollTo("settings_toggle_wifi_only")
+        compose.onNodeWithTag("settings_toggle_wifi_only").performClick()
+        compose.waitForIdle()
+        assertEquals(
+            "仅 Wi-Fi 同步偏好未翻转",
+            !initialWifi,
+            container.preferences.state.value.sync.wifiOnly,
+        )
+        assertToggleState("settings_toggle_wifi_only", !initialWifi)
+
+        // 持久化：全新的 AppPreferences 实例读到新值。
+        val reread = AppPreferences(context)
+        assertEquals(!initialDynamic, reread.state.value.dynamicColor)
+        assertEquals(!initialWifi, reread.state.value.sync.wifiOnly)
+
+        // 重进页面：卸载再挂载设置页，开关仍为新值。
+        compose.runOnUiThread { gate.value = false }
+        compose.waitForIdle()
+        compose.runOnUiThread { gate.value = true }
+        compose.waitForIdle()
+        scrollTo("settings_toggle_dynamic_color")
+        assertToggleState("settings_toggle_dynamic_color", !initialDynamic)
+        scrollTo("settings_toggle_wifi_only")
+        assertToggleState("settings_toggle_wifi_only", !initialWifi)
+
+        // 复原仅 Wi-Fi 偏好（其余偏好由 tearDown 复原），避免污染其它用例。
+        preferences.setSyncWifiOnly(initialWifi)
+    }
+
     @Test
     fun downloadCacheDirectoryMatchesTheClearedDirectory() = runBlocking {
         // 目录算法必须与 AttachmentService 一致，否则清理会漏掉真实下载文件。
@@ -310,6 +378,17 @@ class LocalDataSettingsInstrumentedTest {
             locked.delete()
             dir.delete()
         }
+    }
+
+    private fun assertToggleState(tag: String, expectedOn: Boolean) {
+        val node = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()
+            ?: error("缺少开关节点 $tag")
+        val state = node.config.getOrNull(SemanticsProperties.ToggleableState)
+        assertEquals(
+            "开关 $tag 状态不符：期望 ${if (expectedOn) "On" else "Off"}，实际 $state",
+            if (expectedOn) ToggleableState.On else ToggleableState.Off,
+            state,
+        )
     }
 
     private fun scrollTo(tag: String) {
