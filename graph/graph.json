@@ -2092,6 +2092,26 @@
       "commit": "64f5530",
       "note": "2026-12-06 复核·N21-R3（opus）增量通过：拉取入口复用既有 SynchronizeAsync（无新端点/字段）、2s 超时 await 不阻塞 UI、未登录/离线判定正确、失败仅写诊断；用例断言 pulls 1/0 且两种都进入编辑；README 错误码表与 N21 段一致；Sync 波动确认为 N8 引入的既有 ManualTimeProvider+Task.Delay 时序竞争（基线连跑 5 次也失败 1 次），非本次引入。build 0/0、Wpf 210、Server 138、Architecture 5、Sync 98。",
       "parent": "N14"
+    },
+    {
+      "id": "N22",
+      "title": "稳定 SyncStream 触发用例的时序竞争",
+      "type": "task",
+      "status": "align",
+      "goal": "消除 Change_from_this_device_or_stale_cursor_does_not_trigger_sync 的偶发失败，不依赖真实 Task.Delay。",
+      "contract": "1. 用例改为受控时钟（ManualTimeProvider 驱动全部延迟）或事件信号，去除真实 Task.Delay 竞争。2. 连续运行 10 次全部通过。3. 不改生产代码、不改协议。",
+      "files": [
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "tests/Mosaic.Sync.Core.Tests/Fakes.cs"
+      ],
+      "readonly": [],
+      "deps": [
+        "N8"
+      ],
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release --filter Change_from_this_device_or_stale_cursor_does_not_trigger_sync 连续 10 次全绿",
+      "commit": "",
+      "note": "图外任务（N21）",
+      "parent": "N8"
     }
   ]
 }
