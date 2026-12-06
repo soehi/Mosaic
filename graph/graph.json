@@ -1195,7 +1195,8 @@
         "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AttachmentChainInstrumentedTest.kt",
         "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs",
         "build/public-api.txt",
-        "tests/Mosaic.Storage.Sqlite.Tests/CrossPlatformAttachmentPersistenceTests.cs"
+        "tests/Mosaic.Storage.Sqlite.Tests/CrossPlatformAttachmentPersistenceTests.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs"
       ],
       "readonly": [
         "server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs",
