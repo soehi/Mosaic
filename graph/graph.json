@@ -2036,7 +2036,7 @@
       "id": "N20",
       "title": "旧版 blocked 队列项自动重试与收敛",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "让被服务端阻塞的旧版队列项在条件恢复后重新入队，避免 fresh_snapshot_required 永久卡住任务。",
       "contract": "1. blocked 行在触发条件消失（如完成一次成功快照/epoch 对齐）后自动回到 pending 或 ready，无需用户手工丢弃。2. fresh_snapshot_required 导致的 blocked 不得永久滞留：下一次成功快照后重试。3. 仍失败的保留可见状态并计入统计，不静默。4. 不改服务端与 v2 协议。",
       "files": [
@@ -2051,8 +2051,8 @@
         "N11"
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0，含 blocked→成功快照→重试成功与持续失败保留可见状态用例",
-      "commit": "",
-      "note": "2026-12-06 任命复核·N20-R2 增量（opus），基准 dd778b1。",
+      "commit": "0272f29",
+      "note": "2026-12-06 复核·N20-R2（opus）增量通过：原载荷重放覆盖两处捕获/重放路径，next_intent_json 空时回退 intent_json；state<>'blocked' 只保留不可复活拒绝类，快照相关 blocked 已先删不重复、主键唯一有上界、不进 Materialize；两条用例判别力经负向验证；141/141 无回归。非阻塞：已满足终态的服务端拒绝行不会自动收敛（建议后续重建时显式收敛）、跨维度链式完成+归档在 epoch 变化只重放末动作（既有模型限制）。",
       "parent": "N11"
     }
   ]
