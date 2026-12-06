@@ -2028,6 +2028,53 @@
       "commit": "0272f29",
       "note": "2026-12-06 复核·N20-R2（opus）增量通过：原载荷重放覆盖两处捕获/重放路径，next_intent_json 空时回退 intent_json；state<>'blocked' 只保留不可复活拒绝类，快照相关 blocked 已先删不重复、主键唯一有上界、不进 Materialize；两条用例判别力经负向验证；141/141 无回归。非阻塞：已满足终态的服务端拒绝行不会自动收敛（建议后续重建时显式收敛）、跨维度链式完成+归档在 epoch 变化只重放末动作（既有模型限制）。",
       "parent": "N11"
+    },
+    {
+      "id": "N21",
+      "title": "移除任务版本相关代码（WebSocket 实时同步后）",
+      "type": "task",
+      "status": "doing",
+      "goal": "删除服务端与桌面端残留的任务版本历史/查询代码，协议不再携带 taskVersion。",
+      "contract": "1. 服务端删除 TaskVersionHistory（含 FindAsync）与 GET /v1/sync/items/{kind}/{key}?version=N 端点及 sync.invalid_task_version / sync.task_version_not_found 错误码；快照、回执与增量不再输出 taskVersion；sync_task_versions 表与既有数据保留（只读，不做破坏性迁移），代码不再读写。\n2. 桌面删除 ITaskVersionApi 与任务版本查询调用；SyncCommand/SyncAuthoritative/SyncService 不再携带或存储 taskVersion；MarkPushedAsync 去掉 taskVersion 参数；task_sync_state.task_version 列保留但不再写入（注释说明）。\n3. 原生 Android 不改（已忽略未知字段）。\n4. 兼容说明写入 docs/sync-recovery-plan.md：0.19.23 及更早桌面/0.3.x 旧版对缺失 taskVersion 均可空兼容；服务端忽略未知字段。\n5. 不改 v2 其余字段与语义；不改 WebSocket。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/TaskVersionHistory.cs",
+        "server/src/Mosaic.Server/Sync/SyncEndpoints.cs",
+        "server/src/Mosaic.Server/Sync/SyncService.cs",
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/src/Mosaic.Server/Sync/V2Contracts.cs",
+        "server/src/Mosaic.Server/Sync/V2SnapshotService.cs",
+        "server/src/Mosaic.Server/Sync/V2State.cs",
+        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
+        "server/tests/Mosaic.Server.Tests/SyncTests.cs",
+        "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/GuardedSyncApi.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs",
+        "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts/ITaskVersionApi.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskSyncContracts.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Core/TasksModule.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "tests/Mosaic.Tasks.Core.Tests/TaskTests.cs",
+        "build/public-api.txt",
+        "server/README.md",
+        "docs/sync-recovery-plan.md"
+      ],
+      "readonly": [
+        "server/src/Mosaic.Server/Data/Schema.cs",
+        "server/src/Mosaic.Server/Data/DatabaseMigrator.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Migrations/007_TaskSyncVersions.sql",
+        "mobile-android"
+      ],
+      "deps": [
+        "N14"
+      ],
+      "accept": "dotnet build server/Mosaic.Server.sln -c Release 与 dotnet build Mosaic.sln -c Release 0 警告；server 测试（退出码 0，含「版本端点 404、快照无 taskVersion」新断言）、tests/Mosaic.Sync.Core.Tests、tests/Mosaic.Tasks.Core.Tests、tests/Mosaic.Architecture.Tests 全绿",
+      "commit": "",
+      "note": "2026-12-06 规划代理派发执行（sonnet），独立工作树分支 graph/N21；串行跑 dotnet。",
+      "parent": "N14"
     }
   ]
 }
