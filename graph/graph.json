@@ -2036,7 +2036,7 @@
       "id": "N20",
       "title": "旧版 blocked 队列项自动重试与收敛",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "让被服务端阻塞的旧版队列项在条件恢复后重新入队，避免 fresh_snapshot_required 永久卡住任务。",
       "contract": "1. blocked 行在触发条件消失（如完成一次成功快照/epoch 对齐）后自动回到 pending 或 ready，无需用户手工丢弃。2. fresh_snapshot_required 导致的 blocked 不得永久滞留：下一次成功快照后重试。3. 仍失败的保留可见状态并计入统计，不静默。4. 不改服务端与 v2 协议。",
       "files": [
@@ -2052,7 +2052,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release 退出码 0，含 blocked→成功快照→重试成功与持续失败保留可见状态用例",
       "commit": "",
-      "note": "图外任务（N11）",
+      "note": "2026-12-06 规划代理派发执行（sonnet），独立工作树分支 graph/N20；串行跑 dotnet。",
       "parent": "N11"
     }
   ]
