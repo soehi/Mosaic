@@ -1139,7 +1139,7 @@
       ],
       "accept": "用 apksigner verify --print-certs 核对 deploy/mosaic-mobile-0.3.17-release.apk，并比对线上 APK 与 deploy/release.json 的 SHA-256。",
       "commit": "",
-      "note": "4567f3e 记录 APK 0.3.17、versionCode 22，签名与清单已校验。待线上哈希与真机 App Link 复验。 2026-12-04 复核·DELIVERY-ANDROID（opus，基准 67e87be）判定不过：仓库产物两项契约成立（apksigner 36.0.0 验证 0.3.17 APK 包名 app.mosaic.tasks、versionCode 22、证书 SHA-256 33486efa…d601 与 0.3.5/0.3.6 一致；APK SHA-256 5170e5bc…d451 与 deploy/release.json 一致；assetlinks 指纹一致；服务端 MobileRelease.cs:8/28-41 强制包名与哈希）。但线上下载 https://mosaic.bansonic.top/device/mobile.apk 仍为 0.3.6（versionCode 11，SHA-256 5c1005a6…7426），不等于清单；线上 /health 0.1.8、assetlinks 与仓库一致。根因：线上运行更早镜像，67e87be 的 Dockerfile:23 仍复制 0.3.6 APK，从该提交重建会因 MobileRelease.cs:36-39 哈希不符而 404（该缺陷已由 91f61f1 修复，待部署）。缺项：真机覆盖安装与首次同步属 ANDROID-M5；package-android.ps1:21-32 未传签名参数，依赖仓库外 keystore，无法单独复现正式签名包。文档问题：mobile-complete-client-plan.md:98 指纹多 bf；implementation-status.md:778 仍用 87a5986a 作为更新闸门。保持 check。\n\n2026-12-05 线上复测：GET /device/mobile.apk = 0.3.17（19,521,684 字节，sha256 5170e5bc…d451），与 deploy/mosaic-mobile-0.3.17-release.apk 及 release.json 完全一致，服务端 /health=0.1.9；旧记录中「线上仍是 0.3.6 / 服务端 0.1.8」已解除。剩余缺项仅「真机前装首次同步」与原生 APK 正式签名（ANDROID-M5）。"
+      "note": "2026-12-06 线上已切换原生 0.4.0：GET /device/mobile.apk → 200，17,777,243 字节，sha256 fc21c68f…0112（与 release.json/assetlinks 一致），aapt2 badging 为 app.mosaic.tasks / versionCode 23 / versionName 0.4.0；/health=0.1.10。说明：服务端无 /device/release.json 路由（清单由 MobileRelease 内嵌读 deploy/），此前 404 属正常。剩余：真机首装登录与首同步由用户验收。"
     },
     {
       "id": "ANDROID-M3-MOTION",
