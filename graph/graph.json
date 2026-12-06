@@ -1807,7 +1807,7 @@
       "id": "N11",
       "title": "旧版移动端同步失败提示",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "旧版移动端小组件在冲突或被拒时保留可见提示，不再被默认文案覆盖。",
       "contract": "1. 队列项进入 conflict 或 blocked 后，同步重绘不再把小组件的 Detail 覆盖为默认文案，改为显示「同步失败，已保留本地操作」，且**在已登录的列表/Ready 小组件上真实可见**（不是只在操作终态 Toast），保留到用户下次操作（root: SyncScheduler.cs:108-117 与 MobileKernel.cs:95-100 配合 WidgetRenderer 的默认 Detail）。\n2. 保存失败或存储未就绪时给出用户可见提示（复用 WidgetRuntime.ShowToast 或等价入口），不再静默结束（root: WidgetTaskActionWorker.cs:63-73）。\n3. 不改只读同步语义，不改服务端，不改 v2 协议字段。",
       "files": [
@@ -1833,7 +1833,7 @@
       ],
       "accept": "dotnet test mobile/tests/Mosaic.Mobile.Tests -c Release（退出码 0，含新增 conflict/blocked 后 Detail 保留提示与保存失败提示用例）",
       "commit": "",
-      "note": "2026-12-06 返工派发执行（sonnet），沿用分支 graph/N11 工作树追加提交。",
+      "note": "2026-12-06 任命复核·N11-R2 增量（opus），基准 d1dee0c。",
       "parent": "N13"
     },
     {
