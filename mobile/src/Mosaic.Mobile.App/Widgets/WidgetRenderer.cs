@@ -4,6 +4,7 @@ using Android.Content;
 using Android.Util;
 using Android.Views;
 using Mosaic.Mobile.App.Platform;
+using Mosaic.Mobile.Core;
 using Mosaic.Mobile.Core.Cards;
 
 namespace Mosaic.Mobile.App.Widgets;
@@ -57,6 +58,12 @@ internal static class WidgetRenderer
         views.SetViewVisibility(Resource.Id.widget_top_controls, showList ? ViewStates.Visible : ViewStates.Gone);
         views.SetTextViewText(Resource.Id.widget_auth_text, headline);
         views.SetTextViewText(Resource.Id.widget_auth_detail, detail);
+        // A sync/save failure must stay visible on the list itself: show the model
+        // detail in the status line only when it carries a failure, so a normal
+        // Ready/Empty list keeps the exact same layout (the line stays gone).
+        var failureDetail = showList && IsFailureDetail(model);
+        views.SetTextViewText(Resource.Id.widget_detail_status, model.Detail);
+        views.SetViewVisibility(Resource.Id.widget_detail_status, failureDetail ? ViewStates.Visible : ViewStates.Gone);
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
         {
             views.SetViewLayoutHeight(Resource.Id.widget_list, viewport.Rows * viewport.RowHeightPx, (int)ComplexUnitType.Px);
@@ -72,6 +79,11 @@ internal static class WidgetRenderer
         BindServerStatus(context, views, model);
         return views;
     }
+
+    /// <summary>True when the model carries a sync or save failure that stays on the list row.</summary>
+    private static bool IsFailureDetail(CardModel model) =>
+        string.Equals(model.Detail, MobileKernel.SyncFailureDetail, StringComparison.Ordinal)
+        || string.Equals(model.Detail, MobileKernel.SaveFailureDetail, StringComparison.Ordinal);
 
     private static RemoteViews BuildDetailViews(Context context, int appWidgetId, string owner, Guid taskId, CardModel model)
     {

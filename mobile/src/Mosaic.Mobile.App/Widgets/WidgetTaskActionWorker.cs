@@ -92,8 +92,15 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
                 return Result.InvokeSuccess();
             }
 
-            return result.Outcome == CommandOutcome.NotReady && RunAttemptCount < 3
-                ? Result.InvokeRetry() : Result.InvokeFailure();
+            if (result.Outcome == CommandOutcome.NotReady && RunAttemptCount < 3)
+            {
+                return Result.InvokeRetry();
+            }
+
+            // The local write did not stick; surface a prompt instead of ending silently.
+            WidgetRuntime.ShowToast(ApplicationContext,
+                string.IsNullOrWhiteSpace(result.Message) ? MobileKernel.SaveFailureDetail : result.Message);
+            return Result.InvokeFailure();
         }
         catch (OperationCanceledException)
         {
@@ -101,7 +108,13 @@ public sealed class WidgetTaskActionWorker(Context context, WorkerParameters par
         }
         catch (Exception)
         {
-            return RunAttemptCount < 3 ? Result.InvokeRetry() : Result.InvokeFailure();
+            if (RunAttemptCount < 3)
+            {
+                return Result.InvokeRetry();
+            }
+
+            WidgetRuntime.ShowToast(ApplicationContext, MobileKernel.SaveFailureDetail);
+            return Result.InvokeFailure();
         }
     }
 

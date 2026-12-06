@@ -53,6 +53,49 @@ internal static class WidgetRuntime
         }
     }
 
+    /// <summary>
+    /// Best-effort user-visible prompt. Widget workers run off the main thread, so the
+    /// toast is posted to the main looper; failures here must never fault the worker.
+    /// </summary>
+    public static void ShowToast(Context context, string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+
+        try
+        {
+            var app = context.ApplicationContext ?? context;
+            var looper = Looper.MainLooper;
+            if (looper is null)
+            {
+                return;
+            }
+
+            new Handler(looper).PostDelayed(new ToastRunnable(app, message), 0);
+        }
+        catch (Exception)
+        {
+            // Context/looper unavailable; nothing more we can do off the main thread.
+        }
+    }
+
+    private sealed class ToastRunnable(Context app, string message) : Java.Lang.Object, Java.Lang.IRunnable
+    {
+        public void Run()
+        {
+            try
+            {
+                Android.Widget.Toast.MakeText(app, message, Android.Widget.ToastLength.Short)?.Show();
+            }
+            catch (Exception)
+            {
+                // A toast is advisory; ignore display failures.
+            }
+        }
+    }
+
     public static async Task RenderCachedAsync(Context context)
     {
         ArgumentNullException.ThrowIfNull(context);

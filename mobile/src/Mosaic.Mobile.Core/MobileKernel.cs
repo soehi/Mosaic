@@ -191,6 +191,15 @@ public sealed class MobileKernel : IAsyncDisposable, IDisposable
     /// <summary>Shown when the row body is tapped; only the circle writes a completion.</summary>
     public const string RowHintMessage = "点左侧圆圈标记完成";
 
+    /// <summary>
+    /// Widget status line kept while a queued intent is stranded in conflict/blocked.
+    /// The local operation is still stored; the sync just could not clear it.
+    /// </summary>
+    public const string SyncFailureDetail = "同步失败，已保留本地操作";
+
+    /// <summary>Status line shown when a local intent could not be persisted at all.</summary>
+    public const string SaveFailureDetail = "保存失败，请重试";
+
     private readonly string _appDataDirectory;
     private readonly IFluidCloudAdapter _fluidCloud;
     private readonly TimeProvider _time;
@@ -237,7 +246,7 @@ public sealed class MobileKernel : IAsyncDisposable, IDisposable
             if (projection is null)
             {
                 var missing = StatusWithoutProjection(configuration, session);
-                return new CardActionResult(CommandOutcome.NotReady, missing.Detail ?? "未绑定账号", missing);
+                return new CardActionResult(CommandOutcome.NotReady, "未保存：" + (missing.Detail ?? "未绑定账号"), missing);
             }
 
             if (expectedOwner is not null && projection.OwnerKey != expectedOwner)
@@ -247,10 +256,30 @@ public sealed class MobileKernel : IAsyncDisposable, IDisposable
             }
 
             var deviceId = await _session.GetOrCreateDeviceIdAsync(cancellationToken).ConfigureAwait(false);
-            var queued = await projection.EnqueueIntentAsync(taskId, action, deviceId, _time.GetUtcNow(), desiredCompletion, cancellationToken)
-                .ConfigureAwait(false);
-            var model = await BuildAsync(projection, configuration!, session!, cancellationToken).ConfigureAwait(false);
-            return new CardActionResult(queued.Outcome, queued.Message, model with { Detail = queued.Message });
+            try
+            {
+                var queued = await projection.EnqueueIntentAsync(taskId, action, deviceId, _time.GetUtcNow(), desiredCompletion, cancellationToken)
+                    .ConfigureAwait(false);
+                var model = await BuildAsync(projection, configuration!, session!, cancellationToken).ConfigureAwait(false);
+                return new CardActionResult(queued.Outcome, queued.Message, model with { Detail = queued.Message });
+            }
+            catch (ProjectionStorageException)
+            {
+                // A local write failed (read-only/locked/full database). Previously the
+                // exception escaped into the widget worker and was swallowed after
+                // retries; surface a visible status instead of ending silently.
+                CardModel failure;
+                try
+                {
+                    failure = (await BuildAsync(projection, configuration!, session!, cancellationToken).ConfigureAwait(false))
+                        with { Detail = SaveFailureDetail };
+                }
+                catch (ProjectionStorageException)
+                {
+                    failure = CardModelBuilder.Status(CardState.Offline, _fluidCloud.Status, SaveFailureDetail);
+                }
+                return new CardActionResult(CommandOutcome.NotReady, SaveFailureDetail, failure);
+            }
         }
         finally
         {
@@ -382,9 +411,13 @@ public sealed class MobileKernel : IAsyncDisposable, IDisposable
         try
         {
             var (configuration, session, projection) = await OpenCachedProjectionAsync(cancellationToken).ConfigureAwait(false);
-            return projection is null
-                ? StatusWithoutProjection(configuration, session)
-                : await BuildAsync(projection, configuration!, session!, cancellationToken).ConfigureAwait(false);
+            if (projection is null)
+            {
+                return StatusWithoutProjection(configuration, session);
+            }
+
+            var cached = await BuildAsync(projection, configuration!, session!, cancellationToken).ConfigureAwait(false);
+            return await ApplySyncFailureDetailAsync(cached, projection, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -719,6 +752,9 @@ public sealed class MobileKernel : IAsyncDisposable, IDisposable
             {
                 model = model with { Detail = "离线：显示上次同步的数据" };
             }
+            // A conflict/blocked intent survives the run; keep its visible failure
+            // status instead of letting the redraw replace it with the default count.
+            model = await ApplySyncFailureDetailAsync(model, projection, cancellationToken).ConfigureAwait(false);
             model = model with { ServerReachable = result.Outcome switch
             {
                 SyncActionOutcome.Completed or SyncActionOutcome.Queued or SyncActionOutcome.Conflict
@@ -1046,6 +1082,24 @@ public sealed class MobileKernel : IAsyncDisposable, IDisposable
             AccountName = session.UserId ?? string.Empty,
             ServerName = configuration.BaseUri.Host,
         };
+    }
+
+    /// <summary>
+    /// True while any queued intent is stranded in conflict/blocked. Such an intent is
+    /// not retried automatically, so its failure must stay visible across redraws.
+    /// </summary>
+    private static async Task<bool> HasUnresolvedSyncFailureAsync(TaskProjection projection, CancellationToken cancellationToken)
+    {
+        var commands = await projection.ListCommandsAsync(cancellationToken).ConfigureAwait(false);
+        return commands.Any(command => command.State is "conflict" or "blocked");
+    }
+
+    private static async Task<CardModel> ApplySyncFailureDetailAsync(CardModel model, TaskProjection projection,
+        CancellationToken cancellationToken)
+    {
+        return await HasUnresolvedSyncFailureAsync(projection, cancellationToken).ConfigureAwait(false)
+            ? model with { Detail = SyncFailureDetail }
+            : model;
     }
 
     private static WidgetTaskItem ToWidgetItem(SyncedTask task) => new(task.Id, task.Title, task.IsCompleted,

@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using Mosaic.Mobile.Core;
+using Microsoft.Data.Sqlite;
 using Mosaic.Mobile.Core.Auth;
 using Mosaic.Mobile.Core.Cards;
 using Mosaic.Mobile.Core.Commands;
@@ -269,6 +270,153 @@ public sealed class KernelTests : IDisposable
 
         Assert.Single(harness.Api.Requests, request => request.Path == "v1/sync/changes" && request.Method == "POST");
         Assert.Null(await projection.GetQueueAsync(Sample.TaskId, cancellationToken));
+    }
+
+    [Fact]
+    public async Task Conflict_sync_keeps_a_visible_failure_detail_until_the_next_action()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateHarness(configured: true, withSession: true);
+        await using var projection = SeedProjection(harness.Configuration,
+            Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)));
+        harness.Api.Responder = (method, path, _) => path switch
+        {
+            "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
+            "v1/sync/capabilities" => FakeMosaicApi.Capabilities(),
+            "v1/sync/changes" when method == "POST" =>
+                FakeMosaicApi.Failure<ChangePushResponseDto>(409, WireErrorCodes.SyncConflict),
+            _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) => FakeMosaicApi.Capabilities(),
+            _ => throw new InvalidOperationException(path),
+        };
+
+        var saved = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, ct);
+        Assert.Equal(CommandOutcome.Queued, saved.Outcome);
+
+        var conflicted = await harness.Kernel.SynchronizeAsync(ct);
+        Assert.Equal(MobileKernel.SyncFailureDetail, conflicted.Detail);
+        Assert.Equal("conflict", (await projection.GetQueueAsync(Sample.TaskId, ct))!.State);
+
+        // A later automatic redraw must carry the same status, not the default count.
+        var redrawn = await harness.Kernel.SynchronizeAsync(ct);
+        Assert.Equal(MobileKernel.SyncFailureDetail, redrawn.Detail);
+        // Reloading the cached projection (process restart) keeps it visible too.
+        var cached = await harness.Kernel.ReadCachedModelAsync(ct);
+        Assert.Equal(MobileKernel.SyncFailureDetail, cached.Detail);
+        Assert.Single(cached.Rows);
+    }
+
+    [Fact]
+    public async Task Blocked_sync_keeps_a_visible_failure_detail()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateHarness(configured: true, withSession: true);
+        await using var projection = SeedProjection(harness.Configuration,
+            Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)));
+        harness.Api.Responder = (method, path, _) => path switch
+        {
+            "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
+            "v1/sync/capabilities" => FakeMosaicApi.Capabilities(),
+            "v1/sync/changes" when method == "POST" =>
+                FakeMosaicApi.Failure<ChangePushResponseDto>(400, WireErrorCodes.SyncInvalid),
+            _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) => FakeMosaicApi.Capabilities(),
+            _ => throw new InvalidOperationException(path),
+        };
+
+        await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, ct);
+
+        var blocked = await harness.Kernel.SynchronizeAsync(ct);
+        Assert.Equal("blocked", (await projection.GetQueueAsync(Sample.TaskId, ct))!.State);
+        Assert.Equal(MobileKernel.SyncFailureDetail, blocked.Detail);
+        Assert.Equal(MobileKernel.SyncFailureDetail, (await harness.Kernel.ReadCachedModelAsync(ct)).Detail);
+    }
+
+    [Fact]
+    public async Task Repeating_a_task_that_is_in_conflict_reports_the_conflict_prompt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateHarness(configured: true, withSession: true);
+        await using var projection = SeedProjection(harness.Configuration,
+            Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId)));
+        harness.Api.Responder = (method, path, _) => path switch
+        {
+            "v1/auth/me" => FakeMosaicApi.Ok(new MeDto { User = new UserDto { Id = "user-1" } }),
+            "v1/sync/capabilities" => FakeMosaicApi.Capabilities(),
+            "v1/sync/changes" when method == "POST" =>
+                FakeMosaicApi.Failure<ChangePushResponseDto>(409, WireErrorCodes.SyncConflict),
+            _ when path.StartsWith("v1/sync/pull", StringComparison.Ordinal) => FakeMosaicApi.Capabilities(),
+            _ => throw new InvalidOperationException(path),
+        };
+
+        await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, ct);
+        await harness.Kernel.SynchronizeAsync(ct);
+        Assert.Equal("conflict", (await projection.GetQueueAsync(Sample.TaskId, ct))!.State);
+
+        var again = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, ct);
+
+        Assert.Equal(CommandOutcome.Conflict, again.Outcome);
+        Assert.Equal("任务存在同步冲突，请先处理", again.Message);
+        Assert.Equal("任务存在同步冲突，请先处理", again.Model.Detail);
+    }
+
+    [Fact]
+    public async Task Save_failure_returns_a_retry_prompt_instead_of_throwing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateHarness(configured: true, withSession: true);
+        var identity = ProjectionIdentity.Create(harness.Configuration.NormalizedOrigin, "user-1");
+        await using (SeedProjection(harness.Configuration, Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))))
+        {
+            // Seed then close so the kernel opens its own cached connection below.
+        }
+
+        // Open and cache the kernel projection before the lock, so the write (not the
+        // open) is what fails and exercises the ProjectionStorageException catch.
+        Assert.Equal(CardState.Ready, (await harness.Kernel.ReadCachedModelAsync(ct)).State);
+
+        var dbPath = Path.Combine(_directory.Path, TaskProjection.DirectoryName, identity.OwnerKey + ".db");
+        await using var blocker = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false,
+        }.ToString());
+        await blocker.OpenAsync(ct);
+        await using (var begin = blocker.CreateCommand())
+        {
+            begin.CommandText = "BEGIN IMMEDIATE;";
+            await begin.ExecuteNonQueryAsync(ct);
+        }
+
+        try
+        {
+            var result = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, ct);
+
+            Assert.Equal(CommandOutcome.NotReady, result.Outcome);
+            Assert.Equal(MobileKernel.SaveFailureDetail, result.Message);
+            Assert.Equal(MobileKernel.SaveFailureDetail, result.Model.Detail);
+        }
+        finally
+        {
+            await using var rollback = blocker.CreateCommand();
+            rollback.CommandText = "ROLLBACK;";
+            await rollback.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Save_without_a_ready_projection_returns_an_unsaved_prompt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = CreateHarness(configured: true, withSession: false);
+
+        var result = await harness.Kernel.SaveTaskIntentAsync(Sample.TaskId, TaskAction.Complete, ct);
+
+        Assert.Equal(CommandOutcome.NotReady, result.Outcome);
+        Assert.StartsWith("未保存：", result.Message);
+        Assert.Equal(CardState.NeedsSignIn, result.Model.State);
+        Assert.False(string.IsNullOrWhiteSpace(result.Model.Detail));
+        Assert.Empty(harness.Api.Requests);
     }
 
     private Harness CreateHarness(bool configured, bool withSession = false, bool accessTokenExpired = false)

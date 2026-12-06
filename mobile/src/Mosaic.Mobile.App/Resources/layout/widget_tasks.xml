@@ -30,6 +30,12 @@
         android:text="@string/widget_scan_bind" android:textColor="@color/widget_on_primary"
         android:textSize="12sp" android:stateListAnimator="@animator/widget_button_press" />
   </LinearLayout>
+  <TextView android:id="@+id/widget_detail_status" android:layout_width="match_parent"
+      android:layout_height="wrap_content" android:layout_gravity="bottom|start"
+      android:layout_marginStart="@dimen/m3_space_4" android:layout_marginEnd="@dimen/m3_space_2"
+      android:layout_marginBottom="@dimen/m3_space_1" android:ellipsize="end"
+      android:maxLines="1" android:textColor="@color/widget_on_surface_variant"
+      android:textSize="12sp" android:visibility="gone" />
   <include layout="@layout/widget_refresh_control" android:visibility="gone" />
   <include layout="@layout/widget_status_control" />
 </FrameLayout>
