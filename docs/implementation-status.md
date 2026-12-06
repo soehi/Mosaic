@@ -1,12 +1,11 @@
 # Mosaic：实施与验证记录
 
-## 点选任务不再触发同步拉取（0.19.25，2026-12-06）
+## 点选任务不再同步拉取、不再置忙（0.19.25，2026-12-06）
 
-- 根因位置：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:518` 的 `SelectAsync` 在读取本地副本前调用 `await RefreshBeforeEditAsync();`；该方法（原 `:550-572`）依据构造参数 `_refreshBeforeEdit`/`_canRefreshBeforeEdit`（原 `:22-24`、`:69-73`）在线且已登录时执行 `ISyncApi.SynchronizeAsync`，最长等待 `RefreshBeforeEditTimeout`（2 秒）。WebSocket 实时同步已落地后，每次点选仍先做一次最长 2 秒的整轮同步拉取，导致点击发卡。注入链为 `TaskViewFactory.cs:11` → `TasksUiModule.cs:17-18` 的 `TasksUiDependencies.RefreshBeforeEdit`/`CanRefreshBeforeEdit` → `src/Mosaic.Desktop/BuiltInModuleCatalog.cs:123-125` 注入 `context.Sync.Api.SynchronizeAsync` 与 `AuthStatus.SignedIn` 判断。
-- 改动位置（桌面）：`TasksViewModel.cs` 删除 `_refreshBeforeEdit`/`_canRefreshBeforeEdit` 字段、`RefreshBeforeEditTimeout` 常量、构造参数及赋值、`SelectAsync` 中的调用与 `RefreshBeforeEditAsync` 方法本体；选择处注释改为「点选任务只读本地副本；实时同步由 stream 推送驱动，打开编辑器前不再触发同步拉取」，`SelectAsync` 直接 `_api.GetAsync` 读取本地副本。`TaskViewFactory.cs:11` 删除对应实参；`TasksUiModule.cs:8-18` 的 `TasksUiDependencies` 删除 `RefreshBeforeEdit`/`CanRefreshBeforeEdit` 参数及 N21 注释；`src/Mosaic.Desktop/BuiltInModuleCatalog.cs:115-125` 删除两处注入实参。
-- 测试：`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 的 `Opening_task_pulls_latest_before_edit_when_online_and_skips_it_when_offline` 更名为 `Opening_task_reads_local_copy_without_extra_pull`，断言点选只做一次本地 `Api.GetAsync`（`Gets == 1`），`Updates == 0`、`Creates == 0`，编辑区打开且无错误；测试替身 `Api` 新增 `Gets`/`Updates` 计数。保留 `Unsynced_task_can_enter_edit`。
-- 契约对照：点选任务只读本地副本并打开编辑器，不触发任何同步拉取；实时同步仍由 WebSocket stream 推送驱动，与其他设备保持一致；离线/在线行为一致，无新增错误提示。无协议、服务端、存储与数据目录变更，升级安装即可生效。
-- 验收（串行，未设 `DOTNET_CLI_UI_LANGUAGE`）：`dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` 共 6 轮，其中 5 轮退出码 0、210 项全部通过；第 2 轮出现一次与本改动无关的 `PresenceTests.Peek_repeated_drags_never_stack_drag_hint_adorners` 失败（依赖真实鼠标左键状态，`Expected 0 Actual 1`），该用例孤立复跑 5 次与随后 4 轮全量均通过，判定为既有环境相关抖动，本次未改动该用例。
+- 根因位置：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:518` 的 `await RefreshBeforeEditAsync()`（方法体 `:550-572`，字段/常量 `:23-24`、构造参数 `:69-73`）在每次点选任务时执行最长 2 秒的同步拉取；`SelectAsync` 的 `if (IsBusy || !await CanLeaveAsync())` 与 `EnterBusy/ExitBusy` 同时把任务列表置忙，造成连续点选卡顿。
+- 改动位置：`TasksViewModel.cs:504-511` 点选只读本地副本（`_api.GetAsync`），删除 `RefreshBeforeEdit` 整条链路与 `IsBusy` 判断、`EnterBusy/ExitBusy`（保留未保存修改的离开确认）；`TaskViewFactory.cs:11`、`TasksUiModule.cs:8-15`、`src/Mosaic.Desktop/BuiltInModuleCatalog.cs:115-122` 同步删除注入参数与 `SynchronizeAsync` 调用。
+- 验收：`dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` 串行 210/210 通过；`Opening_task_reads_local_copy_without_extra_pull` 断言连续两次选择均成功且 `Gets=2`、`IsBusy=false`。
+- 回滚：卸载 0.19.25 重装 0.19.24；数据库无破坏性迁移。
 
 ## 任务版本相关代码移除（N21，2026-12-06）
 
