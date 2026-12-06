@@ -1113,7 +1113,7 @@
       ],
       "accept": "核对 Coolify 部署提交，以测试账号验证登录和同步，并比对下载页 APK 的 SHA-256。",
       "commit": "2kbhsjmqljv5l9ycnk4llm9m",
-      "note": "2026-12-05 复核·DELIVERY-SERVER（opus）通过 4/4：/health=0.1.9 与源码版本一致、线上 APK 0.3.17 哈希与本地一致（5170e5bc…）、配对 start 401 非 503、/v1/attachments 路由 401 存在。真实重建为间接证据链（无面板令牌）。部署标识 2kbhsjmqljv5l9ycnk4llm9m。"
+      "note": "2026-12-05 复核·DELIVERY-SERVER（opus）通过 4/4：/health=0.1.9 与源码版本一致、线上 APK 0.3.17 哈希与本地一致（5170e5bc…）、配对 start 401 非 503、/v1/attachments 路由 401 存在。真实重建为间接证据链（无面板令牌）。部署标识 2kbhsjmqljv5l9ycnk4llm9m。\n\n2026-12-06 0.1.11 已部署：/health=0.1.11；任务版本查询端点删除后未认证访问返回 401（鉴权先于路由语义，带令牌时为 404 sync.item_not_found，已由 server 测试断言）；/device/mobile.apk 仍为 0.4.0（sha fc21c68f…0112）。"
     },
     {
       "id": "DELIVERY-ANDROID",
