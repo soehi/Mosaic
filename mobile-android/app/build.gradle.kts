@@ -5,18 +5,34 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// 配对 App Link 的主机名。发布时用 -Pmosaic.pairingHost=实际域名 覆盖；
-// AndroidManifest 的 autoVerify 与服务器 /.well-known/assetlinks.json 必须一致。
+// 配对 App Link 的主机名。优先级：-Pmosaic.pairingHost > MOSAIC_PAIRING_HOST > 正式域名。
+// AndroidManifest 的 autoVerify 与服务器 /.well-known/assetlinks.json 必须一致；
+// 正式域名为 mosaic.bansonic.top，发布包不得回落到示例域名。
 val pairingHost: String = (project.findProperty("mosaic.pairingHost") as String?)
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
-    ?: "mosaic.example.com"
+    ?: System.getenv("MOSAIC_PAIRING_HOST")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: "mosaic.bansonic.top"
 
 // 服务器地址建议值：默认留空，登录页只把它作为占位提示，绝不自动连接。
 val suggestedServer: String = (project.findProperty("mosaic.suggestedServer") as String?)
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
     ?: ""
+
+// 正式版签名一律从环境变量读取，Keystore 与口令不进入仓库。
+// PKCS12 库的私钥口令与库口令相同，因此 MOSAIC_KEY_PASS 通常与 MOSAIC_KEYSTORE_PASS 同值。
+// 任一变量缺失时不配置签名，并在 release 打包任务前明确失败，避免产出未签名 APK 被误当作正式包。
+val releaseSigningEnvNames = listOf(
+    "MOSAIC_KEYSTORE",
+    "MOSAIC_KEY_ALIAS",
+    "MOSAIC_KEYSTORE_PASS",
+    "MOSAIC_KEY_PASS",
+)
+val releaseSigningEnv: Map<String, String?> =
+    releaseSigningEnvNames.associateWith { System.getenv(it)?.takeIf { value -> value.isNotBlank() } }
+val missingReleaseSigningEnv: List<String> =
+    releaseSigningEnv.filterValues { it == null }.keys.toList()
 
 android {
     namespace = "app.mosaic.tasks"
@@ -27,8 +43,8 @@ android {
         applicationId = "app.mosaic.tasks"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 23
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         manifestPlaceholders["pairingHost"] = pairingHost
@@ -39,6 +55,21 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    signingConfigs {
+        // 只有四个环境变量齐全时才创建正式签名；缺失由下方打包任务校验明确报错。
+        if (missingReleaseSigningEnv.isEmpty()) {
+            create("release") {
+                storeFile = file(releaseSigningEnv.getValue("MOSAIC_KEYSTORE")!!)
+                storePassword = releaseSigningEnv.getValue("MOSAIC_KEYSTORE_PASS")
+                keyAlias = releaseSigningEnv.getValue("MOSAIC_KEY_ALIAS")
+                keyPassword = releaseSigningEnv.getValue("MOSAIC_KEY_PASS")
+                // 与 0.3.17 一致提供 v2/v3 签名；minSdk 26 不需要 v1。
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
     }
 
     buildTypes {
@@ -52,6 +83,7 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -66,6 +98,19 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+// 构建 release 变体却缺少签名环境变量时直接失败，而不是产出 app-release-unsigned.apk。
+tasks.configureEach {
+    if (name == "packageRelease" && missingReleaseSigningEnv.isNotEmpty()) {
+        doFirst {
+            throw GradleException(
+                "Release 构建缺少签名环境变量: ${missingReleaseSigningEnv.joinToString(", ")}。" +
+                    "请先设置 MOSAIC_KEYSTORE / MOSAIC_KEY_ALIAS / MOSAIC_KEYSTORE_PASS / MOSAIC_KEY_PASS，" +
+                    "再执行 :app:assembleRelease。",
+            )
+        }
     }
 }
 

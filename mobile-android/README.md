@@ -24,6 +24,27 @@ cd D:\Code\Mosaic\mobile-android
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`（Debug `applicationId = app.mosaic.tasks.debug`，Release 仍为 `app.mosaic.tasks`）。
 
+### 发布签名（Release）
+
+Release 使用正式证书签名，证书与 0.3.17 相同（SHA-256 `33:48:6E:…:D6:01`），包名保持 `app.mosaic.tasks`，供已有安装直接覆盖升级。Keystore 与口令不进仓库，构建前必须设置四个环境变量：
+
+```powershell
+$env:MOSAIC_KEYSTORE = "E:\keystore\mosaic-release.keystore"
+$env:MOSAIC_KEY_ALIAS = "mosaic-release"
+$env:MOSAIC_KEYSTORE_PASS = "<keystore 口令>"
+$env:MOSAIC_KEY_PASS = "<私钥口令，PKCS12 通常与库口令相同>"
+# 配对 App Link 域名，必须与线上 assetlinks.json 的 host 一致；默认已是 mosaic.bansonic.top。
+$env:MOSAIC_PAIRING_HOST = "mosaic.bansonic.top"
+cd D:\Code\Mosaic\mobile-android
+.\gradlew.bat --offline :app:assembleRelease
+```
+
+配对域名解析优先级：`-Pmosaic.pairingHost=<host>`（最高）→ 环境变量 `MOSAIC_PAIRING_HOST` → 默认 `mosaic.bansonic.top`。三者都缺省时不再回落到示例域名，正式包清单里的 `https://<pairingHost>/device/mobile/connect` 默认指向线上域名。换域名部署时改 `MOSAIC_PAIRING_HOST` 或 Gradle 属性，并同步更新服务器 `/.well-known/assetlinks.json`。
+
+签名配置在 `app/build.gradle.kts` 的 `signingConfigs.release`，只读取上述环境变量，不读取 `gradle.properties` 或本地文件。任一签名变量缺失时 `:app:assembleRelease` 会在 `packageRelease` 前明确失败（提示缺少的变量名），不会产出 `app-release-unsigned.apk`。已签名包用 `apksigner verify --print-certs -v` 检查，应显示 v2/v3 通过且证书指纹为 `33486efa…b3dd601`；再用 `aapt2 dump xmltree --file AndroidManifest.xml` 确认配对 intent-filter 的 `android:host` 与 `android:scheme`。
+
+发布步骤：构建后把 `app-release.apk` 复制为 `deploy/mosaic-mobile-<version>-release.apk`，更新 `deploy/release.json` 的 `apk` 与 `sha256`；`deploy/assetlinks.json` 仅在换证书时需要改。当前发布版本为 `0.4.0`（versionCode 23），清单与 SHA-256 见 `deploy/release.json`。
+
 Debug 包名的 `.debug` 后缀是硬性约定：正式 .NET Android 客户端（0.3.17）使用 `app.mosaic.tasks` 且签名不同。不带后缀的 Debug APK 安装时会要求先卸载正式版，正式版的小组件实例与本地数据会一并消失。带后缀后两个版本可在同一设备共存，正式版的小组件不受影响。
 
 构建约定（不要随手改）：
@@ -33,9 +54,10 @@ Debug 包名的 `.debug` 后缀是硬性约定：正式 .NET Android 客户端�
   保留了 `android.disallowKotlinSourceSets=false`；升级到支持内置 Kotlin 的 KSP 后可移除。
 - 本机 `repo.maven.apache.org` 无法解析，`settings.gradle.kts` 显式使用
   `https://repo1.maven.org/maven2`；换网络环境可按需恢复 `mavenCentral()`。
-- 配对域名默认 `mosaic.example.com`。发布/联调时覆盖：
+- 配对域名默认 `mosaic.bansonic.top`。发布/联调时覆盖（`-P` 优先于环境变量）：
 
 ```powershell
+$env:MOSAIC_PAIRING_HOST = "tasks.example.com"
 .\gradlew.bat assembleDebug -Pmosaic.pairingHost=tasks.example.com
 ```
 

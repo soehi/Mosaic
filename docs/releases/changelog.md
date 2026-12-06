@@ -4,6 +4,8 @@
 
 # 版本变更记录
 
+原生 Android 0.4.0（2026-12-06）。正式签名发布：包名 `app.mosaic.tasks`、versionCode 23，证书与 0.3.17 相同（SHA-256 `33:48:6E:…:D6:01`），已安装正式版可直接覆盖升级并保留账号缓存与桌面小组件。Release 签名从 `MOSAIC_KEYSTORE`/`MOSAIC_KEY_ALIAS`/`MOSAIC_KEYSTORE_PASS`/`MOSAIC_KEY_PASS` 读取，缺任一变量时构建在打包前明确失败；`deploy/release.json` 已指向新 APK 并更新 SHA-256。[发布说明](v0.4.0-mobile.md)
+
 原生 Android 待发布（2026-12-06）。无障碍与自适应完善：列表行、完成圆圈、附件、顶栏图标、设置项、对话框按钮等可点击控件在 1.0 与 1.3 字体缩放下命中区域均不小于 48dp；密码显示/隐藏、刷新、搜索清除、返回、下载等无文字按钮补齐中英文 `contentDescription`；动态取色与仅 Wi-Fi 同步两行改为整行可切换并与标题关联。登录、任务列表、任务详情、搜索、设置五页在 1.0/1.3/2.0 三档字体缩放下不截断、不重叠，五个主流程可用真实控件导航。[实施与验证记录](../implementation-status.md#原生-android-m4-material-3-expressive-与无障碍2026-12-06)。
 
 Windows 桌面 0.19.21（2026-12-05）。登录前创建的任务现在可以点击编辑与保存，不再提示「任务不存在」；任务已在其他设备删除或断网保存时给出明确提示。[实施与验证记录](../implementation-status.md)。

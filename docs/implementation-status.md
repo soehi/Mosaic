@@ -1,5 +1,22 @@
 # Mosaic：实施与验证记录
 
+## 原生 Android 0.4.0 正式签名发布（2026-12-06）
+
+- 根因位置：`mobile-android/app/build.gradle.kts`（0.4.0 之前）`defaultConfig` 为 `versionCode = 1`、`versionName = "0.1.0"`，且整个文件没有 `signingConfigs`，`release` 构建只能生成 `app-release-unsigned.apk`，无法覆盖 0.3.17（versionCode 22）且不具备正式证书。
+- 改动位置：
+  - `mobile-android/app/build.gradle.kts:21-33` 新增四个签名环境变量的读取与缺失列表；`:44-45` 版本升为 `versionCode = 23`、`versionName = "0.4.0"`；`:58-71` 新增 `signingConfigs.release`（v2/v3）；`:81-85` release buildType 绑定签名；`:102-113` 缺变量时 `packageRelease` 抛 `Release 构建缺少签名环境变量`。工作目录内不存在 Keystore 与口令副本。
+  - `mobile-android/README.md` 第 1 节新增「发布签名（Release）」：环境变量、`--offline :app:assembleRelease`、`apksigner` 验签与发布清单更新步骤。
+  - `deploy/release.json`：`apk` 改为 `mosaic-mobile-0.4.0-release.apk`，`sha256` 改为 `a3c68fe5…43b551`；新增 `deploy/mosaic-mobile-0.4.0-release.apk`。
+  - `docs/releases/v0.4.0-mobile.md`、`docs/releases/changelog.md` 记录发布与升级说明。
+- 验收（Windows 10.0.26100，JDK 21，Android SDK `D:\Android\Sdk`，串行）：
+  - 构建：设置四个环境变量后 `cd mobile-android && ./gradlew.bat --offline :app:assembleRelease` 退出码 0，BUILD SUCCESSFUL；产物 SHA-256 `a3c68fe5dba0615922005bd3d011c5b8568a985bf2e8c63a7aa87c810b43b551`，与部署副本一致。不设置变量时同一命令退出码 1，在 `packageRelease` 前输出 `Release 构建缺少签名环境变量: MOSAIC_KEYSTORE, MOSAIC_KEY_ALIAS, MOSAIC_KEYSTORE_PASS, MOSAIC_KEY_PASS`，未生成未签名 APK。证据：`.graph/evidence/ANDROID-M5/build-release.log`、`build-missing-signing.log`。
+  - 包信息与签名：`aapt2 dump badging` 为 `app.mosaic.tasks`、versionCode 23、versionName 0.4.0、minSdk 26、targetSdk 36；`apksigner verify --print-certs -v deploy/mosaic-mobile-0.4.0-release.apk` 退出码 0，v2/v3 通过，证书 SHA-256 `33486efaac7543ea5df61f958daa895fbf7489f6337adc9b39bb9fa43b3dd601`，与 `deploy/assetlinks.json` 的 `33:48:6E:…:D6:01` 及 0.3.17 发布包一致。证据：`.graph/evidence/ANDROID-M5/apksigner-verify.txt`。
+  - APK 内容：ZIP 条目无 `*.keystore`、`*.jks`、`*.p12`、`*.pdb`。
+  - 真机：PKG110 / Android 16（API 36）先安装 `deploy/mosaic-mobile-0.3.17-release.apk`，再 `adb install -r deploy/mosaic-mobile-0.4.0-release.apk` 返回 `Success`（未要求卸载）；`dumpsys package` 显示 versionCode=23 / 0.4.0；启动进入配对页，进程存活，`logcat -b crash` 为空。证据：`.graph/evidence/ANDROID-M5/device-package.txt`、`launch-0.4.0.png`。
+- 未覆盖项：验收设备安装前没有 `app.mosaic.tasks`（`pm list packages` 无记录），没有可复用的已登录/已配对会话；因此「覆盖安装后重新登录并同步」和「桌面小组件刷新」未能实测，需在已登录设备或提供测试服务端与账号后补测。相关限制已写入发布说明。
+- 迁移与旧数据：无 schema、数据目录或配置迁移；覆盖安装保留应用私有数据，前提是旧版由同一证书签名。
+- 待复核：构建时环境变量经由命令行传入，仓库内无口令；`deploy/release.json` 的 SHA-256 与 APK 已交叉核对。
+
 ## 原生 Android M4 Material 3 Expressive 与无障碍（2026-12-06）
 
 - 根因位置（无障碍/触控缺陷，改动前基线 `85f52b3`）：
