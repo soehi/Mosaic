@@ -1,5 +1,12 @@
 # Mosaic：实施与验证记录
 
+## Android 小组件按尺寸自适应（0.4.2，2026-12-06）
+
+- 根因位置：`mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt` 固定渲染 3 行与底部提示，不读取宿主下发的 `OPTION_APPWIDGET_MIN/MAX_HEIGHT/WIDTH`；2 格高度下固定内容（约 165dp）超出可用高度，`widget_status` 被裁切。0.4.1 仅用 `minHeight=180dp` 规避，压回 2 格仍复现。
+- 改动位置：新增 `TaskWidgetSizing.kt`（纯函数：`<120dp` 1 行、`<170dp` 2 行、否则 3 行；宽度 `<200dp` 短提示）；`TaskWidgetProvider.kt` 的 `onUpdate`/`onAppWidgetOptionsChanged`/`refresh` 三路径读取 options 并设置行可见性、提示文本与根布局 padding；`task_widget.xml` 的 `widget_status` 改为 `maxLines=2`/`ellipsize=end`/紧凑行距；`task_widget_info.xml` 恢复 `minHeight=110dp`/`targetCellHeight=2`；中英文案新增 `widget_open_hint_short`；版本 25/0.4.2；`deploy/release.json` 与 `deploy/mosaic-mobile-0.4.2-release.apk`。
+- 验收：`TaskWidgetSizingTest` 7/7；模拟器 `MosaicAcceptance35` 上 110dp/180dp 两个仪表用例通过（无裁切、110dp 时第 3 行隐藏）；独立复核 opus 判定 6 条契约全过；APK SHA-256 `bab4217b…713d`，签名证书 `33486efa…d601`。
+- 回滚：覆盖安装 0.4.1 或把 `deploy/release.json` 指回 0.4.1；无数据迁移。
+
 ## Android 小组件「点按查看全部」显示不全（0.4.1，2026-12-06）
 
 - 根因位置：`mobile-android/app/src/main/res/xml/task_widget_info.xml:5`/`:9` 声明 `minHeight="110dp"`、`targetCellHeight="2"`，但 `mobile-android/app/src/main/res/layout/task_widget.xml` 的固定内容（16dp 内边距、标题、3 行任务、底部 `widget_status`）实测约需 165dp，2 格高度下底部状态行被裁切。
