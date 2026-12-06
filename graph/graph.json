@@ -385,7 +385,8 @@
         "mobile-android/README.md",
         "deploy/release.json",
         "deploy/assetlinks.json",
-        "deploy/mosaic-mobile-0.4.0-release.apk"
+        "deploy/mosaic-mobile-0.4.0-release.apk",
+        "docs/releases/v0.4.0-mobile.md"
       ],
       "readonly": [
         "docs/mobile-complete-client-plan.md",
