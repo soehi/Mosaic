@@ -570,6 +570,112 @@ public sealed class SyncV2ServiceTests
         Assert.Empty((await store.Pending()).Value);
     }
 
+    // ── N19：基准失效/迁移冲突走可恢复路径，不再整轮 Failed 跳过 pull ──────────────
+    [Fact]
+    public async Task Epoch_floor_mismatch_rebuilds_the_snapshot_and_retries_the_push_once()
+    {
+        using var serverTask = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"离线任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            Snapshot = new("s2", 1, "epoch", "7", "2", [new("task", "task." + Id, 2, false, serverTask.RootElement.Clone(), [], 2)], []),
+            CommandErrors = new(new[] { new OperationError("sync.epoch_floor_mismatch", "本地基准版本已失效，请拉取后重建。") }),
+        };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        // 命中后必须重建快照并按新基线重发一次，随后照常 pull——不能整轮 Failed 且跳过 pull。
+        Assert.Equal("push:snapshot:push:pull", string.Join(':', transport.Calls));
+        Assert.Equal(2, transport.Commands.Count);
+        Assert.Equal(0, transport.Commands[0].BaseServerRevision);
+        Assert.Equal(2, transport.Commands[1].BaseServerRevision);
+        Assert.Equal(1, result.Value.Pushed);
+        Assert.Equal(1, store.ReplaceCalls);
+        Assert.Equal(7, store.Cursor);
+        Assert.Equal("7", transport.LastPullAfter);
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Empty(store.Quarantined);
+    }
+
+    [Fact]
+    public async Task Epoch_floor_mismatch_after_one_recovery_becomes_a_visible_stop_and_the_round_still_pulls()
+    {
+        using var serverTask = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"离线任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            Snapshot = new("s2", 1, "epoch", "7", "2", [new("task", "task." + Id, 2, false, serverTask.RootElement.Clone(), [], 2)], []),
+            CommandErrors = new(new[]
+            {
+                new OperationError("sync.epoch_floor_mismatch", "本地基准版本已失效，请拉取后重建。"),
+                new OperationError("sync.epoch_floor_mismatch", "重建后基准仍然失效。"),
+            }),
+        };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        // 恢复一次仍失效：转可见终止冲突并继续 pull，而不是每轮重复重建或整轮 Failed。
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:snapshot:push:pull", string.Join(':', transport.Calls));
+        Assert.Equal(0, result.Value.Pushed);
+        Assert.Single(store.Quarantined);
+        Assert.Contains("sync.epoch_floor_mismatch", Assert.Single(store.QuarantineReasons));
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+    }
+
+    [Fact]
+    public async Task Epoch_floor_mismatch_recovery_failure_is_retryable_and_visible_while_the_round_still_pulls()
+    {
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            SnapshotError = new(SyncErrorCodes.NetworkUnavailable, "重建快照时网络中断。"),
+            CommandErrors = new(new[] { new OperationError("sync.epoch_floor_mismatch", "本地基准版本已失效，请拉取后重建。") }),
+        };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        // 恢复动作失败：保留队列项并按退避重试，pull 照常执行，错误在状态与摘要里可见。
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:snapshot:pull", string.Join(':', transport.Calls));
+        Assert.Equal(0, result.Value.Pushed);
+        Assert.Single((await store.Pending()).Value);
+        var attempt = Assert.Single(store.RetryAttempts);
+        Assert.Equal(1, attempt.Attempts);
+        Assert.Equal(SyncErrorCodes.NetworkUnavailable, (await service.GetStatusAsync()).Value.LastError);
+        Assert.StartsWith(SyncErrorCodes.NetworkUnavailable, result.Value.Detail);
+    }
+
+    [Fact]
+    public async Task Migration_conflict_records_the_conflict_list_and_stops_only_that_key()
+    {
+        using var intent = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"离线任务\"}");
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            MigrationConflicts = [new SyncMigrationConflict("task", "task." + Id, 3, null, "legacy", "archive-1", "conflict-1", intent.RootElement.Clone(), 2)],
+            CommandErrors = new(new[] { new OperationError("sync.migration_conflict", "该键仍是待确认的迁移候选。") }),
+        };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        // 先按既有迁移能力拉取冲突列表写入本地，再把该键转为可见终止冲突并继续 pull。
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:migration-conflicts:pull", string.Join(':', transport.Calls));
+        Assert.Equal(0, result.Value.Pushed);
+        Assert.Equal(2, store.Quarantined.Count);
+        Assert.Contains(store.Quarantined, item => item.OperationId == "migration-conflict:conflict-1");
+        Assert.Contains("sync.migration_conflict", store.QuarantineReasons.Last());
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal(2, (await service.GetStatusAsync()).Value.ConflictCount);
+    }
+
     // ── N12 契约2：不可重试的服务端拒绝转为终止冲突并继续后续队列项 ──────────────
     [Fact]
     public async Task Terminal_server_rejection_is_quarantined_and_later_commands_are_still_pushed()
@@ -1171,7 +1277,13 @@ public sealed class SyncV2ServiceTests
             return OperationResult.Success();
         }
         public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); LastPullAfter = after; return PullError is null ? Result(new SyncPage(PullItems, PullNextCursor ?? long.Parse(after), false, 0, epoch)) : Task.FromResult(OperationResult<SyncPage>.Failure(PullError)); }
-        public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default) { Calls.Add("snapshot"); Snapshots++; return Result(Snapshot); }
+        /// <summary>非空时 CreateSnapshotAsync 返回该错误（模拟重建快照时网络/服务端不可用）。</summary>
+        public OperationError? SnapshotError;
+        public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default)
+        {
+            Calls.Add("snapshot"); Snapshots++;
+            return SnapshotError is null ? Result(Snapshot) : Task.FromResult(OperationResult<SyncSnapshot>.Failure(SnapshotError));
+        }
         public Task<OperationResult<SyncSnapshot>> DownloadSnapshotAsync(ServerEndpoint e, string t, string id, CancellationToken c = default) => Result(Snapshot);
         public SyncSnapshot Snapshot { get; set; } = new("s", 1, "epoch", "0", "0", [], []);
         public Task<OperationResult<SyncMigrationResult>> ImportLegacyAsync(ServerEndpoint e, string t, string archiveId, CancellationToken c = default) { Calls.Add("import"); return Result(new SyncMigrationResult("epoch", 0, ImportConflicts, 0, false)); }

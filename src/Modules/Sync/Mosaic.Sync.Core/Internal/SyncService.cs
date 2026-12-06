@@ -23,6 +23,10 @@ internal sealed class SyncService(
     ITaskTransferApi? tasks = null) : ISyncApi
 {
     private const string OrphanPendingCode = "sync.orphan_pending";
+    /// <summary>基准失效码（服务端 V2State/V2CommandExecutor 的 409）：本地 baseServerRevision 已不可用，必须重建快照后重试。</summary>
+    private const string EpochFloorMismatchCode = "sync.epoch_floor_mismatch";
+    /// <summary>迁移冲突码（服务端 V2CommandExecutor 的 409）：该键仍是待确认的迁移候选，服务端拒绝一切命令。</summary>
+    private const string MigrationConflictCode = "sync.migration_conflict";
     /// <summary>附件快照冲突码：可恢复，必须先按服务端当前附件重建基线再重试一次。</summary>
     private static readonly HashSet<string> AttachmentConflictCodes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -130,6 +134,9 @@ internal sealed class SyncService(
             var attachmentState = new AttachmentSyncState();
             var pushed = 0; var conflicts = 0;
             var conflicted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // 可恢复错误的延后失败：恢复动作本身失败（网络/服务端不可用）时保留队列项并按退避重试，
+            // 本轮仍完整执行 pull；错误在同步状态（LastError）与运行摘要（Detail）里可见，不静默吞掉。
+            OperationError? deferred = null;
             foreach (var item in pending.Value.ToArray())
             {
                 if (conflicted.Contains(item.Key)) continue;
@@ -243,6 +250,57 @@ internal sealed class SyncService(
                     }
                     result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
                 }
+                // 基准失效（409 sync.epoch_floor_mismatch）：服务端 floor/cursor 已推进（恢复、服务端重建 epoch
+                // 或本地基线落后）。按既有能力重建快照（store 负责保留 outbox），再按新基线重建同一条命令并
+                // 重试一次；不得整轮 Failed 并跳过 pull。重建成功但重试仍失效时转为可见终止冲突，避免每轮重复重建。
+                if (!result.IsSuccess && result.Error!.Code == EpochFloorMismatchCode)
+                {
+                    var operationId = command.Value.ClientOperationId;
+                    var rebased = await RebuildFromSnapshotAsync(endpoint, access.Value,
+                        snapshot => store.ReplaceSnapshotAsync(snapshot.Records, snapshot.Epoch, snapshot.Cursor, token), token).ConfigureAwait(false);
+                    if (!rebased.IsSuccess)
+                    {
+                        // 重建快照失败（网络/服务端不可用）：保留队列项，递增 attempts 退避，本轮继续 pull。
+                        var rebaseBumped = await RecordRetryableFailureAsync(item, operationId, token).ConfigureAwait(false);
+                        if (!rebaseBumped.IsSuccess) return Failed<SyncRunSummary>(rebaseBumped.Error!);
+                        deferred ??= rebased.Error;
+                        continue;
+                    }
+                    var rebuiltCommand = await BuildCommandAsync(item with { OperationId = operationId }, account, endpoint,
+                        access.Value, attachmentState, token, ignoreFrozen: true).ConfigureAwait(false);
+                    if (!rebuiltCommand.IsSuccess)
+                    {
+                        var rebuildError = rebuiltCommand.Error!;
+                        if (rebuildError.Code == OrphanPendingCode || IsTerminalRejection(rebuildError))
+                        {
+                            var rebuildStopped = await StopConflictedKeyAsync(item with { OperationId = operationId },
+                                $"基准失效（{EpochFloorMismatchCode}）重建命令失败（{rebuildError.Code}）：{rebuildError.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                            if (!rebuildStopped.IsSuccess) return Failed<SyncRunSummary>(rebuildStopped.Error!);
+                            if (rebuildStopped.Value) { _retry.Remove(item.Key); continue; }
+                            // store 不支持隔离：保留队列项按可重试失败退避，本轮仍继续 pull。
+                        }
+                        var rebuiltBumped = await RecordRetryableFailureAsync(item, operationId, token).ConfigureAwait(false);
+                        if (!rebuiltBumped.IsSuccess) return Failed<SyncRunSummary>(rebuiltBumped.Error!);
+                        deferred ??= rebuildError;
+                        continue;
+                    }
+                    command = rebuiltCommand;
+                    if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
+                    result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
+                    if (!result.IsSuccess && result.Error!.Code == EpochFloorMismatchCode)
+                    {
+                        // 重建快照并重试一次仍失效：本地基线无法由服务端快照收敛（例如待发任务在服务端已不存在）。
+                        // 转为终止冲突（保留可诊断载荷）并继续本轮其余项与 pull，不整轮失败。
+                        var unresolved = await StopConflictedKeyAsync(item with { OperationId = command.Value.ClientOperationId },
+                            $"基准失效（{EpochFloorMismatchCode}）在重建快照并重试一次后仍未解决：{result.Error!.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                        if (!unresolved.IsSuccess) return Failed<SyncRunSummary>(unresolved.Error!);
+                        if (unresolved.Value) { _retry.Remove(item.Key); continue; }
+                        var unresolvedBumped = await RecordRetryableFailureAsync(item, command.Value.ClientOperationId, token).ConfigureAwait(false);
+                        if (!unresolvedBumped.IsSuccess) return Failed<SyncRunSummary>(unresolvedBumped.Error!);
+                        deferred ??= result.Error;
+                        continue;
+                    }
+                }
                 if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                 if (!result.IsSuccess && IsUnknownOutcome(result.Error!))
                 {
@@ -291,6 +349,30 @@ internal sealed class SyncService(
                     }
                     // 回执确实不存在（404）：服务端未接受过该 operationId，保留同一 operationId 重发一次。
                     result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
+                }
+                // 迁移冲突（409 sync.migration_conflict）：该键仍是服务端待确认的迁移候选，任何 v2 命令都会被拒。
+                // 按既有迁移能力拉取冲突列表写入本地冲突表（用户可见、ConflictCount 可查），再把这一步转为
+                // 可见终止冲突并继续本轮其余项与 pull，不再整轮 Failed 跳过 pull 形成死循环。
+                if (!result.IsSuccess && result.Error!.Code == MigrationConflictCode)
+                {
+                    var recordedMigrationConflicts = await RecordMigrationConflictsAsync(endpoint, access.Value, token).ConfigureAwait(false);
+                    if (!recordedMigrationConflicts.IsSuccess)
+                    {
+                        // 冲突列表拉取失败（网络/服务端不可用）：保留队列项，递增 attempts 退避，本轮继续 pull。
+                        var conflictBumped = await RecordRetryableFailureAsync(item, command.Value.ClientOperationId, token).ConfigureAwait(false);
+                        if (!conflictBumped.IsSuccess) return Failed<SyncRunSummary>(conflictBumped.Error!);
+                        deferred ??= recordedMigrationConflicts.Error;
+                        continue;
+                    }
+                    var migrationStopped = await StopConflictedKeyAsync(item with { OperationId = command.Value.ClientOperationId },
+                        $"服务端拒绝 {command.Value.ClientOperationId}（{result.Error!.Code}）：{result.Error!.Message}；迁移冲突列表已写入本地，队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                    if (!migrationStopped.IsSuccess) return Failed<SyncRunSummary>(migrationStopped.Error!);
+                    if (migrationStopped.Value) { _retry.Remove(item.Key); continue; }
+                    // store 不支持隔离：保留队列项按可重试失败退避，错误写入可见状态，本轮仍继续 pull。
+                    var keptBumped = await RecordRetryableFailureAsync(item, command.Value.ClientOperationId, token).ConfigureAwait(false);
+                    if (!keptBumped.IsSuccess) return Failed<SyncRunSummary>(keptBumped.Error!);
+                    deferred ??= result.Error;
+                    continue;
                 }
                 if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                 if (!result.IsSuccess && AttachmentConflictCodes.Contains(result.Error!.Code))
@@ -449,8 +531,11 @@ internal sealed class SyncService(
             var pendingAfter = await store.ListPendingAsync(token).ConfigureAwait(false);
             var conflictCount = await store.ConflictsAsync(token).ConfigureAwait(false);
             var currentCursor = await store.GetCursorAsync(token).ConfigureAwait(false);
-            Publish(_status with { IsRunning = false, PendingOperations = pendingAfter.Value?.Count ?? pending.Value.Count, ConflictCount = conflictCount.IsSuccess ? conflictCount.Value + conflicts : conflicts, Cursor = currentCursor.IsSuccess ? currentCursor.Value : 0, LastSuccessAtUtc = clock.GetUtcNow() });
-            return OperationResult<SyncRunSummary>.Success(new(pushed, pulled, conflicts, false, attachmentIssue));
+            // 延后的可恢复错误必须进入可见状态：LastError 供状态面板展示，Detail 供本轮摘要展示；
+            // 本轮 pull 已完整执行，队列项按退避保留，不会因整轮 Failed 而跳过 pull。
+            var runIssue = deferred is { } deferredError ? $"{deferredError.Code}：{deferredError.Message}" : attachmentIssue;
+            Publish(_status with { IsRunning = false, PendingOperations = pendingAfter.Value?.Count ?? pending.Value.Count, ConflictCount = conflictCount.IsSuccess ? conflictCount.Value + conflicts : conflicts, Cursor = currentCursor.IsSuccess ? currentCursor.Value : 0, LastSuccessAtUtc = clock.GetUtcNow(), LastError = deferred?.Code });
+            return OperationResult<SyncRunSummary>.Success(new(pushed, pulled, conflicts, false, runIssue));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
