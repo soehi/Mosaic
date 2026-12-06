@@ -377,7 +377,7 @@
       "id": "ANDROID-M5",
       "title": "M5 同签名覆盖升级与正式发布",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "交付可覆盖 0.3.17 的原生 Android 正式版，并核对下载与同步。",
       "contract": "1. 包名 app.mosaic.tasks，目标 0.4.0 / versionCode 23，使用与现有正式版一致的证书签名。\n2. 覆盖安装后重新登录并同步。发布说明记录旧本地投影与令牌的处理及小组件重新添加步骤。\n3. 下载页、发布清单、App Link 与正式 APK 元数据一致，校验在线下载的 SHA-256。",
       "files": [
@@ -400,7 +400,7 @@
       ],
       "accept": "用 apksigner verify --print-certs 比对正式包与 0.3.17 的证书摘要，用 apkanalyzer 核对包名及版本。备用设备从 0.3.17 覆盖升级，验证重新登录、同步、重新添加小组件与 App Link。核对发布下载的 SHA-256，并用发布环境测试账号完成任务同步烟测。",
       "commit": "",
-      "note": "2026-12-06 规划代理派发执行（sonnet）：签名库已验证（E:/keystore/mosaic-release.keystore，PKCS12，alias mosaic-release，证书 SHA-256 33486EFA…D601）。独立工作树分支 graph/ANDROID-M5。",
+      "note": "2026-12-06 任命复核·M5（opus），基准 42f9f15。",
       "parent": "ANDROID-M4-UI"
     },
     {
