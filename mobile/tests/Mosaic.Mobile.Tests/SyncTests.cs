@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using System.Globalization;
+using System.Text.Json;
 using System.Threading.Channels;
 using Mosaic.Mobile.Core.Cards;
 using Mosaic.Mobile.Core.Projection;
@@ -389,6 +390,321 @@ public sealed class SyncTests : IDisposable
             Assert.DoesNotContain(api.Requests, request => request.Path.StartsWith("v1/sync/items/", StringComparison.Ordinal));
         }
     }
+
+    [Fact]
+    public async Task Blocked_fresh_snapshot_row_is_retried_after_a_successful_snapshot()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projection = Sample.SeededProjection(
+            _directory.Path,
+            ProjectionIdentity.Create("https://mosaic.test/", "user-1"),
+            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))]);
+        await using (projection)
+        {
+            var now = DateTimeOffset.UtcNow;
+            Assert.True((await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Complete, "device-1", now, null, ct)).IsSuccess);
+            var prepared = await projection.MaterializeNextAsync("device-1", ct);
+            Assert.True((await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Archive, "device-1", now, null, ct)).IsSuccess);
+
+            // A newer authoritative row (rev 50) lands before the late receipt (rev 45), so the
+            // confirmation cannot build the successor on the receipt's base and parks it blocked.
+            await projection.ApplyAuthoritativeAsync(
+                projection.Epoch!,
+                [AuthoritativeChange.From(Change(Sample.TaskId, 50, Sample.Payload(Sample.TaskId, revision: 10, title: "服务端较新")))],
+                "50", advanceCursor: true, now, ct);
+            await projection.ConfirmCommandAsync(
+                prepared.OperationId, prepared.RequestSha256, projection.Epoch!,
+                [AuthoritativeChange.From(Change(Sample.TaskId, 45, Sample.Payload(Sample.TaskId, revision: 8, title: "迟到的回执")))],
+                now, ct);
+
+            var blocked = await projection.GetQueueAsync(Sample.TaskId, ct);
+            Assert.NotNull(blocked);
+            Assert.Equal("blocked", blocked!.State);
+            Assert.Equal("sync.fresh_snapshot_required", blocked.LastErrorCode);
+            Assert.Equal(0, blocked.BaseServerRevision);
+            Assert.Equal("archive", blocked.IntentKind);
+
+            // A successful snapshot (new epoch) rebuilds the base; the successor retries by itself.
+            var snapshotEpoch = "abcdefabcdefabcdefabcdefabcdef01";
+            var snapshot = SnapshotAt(snapshotEpoch, "50", Sample.TaskId, 50,
+                Sample.Payload(Sample.TaskId, revision: 10, title: "服务端任务"));
+            var api = new FakeMosaicApi();
+            api.Responder = (method, path, body) =>
+            {
+                if (method == "GET" && path == "v1/sync/capabilities") return Caps(snapshotEpoch);
+                if (method == "POST" && path == "v1/sync/snapshots") return FakeMosaicApi.Ok(snapshot);
+                if (method == "GET" && path.StartsWith("v1/sync/snapshots/", StringComparison.Ordinal)) return FakeMosaicApi.Ok(snapshot);
+                if (method == "POST" && path == "v1/sync/changes") return AppliedAt((ChangePushRequestDto)body!, snapshotEpoch);
+                if (method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal))
+                {
+                    return FakeMosaicApi.Ok(new SyncChangePageDto { Protocol = 2, Epoch = snapshotEpoch, Changes = [], NextCursor = "999", HasMore = false });
+                }
+
+                throw new InvalidOperationException($"{method} {path}");
+            };
+            var coordinator = new SyncCoordinator(new MosaicSyncTransport(api, new RecordingTokenSource()));
+
+            var run = await coordinator.SynchronizeAsync(projection, "device-1", ct);
+            Assert.Equal(SyncActionOutcome.Completed, run.Outcome);
+            Assert.Null(await projection.GetQueueAsync(Sample.TaskId, ct));
+            Assert.True((await projection.FindAsync(Sample.TaskId, ct))!.IsArchived);
+
+            var pushed = (ChangePushRequestDto)Assert.Single(api.Requests, request => request.Method == "POST" && request.Path == "v1/sync/changes").Body!;
+            Assert.Equal(50, pushed.BaseServerRevision);
+            Assert.Single(api.Requests, request => request.Method == "POST" && request.Path == "v1/sync/snapshots");
+        }
+    }
+
+    [Fact]
+    public async Task Blocked_row_that_keeps_failing_stays_visible_and_counted()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projection = Sample.SeededProjection(
+            _directory.Path,
+            ProjectionIdentity.Create("https://mosaic.test/", "user-1"),
+            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))]);
+        await using (projection)
+        {
+            var now = DateTimeOffset.UtcNow;
+            Assert.True((await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Complete, "device-1", now, null, ct)).IsSuccess);
+            var prepared = await projection.MaterializeNextAsync("device-1", ct);
+            Assert.True((await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Archive, "device-1", now, null, ct)).IsSuccess);
+            await projection.ApplyAuthoritativeAsync(
+                projection.Epoch!,
+                [AuthoritativeChange.From(Change(Sample.TaskId, 50, Sample.Payload(Sample.TaskId, revision: 10, title: "服务端较新")))],
+                "50", advanceCursor: true, now, ct);
+            await projection.ConfirmCommandAsync(
+                prepared.OperationId, prepared.RequestSha256, projection.Epoch!,
+                [AuthoritativeChange.From(Change(Sample.TaskId, 45, Sample.Payload(Sample.TaskId, revision: 8)))], now, ct);
+            Assert.Equal("blocked", (await projection.GetQueueAsync(Sample.TaskId, ct))!.State);
+
+            var snapshotEpoch = "abcdefabcdefabcdefabcdefabcdef01";
+            var snapshot = SnapshotAt(snapshotEpoch, "50", Sample.TaskId, 50,
+                Sample.Payload(Sample.TaskId, revision: 10, title: "服务端任务"));
+            var api = new FakeMosaicApi();
+            api.Responder = (method, path, body) =>
+            {
+                if (method == "GET" && path == "v1/sync/capabilities") return Caps(snapshotEpoch);
+                if (method == "POST" && path == "v1/sync/snapshots") return FakeMosaicApi.Ok(snapshot);
+                if (method == "GET" && path.StartsWith("v1/sync/snapshots/", StringComparison.Ordinal)) return FakeMosaicApi.Ok(snapshot);
+                if (method == "POST" && path == "v1/sync/changes") return FakeMosaicApi.Failure<ChangePushResponseDto>(400, "sync.task_locked");
+                if (method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal))
+                {
+                    return FakeMosaicApi.Ok(new SyncChangePageDto { Protocol = 2, Epoch = snapshotEpoch, Changes = [], NextCursor = "999", HasMore = false });
+                }
+
+                throw new InvalidOperationException($"{method} {path}");
+            };
+            var coordinator = new SyncCoordinator(new MosaicSyncTransport(api, new RecordingTokenSource()));
+
+            // The snapshot revives the row into a retry, which the server rejects again.
+            var first = await coordinator.SynchronizeAsync(projection, "device-1", ct);
+            Assert.Equal(SyncActionOutcome.Rejected, first.Outcome);
+            var blocked = await projection.GetQueueAsync(Sample.TaskId, ct);
+            Assert.NotNull(blocked);
+            Assert.Equal("blocked", blocked!.State);
+            Assert.Equal("sync.task_locked", blocked.LastErrorCode);
+            Assert.Contains(await projection.ListCommandsAsync(ct), entry => entry.State == "blocked");
+
+            // A later sync with no fresh snapshot neither drops the row nor spins a re-push.
+            var second = await coordinator.SynchronizeAsync(projection, "device-1", ct);
+            Assert.Equal(SyncActionOutcome.Completed, second.Outcome);
+            var still = await projection.GetQueueAsync(Sample.TaskId, ct);
+            Assert.NotNull(still);
+            Assert.Equal("blocked", still!.State);
+            Assert.Single(api.Requests, request => request.Method == "POST" && request.Path == "v1/sync/changes");
+        }
+    }
+
+    [Fact]
+    public async Task Blocked_uncomplete_intent_revives_with_its_original_direction()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projection = Sample.SeededProjection(
+            _directory.Path,
+            ProjectionIdentity.Create("https://mosaic.test/", "user-1"),
+            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId, isCompleted: true,
+                completedAt: DateTimeOffset.Parse("2026-11-25T01:02:03Z", CultureInfo.InvariantCulture)))]);
+        await using (projection)
+        {
+            var now = DateTimeOffset.UtcNow;
+            // Toggle back to open, then tap again while the first write is in flight.
+            Assert.True((await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.ToggleComplete, "device-1", now, false, ct)).IsSuccess);
+            var prepared = await projection.MaterializeNextAsync("device-1", ct);
+            Assert.True((await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.ToggleComplete, "device-1", now, false, ct)).IsSuccess);
+
+            await projection.ApplyAuthoritativeAsync(
+                projection.Epoch!,
+                [AuthoritativeChange.From(Change(Sample.TaskId, 50, Sample.Payload(Sample.TaskId, revision: 10, title: "服务端较新", isCompleted: true)))],
+                "50", advanceCursor: true, now, ct);
+            await projection.ConfirmCommandAsync(
+                prepared.OperationId, prepared.RequestSha256, projection.Epoch!,
+                [AuthoritativeChange.From(Change(Sample.TaskId, 45, Sample.Payload(Sample.TaskId, revision: 8, isCompleted: false)))],
+                now, ct);
+
+            var blocked = await projection.GetQueueAsync(Sample.TaskId, ct);
+            Assert.NotNull(blocked);
+            Assert.Equal("blocked", blocked!.State);
+            Assert.Equal("sync.fresh_snapshot_required", blocked.LastErrorCode);
+            Assert.Equal("complete", blocked.IntentKind);
+            Assert.False(TaskPayload.IsCompleted(blocked.IntentJson));
+
+            // The fresh snapshot still reports completed=true; reviving by kind alone would
+            // read that as "complete" and drop the open direction stored in the payload.
+            var snapshotEpoch = "abcdefabcdefabcdefabcdefabcdef01";
+            var snapshot = SnapshotAt(snapshotEpoch, "50", Sample.TaskId, 50,
+                Sample.Payload(Sample.TaskId, revision: 10, title: "服务端任务", isCompleted: true));
+            var api = new FakeMosaicApi();
+            api.Responder = (method, path, body) =>
+            {
+                if (method == "GET" && path == "v1/sync/capabilities") return Caps(snapshotEpoch);
+                if (method == "POST" && path == "v1/sync/snapshots") return FakeMosaicApi.Ok(snapshot);
+                if (method == "GET" && path.StartsWith("v1/sync/snapshots/", StringComparison.Ordinal)) return FakeMosaicApi.Ok(snapshot);
+                if (method == "POST" && path == "v1/sync/changes") return AppliedAt((ChangePushRequestDto)body!, snapshotEpoch);
+                if (method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal))
+                {
+                    return FakeMosaicApi.Ok(new SyncChangePageDto { Protocol = 2, Epoch = snapshotEpoch, Changes = [], NextCursor = "999", HasMore = false });
+                }
+
+                throw new InvalidOperationException($"{method} {path}");
+            };
+            var coordinator = new SyncCoordinator(new MosaicSyncTransport(api, new RecordingTokenSource()));
+
+            var run = await coordinator.SynchronizeAsync(projection, "device-1", ct);
+            Assert.Equal(SyncActionOutcome.Completed, run.Outcome);
+            Assert.Null(await projection.GetQueueAsync(Sample.TaskId, ct));
+            Assert.False((await projection.FindAsync(Sample.TaskId, ct))!.IsCompleted);
+
+            var pushed = (ChangePushRequestDto)Assert.Single(api.Requests, request => request.Method == "POST" && request.Path == "v1/sync/changes").Body!;
+            Assert.Equal(50, pushed.BaseServerRevision);
+            Assert.False(pushed.Payload!.Value.GetProperty("isCompleted").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task Epoch_change_snapshot_keeps_a_server_rejected_blocked_row()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projection = Sample.SeededProjection(
+            _directory.Path,
+            ProjectionIdentity.Create("https://mosaic.test/", "user-1"),
+            [Sample.Task(Sample.TaskId, Sample.Payload(Sample.TaskId))]);
+        await using (projection)
+        {
+            var now = DateTimeOffset.UtcNow;
+            Assert.True((await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Complete, "device-1", now, null, ct)).IsSuccess);
+            var prepared = await projection.MaterializeNextAsync("device-1", ct);
+            Assert.True((await projection.EnqueueIntentAsync(Sample.TaskId, TaskAction.Archive, "device-1", now, null, ct)).IsSuccess);
+            await projection.ApplyAuthoritativeAsync(
+                projection.Epoch!,
+                [AuthoritativeChange.From(Change(Sample.TaskId, 50, Sample.Payload(Sample.TaskId, revision: 10, title: "服务端较新")))],
+                "50", advanceCursor: true, now, ct);
+            await projection.ConfirmCommandAsync(
+                prepared.OperationId, prepared.RequestSha256, projection.Epoch!,
+                [AuthoritativeChange.From(Change(Sample.TaskId, 45, Sample.Payload(Sample.TaskId, revision: 8)))], now, ct);
+            Assert.Equal("blocked", (await projection.GetQueueAsync(Sample.TaskId, ct))!.State);
+
+            var snapshotEpoch = "abcdefabcdefabcdefabcdefabcdef01";
+            var snapshot = SnapshotAt(snapshotEpoch, "50", Sample.TaskId, 50,
+                Sample.Payload(Sample.TaskId, revision: 10, title: "服务端任务"));
+            var api = new FakeMosaicApi();
+            api.Responder = (method, path, body) =>
+            {
+                if (method == "GET" && path == "v1/sync/capabilities") return Caps(snapshotEpoch);
+                if (method == "POST" && path == "v1/sync/snapshots") return FakeMosaicApi.Ok(snapshot);
+                if (method == "GET" && path.StartsWith("v1/sync/snapshots/", StringComparison.Ordinal)) return FakeMosaicApi.Ok(snapshot);
+                if (method == "POST" && path == "v1/sync/changes") return FakeMosaicApi.Failure<ChangePushResponseDto>(400, "sync.task_locked");
+                if (method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal))
+                {
+                    return FakeMosaicApi.Ok(new SyncChangePageDto { Protocol = 2, Epoch = snapshotEpoch, Changes = [], NextCursor = "999", HasMore = false });
+                }
+
+                throw new InvalidOperationException($"{method} {path}");
+            };
+            var coordinator = new SyncCoordinator(new MosaicSyncTransport(api, new RecordingTokenSource()));
+
+            var first = await coordinator.SynchronizeAsync(projection, "device-1", ct);
+            Assert.Equal(SyncActionOutcome.Rejected, first.Outcome);
+            var rejected = await projection.GetQueueAsync(Sample.TaskId, ct);
+            Assert.Equal("sync.task_locked", rejected!.LastErrorCode);
+            Assert.Single(await projection.ListCommandsAsync(ct));
+            Assert.Single(api.Requests, request => request.Method == "POST" && request.Path == "v1/sync/changes");
+
+            // A later epoch change takes another full snapshot. That snapshot cannot rebuild a
+            // server rejection, so the block must stay visible and counted instead of vanishing.
+            var nextEpoch = "abcdefabcdefabcdefabcdefabcdef02";
+            var nextSnapshot = SnapshotAt(nextEpoch, "60", Sample.TaskId, 60,
+                Sample.Payload(Sample.TaskId, revision: 20, title: "新 epoch 服务端任务"));
+            api.Responder = (method, path, body) =>
+            {
+                if (method == "GET" && path == "v1/sync/capabilities") return Caps(nextEpoch);
+                if (method == "POST" && path == "v1/sync/snapshots") return FakeMosaicApi.Ok(nextSnapshot);
+                if (method == "GET" && path.StartsWith("v1/sync/snapshots/", StringComparison.Ordinal)) return FakeMosaicApi.Ok(nextSnapshot);
+                if (method == "GET" && path.StartsWith("v1/sync/pull", StringComparison.Ordinal))
+                {
+                    return FakeMosaicApi.Ok(new SyncChangePageDto { Protocol = 2, Epoch = nextEpoch, Changes = [], NextCursor = "999", HasMore = false });
+                }
+
+                throw new InvalidOperationException($"{method} {path}");
+            };
+
+            var second = await coordinator.SynchronizeAsync(projection, "device-1", ct);
+            Assert.Equal(SyncActionOutcome.Completed, second.Outcome);
+            var still = await projection.GetQueueAsync(Sample.TaskId, ct);
+            Assert.NotNull(still);
+            Assert.Equal("blocked", still!.State);
+            Assert.Equal("sync.task_locked", still.LastErrorCode);
+            var visible = Assert.Single(await projection.ListCommandsAsync(ct));
+            Assert.Equal("blocked", visible.State);
+            Assert.Single(api.Requests, request => request.Method == "POST" && request.Path == "v1/sync/changes");
+        }
+    }
+
+    private static SyncChangeDto Change(Guid id, long revision, string payload) => new()
+    {
+        Kind = SyncKinds.Task,
+        Key = id.ToString("D"),
+        ServerRevision = revision,
+        Deleted = false,
+        Payload = Sample.Details(payload),
+        Cursor = revision.ToString(),
+    };
+
+    private static SnapshotV2Dto SnapshotAt(string epoch, string cursor, Guid taskId, long serverRevision, string payload)
+    {
+        var item = new SnapshotItemDto
+        {
+            Kind = SyncKinds.Task,
+            Key = taskId.ToString("D"),
+            ServerRevision = serverRevision,
+            Revision = serverRevision,
+            Deleted = false,
+            Payload = Sample.Details(payload),
+            Attachments = [],
+        };
+        var snapshot = new SnapshotV2Dto
+        {
+            Protocol = 2,
+            Format = "mosaic-sync-snapshot-v2",
+            SnapshotId = "00000000000000000000000000000002",
+            Sequence = serverRevision,
+            Epoch = epoch,
+            Floor = "0",
+            Cursor = cursor,
+            StartCursor = cursor,
+            SelfContained = true,
+            Items = [item],
+        };
+        return snapshot with { ContentSha256 = CanonicalJsonV2.SnapshotDigest(snapshot) };
+    }
+
+    private static object Caps(string epoch) => FakeMosaicApi.Ok(new SyncCapabilitiesDto
+    {
+        Protocol = 2, MinClientProtocol = 2, Epoch = epoch, MigrationState = "ready", Features = ["commands", "reconcile"],
+    });
+
+    private static object AppliedAt(ChangePushRequestDto request, string epoch) =>
+        FakeMosaicApi.Ok(FakeMosaicApi.Applied(request).Value! with { Epoch = epoch });
 
     private Task<TaskProjection> OpenAsync()
     {

@@ -840,6 +840,81 @@ public sealed class TaskProjection : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Lifts the queue rows parked as <c>blocked</c> by a snapshot-dependent condition
+    /// (<c>sync.fresh_snapshot_required</c>, <c>sync.base_revision_missing</c>,
+    /// <c>attachment_metadata_required</c>) so a successful snapshot can rebuild their base.
+    /// The rows are removed here and re-applied from their stored intent payload once the
+    /// fresh task rows exist. Permanent blocks (<c>task_deleted</c>, server rejections) are
+    /// left untouched. The payload — not the kind alone — carries the toggle direction.
+    /// </summary>
+    private async Task<List<(Guid TaskId, string IntentKind, string? IntentJson)>> TakeSnapshotBlockedIntentsAsync(
+        System.Data.Common.DbTransaction transaction, CancellationToken cancellationToken)
+    {
+        var captured = new List<(Guid TaskId, string IntentKind, string? IntentJson)>();
+        await using (var command = CreateCommand("""
+            SELECT item_key,intent_kind,COALESCE(next_intent_json,intent_json) FROM command_queue
+            WHERE owner_key=$owner AND state='blocked' AND intent_kind IN('complete','archive')
+                AND last_error_code IN('sync.fresh_snapshot_required','sync.base_revision_missing','attachment_metadata_required');
+            """, transaction))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (Guid.TryParse(reader.GetString(0), out var taskId))
+                {
+                    captured.Add((taskId, reader.GetString(1), reader.GetString(2)));
+                }
+            }
+        }
+
+        if (captured.Count > 0)
+        {
+            await ExecuteAsync("""
+                DELETE FROM command_queue
+                WHERE owner_key=$owner AND state='blocked' AND intent_kind IN('complete','archive')
+                    AND last_error_code IN('sync.fresh_snapshot_required','sync.base_revision_missing','attachment_metadata_required');
+                """, transaction, cancellationToken).ConfigureAwait(false);
+        }
+
+        return captured;
+    }
+
+    /// <summary>
+    /// Rebuilds a queued write from its stored intent instead of deducing it from the kind.
+    /// A <c>complete</c> kind only records the dimension, so the payload decides whether the
+    /// toggle went to completed or back to open; the kind's old reading applies only when the
+    /// payload is missing or unreadable. <c>archive</c> keeps its archive direction.
+    /// </summary>
+    private static bool TryReplayIntent(string intentKind, string? intentJson, out TaskAction action, out bool? desiredCompletion)
+    {
+        desiredCompletion = null;
+        if (string.Equals(intentKind, "archive", StringComparison.OrdinalIgnoreCase))
+        {
+            action = TaskAction.Archive;
+            return true;
+        }
+
+        if (string.Equals(intentKind, "complete", StringComparison.OrdinalIgnoreCase))
+        {
+            if (TaskPayload.TryRead(intentJson, out var fields, out _) && !fields.IsCompleted)
+            {
+                action = TaskAction.ToggleComplete;
+                desiredCompletion = false;
+            }
+            else
+            {
+                // Missing payload, or a payload that was completed: Complete keeps the
+                // old already-applied dedupe for the forward direction.
+                action = TaskAction.Complete;
+            }
+
+            return true;
+        }
+
+        return Enum.TryParse(intentKind, ignoreCase: true, out action);
+    }
+
     public async Task ReplaceSnapshotAsync(SnapshotV2Dto snapshot, DateTimeOffset restoredAt, CancellationToken cancellationToken,
         bool preserveIntents = false)
     {
@@ -872,26 +947,36 @@ public sealed class TaskProjection : IAsyncDisposable
             await ExecuteAsync("DELETE FROM tasks WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
             await ExecuteAsync("DELETE FROM task_tombstones WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
             await ExecuteAsync("DELETE FROM attachments WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
-            var intents = new List<(Guid TaskId, TaskAction Action)>();
+            var revivedIntents = preserveIntents
+                ? await TakeSnapshotBlockedIntentsAsync(transaction, cancellationToken).ConfigureAwait(false)
+                : new List<(Guid TaskId, string IntentKind, string? IntentJson)>();
+            var intents = new List<(Guid TaskId, string IntentKind, string? IntentJson)>();
             var preserveRequests = preserveIntents && string.Equals(Epoch, snapshot.Epoch, StringComparison.Ordinal);
             if (preserveIntents && !preserveRequests)
             {
                 await using var command = CreateCommand("""
-                    SELECT item_key,intent_kind FROM command_queue WHERE owner_key=$owner AND state IN('pending','ready','in_flight','unknown');
+                    SELECT item_key,intent_kind,COALESCE(next_intent_json,intent_json)
+                    FROM command_queue WHERE owner_key=$owner AND state IN('pending','ready','in_flight','unknown');
                     """, transaction);
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    if (Guid.TryParse(reader.GetString(0), out var taskId)
-                        && Enum.TryParse<TaskAction>(reader.GetString(1), ignoreCase: true, out var action))
+                    if (Guid.TryParse(reader.GetString(0), out var taskId))
                     {
-                        intents.Add((taskId, action));
+                        intents.Add((taskId, reader.GetString(1), reader.GetString(2)));
                     }
                 }
             }
             if (!preserveRequests)
             {
-                await ExecuteAsync("DELETE FROM command_queue WHERE owner_key=$owner;", transaction, cancellationToken).ConfigureAwait(false);
+                // A snapshot can replace or converge rows this device owns, but a server
+                // rejection block (e.g. sync.task_locked) cannot be rebuilt from authoritative
+                // data: dropping it here would lose both the visible failure and its count
+                // silently. Keep those blocked rows in command_queue until the user discards
+                // them; snapshot-dependent blocks were already captured and removed above.
+                await ExecuteAsync("""
+                    DELETE FROM command_queue WHERE owner_key=$owner AND state<>'blocked';
+                    """, transaction, cancellationToken).ConfigureAwait(false);
             }
             foreach (var item in ordered)
             {
@@ -901,9 +986,23 @@ public sealed class TaskProjection : IAsyncDisposable
             }
 
             // Reapply intents inside the snapshot transaction, including taps made during its download.
-            foreach (var (taskId, action) in intents)
+            foreach (var (taskId, intentKind, intentJson) in intents)
             {
-                await EnqueueIntentCoreAsync(taskId, action, restoredAt, transaction, cancellationToken).ConfigureAwait(false);
+                if (TryReplayIntent(intentKind, intentJson, out var action, out var desiredCompletion))
+                {
+                    await EnqueueIntentCoreAsync(taskId, action, restoredAt, transaction, cancellationToken, desiredCompletion).ConfigureAwait(false);
+                }
+            }
+
+            // A successful snapshot removes the condition that parked these rows: the fresh
+            // task revision and source proof are now known, so the successor write is retried
+            // automatically instead of staying blocked until the user discards it.
+            foreach (var (taskId, intentKind, intentJson) in revivedIntents)
+            {
+                if (TryReplayIntent(intentKind, intentJson, out var action, out var desiredCompletion))
+                {
+                    await EnqueueIntentCoreAsync(taskId, action, restoredAt, transaction, cancellationToken, desiredCompletion).ConfigureAwait(false);
+                }
             }
 
             await ExecuteAsync("""
