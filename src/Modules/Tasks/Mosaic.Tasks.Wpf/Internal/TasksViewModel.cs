@@ -503,8 +503,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
 
     private async Task<bool> SelectAsync(TaskItemDto task)
     {
-        if (IsBusy || !await CanLeaveAsync()) return false;
-        EnterBusy(TasksFeedbackKind.Loading);
+        // 未保存确认不是点击保护，保留；其余不置忙，点选只读本地副本。
+        if (!await CanLeaveAsync()) return false;
         try
         {
             // 点选任务只读本地副本；实时同步由 stream 推送驱动，打开编辑器前不再触发同步拉取。
@@ -532,10 +532,6 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             HasConflict = false;
             SetError(TasksFeedbackKind.OpenFailed, null, Report(ex));
             return false;
-        }
-        finally
-        {
-            ExitBusy();
         }
     }
 

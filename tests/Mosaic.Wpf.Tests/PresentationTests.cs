@@ -296,14 +296,21 @@ public sealed class PresentationTests
     {
         // 点选任务只读本地副本；实时同步由 stream 推送驱动，选择时不再触发任何同步拉取。
         var api = new Api();
+        var second = new TaskItemDto(Guid.NewGuid(), "Second", "", false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 1);
+        api.Query = _ => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success([api.Item, second]));
         var page = await Page(api, new());
         await page.Controller.InitializeAsync();
         var model = page.View.DataContext;
-        await Get<IAsyncRelayCommand<TaskItemDto>>(model, "SelectCommand").ExecuteAsync(api.Item);
-        Assert.Equal(1, api.Gets);
+        var command = Get<IAsyncRelayCommand<TaskItemDto>>(model, "SelectCommand");
+        await command.ExecuteAsync(api.Item);
+        Assert.True(Get<bool>(model, "IsEditorOpen"));
+        Assert.False(Get<bool>(model, "IsBusy"));
+        await command.ExecuteAsync(second);
+        Assert.Equal(2, api.Gets);
         Assert.Equal(0, api.Updates);
         Assert.Equal(0, api.Creates);
         Assert.True(Get<bool>(model, "IsEditorOpen"));
+        Assert.False(Get<bool>(model, "IsBusy"));
         Assert.Empty(Get<string>(model, "Error"));
         await page.Controller.DisposeAsync();
     });
