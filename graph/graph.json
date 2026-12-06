@@ -1089,7 +1089,7 @@
       ],
       "accept": "核对正式发布条目和标签提交，下载 MSI 并与实施记录比对 SHA-256。",
       "commit": "a6c36e5",
-      "note": "复核2通过，见 note。\n\n2026-12-05 0.19.22 发布：提交 1a054ac，tag v0.19.22（origin+gitea 已推），GitHub Release soehi/Mosaic v0.19.22，MSI 52,693,242 字节 sha256 76abbcd2…f42589（线上 digest 一致）；release-content 指纹 DC32CA9C…0B70，索引 78 条。含 N6 状态点、N12 同步队列卡死修复、N8 桌面实时同步；服务端配合 0.1.10（993e345）。"
+      "note": "复核2通过，见 note。\n\n2026-12-05 0.19.22 发布：提交 1a054ac，tag v0.19.22（origin+gitea 已推），GitHub Release soehi/Mosaic v0.19.22，MSI 52,693,242 字节 sha256 76abbcd2…f42589（线上 digest 一致）；release-content 指纹 DC32CA9C…0B70，索引 78 条。含 N6 状态点、N12 同步队列卡死修复、N8 桌面实时同步；服务端配合 0.1.10（993e345）。\n\n2026-12-06 0.19.23 发布：提交 42f9f15，tag v0.19.23（origin+gitea），GitHub Release soehi/Mosaic v0.19.23，MSI 52,697,338 字节 sha256 1c9ca910…dabc（线上 digest 一致）；release-content 指纹 AF39466E…F6EA2，索引 79 条；含跨端附件补全与迁移冲突/epoch 下界可恢复。"
     },
     {
       "id": "DELIVERY-SERVER",
