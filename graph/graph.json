@@ -1588,7 +1588,7 @@
       "id": "N3",
       "title": "并行交付记录汇总（恢复/旧版/小组件）",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "把三个并行节点的根因位置、改动位置与验收记录汇总进实施记录与变更日志。",
       "contract": "1. 三个节点各写明根因位置（文件:行号 或 类型.方法）与改动位置（每个被修改文件及其类型/方法/行号，新增文件同样列出）。2. changelog 增加对应条目。3. 只改两个文档文件，不改源码。",
       "files": [
@@ -1605,7 +1605,7 @@
       ],
       "accept": "git diff --name-only 只含 docs/implementation-status.md 与 docs/releases/changelog.md；grep 能查到 N2、WIN-SYNC-RECOVERY、ANDROID-M4-WIDGET 三个节点标识",
       "commit": "",
-      "note": "图外任务（WIN-SYNC-RECOVERY）",
+      "note": "2026-12-06 规划代理派发执行（sonnet），独立工作树分支 graph/N3；只改文档。",
       "parent": "WIN-SYNC-RECOVERY"
     },
     {
