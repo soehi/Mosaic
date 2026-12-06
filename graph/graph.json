@@ -2035,7 +2035,7 @@
       "type": "task",
       "status": "doing",
       "goal": "删除服务端与桌面端残留的任务版本历史/查询代码，协议不再携带 taskVersion。",
-      "contract": "1. 服务端删除 TaskVersionHistory（含 FindAsync）与 GET /v1/sync/items/{kind}/{key}?version=N 端点及 sync.invalid_task_version / sync.task_version_not_found 错误码；快照、回执与增量不再输出 taskVersion；sync_task_versions 表与既有数据保留（只读，不做破坏性迁移），代码不再读写。\n2. 桌面删除 ITaskVersionApi 与任务版本查询调用；SyncCommand/SyncAuthoritative/SyncService 不再携带或存储 taskVersion；MarkPushedAsync 去掉 taskVersion 参数；task_sync_state.task_version 列保留但不再写入（注释说明）。\n3. 原生 Android 不改（已忽略未知字段）。\n4. 兼容说明写入 docs/sync-recovery-plan.md：0.19.23 及更早桌面/0.3.x 旧版对缺失 taskVersion 均可空兼容；服务端忽略未知字段。\n5. 不改 v2 其余字段与语义；不改 WebSocket。",
+      "contract": "1. 服务端删除 TaskVersionHistory（含 FindAsync）与 GET /v1/sync/items/{kind}/{key}?version=N 端点及 sync.invalid_task_version / sync.task_version_not_found 错误码；快照、回执与增量不再输出 taskVersion；sync_task_versions 表与既有数据保留（只读，不做破坏性迁移），代码不再读写。\n2. 桌面删除 ITaskVersionApi 与任务版本查询调用（含 WPF 版本历史 UI：HistoryCommand/History 面板、编辑标题「版本 N」显示、RefreshForEdit 的版本查询；RefreshForEdit 改为走普通刷新/拉取）；TaskVersionBridge 整文件删除；SyncCommand/SyncAuthoritative/SyncService 不再携带或存储 taskVersion；MarkPushedAsync 去掉 taskVersion 参数；task_sync_state.task_version 列保留但不再写入（注释说明）。\n3. 原生 Android 不改（已忽略未知字段）。\n4. 兼容说明写入 docs/sync-recovery-plan.md：0.19.23 及更早桌面/0.3.x 旧版对缺失 taskVersion 均可空兼容；服务端忽略未知字段。\n5. 不改 v2 其余字段与语义；不改 WebSocket。",
       "files": [
         "server/src/Mosaic.Server/Sync/TaskVersionHistory.cs",
         "server/src/Mosaic.Server/Sync/SyncEndpoints.cs",
@@ -2060,7 +2060,19 @@
         "tests/Mosaic.Tasks.Core.Tests/TaskTests.cs",
         "build/public-api.txt",
         "server/README.md",
-        "docs/sync-recovery-plan.md"
+        "docs/sync-recovery-plan.md",
+        "src/Modules/Tasks/Mosaic.Tasks.Persistence.Contracts/ITaskSyncStore.cs",
+        "tests/Mosaic.Sync.Core.Tests/Fakes.cs",
+        "src/Mosaic.Desktop/TaskVersionBridge.cs",
+        "src/Mosaic.Desktop/BuiltInModuleCatalog.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/TasksUiModule.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskViewFactory.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
+        "tests/Mosaic.Auth.Http.Tests/HttpSyncTransportTests.cs",
+        "docs/implementation-status.md",
+        "docs/releases/changelog.md",
+        "docs/releases/v0.19.24.md"
       ],
       "readonly": [
         "server/src/Mosaic.Server/Data/Schema.cs",
@@ -2073,7 +2085,7 @@
       ],
       "accept": "dotnet build server/Mosaic.Server.sln -c Release 与 dotnet build Mosaic.sln -c Release 0 警告；server 测试（退出码 0，含「版本端点 404、快照无 taskVersion」新断言）、tests/Mosaic.Sync.Core.Tests、tests/Mosaic.Tasks.Core.Tests、tests/Mosaic.Architecture.Tests 全绿",
       "commit": "",
-      "note": "2026-12-06 规划代理派发执行（sonnet），独立工作树分支 graph/N21；串行跑 dotnet。",
+      "note": "2026-12-06 规划代理派发执行（sonnet），独立工作树分支 graph/N21；串行跑 dotnet。\n\n2026-12-06 首轮执行代理在范围核对阶段停下：清单缺 9 个实现/断言文件，且删除 ITaskVersionApi 意味着移除 WPF 版本历史 UI（用户可见变化）。规划代理已扩充全部文件与契约（含删除 TaskVersionBridge、TasksViewModel 历史命令与版本显示、PresentationTests 改断言），并确认用户要求移除，继续执行。",
       "parent": "N14"
     }
   ]
