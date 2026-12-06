@@ -343,7 +343,7 @@
       "id": "ANDROID-M4-UI",
       "title": "M4 Material 3 Expressive 与无障碍",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "完成主要手机流程的交互、无障碍和性能验收。",
       "contract": "1. 触控目标：所有可点击控件（列表行、圆圈切换、附件按钮、TopAppBar 图标、设置项、对话框按钮）在 1.0 与 1.3 字体缩放下命中区域均不小于 48dp，用 instrumented 测试断言最小尺寸。\n2. 无障碍标签：所有 IconButton/无文字按钮都有非空 contentDescription；列表行、详情、搜索、设置关键控件通过 AccessiblityNodeInfo 暴露可读文本与角色（用 compose test rule 断言不存在 contentDescription 为空的 clickable 节点）。\n3. 字体缩放：1.0/1.3/2.0 三档下登录、任务列表、任务详情、搜索、设置五个页面不出现文字截断或控件重叠（instrumented 断言关键文本节点可见且高度大于 0、无重叠）。\n4. 动效与状态：任务完成/归档切换、列表进入详情、离线/冲突横幅出现均有不超过 300ms 的过渡且不阻塞交互（以现有实现为准，不引入新依赖，不改业务逻辑）。\n5. 只改 UI 与无障碍相关文件；不改 core 同步协议、不改服务端；中英文案齐全。\n6. 文档根因按 Material 3 事实表述：IconButton/TextButton/Card/Switch 内建 48dp 命中区（40dp 是可视容器），本次实际低于 48dp 的入口是 SegmentedButton 与裸 clickable 行。",
       "files": [
@@ -370,7 +370,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat --offline :core:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AccessibilityInstrumentedTest（退出码 0；覆盖最小触控尺寸、contentDescription 完整性、三档字体缩放无截断、五个主流程可导航）",
       "commit": "",
-      "note": "2026-12-06 返工派发执行（sonnet），沿用分支 graph/ANDROID-M4-UI 工作树追加提交。",
+      "note": "2026-12-06 任命复核·M4-UI-R2 增量（opus），基准 c1dbbe8。",
       "parent": "ANDROID-M4-WIDGET"
     },
     {
