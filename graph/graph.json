@@ -386,8 +386,7 @@
         "deploy/release.json",
         "deploy/assetlinks.json",
         "deploy/mosaic-mobile-0.4.0-release.apk",
-        "docs/implementation-status.md",
-        "docs/releases/changelog.md"
+        "docs/implementation-status.md"
       ],
       "readonly": [
         "docs/mobile-complete-client-plan.md",
