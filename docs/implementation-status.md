@@ -3297,3 +3297,21 @@ pwsh -File build/test-install.ps1
 - `dotnet build Mosaic.sln -c Release` 0 警告 0 错误；`Mosaic.Wpf.Tests` 214/214、`Mosaic.Tasks.Core.Tests` 41/41、`Mosaic.Sync.Core.Tests` 77/77、`Mosaic.Auth.Http.Tests` 45/45、`Mosaic.Architecture.Tests` 5/5、`Mosaic.Storage.Sqlite.Tests` 36/36。
 - MSI：`artifacts/installer/0.19.22/Mosaic-0.19.22-win-x64.msi`，52,693,242 字节，sha256 `76abbcd2b4286b366607cc46a49193ae75cc61c77eb504cf00fc9bca73f42589`；WiX 结构、维护路由、对话框、载荷清单与 470 个 cab 条目 SHA-256 校验通过。
 - 回滚：卸载 0.19.22 重装 0.19.21；服务端可对上一份成功部署重新 Deploy 回 0.1.9。
+
+
+## 0.19.23（2026-12-06）跨端附件补全与迁移冲突可恢复
+
+### 根因与改动位置
+
+- **跨端附件（CROSS-PLATFORM-ATTACHMENTS，提交 912432a→b9942ec→631e80e）**：
+  - 根因 1：`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs:122-131` 的 `SyncTaskFlatten.Flat` 不使用 `attachments`，出站 payload 无附件键；`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 注入空数组 → 编辑服务端已有附件的任务被 409 `sync.attachment_conflict`。
+  - 根因 2：恢复时 `attachments_json` 写死 `'[]'`（`SqliteTaskSyncRepository.cs`），快照附件不投影。
+  - 根因 3：`ClearProjectionKeepingPending` 后无条件 `ProjectAttachments` 会删掉 `server_revision=0` 或仍被待发 outbox 引用的本地附件；`DeleteAsync` 以 `server_revision>0` 判墓碑导致已上传未提交的删除被静默恢复；`MarkPushedAsync` 按任务清空墓碑丢失在途删除；上传阶段 409 落入瞬时退避无限重试。
+  - 改动：`SqliteTaskRepository.Flat` 输出真实附件清单；`SyncService` 新增 `PUT /v1/attachments/{id}` 上传（配额预检、SHA-256）与 `GET` 下载（`.part` + 校验 + 原子改名）、`PrepareAttachmentsAsync` 排除墓碑、`ReconcileAttachmentsAfterConflictAsync`（命令级与上传级 409 共用，重拉服务端、重建后重试一次、仍失败终止冲突）、`ApplyCurrentTaskAsync(respectPendingOutbox)`；`SqliteTaskSyncRepository` 恢复只删 `server_revision>0` 且非墓碑且不被 outbox 引用的行、UPSERT 保留 `stored_path`、墓碑与基线处理；`SqliteTaskAttachmentRepository` 删除一律记墓碑；`ITaskSyncStore.cs` 接口加可选参数；`build/public-api.txt` 登记新公共类型。
+  - 测试：`tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`、`tests/Mosaic.Storage.Sqlite.Tests/CrossPlatformAttachmentPersistenceTests.cs`；真实服务端 e2e（上传→快照恢复→下载 SHA-256→编辑不 409→上传 409 reconcile）见 `.graph/evidence/CROSS-PLATFORM-ATTACHMENTS/accept-e2e.log`。
+- **迁移冲突可恢复（N19，提交 d076408）**：根因 `SyncService.cs` 的 `IsTerminalRejection` 未覆盖 `sync.epoch_floor_mismatch`/`sync.migration_conflict`，落入可重试后整轮 `return Failed` 跳过 pull 形成死循环。改动：`epoch_floor_mismatch` 走重建快照→`ignoreFrozen` 重建同命令重发一次→仍失效转终止冲突；`migration_conflict` 拉取冲突列表落表→该键终止冲突→继续 pull；恢复失败写 `LastError`/`Detail` 并退避。测试 `tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`（4 条新用例，变异检验可红）。
+
+### 验收
+
+- 构建 0 警告 0 错误；`Mosaic.Sync.Core.Tests` 101/101、`Mosaic.Tasks.Core.Tests` 41/41、`Mosaic.Architecture.Tests` 5/5、`Mosaic.Storage.Sqlite.Tests` 44/44；跨端附件真实服务端 e2e PASS（含上传 409 场景）。
+- 回滚：卸载 0.19.23 重装 0.19.22；数据库无破坏性迁移。
