@@ -69,6 +69,33 @@ class TaskWidgetInstrumentedTest {
         )
     }
 
+    /** 组件尺寸：按 3 格（180dp）高渲染时「点按查看全部」完整可见，不被截断。 */
+    @Test
+    fun widgetStatusFitsThreeCellHeight() {
+        val view = android.view.LayoutInflater.from(context).inflate(R.layout.task_widget, null)
+        view.findViewById<TextView>(R.id.widget_status).text =
+            context.getString(R.string.widget_open_hint)
+        val density = context.resources.displayMetrics.density
+        val width = (180 * density).toInt()
+        val info = android.appwidget.AppWidgetManager.getInstance(context)
+            .installedProviders
+            .first { it.provider.className == TaskWidgetProvider::class.java.name }
+        val height = info.minHeight
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, width, height)
+
+        val status = view.findViewById<TextView>(R.id.widget_status)
+        assertTrue("status 应有可见高度", status.height > 0)
+        assertTrue(
+            "status 底边 ${status.bottom} 应不超出组件高度 $height",
+            status.bottom <= height,
+        )
+        assertEquals(context.getString(R.string.widget_open_hint), status.text.toString())
+    }
+
     /** 未登录：组件不渲染任何行内动作按钮。 */
     @Test
     fun signedOutWidgetHasNoActionButtons() {

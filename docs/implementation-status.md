@@ -1,5 +1,12 @@
 # Mosaic：实施与验证记录
 
+## Android 小组件「点按查看全部」显示不全（0.4.1，2026-12-06）
+
+- 根因位置：`mobile-android/app/src/main/res/xml/task_widget_info.xml:5`/`:9` 声明 `minHeight="110dp"`、`targetCellHeight="2"`，但 `mobile-android/app/src/main/res/layout/task_widget.xml` 的固定内容（16dp 内边距、标题、3 行任务、底部 `widget_status`）实测约需 165dp，2 格高度下底部状态行被裁切。
+- 改动位置：`task_widget_info.xml:5` `minHeight` 改为 180dp、`:9` `targetCellHeight` 改为 3；`TaskWidgetInstrumentedTest.kt` 新增 `widgetStatusFitsThreeCellHeight`（读取 `AppWidgetProviderInfo.minHeight` 测量布局并断言状态行不越界）；`build.gradle.kts:46-47` 版本 24/0.4.1；`deploy/release.json` 与 `deploy/mosaic-mobile-0.4.1-release.apk`。
+- 验收：模拟器 `MosaicAcceptance35` 上该用例通过，变异回 110dp 后失败；`aapt2` versionCode 24/0.4.1、`apksigner` 证书 `33486efa…d601`、APK SHA-256 `7d1fbef7…8c7b`。
+- 回滚：覆盖安装 0.4.0 或改回 `deploy/release.json` 指向 0.4.0；无数据迁移。
+
 ## 点选任务不再同步拉取、不再置忙（0.19.25，2026-12-06）
 
 - 根因位置：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:518` 的 `await RefreshBeforeEditAsync()`（方法体 `:550-572`，字段/常量 `:23-24`、构造参数 `:69-73`）在每次点选任务时执行最长 2 秒的同步拉取；`SelectAsync` 的 `if (IsBusy || !await CanLeaveAsync())` 与 `EnterBusy/ExitBusy` 同时把任务列表置忙，造成连续点选卡顿。
