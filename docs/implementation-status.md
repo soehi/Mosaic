@@ -1,5 +1,39 @@
 # Mosaic：实施与验证记录
 
+## Android 0.5.0 发布（2026-12-07）
+
+### 根因位置
+
+- `mobile-android/app/build.gradle.kts:46-47` 在 0.4.4 基线上为 `versionCode = 27`、`versionName = "0.4.4"`；N30/N31/N32/N34 已合入但未提升版本号，产物无法与 0.4.4 区分，下载页/升级链路会继续指向旧包。
+
+### 改动位置
+
+- `mobile-android/app/build.gradle.kts:46`：`versionCode = 28`。
+- `mobile-android/app/build.gradle.kts:47`：`versionName = "0.5.0"`。
+- `deploy/mosaic-mobile-0.5.0-release.apk`：签名构建产物（17,821,871 字节）。
+- `deploy/release.json:2-4`：`apk` → `mosaic-mobile-0.5.0-release.apk`，`sha256` → `d2311c2fa959f21aa58c6caf4a21eeabcea0fce047042ebbab0886a26aa693b8`，`certificateSha256` 保持 `33486efaac7543ea5df61f958daa895fbf7489f6337adc9b39bb9fa43b3dd601`。
+- `docs/releases/v0.5.0-mobile.md`：0.4.4 → 0.5.0 发布说明。
+- 未改动业务逻辑、applicationId、签名配置、minSdk 26/targetSdk 36、服务器端点与桌面端。
+
+### 包含任务
+
+- N31 离线本机模式：无需登录、数据仅本机，任务 CRUD 不产生 outbox，重启按 `localMode` 回到本机；退出离线回登录页并保留本机库。
+- N32 默认服务器与其他服务器二选一：登录/配对页默认使用内置正式服务器且不显示域名，其他服务器才显示地址输入框；设置/账户页默认地址映射为「默认服务器」。
+- N34 Mosaic 自适应图标与 Android 13 主题图标：Manifest 补齐 `icon`/`roundIcon`，160/240/320/480/640 五档齐备，monochrome 图层供主题取色。
+- N30 任务弹窗 Material 3 Expressive：新建/编辑、删除、确认与 outbox 明细统一容器，窄屏 Sheet/宽屏 560dp Dialog，标题聚焦、IME 与安全内边距、字体 1.3x 不遮挡操作栏。
+
+### 验收命令与结果
+
+- `cd mobile-android && ./gradlew.bat clean :app:assembleRelease`（设置四个签名环境变量与 `ANDROID_HOME=D:/Android/Sdk`）：`BUILD SUCCESSFUL in 3m 34s`，退出码 0。
+- `apksigner.bat verify --print-certs -v deploy/mosaic-mobile-0.5.0-release.apk`：`Verifies`，v2/v3 通过；证书 SHA-256 `33486efa…d601`，与既有发布一致。
+- `aapt2 dump badging deploy/mosaic-mobile-0.5.0-release.apk`：`versionCode='28'`、`versionName='0.5.0'`、`minSdkVersion:'26'`、`targetSdkVersion:'36'`、`application-label:'Mosaic'`、`application-icon-160/240/320/480/640` 五档存在。
+- APK SHA-256 `d2311c2fa959f21aa58c6caf4a21eeabcea0fce047042ebbab0886a26aa693b8`；PowerShell `Get-FileHash -Algorithm SHA256` 结果一致，`deploy/release.json` 同步。
+- 项级验收沿用各任务记录（N31 1/1+4/4、N32 9/9、N34 3/3+badging、N30 13/13+2/2）；本次发布未在模拟器安装（模拟器正被复核代理占用），覆盖升级以 versionCode 递增与签名连续为准。
+
+### 回滚
+
+- 覆盖安装 0.4.4（versionCode 27 < 28，需先卸载或允许降级），或把 `deploy/release.json` 改回 `mosaic-mobile-0.4.4-release.apk` 与其 SHA-256；无数据库 schema、配置或数据目录迁移，仅新增应用私有偏好键 `localMode`。
+
 ## 登录/配对页服务器二选一：默认服务器与其他服务器（N32，2026-12-07）
 
 ### 根因位置

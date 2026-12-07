@@ -43,8 +43,8 @@ android {
         applicationId = "app.mosaic.tasks"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "0.4.4"
+        versionCode = 28
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         manifestPlaceholders["pairingHost"] = pairingHost
