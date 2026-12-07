@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.26",
+  "currentReleaseId": "mosaic-0.19.27",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1340,6 +1340,20 @@
       "improved": [],
       "fixed": [],
       "contentSha256": "44B05C4BB9B05360FBD4F1987EC0E742D52466F33F873033937FB4FF0EC1F0DD"
+    },
+    {
+      "releaseId": "mosaic-0.19.27",
+      "version": "0.19.27",
+      "releasedOn": "2026-12-07",
+      "previousReleaseId": "mosaic-0.19.26",
+      "added": [],
+      "improved": [
+        "账户页「已登录会话」默认只显示 3 条，当前设备置顶，提供「查看全部会话（N） / 收起会话」；刷新保持展开，撤销后自动补足，切换账号重置。"
+      ],
+      "fixed": [
+        "修复同步收到服务端删除记录（墓碑）时的 `KeyNotFoundException`：桌面端不再整页回滚为 `STORAGE_UNAVAILABLE`，手机端完成/删除可以落地；手动从备份恢复也会保留带 pending 的本地任务；未预期异常不再把上传备份按钮卡在不可用。"
+      ],
+      "contentSha256": "08218B0324913B6BB5E9E6A4FE2546BFC4BE256E7BCD4898ECAC4F47A88E3A96"
     }
   ]
 }
