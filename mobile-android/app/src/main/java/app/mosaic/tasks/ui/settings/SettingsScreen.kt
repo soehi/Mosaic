@@ -451,7 +451,6 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                                 else -> viewModel.serverUrl
                             },
                         )
-                        AboutRow(stringResource(R.string.settings_pairing_host), viewModel.pairingHost)
                         syncState?.let {
                             AboutRow(stringResource(R.string.account_migration), it.migrationState ?: "-")
                         }

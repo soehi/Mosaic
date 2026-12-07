@@ -69,10 +69,11 @@ class PairingViewModel(private val container: AppContainer) : ViewModel() {
         cancel()
         appliedLink = link
         _state.update { current ->
+            val (choice, address) = link.selection(current.serverChoice, current.serverAddress)
             current.copy(
                 reference = link.reference,
-                serverAddress = link.serverUrl ?: current.serverAddress,
-                serverChoice = link.serverChoice(current.serverChoice),
+                serverAddress = address,
+                serverChoice = choice,
             )
         }
     }
@@ -90,10 +91,11 @@ class PairingViewModel(private val container: AppContainer) : ViewModel() {
         cancel()
         appliedLink = link
         _state.update { current ->
+            val (choice, address) = link.selection(current.serverChoice, current.serverAddress)
             current.copy(
                 reference = link.reference,
-                serverAddress = link.serverUrl ?: current.serverAddress,
-                serverChoice = link.serverChoice(current.serverChoice),
+                serverAddress = address,
+                serverChoice = choice,
                 phase = PairingPhase.Idle,
             )
         }
@@ -192,8 +194,23 @@ class PairingViewModel(private val container: AppContainer) : ViewModel() {
         )
     }
 
-    private fun PairingLink.serverChoice(current: ServerChoice): ServerChoice =
-        if (serverUrl != null) ServerChoice.OTHER else current
+    /**
+     * 深链携带的服务器与输入框处理：
+     * - 无服务器（`mosaic://pair`）→ 保持当前选择与地址；
+     * - 官方正式服务器 → DEFAULT，清空地址，界面不显示域名；
+     * - 其他服务器 → OTHER 并预填该地址。
+     */
+    private fun PairingLink.selection(
+        currentChoice: ServerChoice,
+        currentAddress: String,
+    ): Pair<ServerChoice, String> {
+        val url = serverUrl ?: return currentChoice to currentAddress
+        return if (ServerChoices.isDefaultServer(url, BuildConfig.DEFAULT_SERVER_URL)) {
+            ServerChoice.DEFAULT to ""
+        } else {
+            ServerChoice.OTHER to url
+        }
+    }
 }
 
 internal suspend fun awaitPairing(

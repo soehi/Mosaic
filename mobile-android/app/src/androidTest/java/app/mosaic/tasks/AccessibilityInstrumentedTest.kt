@@ -160,6 +160,7 @@ class AccessibilityInstrumentedTest {
         assertRole("settings_toggle_wifi_only", Role.Switch, "设置页")
         scrollToTag("settings_clear_signout")
         assertLabelledClickables("设置页底部")
+        assertNoBuiltInServerDomain("设置页")
     }
 
     // ------------------------------------------------------------------
@@ -299,6 +300,17 @@ class AccessibilityInstrumentedTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    /** 界面任何位置都不得直接显示内置正式服务器域名。 */
+    private fun assertNoBuiltInServerDomain(stage: String) {
+        val host = android.net.Uri.parse(BuildConfig.DEFAULT_SERVER_URL).host.orEmpty()
+        if (host.isEmpty()) return
+        assertEquals(
+            "$stage 不得显示内置服务器域名",
+            0,
+            compose.onAllNodesWithText(host, substring = true).fetchSemanticsNodes().size,
+        )
     }
 
     /**

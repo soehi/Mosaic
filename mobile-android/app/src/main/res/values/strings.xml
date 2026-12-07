@@ -255,7 +255,6 @@
     <string name="settings_version">Version</string>
     <string name="settings_protocol">Sync protocol</string>
     <string name="settings_server">Server</string>
-    <string name="settings_pairing_host">Pairing host</string>
     <string name="settings_m1_note">Preview client: task reads/writes, attachments and offline sync are available. Widget actions and signed releases come in later milestones.</string>
 
     <!-- Errors -->

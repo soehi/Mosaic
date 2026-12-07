@@ -7,7 +7,8 @@
 - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt` 的登录表单（基线 `:147`）只有单个 `auth_server` 地址输入框，首启也强制用户看到并填写 `https://mosaic.example.com` 占位符；`AuthViewModel`（基线 `:61`）把“上次成功地址”无条件预填并作为唯一提交来源，普通用户必须理解并输入服务器域名才能登录。
 - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingScreen.kt`（基线 `:151`）同样只有地址输入框，默认值来自 `lastServer` 或扫码深链；没有“使用内置正式服务器”的静默路径。
 - `mobile-android/app/build.gradle.kts` 已有 `PAIRING_HOST`/`SUGGESTED_SERVER`，但没有把正式服务器暴露为运行时可直接提交的常量，界面只能显示示例域名。
-- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt`（基线 `:448`）与 `AccountScreen.kt`（基线 `:94`）直接展示 `account.serverUrl`，正式服务器会把域名暴露在设置/账户页。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt`（基线 `:448`）与 `AccountScreen.kt`（基线 `:94`）直接展示 `account.serverUrl`，正式服务器会把域名暴露在设置/账户页；设置页“关于”还通过 `SettingsViewModel.pairingHost`（基线 `:43`）明文显示 `settings_pairing_host`。
+- 复核补位：`PairingViewModel.kt`（基线 `:195-196`）只按 `serverUrl != null` 选 `OTHER`，官方桌面二维码深链因此把 `mosaic.bansonic.top` 当作“其他服务器”并显示在输入框，既违背默认服务器语义也泄漏域名。
 
 ### 改动位置
 
@@ -15,13 +16,14 @@
 - 新建 `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/ServerChoice.kt`：`ServerChoice { DEFAULT, OTHER }` 与纯函数 `ServerChoices.initial/resolveAddress/isDefaultServer`。首启、空值、无法解析或规范化后等于默认地址 → `DEFAULT`；其他合法地址 → `OTHER`；`DEFAULT` 固定解析内置地址，`OTHER` 必须通过 `ServerAddress.normalize`，否则返回 null。
 - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthViewModel.kt:24,41,44-58,206-215,259-265`：状态新增 `serverChoice`；首状态与登录/注册成功后的重置都走 `initialState(lastServer)`；`setServerChoice(DEFAULT)` 把 `lastServer` 记为内置地址，`onServerChanged` 在 `OTHER` 下持久化输入（仅预填，不连接）；`validatedConfig` 改用 `ServerChoices.resolveAddress`。
 - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt:143-193`：服务器输入框替换为 `SingleChoiceSegmentedButtonRow`，两项 `auth_server_default`/`auth_server_other`；仅 `OTHER` 渲染 `auth_server` 输入框与 HTTPS 帮助；`DEFAULT` 显示 `auth_server_default_note`（“使用内置的 Mosaic 服务器。”），不含域名。切换只更新选择与错误，不动邮箱/密码。
-- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingViewModel.kt:40,52,58,72-97,106-112,181-196`：`PairingUiState` 新增 `serverChoice`；扫码/深链带自定义服务器时切 `OTHER` 并预填，未带服务器则保持当前选择；`start()` 用同一解析函数，手动配对校验（reference、HTTPS）不变。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingViewModel.kt:40,52,58,67-95,99-110,183-205`：`PairingUiState` 新增 `serverChoice`；`PairingLink.selection()` 按三类处理——`serverUrl == null` 保持当前选择，规范化等于内置地址 → `DEFAULT` 且清空地址输入，其他 host → `OTHER` 并预填；`start()` 用同一解析函数，手动配对校验（reference、HTTPS）不变。修复前只判 `serverUrl != null` 一律 OTHER，官方深链会显示正式域名。
 - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingScreen.kt:149-192`：与登录页相同的二选一控件（`pairing_server_default`/`pairing_server_other`），`OTHER` 才显示 `pairing_server` 输入框。
-- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsViewModel.kt:46-48` 新增 `usesDefaultServer`；`SettingsScreen.kt:447-452` 在非本机模式下，规范化等于默认地址显示“默认服务器”，其他地址仍显示原 URL；本机模式仍显示“本机”。
-- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/account/AccountScreen.kt:89-97`：账户页服务器行同样把默认地址映射为“默认服务器”。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsViewModel.kt:43-45`：新增 `usesDefaultServer`；删除 `pairingHost` 暴露。`SettingsScreen.kt:446-455` 在非本机模式下，规范化等于默认地址显示“默认服务器”，其他地址仍显示原 URL；本机模式仍显示“本机”。设置页“关于”卡片已删除明文配对域名行，`settings_pairing_host` 中英字符串一并移除，改为由登录/配对页的“默认服务器”选项自带入口。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/account/AccountScreen.kt:90-98`：账户页服务器行同样把默认地址映射为“默认服务器”。
 - `mobile-android/app/src/main/res/values/strings.xml` 与 `values-zh/strings.xml`：新增 `server_choice_default`、`server_choice_other`、`auth_server_default_note`、`settings_default_server_value`（中英齐全）。
 - 新增 `mobile-android/app/src/test/java/app/mosaic/tasks/ui/auth/ServerChoiceTest.kt`：7 条纯函数用例覆盖首启/空值/默认地址变体/无效历史值 → DEFAULT，其他地址 → OTHER，DEFAULT 解析内置地址，OTHER 空/非 HTTPS/非回环 HTTP 拒绝、回环地址通过，以及 `isDefaultServer` 的规范化比较。
 - 新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/ServerChoiceInstrumentedTest.kt`：首启默认选中、无 `auth_server` 输入框、语义树无默认域名；切换保留邮箱/密码；空地址提交显示 `error_server_invalid`；输入 `http://127.0.0.1:5080/` 后偏好持久化、新建 ViewModel 与 Activity 重建都恢复 OTHER 并预填；切回 DEFAULT 输入框消失、错误清空。
+- 新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/PairingDeepLinkInstrumentedTest.kt`：官方 host 深链（`https://<PAIRING_HOST>/device/mobile/connect#<43 位>`）断言 `pairing_server_default` 选中、无 `pairing_server`/`auth_server` 输入框、语义树无 `PAIRING_HOST` 与 `DEFAULT_SERVER_URL` host；自定义 host `https://staging.example.com/...` 断言切 `OTHER` 且输入框预填。用 `createEmptyComposeRule` + `ActivityScenario.launch(Intent.ACTION_VIEW, ...)` 从冷启动进入配对页。
 - `mobile-android/app/src/androidTest/java/app/mosaic/tasks/M1TestSession.kt:39-44`：`signInM1()` 在填地址前先点 `auth_server_other`，供 `LoginSyncInstrumentedTest` 及全部 M1 登录用例复用；`LoginSyncInstrumentedTest` 本身未改逻辑。
 
 ### 验收命令与结果
@@ -30,9 +32,11 @@
 - `adb shell pm clear app.mosaic.tasks.debug` 后在 MosaicAcceptance35（Android 15 / SDK 35，1080×1920 / 480dpi / font_scale 1.0）执行 `./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.ServerChoiceInstrumentedTest`：`tests=1 failures=0 errors=0 skipped=0`，用例 `defaultServerIsSelectedAndOtherServerValidatesAndPersists` 通过。原始输出 `D:\Code\Mosaic\.graph\evidence\N32\accept.log`。
 - 截图（1080×1920）：`D:\Code\Mosaic\.graph\evidence\N32\default-server.png`（默认服务器选中，仅“使用内置的 Mosaic 服务器。”，无域名）、`D:\Code\Mosaic\.graph\evidence\N32\other-server.png`（其他服务器选中，显示地址输入框与 HTTPS 帮助，无域名）。
 - 既有测试适配（复核补齐）：
-  - `mobile-android/app/src/androidTest/java/app/mosaic/tasks/AccessibilityInstrumentedTest.kt:305-315` 新增 `selectOtherServer()`：默认态下先点 `auth_server_other` 并等待 `auth_server` 出现，再执行原有的可见性/纵向顺序断言；`fivePagesNoClippingAtThreeFontScales` 在 `show("login", scale)` 后调用（`:221` 前）。焦点顺序、contentDescription、48dp 触控目标与节点顺序断言均未放宽。
+  - `mobile-android/app/src/androidTest/java/app/mosaic/tasks/AccessibilityInstrumentedTest.kt:308-317` 新增 `assertNoBuiltInServerDomain()`，在设置页底部断言语义树不含 `DEFAULT_SERVER_URL` 的 host；`:320-326` 的 `selectOtherServer()` 在默认态下先点 `auth_server_other` 并等待 `auth_server` 出现，再执行原有可见性/纵向顺序断言（`fivePagesNoClippingAtThreeFontScales` 在 `:221` 前调用）。焦点顺序、contentDescription、48dp 触控目标与节点顺序断言均未放宽。
   - `mobile-android/app/src/androidTest/java/app/mosaic/tasks/SearchInstrumentedTest.kt:41-56`：登录检测从 `auth_server` 改为 `auth_server_default`/`tasks_search`；确认需要登录后先点 `auth_server_other`、等待地址输入框再填 `http://127.0.0.1:5080`。
-  - 复核复跑：`AccessibilityInstrumentedTest` 6 项 + `ServerChoiceInstrumentedTest` 1 项，合计 7/7 通过（`tests="7" failures="0" errors="0"`），原始输出 `D:\Code\Mosaic\.graph\evidence\N32\accept-recheck.log`。
+  - 复核复跑（P2 修复后）：`ServerChoiceInstrumentedTest` 1 项 + `PairingDeepLinkInstrumentedTest` 2 项 + `AccessibilityInstrumentedTest` 6 项，合计 9/9 通过（`tests="9" failures="0" errors="0"`），原始输出 `D:\Code\Mosaic\.graph\evidence\N32\accept-recheck.log`（完整日志 `accept-recheck2.log`）。
+  - 域名复查：`grep -rn "mosaic.bansonic.top" mobile-android/app/src/main/res` 为空；`app/src/main` 的 Kotlin/XML（Manifest 除外）为空；仅 `app/build.gradle.kts:10,15` 的注释与默认值包含正式域名。语义树 `official-deeplink-ui.xml`、`settings-about-ui.xml` 各 0 处命中。
+  - 截图（1080×1920）：`official-deeplink.png`（官方深链进配对页，默认服务器选中、无地址输入、无域名）、`settings-about.png`（设置页“关于”仅版本/同步协议/服务器=本机，无域名）。
   - `SearchInstrumentedTest` 依赖本机 M1 服务端（`http://127.0.0.1:5080`、`adb reverse`）与预置任务“准备本周演示”“Alpha release checklist”；本次复核环境该端口无监听（`curl` 返回 000、`adb reverse --list` 为空），未执行该项，代码适配同 `signInM1()` 前置。
 
 ### 回滚
