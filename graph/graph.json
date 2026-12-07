@@ -2223,7 +2223,7 @@
       "id": "N28",
       "title": "官网宣传与下载页",
       "type": "task",
-      "status": "check",
+      "status": "doing",
       "goal": "交付可独立托管的 Mosaic 官网静态页面，展示产品价值、功能分区、桌面与 Android 下载入口、版本与校验信息、安装步骤与常见问题。",
       "contract": "1. 新建 website/ 独立静态站点：index.html、assets/site.css、assets/site.js、assets/icon.svg、assets/og.svg、check-site.mjs、README.md；无构建步骤，无外部 CDN、字体或脚本依赖，双击 index.html 或任意静态服务器可直接打开。\n2. 首屏含品牌主张与双端下载：Windows MSI 指向 https://github.com/soehi/Mosaic/releases/latest，Android APK 指向 https://mosaic.bansonic.top/device/mobile.apk；附手机配对页 https://mosaic.bansonic.top/device/mobile 与 GitHub 仓库链接。版本展示桌面 0.19.26、Android 0.4.4；页面尝试读取同源 /device/release.json 覆盖 Android 版本与 SHA-256，file:// 或请求失败时回退静态值且不报错。\n3. 功能分区覆盖任务、速览、悬浮窗、多端同步（含断流补同步）、本地优先与备份、主题与无障碍；安装步骤与系统要求取自 README（Windows 10 2004/Windows 11 x64，MSI 自带 .NET 运行时不需 SDK）。\n4. 视觉采用暖白/琥珀/墨色品牌配色与自绘 CSS 界面示意（任务列表、速览、手机 2×4 小组件），不依赖截图文件；桌面与手机布局各自成立。\n5. 响应式：≥1024px 双栏 hero，768–1023 单栏，<768 手机单列；导航在窄屏可折叠，触控目标≥44px；支持 prefers-color-scheme 深色与 prefers-reduced-motion。\n6. 无障碍：语义化 landmark、唯一 h1、键盘可达、下载链接有明确可读名称、图标 aria-hidden 或带替代文本、正文对比度≥4.5:1。\n7. check-site.mjs 为零依赖 Node 20 校验：必需文件存在、HTML 只引用本地 assets、下载链接与版本号存在、CSS 含响应式断点与深色媒体查询、JS 语法通过 node --check、README 含预览与独立托管说明；输出 site-checks: N passed，失败退出码 1。\n8. README.md 写明本地预览命令、Nginx/Caddy 静态托管方式、服务端 /download 托管方式与回滚（删除 website/ 即还原）。",
       "files": [
@@ -2241,7 +2241,7 @@
       ],
       "accept": "node website/check-site.mjs",
       "commit": "",
-      "note": "执行代理产出（sonnet）已集成到 graph/N28，提交 d0467bd；待独立复核。",
+      "note": "返工：修复证书指纹、配对说明、OG 元数据与校验脚本。",
       "parent": "DELIVERY-METADATA"
     },
     {
@@ -2373,7 +2373,7 @@
       "id": "N33",
       "title": "桌面会话列表折叠",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "减少账户页已登录会话的默认显示条数：默认 3 条、当前设备优先，提供查看全部/收起，并保持撤销与刷新行为。",
       "contract": "1. 账户页「已登录会话」默认最多显示 3 条：当前设备排第一，其余按 LastSeenAtUtc 倒序，保持同时间稳定顺序；完整列表仍保留在 Sessions，HasSessions/HasBoundMobile/撤销全部会话基于完整列表。\n2. AccountViewModel 增加 VisibleSessions、HasMoreSessions、ShowAllSessions、ToggleSessionsCommand、SessionsToggleLabel：总数 ≤3 时按钮隐藏；超过 3 条时显示“查看全部会话（N）”，展开后显示全部并变为“收起会话”。中英文资源同步新增。\n3. AccountView.xaml 的 ItemsControl 改绑 VisibleSessions；在刷新/登出其他设备按钮同一 WrapPanel 加入折叠按钮，AutomationId 为 SessionsToggleButton，最小高度 36，键盘可达，不用固定颜色。\n4. 刷新列表后保持当前展开状态；条目数降到 ≤3 时自动回到收起且隐藏按钮；签出、切换账号或页面关闭后重置为收起。\n5. 折叠状态下撤销某条会话：VisibleSessions 自动补足到 3 条（若还有更多），按钮计数同步；展开状态下撤销保持展开。\n6. 会话条目本身的设备名、平台、最近活跃、当前设备标记与撤销按钮不变；不新增服务端请求，不修改 ListSessions/RevokeSession 契约。\n7. AccountViewModelTests 新增/更新：8 条会话默认 VisibleSessions=3、HasMoreSessions=true、按钮文案含总数；展开后 8 条、文案为收起；收起后再展开；撤销一条后计数与可见条数正确；切换到 ≤3 条时按钮隐藏；账号切换重置收起；当前设备始终排第一。\n8. 更新 docs/implementation-status.md：根因位置（AccountView.xaml:287 直接绑定全部 Sessions）、逐文件改动位置、验收命令与结果、回滚（还原上述文件）。\n9. 如能在本机登录测试账号，则用真实账户页截取折叠态与展开态各一张保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N33；无法登录时在交付中说明未截图，不得伪造。",
       "files": [
@@ -2387,15 +2387,15 @@
       "readonly": [],
       "deps": [],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release --filter \"FullyQualifiedName~AccountViewModelTests\"",
-      "commit": "",
-      "note": "复核·N33（opus）复核中。",
+      "commit": "f9427b4",
+      "note": "复核·N33 PASS；提交 3bba1ba 重放为 47f6279，文档校正 f9427b4（53/53）。",
       "parent": "WINDOWS"
     },
     {
       "id": "N34",
       "title": "安卓自适应应用图标",
       "type": "task",
-      "status": "todo",
+      "status": "doing",
       "goal": "为原生 Android 补齐并优化启动图标：Mosaic 马赛克母题的自适应图标、圆形图标与 Android 13 单色主题图标，替换当前系统默认图标。",
       "contract": "1. 新增自适应启动图标：`res/mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml`，background 指向 `@drawable/ic_launcher_background`，foreground 指向 `@drawable/ic_launcher_foreground`，monochrome 指向 `@drawable/ic_launcher_monochrome`；minSdk 26，无需旧版 PNG，但 AndroidManifest 必须补 `android:icon=\"@mipmap/ic_launcher\"` 与 `android:roundIcon=\"@mipmap/ic_launcher_round\"`。\n2. 设计采用 Mosaic 马赛克母题：深紫底 `#5B4B8A`（应用 primary），4 块奶油色 `#FFF8EE` 圆角瓷砖拼成 2×2，其中一块为琥珀色 `#FFB85C`（tertiary）作为焦点；无文字、无字母、无细线，48dp 下仍可辨识。所有前景元素落在 108dp 画布的 66dp 直径安全圆内。\n3. foreground 为 VectorDrawable（108×108 viewport，元素居中），background 为纯色/简单矢量，monochrome 为同一瓷砖轮廓的单色 alpha 剪影，供 Android 13+ 主题图标使用。\n4. 不修改应用主色、主题、启动页逻辑；不改 applicationId、签名、label 或 widget 图标。新增颜色写入既有 `res/values/colors.xml`，命名 `ic_launcher_background`、`ic_launcher_tile`、`ic_launcher_accent`。\n5. 新增 `AppIconInstrumentedTest`：`applicationInfo.icon` 非 0；`PackageManager.getActivityIcon(MainActivity)` 可加载且 intrinsic 尺寸 >0；`applicationInfo.roundIcon` 非 0；API 26+ 下 `ic_launcher` 能解析为 AdaptiveIconDrawable 且 foreground/background 非空；测试不依赖登录与网络。\n6. `aapt2 dump badging app/build/outputs/apk/debug/app-debug.apk` 输出必须含 application-icon-160/240/320/480/640 与 `application: label='Mosaic'`，且不再出现默认图标缺失告警。\n7. 生成 512×512 PNG 商店预览与 48dp 小尺寸预览各一张，保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N34；预览必须由与 VectorDrawable 相同的形状/颜色绘制（可用等价的 SVG/HTML 渲染），不得另画一套设计。截图另含一张模拟器桌面实际图标（若启动器可用）。\n8. 更新 docs/implementation-status.md：根因位置（AndroidManifest.xml:9 附近 application 未声明 icon/roundIcon）、逐文件改动、验收命令与结果、回滚（还原 manifest 与新增资源）。",
       "files": [
@@ -2415,7 +2415,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AppIconInstrumentedTest",
       "commit": "",
-      "note": "",
+      "note": "执行代理：执行·N34（sonnet）；开始自适应图标。",
       "parent": "ANDROID-M4-UI"
     }
   ]
