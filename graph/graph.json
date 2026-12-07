@@ -2249,7 +2249,7 @@
       "id": "N29",
       "title": "服务端托管官网下载页",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "把 website/ 静态站点嵌入服务端并在 https://mosaic.bansonic.top/download 提供，同时暴露只读发布清单端点供页面显示版本与校验值。",
       "contract": "1. 新增 Site/WebsiteEndpoints.cs：GET /download 与 /download/ 返回 website/index.html；GET /download/assets/{file} 返回对应 CSS/JS/SVG，Content-Type 正确（text/html; charset=utf-8、text/css、text/javascript、image/svg+xml），未知资源 404；索引页 Cache-Control: no-cache，assets 为 public,max-age=3600；不注册任何会吞掉既有路由的 catch-all。\n2. 站点以嵌入资源打包：server/src/Mosaic.Server/Mosaic.Server.csproj 增加 website/index.html 与 website/assets/** 的 EmbeddedResource（LogicalName site/index.html、site/assets/...），运行时按资源名读取，不依赖文件系统路径；根 Dockerfile 与 server/Dockerfile 在 dotnet restore 前增加 COPY website/ /website/（构建目录内 csproj 到站点根为 /website，注意 WORKDIR /src 下的路径层级）。\n3. 新增 GET /device/release.json（无鉴权，仅当 release 已加载）：返回 JSON {package, apk, sha256, certificateSha256}；MobileRelease 记录增加 ApkFileName 与 Sha256 字段并由 Load 填充；release 未加载时 404。\n4. 根 / 的 JSON 增加 download: \"/download\" 字段，name/service/health 三字段语义与取值不变。\n5. WebsiteTests：/download 200 且 text/html 含 \"Mosaic\"；/download/assets/site.css 200 且 text/css；/download/assets/missing.css 404；/device/release.json 字段与测试清单一致；/ 仍返回 mosaic-server 且含 download 字段；全部走真实 CreateAsync 主机（TestServerHost.StartAsync）。\n6. 服务端版本从 0.1.12 升到 0.1.13（server/Directory.Build.props），更新 docs/implementation-status.md（根因位置、改动位置、验收命令与结果）、docs/server-implementation-status.md（新增 0.1.13 节点小节：接口、根因、改动位置、验收、回滚）与 docs/arch.md 的站点入口一句；不改 deploy/release.json 既有字段语义，不改桌面与 Android 客户端。\n7. 验收测试项目：server/tests/Mosaic.Server.Tests；只跑 WebsiteTests 定向过滤器。",
       "files": [
@@ -2272,7 +2272,7 @@
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter \"FullyQualifiedName~WebsiteTests\"",
       "commit": "",
-      "note": "执行代理：执行·N29（sonnet）；开始服务端 /download 托管。",
+      "note": "复核·N29（opus）复核中。",
       "parent": "N28"
     },
     {
@@ -2344,7 +2344,7 @@
       "id": "N32",
       "title": "安卓服务器默认项选择",
       "type": "task",
-      "status": "align",
+      "status": "todo",
       "goal": "把登录与配对页的服务器地址输入改为“默认服务器/其他服务器”二选一：默认内置正式服务器且不显示域名，仅自定义时显示地址输入。",
       "contract": "1. `app/build.gradle.kts` 新增 `buildConfigField(\"String\",\"DEFAULT_SERVER_URL\",\"\\\"https://$pairingHost/\\\"\")`，作为内置默认服务器地址；界面任何位置不得直接显示该域名。保留 `SUGGESTED_SERVER` 行为不变。\n2. 登录状态新增服务器选择 `ServerChoice { DEFAULT, OTHER }`。首次启动、lastServer 为空、或 lastServer 规范化后等于默认地址时选 DEFAULT；lastServer 为其他地址时选 OTHER 并预填该地址。提交登录/注册/找回时 DEFAULT 使用 `BuildConfig.DEFAULT_SERVER_URL`，OTHER 必须通过既有 `ServerAddress.normalize` 校验，失败显示 `error_server_invalid`，不得发起连接。\n3. `AuthScreen` 用 `SingleChoiceSegmentedButtonRow` 替换服务器地址输入框：两项文案仅为“默认服务器”“其他服务器”，testTag 分别为 `auth_server_default`、`auth_server_other`；只有 OTHER 显示地址输入框（testTag 保持 `auth_server`）与其 HTTPS 帮助文案。DEFAULT 的辅助说明为“使用内置的 Mosaic 服务器”，不出现域名。选择切换时清空错误，已输入的邮箱/密码保留。\n4. `PairingScreen` 同样使用“默认服务器 / 其他服务器”两项；默认项使用内置地址且不显示域名；扫码/深链带来的自定义服务器选中 OTHER 并预填地址；手动配对提交校验与既有行为一致。\n5. 设置页与账户页的服务器展示：地址规范化后等于默认地址时显示“默认服务器”，其他地址显示原 URL；本机模式仍显示“本机”。\n6. 文本与无障碍：两张选项按钮均可聚焦、选中态有语义；输入框 label 为“服务器地址”；新增中英文字符串；页面语义树中不得出现默认域名文本。\n7. 新增 `ServerChoiceInstrumentedTest`：首启默认选中“默认服务器”且无 `auth_server` 输入框、语义树无域名；切换“其他服务器”后输入框出现且空地址提交报 `error_server_invalid`；输入 `http://127.0.0.1:5080/` 后重启应用仍选“其他服务器”并预填；切回默认后不显示输入框。另加纯函数单测覆盖 DEFAULT/OTHER/无效地址解析。\n8. 更新 `LoginSyncInstrumentedTest.signInM1()`：在输入 `127.0.0.1` 前先选择“其他服务器”，避免默认项吞掉自定义地址。\n9. 更新 `docs/implementation-status.md`：根因位置、逐文件改动位置、验收命令与结果、回滚（还原上述文件）。\n10. 验收截图保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N32：默认服务器选中态、其他服务器输入态各一张（1080×1920）。",
       "files": [
@@ -2368,7 +2368,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.ServerChoiceInstrumentedTest",
       "commit": "",
-      "note": "失效：上游 [N31] 契约变更（节点更新（files））；路径 N31→N32；待对齐后再排。",
+      "note": "N31 已完成。",
       "parent": "N31"
     },
     {
@@ -2419,6 +2419,27 @@
       "commit": "e7ad83c",
       "note": "复核·N34 PASS；提交 e7ad83c（图标 + 文档校正），3/3 设备测试。",
       "parent": "ANDROID-M4-UI"
+    },
+    {
+      "id": "N35",
+      "title": "桌面同步墓碑崩溃修复",
+      "type": "task",
+      "status": "doing",
+      "goal": "修复服务端墓碑记录导致桌面同步整体失败（KeyNotFoundException → STORAGE_UNAVAILABLE），恢复任务完成状态落地与备份上传可用；补墓碑与 IsBusy 回归测试。",
+      "contract": "1. 根因修复：`SqliteTaskSyncRepository.ApplyCoreAsync` 的本地行查询目前是 `SELECT server_revision,payload_json FROM task_sync_state`，但 :327 读取 `local[0].Int64(\"deleted\")`；任何服务端墓碑记录（`record.Deleted=true`）遇到本地已同步行就抛 `KeyNotFoundException`，DatabaseWorker 转成 STORAGE_UNAVAILABLE，整页变更回滚。查询改为同时读取 `deleted`，并新增回归测试证明不再抛异常。\n2. 墓碑语义修正：增量同步收到服务端墓碑且本地无待发 outbox 时，删除本地任务与投影（同步正常落地对端删除）；本地存在待发 outbox 时沿用现有冲突流程（`sync_conflicts` 可见，不静默丢弃本地编辑）。快照/备份重建中的墓碑仅在本地有 pending outbox 时保留该任务，其余照常删除。不得再用“本地未删除”作为跳过条件。\n3. `SyncService.RunAsync` 的 `finally` 增加兜底：若 `_status.IsRunning` 仍为 true（未预期异常逃逸），发布 `IsRunning=false` 并置 `LastError=STORAGE_UNAVAILABLE`，保证上传/恢复按钮不会因 IsBusy 卡死；正常成功/失败路径不重复发布。异常仍向上抛给既有调用方，不吞掉。\n4. 测试：\n   - 存储层：已同步任务收到增量墓碑 → 任务被删除、同步成功；\n   - 已同步任务收到墓碑且有待发编辑 → 进入冲突、任务保留、无异常；\n   - 快照重建含墓碑 + pending → pending 任务保留；无 pending → 删除；\n   - 复现原始崩溃：本地行有 server_revision>0、deleted=0，应用墓碑不再抛 KeyNotFoundException；\n   - 同步层：注入抛异常的存储/传输后，`State.IsBusy=false`，异常不被吞。\n5. 更新 docs/implementation-status.md：根因位置 `SqliteTaskSyncRepository.cs:322/:327`（cb321694 移除 task_version 时误删 deleted 列）、改动位置、验收命令与结果、回滚。\n6. 不改同步协议、服务器、Android、数据库 schema；只改桌面存储/同步与测试。",
+      "files": [
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [],
+      "accept": "dotnet test tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Release --filter \"FullyQualifiedName~SyncV2PersistenceTests\" && dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Release --filter \"FullyQualifiedName~SyncV2ServiceTests\"",
+      "commit": "",
+      "note": "执行代理：执行·N35（sonnet）；修复墓碑查询与 IsBusy 兜底。",
+      "parent": "WINDOWS"
     }
   ]
 }
