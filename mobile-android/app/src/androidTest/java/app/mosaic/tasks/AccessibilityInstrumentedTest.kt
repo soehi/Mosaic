@@ -218,6 +218,7 @@ class AccessibilityInstrumentedTest {
         renderShell()
         for (scale in listOf(1.0f, 1.3f, 2.0f)) {
             show("login", scale)
+            selectOtherServer()
             assertVisible("auth_server", "auth_email", "auth_password", "auth_submit")
             assertVerticalOrder("auth_server", "auth_email", "auth_password", "auth_submit")
 
@@ -298,6 +299,18 @@ class AccessibilityInstrumentedTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    /**
+     * 登录页默认使用内置正式服务器，`auth_server` 输入框只在「其他服务器」下存在。
+     * 需要校验地址字段的用例先切到「其他服务器」；切换是幂等的，多次 show 后可重复调用。
+     */
+    private fun selectOtherServer() {
+        if (compose.onAllNodesWithTag("auth_server").fetchSemanticsNodes().isNotEmpty()) return
+        compose.onNodeWithTag("auth_server_other").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag("auth_server").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun show(screen: String, scale: Float) {

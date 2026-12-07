@@ -40,11 +40,15 @@ class SearchInstrumentedTest {
 
     private fun signInIfNeeded() {
         compose.waitUntil(timeoutMillis = 20_000) {
-            compose.onAllNodesWithTag("auth_server").fetchSemanticsNodes().isNotEmpty() ||
+            compose.onAllNodesWithTag("auth_server_default").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithTag("tasks_search").fetchSemanticsNodes().isNotEmpty()
         }
-        val needsSignIn = compose.onAllNodesWithTag("auth_server").fetchSemanticsNodes().isNotEmpty()
-        if (!needsSignIn) return
+        if (compose.onAllNodesWithTag("tasks_search").fetchSemanticsNodes().isNotEmpty()) return
+        // 登录页默认使用内置正式服务器；测试服务端先切到「其他服务器」。
+        compose.onNodeWithTag("auth_server_other").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag("auth_server").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithTag("auth_server").performTextReplacement("http://127.0.0.1:5080")
         compose.onNodeWithTag("auth_email").performTextReplacement("m1@example.com")
         compose.onNodeWithTag("auth_password").performTextReplacement("Mosaic-M1-Password")

@@ -29,7 +29,11 @@
 - `cd mobile-android && ANDROID_HOME=D:/Android/Sdk ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest --tests "app.mosaic.tasks.ui.auth.ServerChoiceTest"`：`BUILD SUCCESSFUL`；单测 `tests=7 failures=0 errors=0 skipped=0`。
 - `adb shell pm clear app.mosaic.tasks.debug` 后在 MosaicAcceptance35（Android 15 / SDK 35，1080×1920 / 480dpi / font_scale 1.0）执行 `./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.ServerChoiceInstrumentedTest`：`tests=1 failures=0 errors=0 skipped=0`，用例 `defaultServerIsSelectedAndOtherServerValidatesAndPersists` 通过。原始输出 `D:\Code\Mosaic\.graph\evidence\N32\accept.log`。
 - 截图（1080×1920）：`D:\Code\Mosaic\.graph\evidence\N32\default-server.png`（默认服务器选中，仅“使用内置的 Mosaic 服务器。”，无域名）、`D:\Code\Mosaic\.graph\evidence\N32\other-server.png`（其他服务器选中，显示地址输入框与 HTTPS 帮助，无域名）。
-- 已知影响（不在 N32 可写范围，需后续节点同步）：`AccessibilityInstrumentedTest.kt:221-222` 仍断言登录页存在 `auth_server`，`SearchInstrumentedTest.kt:43-48` 仍靠 `auth_server` 判断是否登录；两者在默认态下需先点 `auth_server_other` 再取输入框，否则会在登录页断言/超时。N32 未修改这两个文件。
+- 既有测试适配（复核补齐）：
+  - `mobile-android/app/src/androidTest/java/app/mosaic/tasks/AccessibilityInstrumentedTest.kt:305-315` 新增 `selectOtherServer()`：默认态下先点 `auth_server_other` 并等待 `auth_server` 出现，再执行原有的可见性/纵向顺序断言；`fivePagesNoClippingAtThreeFontScales` 在 `show("login", scale)` 后调用（`:221` 前）。焦点顺序、contentDescription、48dp 触控目标与节点顺序断言均未放宽。
+  - `mobile-android/app/src/androidTest/java/app/mosaic/tasks/SearchInstrumentedTest.kt:41-56`：登录检测从 `auth_server` 改为 `auth_server_default`/`tasks_search`；确认需要登录后先点 `auth_server_other`、等待地址输入框再填 `http://127.0.0.1:5080`。
+  - 复核复跑：`AccessibilityInstrumentedTest` 6 项 + `ServerChoiceInstrumentedTest` 1 项，合计 7/7 通过（`tests="7" failures="0" errors="0"`），原始输出 `D:\Code\Mosaic\.graph\evidence\N32\accept-recheck.log`。
+  - `SearchInstrumentedTest` 依赖本机 M1 服务端（`http://127.0.0.1:5080`、`adb reverse`）与预置任务“准备本周演示”“Alpha release checklist”；本次复核环境该端口无监听（`curl` 返回 000、`adb reverse --list` 为空），未执行该项，代码适配同 `signInM1()` 前置。
 
 ### 回滚
 
