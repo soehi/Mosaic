@@ -2140,6 +2140,84 @@
       "commit": "0eb0eb6",
       "note": "复核·N23（opus，基准 ab550d6）通过：6 条契约全过；TaskWidgetSizing 纯函数、onUpdate/onAppWidgetOptionsChanged/refresh 三路径均套用；单测 7/7、仪表 110/180dp 两用例在 MosaicAcceptance35 实跑通过；仅 8 个允许文件。证据 .graph/evidence/N23/。",
       "parent": "ANDROID-M4-WIDGET"
+    },
+    {
+      "id": "N24",
+      "title": "服务端同步状态标记接口",
+      "type": "task",
+      "status": "done",
+      "goal": "提供账号级最新 epoch/cursor 的轻量查询，作为离线端上线时的待同步标记，不返回任务数据。",
+      "contract": "1. 新增 GET /v1/sync/state，Authorization: Bearer 必填；返回 200 {\"protocol\":2,\"epoch\":\"<32hex>\",\"cursor\":\"<十进制字符串>\",\"lastChangeAtUtc\":\"<ISO8601 或 null>\"}，不包含任何任务/附件 payload，不做快照。\n2. 未认证返回 401；无同步状态（新账号）返回 epoch 为空字符串或 null 且 cursor=\"0\"（在 README 写明选择），不得抛 500。\n3. cursor 与 /v1/sync/pull、回执里的 ackCursor 同源（账号最新 revision），epoch 与 hello 帧一致；服务端每次成功提交后该值即前进，不额外持久化队列表。\n4. 端点只读、幂等；对同一账号连续调用返回相同值，不产生副作用；单次查询只做一次元数据读取，不扫描任务表。\n5. 补充 server/README.md 的端点与错误码说明；服务端其余接口不变。",
+      "files": [
+        "server/src/Mosaic.Server/Sync/SyncEndpoints.cs",
+        "server/src/Mosaic.Server/Sync/SyncService.cs",
+        "server/tests/Mosaic.Server.Tests/SyncV2Tests.cs",
+        "server/README.md"
+      ],
+      "readonly": [
+        "server/src/Mosaic.Server/Sync/SyncStreamHub.cs",
+        "server/src/Mosaic.Server/Sync/V2State.cs"
+      ],
+      "deps": [
+        "N5"
+      ],
+      "accept": "dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter \"FullyQualifiedName~SyncV2Tests\"（新增状态端点用例：认证/未认证、空状态、cursor 与 pull 一致、提交后前进），退出码 0",
+      "commit": "dfb80f855701f10095688b2e7e12a8dbdfd9d7c9",
+      "note": "复核·N24（opus，基准 da06dad）通过：6 项契约全过；SyncV2Tests 33/33、新增 Sync_state_ 5/5；只改 4 个允许文件。证据 .graph/evidence/N24/。",
+      "parent": "N5"
+    },
+    {
+      "id": "N25",
+      "title": "桌面端断流补同步",
+      "type": "task",
+      "status": "align",
+      "goal": "WebSocket 未连通时以低成本轮询服务端状态标记，落后即执行先推后拉的完整同步；连接建立/重连立即补一次。",
+      "contract": "1. ISyncTransport 新增 GetStateAsync（默认实现返回 CapabilityUnavailable，保证既有 fake 不破），HttpSyncTransport 实现 GET /v1/sync/state 并把 epoch/cursor/lastChangeAtUtc 映射为 SyncState 记录。\n2. SyncModule：WebSocket 未连接（未 hello 或断线重连等待中）时每 30 秒（可配置，测试可注入）查询一次状态；epoch 变化或服务端 cursor 大于本地 cursor 时调用 SynchronizeAsync；状态未变化不发任何同步请求；查询失败按既有退避，不记录为同步失败、不影响手动同步。\n3. hello 成功与重连补同步路径沿用现有逻辑并同样以状态标记判定，确保「WS 连上即完整同步（先推 outbox 再拉）」。\n4. 轮询只在已登录且有同步配置时运行；登出/退出时停止；不新增线程泄漏，测试用 ManualTimeProvider。\n5. 不改服务端、不改同步协议帧、不改 Android；不改变手动同步与冲突处理。",
+      "files": [
+        "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
+        "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "tests/Mosaic.Sync.Core.Tests/Fakes.cs"
+      ],
+      "readonly": [
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/GuardedSyncApi.cs"
+      ],
+      "deps": [
+        "N24"
+      ],
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Release（新增：未连接时状态前进触发一次同步、状态不变不触发、失败退避后重试、登出停止轮询），退出码 0",
+      "commit": "",
+      "note": "",
+      "parent": "N24"
+    },
+    {
+      "id": "N26",
+      "title": "Android 前台断流补同步",
+      "type": "task",
+      "status": "align",
+      "goal": "原生 Android 前台且 WebSocket 未连通时轮询服务端状态标记，落后即先推 outbox 再拉取；连接建立/重连立即补一次。",
+      "contract": "1. 同步网关新增 getState()：GET /v1/sync/state，解析 protocol/epoch/cursor/lastChangeAtUtc；401 复用现有会话失效处理，网络失败返回可重试错误。\n2. SyncStream 控制器在前台且流未连通（连接中/退避等待）时每 30 秒查询一次状态；epoch 变化或 cursor 大于本地游标时触发 syncRunner.run()（先推 outbox 再拉），状态未变化不触发。\n3. 流建立 hello 与重连成功后立即按状态判定补一次完整同步；后台仍由 PeriodicSyncWorker 负责，不在后台起轮询。\n4. 登出/切换账号/手动模式时停止轮询并取消协程；失败按现有退避，不弹错误提示，不崩溃。\n5. 不改服务端、不改 WebSocket 帧格式、不改桌面端、不改 PeriodicSyncWorker 调度间隔。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncContracts.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SessionSyncGateway.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncStream.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
+        "mobile-android/core/src/test/java/app/mosaic/tasks/core/sync/SyncEngineTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/SyncStreamInstrumentedTest.kt"
+      ],
+      "readonly": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/sync/PeriodicSyncWorker.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncRunner.kt"
+      ],
+      "deps": [
+        "N24"
+      ],
+      "accept": "cd mobile-android && ./gradlew.bat :core:testDebugUnitTest 与 ./gradlew.bat :app:assembleDebugAndroidTest 成功（新增状态前进触发一次 run、未变化不触发、登出停止轮询的用例）",
+      "commit": "",
+      "note": "",
+      "parent": "N24"
     }
   ]
 }
