@@ -34,6 +34,46 @@
 
 - 还原 `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs` 的 `ApplyCoreAsync` 查询与墓碑分支、`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 的 `finally` 兜底，并删除上述两个测试文件里的 8 条新增用例；无数据库迁移、无配置变更，旧数据目录与已安装版本不受影响（回滚后墓碑崩溃会重现）。
 
+## 官网下载页嵌入服务端与只读发布清单（N29 / 服务端 0.1.13，2026-12-07）
+
+### 根因位置
+
+- `server/src/Mosaic.Server/ServerApplication.cs:144`（基线）只映射账户、设备、备份、附件、同步、管理与健康端点，没有站点入口；N28 产出的 `website/` 是独立静态目录，线上 `https://mosaic.bansonic.top/download` 只能靠反向代理另行挂载，站点与服务器发布事实脱节。
+- `server/src/Mosaic.Server/Auth/DeviceEndpoints.cs:134-140`（基线）根路径 JSON 只有 `name`、`service`、`health`，调用方无从得知下载页入口。
+- `server/src/Mosaic.Server/Auth/MobileRelease.cs:6`（基线）的 `MobileRelease` 记录只有 `Origin`、`ApkPath`、`CertificateSha256`，没有可公开的 APK 文件名与 SHA-256；`website/assets/site.js:225` 会请求同源 `/device/release.json`，但服务端从未实现该端点，页面只能一直使用内置回退值。
+- `server/src/Mosaic.Server/Mosaic.Server.csproj` 未把 `website/` 打进程序集；两个 Dockerfile 的构建目录是 `/src`，缺少站点文件时 csproj 的 `..\..\..\website`（从 `/src/src/Mosaic.Server` 解析为 `/website`）在容器里为空，构建会直接失败或产物不含页面。
+
+### 改动位置
+
+- 新增 `server/src/Mosaic.Server/Site/WebsiteEndpoints.cs`：`MapWebsiteEndpoints`（`:25`）注册 `GET /download`（`:32`，路由本身兼容 `/download/`）与 `GET /download/assets/{file}`（`:33`）；`ServeIndex` 读取嵌入资源 `site/index.html`，输出 `text/html; charset=utf-8` 与 `Cache-Control: no-cache`；`ServeAsset` 只接受 `.css`/`.js`/`.svg`/`.png`，分别输出 `text/css`、`text/javascript`、`image/svg+xml`、`image/png` 与 `Cache-Control: public,max-age=3600`，含路径分隔符、`..` 或未知扩展名/缺失资源返回 404；`ReadResource` 通过 `Assembly.GetManifestResourceStream` 读取，不依赖文件系统。未注册 catch-all。
+- `server/src/Mosaic.Server/Mosaic.Server.csproj:13-20`：新增 `EmbeddedResource`，`index.html` 逻辑名 `site/index.html`，`assets/**/*` 逻辑名 `site/assets/%(RecursiveDir)%(Filename)%(Extension)`；相对路径为项目目录向上三级到仓库根 `website/`。
+- 根 `Dockerfile:12`、`server/Dockerfile:10`：在 `dotnet restore` 前增加 `COPY website/ /website/`，保持原有层顺序；两处构建目录均为 `/src`，站点落点为 `/website`，与 csproj 相对路径一致。
+- `server/src/Mosaic.Server/Auth/MobileRelease.cs:6-11`：记录增加 `ApkFileName` 与 `Sha256`；`:49` 由 `Load` 填充（`Path.GetFileName(apkPath)` 只保留文件名，`manifest.Sha256` 原值），`CertificateSha256` 继续保存带冒号的指纹供 assetlinks 使用。
+- `server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs:64-79`：新增无鉴权 `GET /device/release.json`，仅当 `release` 非空时返回 `{package, apk, sha256, certificateSha256}`（证书去掉冒号为 64 位十六进制，与 `site.js` 的格式判断一致），未加载发布清单时 404；响应不包含 APK 路径、Origin 或其他内部值。
+- `server/src/Mosaic.Server/Auth/DeviceEndpoints.cs:139`：根 `/` JSON 增加 `download: "/download"`；`name`、`service`、`health` 语义与取值不变。
+- `server/src/Mosaic.Server/ServerApplication.cs:151`：在既有端点之后挂载 `MapWebsiteEndpoints()`。
+- `server/Directory.Build.props:12`：服务端版本 `0.1.12` → `0.1.13`。
+- 新增 `server/tests/Mosaic.Server.Tests/WebsiteTests.cs`：7 条用例走真实 `TestServerHost.StartAsync`，覆盖 `/download` 与 `/download/` 的 HTML/`Mosaic` 文本、`site.css` 的 `text/css`、缺失资源 404、公开清单字段与无清单 404、根 JSON 的 `mosaic-server` 与 `download`。
+- `deploy/release.json`、`website/`、桌面端与 Android 端未改动。
+
+### 验收命令与结果
+
+- `dotnet build server/src/Mosaic.Server/Mosaic.Server.csproj -c Release`：0 警告 0 错误，退出码 0。
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter "FullyQualifiedName~WebsiteTests"`：7/7 通过，退出码 0。
+- 本机真实进程（`dotnet server/src/Mosaic.Server/bin/Release/net10.0/Mosaic.Server.dll --urls http://127.0.0.1:5099`，临时 `MOSAIC_DATA_DIR`、`MOSAIC_PUBLIC_URL=https://mosaic.test`、临时清单）`curl` 实测：
+  - `GET /download` → 200，`Content-Type: text/html; charset=utf-8`，`Cache-Control: no-cache`，正文含 `Mosaic`；`GET /download/` → 200 且字节一致。
+  - `GET /download/assets/site.css` → 200，`text/css`，`Cache-Control: public,max-age=3600`；`site.js` → 200 `text/javascript`；`icon.svg` → 200 `image/svg+xml`；`og.png` → 200 `image/png`。
+  - `GET /download/assets/missing.css` → 404。
+  - `GET /device/release.json` → 200，`{"package":"app.mosaic.tasks","apk":"test.apk","sha256":"DC48EF04…7656272","certificateSha256":"AAAA…AAAA"}`，字段与临时清单一致且不含路径。
+  - `GET /` → 200，`{"name":"Mosaic","service":"mosaic-server","health":"/health","download":"/download"}`；`/health` 版本为 `0.1.13+71031e9…`。
+  - 原始输出：`D:\Code\Mosaic\.graph\evidence\N29\accept.log`（含构建、测试与全部 curl 头/体）。
+- 容器构建本机无 Docker，未实跑；两个 Dockerfile 的复制位置按 `/src/src/Mosaic.Server → /website` 推导，与 csproj 相对路径一致。
+
+### 回滚
+
+- 删除 `server/src/Mosaic.Server/Site/WebsiteEndpoints.cs` 与 `server/tests/Mosaic.Server.Tests/WebsiteTests.cs`；还原 `ServerApplication.cs`、`DeviceEndpoints.cs`、`MobilePairingEndpoints.cs`、`MobileRelease.cs`、`Mosaic.Server.csproj`、两个 `Dockerfile`、`server/Directory.Build.props` 与本文档；服务端回 0.1.12 后 `/download` 与 `/device/release.json` 回到 404。
+- 无数据库迁移、无 schema 变更；`deploy/release.json` 与 `website/` 未动，站点可继续由反代独立托管。Coolify 对上一份成功部署重新 Deploy 即回滚镜像。
+
 ## 手机端启动图标补齐与马赛克自适应图标（2026-12-07，N34）
 
 ### 根因位置
