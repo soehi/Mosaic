@@ -2218,6 +2218,88 @@
       "commit": "bd7d607",
       "note": "复核·N26（opus，基准 0bc24cf）通过：5 条契约全过；core 单测 85/85、assembleDebugAndroidTest 成功；只改 6 个允许文件。非阻断：重连 Opened+hello 各判一次状态可能串行跑两次完整同步（受 scheduler generation 约束，不无界）、hello 内同步查询最长 15s 余量不大、缺 getState 直接测试。证据 .graph/evidence/N26/。",
       "parent": "N24"
+    },
+    {
+      "id": "N28",
+      "title": "官网宣传与下载页",
+      "type": "task",
+      "status": "doing",
+      "goal": "交付可独立托管的 Mosaic 官网静态页面，展示产品价值、功能分区、桌面与 Android 下载入口、版本与校验信息、安装步骤与常见问题。",
+      "contract": "1. 新建 website/ 独立静态站点：index.html、assets/site.css、assets/site.js、assets/icon.svg、assets/og.svg、check-site.mjs、README.md；无构建步骤，无外部 CDN、字体或脚本依赖，双击 index.html 或任意静态服务器可直接打开。\n2. 首屏含品牌主张与双端下载：Windows MSI 指向 https://github.com/soehi/Mosaic/releases/latest，Android APK 指向 https://mosaic.bansonic.top/device/mobile.apk；附手机配对页 https://mosaic.bansonic.top/device/mobile 与 GitHub 仓库链接。版本展示桌面 0.19.26、Android 0.4.4；页面尝试读取同源 /device/release.json 覆盖 Android 版本与 SHA-256，file:// 或请求失败时回退静态值且不报错。\n3. 功能分区覆盖任务、速览、悬浮窗、多端同步（含断流补同步）、本地优先与备份、主题与无障碍；安装步骤与系统要求取自 README（Windows 10 2004/Windows 11 x64，MSI 自带 .NET 运行时不需 SDK）。\n4. 视觉采用暖白/琥珀/墨色品牌配色与自绘 CSS 界面示意（任务列表、速览、手机 2×4 小组件），不依赖截图文件；桌面与手机布局各自成立。\n5. 响应式：≥1024px 双栏 hero，768–1023 单栏，<768 手机单列；导航在窄屏可折叠，触控目标≥44px；支持 prefers-color-scheme 深色与 prefers-reduced-motion。\n6. 无障碍：语义化 landmark、唯一 h1、键盘可达、下载链接有明确可读名称、图标 aria-hidden 或带替代文本、正文对比度≥4.5:1。\n7. check-site.mjs 为零依赖 Node 20 校验：必需文件存在、HTML 只引用本地 assets、下载链接与版本号存在、CSS 含响应式断点与深色媒体查询、JS 语法通过 node --check、README 含预览与独立托管说明；输出 site-checks: N passed，失败退出码 1。\n8. README.md 写明本地预览命令、Nginx/Caddy 静态托管方式、服务端 /download 托管方式与回滚（删除 website/ 即还原）。",
+      "files": [
+        "website/index.html",
+        "website/assets/site.css",
+        "website/assets/site.js",
+        "website/assets/icon.svg",
+        "website/assets/og.svg",
+        "website/check-site.mjs",
+        "website/README.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "DELIVERY-METADATA"
+      ],
+      "accept": "node website/check-site.mjs",
+      "commit": "",
+      "note": "执行代理：执行·N28（sonnet）；开始官网静态站点。",
+      "parent": "DELIVERY-METADATA"
+    },
+    {
+      "id": "N29",
+      "title": "服务端托管官网下载页",
+      "type": "task",
+      "status": "align",
+      "goal": "把 website/ 静态站点嵌入服务端并在 https://mosaic.bansonic.top/download 提供，同时暴露只读发布清单端点供页面显示版本与校验值。",
+      "contract": "1. 新增 Site/WebsiteEndpoints.cs：GET /download 与 /download/ 返回 website/index.html；GET /download/assets/{file} 返回对应 CSS/JS/SVG，Content-Type 正确（text/html; charset=utf-8、text/css、text/javascript、image/svg+xml），未知资源 404；索引页 Cache-Control: no-cache，assets 为 public,max-age=3600；不注册任何会吞掉既有路由的 catch-all。\n2. 站点以嵌入资源打包：server/src/Mosaic.Server/Mosaic.Server.csproj 增加 website/index.html 与 website/assets/** 的 EmbeddedResource（LogicalName site/index.html、site/assets/...），运行时按资源名读取，不依赖文件系统路径；根 Dockerfile 与 server/Dockerfile 在 dotnet restore 前增加 COPY website/ /website/（构建目录内 csproj 到站点根为 /website，注意 WORKDIR /src 下的路径层级）。\n3. 新增 GET /device/release.json（无鉴权，仅当 release 已加载）：返回 JSON {package, apk, sha256, certificateSha256}；MobileRelease 记录增加 ApkFileName 与 Sha256 字段并由 Load 填充；release 未加载时 404。\n4. 根 / 的 JSON 增加 download: \"/download\" 字段，name/service/health 三字段语义与取值不变。\n5. WebsiteTests：/download 200 且 text/html 含 \"Mosaic\"；/download/assets/site.css 200 且 text/css；/download/assets/missing.css 404；/device/release.json 字段与测试清单一致；/ 仍返回 mosaic-server 且含 download 字段；全部走真实 CreateAsync 主机（TestServerHost.StartAsync）。\n6. 服务端版本从 0.1.12 升到 0.1.13（server/Directory.Build.props），更新 docs/implementation-status.md（根因位置、改动位置、验收命令与结果）、docs/server-implementation-status.md（新增 0.1.13 节点小节：接口、根因、改动位置、验收、回滚）与 docs/arch.md 的站点入口一句；不改 deploy/release.json 既有字段语义，不改桌面与 Android 客户端。\n7. 验收测试项目：server/tests/Mosaic.Server.Tests；只跑 WebsiteTests 定向过滤器。",
+      "files": [
+        "server/src/Mosaic.Server/Site/WebsiteEndpoints.cs",
+        "server/src/Mosaic.Server/ServerApplication.cs",
+        "server/src/Mosaic.Server/Auth/MobileRelease.cs",
+        "server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs",
+        "server/src/Mosaic.Server/Mosaic.Server.csproj",
+        "server/tests/Mosaic.Server.Tests/WebsiteTests.cs",
+        "Dockerfile",
+        "server/Dockerfile",
+        "server/Directory.Build.props",
+        "docs/implementation-status.md",
+        "docs/server-implementation-status.md",
+        "docs/arch.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N28"
+      ],
+      "accept": "dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter \"FullyQualifiedName~WebsiteTests\"",
+      "commit": "",
+      "note": "",
+      "parent": "N28"
+    },
+    {
+      "id": "N30",
+      "title": "手机端任务弹窗 UI 优化",
+      "type": "task",
+      "status": "check",
+      "goal": "用 Material 3 Expressive 重构 Android 新建、编辑任务弹窗及配套确认弹窗，提升信息层级、键盘体验与无障碍，同时保持现有回调与测试语义。",
+      "contract": "1. 新建 ui/common/MosaicDialogScaffold.kt：提供 MosaicModalContainer(title, icon, supportingText, onDismiss, actions, content)。可用宽度 <600dp 时使用 ModalBottomSheet（rememberModalBottomSheetState(skipPartiallyExpanded=true)、DragHandle、imePadding、safeDrawing insets），≥600dp 时使用 Dialog + Surface（28dp 圆角、tonalElevation 6dp、宽度上限 560dp）；两种容器共用同一内容与操作栏，关闭按钮 testTag 为 dialog_close 且 contentDescription 使用 action_close。\n2. TaskEditorDialog 的公开签名（heading、initialTitle、initialNotes、onDismiss、onConfirm）保持不变，内部改用 MosaicModalContainer；表单包含图标（新建 AddTask、编辑 EditNote）、标题、辅助说明（本地保存，联网后自动同步）、标题单行自动聚焦、备注 4–8 行；保留 task_editor_title、task_editor_notes、task_editor_confirm 三个既有 testTag，新增 task_editor_dismiss；保存按钮使用 FilledTonalButton，标题空白时禁用。\n3. 键盘与滚动：表单整体 verticalScroll 并 imePadding，底部操作栏随 IME 上移；标题 IME 动作为 Next 跳到备注，备注 IME 动作为 Done，标题非空时触发保存；字体放大到 1.3x 时字段与按钮不重叠。\n4. 视觉：标题 headlineSmall，说明 bodyMedium，字段 OutlinedTextField（16dp 圆角），间距 8/12dp；使用 MaterialTheme.colorScheme 与 MaterialExpressiveTheme 动效，不硬编码颜色、不新增依赖；深色与动态取色下保持一致层次。\n5. DeleteTaskDialog、UiSupport.ConfirmDialog、TasksScreen.OutboxDetailsDialog 改用同一容器；删除主按钮使用 errorContainer/onErrorContainer 色调并带 DeleteOutline 图标，保留 task_delete_confirm 与 outbox_operations 既有 testTag；确认/取消文案与既有行为不变。\n6. 无障碍：对话框标题加 heading() 语义；关闭按钮、图标、操作按钮均有可读名称；触控目标≥48dp；TalkBack 顺序为标题→标题字段→备注→取消→保存；返回键与预测式返回仍关闭且不保存。\n7. 新增 TaskEditorDialogInstrumentedTest：空白标题保存禁用；输入标题后保存回调恰好一次并带标题/备注；编辑模式预填原文；备注 IME Done 保存；关闭按钮与下滑关闭不触发回调；深色主题冒泡渲染。更新 TaskEditorBackInstrumentedTest 适配新容器：返回后草稿保留、再次返回关闭，不再断言横向位移。\n8. 验收机为 MosaicAcceptance35（API 35）。执行前启动模拟器；测试使用真实 Activity + Compose rule，不依赖登录。截图证据：新建弹窗（浅色、深色）与编辑弹窗各一张，保存到 .graph/evidence/N30/。\n9. 更新 docs/implementation-status.md：根因位置（TaskDialogs.kt:38 等）、改动位置（逐文件与符号）、验收命令与结果、回滚（还原上述文件）。",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/common/MosaicDialogScaffold.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/common/UiSupport.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskEditorDialogInstrumentedTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/TaskEditorBackInstrumentedTest.kt",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "ANDROID-M4-UI"
+      ],
+      "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.TaskEditorDialogInstrumentedTest,app.mosaic.tasks.TaskEditorBackInstrumentedTest",
+      "commit": "",
+      "note": "执行代理：执行·N30（sonnet），提交 7eb5c7c + 文案修正 e169f6d；待独立复核。",
+      "parent": "ANDROID-M4-UI"
     }
   ]
 }
