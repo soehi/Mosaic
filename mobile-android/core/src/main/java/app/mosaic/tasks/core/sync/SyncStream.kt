@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -52,6 +53,9 @@ object SyncStreamContract {
 
     /** change 帧的防抖窗口：窗口内的多条通知合并成一次同步。 */
     const val DEBOUNCE_MILLIS = 500L
+
+    /** 前台且流未连通时的轻量状态轮询间隔（N26）。 */
+    const val POLL_STATE_MILLIS = 30_000L
 }
 
 /** 客户端发出的唯一帧，字段与契约逐字一致。 */
@@ -285,9 +289,21 @@ class SyncStreamController(
     private val debounceMillis: Long = SyncStreamContract.DEBOUNCE_MILLIS,
     private val delayFn: suspend (Long) -> Unit = { delay(it) },
     private val random: () -> Double = { Random.nextDouble() },
+    /** 服务端轻量状态；契约 N26：前台且流未连通时用它判定是否补一次完整同步。 */
+    private val stateProvider: suspend () -> SyncServerState? = { null },
+    /** 是否处于前台。后台由 [PeriodicSyncWorker] 负责，不在后台起轮询。 */
+    private val isForeground: () -> Boolean = { true },
+    /** 仅自动模式轮询；仅手动模式时调用方会取消本协程。 */
+    private val pollingEnabled: () -> Boolean = { true },
+    private val pollIntervalMillis: Long = SyncStreamContract.POLL_STATE_MILLIS,
+    private val pollDelayFn: suspend (Long) -> Unit = { delay(it) },
 ) {
     @Volatile
     private var everConnected = false
+
+    /** 流是否已建立（hello 之前、断线退避等待中均为 false，此时才轮询状态）。 */
+    @Volatile
+    private var connected = false
 
     /**
      * 保持连接直到协程被取消、协议不被支持或服务端不再声明 stream。
@@ -297,7 +313,15 @@ class SyncStreamController(
         val scheduler = SyncStreamSyncScheduler(scope, debounceMillis, delayFn, sync)
         try {
             scheduler.start()
-            connectionLoop(scheduler)
+            coroutineScope {
+                val poll = launch { pollLoop(scheduler) }
+                try {
+                    connectionLoop(scheduler)
+                } finally {
+                    // 登出、切换账号、手动模式或连接停机：连同轮询协程一起取消。
+                    poll.cancel()
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -305,6 +329,61 @@ class SyncStreamController(
         } finally {
             scheduler.stop()
         }
+    }
+
+    /**
+     * 前台且流未连通（连接中/退避等待）时每 30 秒读一次服务端轻量状态；
+     * epoch 变化或 cursor 前进才补一次完整同步（先推 outbox 再拉取），状态未变化不触发。
+     * 状态探测失败按现有退避语义静默跳过本窗口，不弹错误也不中断协程。
+     */
+    private suspend fun pollLoop(scheduler: SyncStreamSyncScheduler) {
+        while (currentCoroutineContext().isActive) {
+            pollDelayFn(pollIntervalMillis)
+            if (!isForeground() || !pollingEnabled() || connected) continue
+            if (pollStateAdvances()) scheduler.request(immediate = true)
+        }
+    }
+
+    /** 轮询状态判定：探测失败不触发同步，等下一窗口。 */
+    private suspend fun pollStateAdvances(): Boolean {
+        val remote = try {
+            stateProvider()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+        return stateAdvances(remote)
+    }
+
+    /**
+     * 建连/重连时的状态判定：hello 与重连成功后立即比对服务端状态。
+     * 状态取不到时退回“补一次完整同步”，保证断线期间漏掉的通知仍被覆盖。
+     */
+    private suspend fun stateIsBehind(): Boolean {
+        val remote = try {
+            stateProvider()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return true
+        return stateAdvances(remote)
+    }
+
+    /** epoch 不同或服务端 cursor 大于本地游标即为落后；本地无同步状态同样视为落后。 */
+    private suspend fun stateAdvances(remote: SyncServerState): Boolean {
+        val local = try {
+            localStateProvider()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return true
+        if (!local.bootstrapped) return true
+        if (local.epoch != remote.epoch) return true
+        val localCursor = local.cursor?.toLongOrNull() ?: return true
+        return remote.cursor > localCursor
     }
 
     private suspend fun connectionLoop(scheduler: SyncStreamSyncScheduler) {
@@ -448,10 +527,11 @@ class SyncStreamController(
                 when (event) {
                     StreamEvent.Opened -> {
                         opened = true
+                        connected = true
                         val reconnect = everConnected
                         everConnected = true
-                        // 断线重连成功：立即完整同步一次，覆盖断线期间可能漏掉的通知。
-                        if (reconnect) scheduler.request(immediate = true)
+                        // 断线重连成功：立即按服务端状态判定补一次完整同步，覆盖断线期间漏掉的通知。
+                        if (reconnect && stateIsBehind()) scheduler.request(immediate = true)
                     }
 
                     is StreamEvent.Text -> {
@@ -463,11 +543,19 @@ class SyncStreamController(
                         }
                     }
 
-                    is StreamEvent.Closed -> return CloseResult.Closed(event.code, event.reason, opened)
-                    is StreamEvent.Failed -> return CloseResult.Failed(event.error, opened)
+                    is StreamEvent.Closed -> {
+                        connected = false
+                        return CloseResult.Closed(event.code, event.reason, opened)
+                    }
+
+                    is StreamEvent.Failed -> {
+                        connected = false
+                        return CloseResult.Failed(event.error, opened)
+                    }
                 }
             }
         } finally {
+            connected = false
             events.close()
             // 协议不支持时已经用 4002 关闭过，不再补发正常关闭帧。
             if (!closedByClient) {
@@ -488,7 +576,8 @@ class SyncStreamController(
             ) {
                 true
             } else {
-                scheduler.request(immediate = true)
+                // 连接建立：立即按服务端状态判定补一次完整同步；状态未变化不触发。
+                if (stateIsBehind()) scheduler.request(immediate = true)
                 false
             }
         }

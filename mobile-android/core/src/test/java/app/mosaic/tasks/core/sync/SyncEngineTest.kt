@@ -516,6 +516,9 @@ class SyncEngineTest {
         var item: ServerItem? = null
         var itemFailure: Exception? = null
         val itemCalls = mutableListOf<String>()
+        var serverState: SyncServerState? = null
+        var stateFailure: Exception? = null
+        var stateCalls = 0
 
         override suspend fun capabilities(): SyncCapabilitiesDto {
             capabilitiesFailure?.let { throw it }
@@ -543,6 +546,12 @@ class SyncEngineTest {
             itemCalls += "$kind/$key"
             itemFailure?.let { throw it }
             return item ?: error("item fixture missing")
+        }
+
+        override suspend fun getState(): SyncServerState {
+            stateCalls++
+            stateFailure?.let { throw it }
+            return serverState ?: error("state fixture missing")
         }
     }
 

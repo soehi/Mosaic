@@ -18,6 +18,20 @@ data class ServerItem(
     val epoch: String,
 )
 
+/**
+ * `GET /v1/sync/state` 的轻量状态标记（服务端 N24）。
+ *
+ * 只含协议版本、epoch、游标与最后变更时间，不含任何任务/附件内容。
+ * 新账号由服务端返回 `epoch=""`、`cursor="0"`、`lastChangeAtUtc=null`。
+ * 本端把 `cursor` 解析成 [Long]；非十进制整数的响应按协议错误处理。
+ */
+data class SyncServerState(
+    val protocol: Int,
+    val epoch: String,
+    val cursor: Long,
+    val lastChangeAtUtc: String?,
+)
+
 /** 远端同步能力，隔离网络实现以便纯 JVM 单测。 */
 interface SyncGateway {
     suspend fun capabilities(): SyncCapabilitiesDto
@@ -28,6 +42,14 @@ interface SyncGateway {
 
     /** `GET /v1/sync/items/{kind}/{key}`：单项对账读取服务端当前项。 */
     suspend fun currentItem(kind: String, key: String): ServerItem
+
+    /**
+     * `GET /v1/sync/state`：读取服务端轻量状态标记。
+     *
+     * 401 交由 [SessionManager] 的既有失效/刷新处理；网络失败抛出可重试错误，
+     * 由调用方按现有退避重试，不产生用户可见错误。
+     */
+    suspend fun getState(): SyncServerState
 }
 
 data class LocalSyncState(

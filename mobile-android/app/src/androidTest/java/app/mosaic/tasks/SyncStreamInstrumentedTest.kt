@@ -6,6 +6,7 @@ import app.mosaic.tasks.core.sync.LocalSyncState
 import app.mosaic.tasks.core.sync.OkHttpSyncStreamTransport
 import app.mosaic.tasks.core.sync.SYNC_STREAM_PONG_FRAME
 import app.mosaic.tasks.core.sync.SyncStreamBackoff
+import app.mosaic.tasks.core.sync.SyncServerState
 import app.mosaic.tasks.core.sync.SyncStreamController
 import app.mosaic.tasks.core.sync.SyncStreamFrame
 import app.mosaic.tasks.core.sync.SyncStreamFrames
@@ -40,6 +41,7 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
@@ -114,6 +116,11 @@ class SyncStreamInstrumentedTest {
         debounceMillis: Long = 50L,
         delayFn: suspend (Long) -> Unit = { delay(it) },
         random: () -> Double = { 0.5 },
+        state: suspend () -> SyncServerState? = { null },
+        isForeground: () -> Boolean = { true },
+        pollingEnabled: () -> Boolean = { true },
+        pollIntervalMillis: Long = 30_000L,
+        pollDelayFn: suspend (Long) -> Unit = { delay(it) },
         onSync: suspend () -> Unit = {},
     ): SyncStreamController = SyncStreamController(
         scope = scope,
@@ -128,6 +135,11 @@ class SyncStreamInstrumentedTest {
         debounceMillis = debounceMillis,
         delayFn = delayFn,
         random = random,
+        stateProvider = state,
+        isForeground = isForeground,
+        pollingEnabled = pollingEnabled,
+        pollIntervalMillis = pollIntervalMillis,
+        pollDelayFn = pollDelayFn,
     )
 
     private fun awaitUntil(timeoutMillis: Long = 5_000, condition: () -> Boolean) {
@@ -516,6 +528,135 @@ class SyncStreamInstrumentedTest {
         jobRef.set(job)
         job.join()
         assertEquals("建连异常只触发退避重试", 2, delays.size)
+    }
+
+    // ---------- N26：前台断流补同步 ----------
+
+    private fun serverState(epoch: String = "epoch-1", cursor: Long = 10): SyncServerState =
+        SyncServerState(protocol = 2, epoch = epoch, cursor = cursor, lastChangeAtUtc = null)
+
+    @Test
+    fun stateAdvanceWhileStreamDownTriggersSingleFullSync() = runBlocking {
+        val scope = streamScope()
+        val transport = FakeTransport()
+        val syncs = AtomicInteger()
+        val stateCalls = AtomicInteger()
+        val remoteCursor = AtomicLong(11)
+        val controller = controller(
+            scope,
+            transport,
+            state = {
+                stateCalls.incrementAndGet()
+                serverState(cursor = remoteCursor.get())
+            },
+            pollIntervalMillis = 20L,
+            pollDelayFn = { delay(it) },
+            onSync = {
+                syncs.incrementAndGet()
+                // syncRunner.run() 会先推 outbox 再拉取；这里模拟完成后本地游标追平。
+                remoteCursor.set(10)
+            },
+        )
+        val job = scope.launch { controller.run() }
+
+        // 流没有 hello（连接中/退避），前台轮询看到 cursor 11 > 本地 10：触发一次。
+        awaitUntil { syncs.get() == 1 }
+        val callsAtSync = stateCalls.get()
+        // 再跑过多个轮询窗口：状态已追平，不应重复触发。
+        awaitUntil { stateCalls.get() >= callsAtSync + 3 }
+        assertEquals("状态前进只触发一次完整同步", 1, syncs.get())
+        job.cancelAndJoin()
+    }
+
+    @Test
+    fun stateUnchangedWhileStreamDownDoesNotTrigger() = runBlocking {
+        val scope = streamScope()
+        val transport = FakeTransport()
+        val syncs = AtomicInteger()
+        val stateCalls = AtomicInteger()
+        val controller = controller(
+            scope,
+            transport,
+            state = {
+                stateCalls.incrementAndGet()
+                serverState(cursor = 10)
+            },
+            pollIntervalMillis = 20L,
+            pollDelayFn = { delay(it) },
+            onSync = { syncs.incrementAndGet() },
+        )
+        val job = scope.launch { controller.run() }
+
+        awaitUntil { stateCalls.get() >= 3 }
+        assertEquals("epoch/cursor 未变化时轮询不触发同步", 0, syncs.get())
+        job.cancelAndJoin()
+    }
+
+    @Test
+    fun cancellingControllerStopsStatePolling() = runBlocking {
+        val scope = streamScope()
+        val transport = FakeTransport()
+        val stateCalls = AtomicInteger()
+        val controller = controller(
+            scope,
+            transport,
+            state = {
+                stateCalls.incrementAndGet()
+                serverState(cursor = 10)
+            },
+            pollIntervalMillis = 20L,
+            pollDelayFn = { delay(it) },
+        )
+        val job = scope.launch { controller.run() }
+
+        awaitUntil { stateCalls.get() >= 2 }
+        // 退出登录/切换账号/手动模式都会取消控制器协程。
+        job.cancelAndJoin()
+        val stoppedAt = stateCalls.get()
+        Thread.sleep(120)
+        assertEquals("取消协程后停止轮询", stoppedAt, stateCalls.get())
+    }
+
+    @Test
+    fun helloSkipsSyncWhenServerStateMatchesLocal() = runBlocking {
+        val scope = streamScope()
+        val transport = FakeTransport()
+        val syncs = AtomicInteger()
+        val controller = controller(
+            scope,
+            transport,
+            state = { serverState(cursor = 10) },
+            onSync = { syncs.incrementAndGet() },
+        )
+        val job = scope.launch { controller.run() }
+
+        awaitUntil { transport.listener != null }
+        transport.listener!!.onOpen()
+        transport.listener!!.onText(hello())
+        // 状态未变化：连接建立不补同步。
+        Thread.sleep(200)
+        assertEquals(0, syncs.get())
+        job.cancelAndJoin()
+    }
+
+    @Test
+    fun helloTriggersSyncWhenServerStateAdvanced() = runBlocking {
+        val scope = streamScope()
+        val transport = FakeTransport()
+        val syncs = AtomicInteger()
+        val controller = controller(
+            scope,
+            transport,
+            state = { serverState(cursor = 11) },
+            onSync = { syncs.incrementAndGet() },
+        )
+        val job = scope.launch { controller.run() }
+
+        awaitUntil { transport.listener != null }
+        transport.listener!!.onOpen()
+        transport.listener!!.onText(hello())
+        awaitUntil { syncs.get() == 1 }
+        job.cancelAndJoin()
     }
 
     // ---------- 真实 OkHttp 传输 ----------

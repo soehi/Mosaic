@@ -1,6 +1,9 @@
 package app.mosaic.tasks
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.util.Log
 import app.mosaic.tasks.core.auth.DeviceIdentity
 import app.mosaic.tasks.core.auth.KeystoreTokenStore
@@ -19,6 +22,7 @@ import app.mosaic.tasks.core.data.db.OutboxDao
 import app.mosaic.tasks.core.network.MosaicApi
 import app.mosaic.tasks.core.network.MosaicApiFactory
 import app.mosaic.tasks.core.sync.OkHttpSyncStreamTransport
+import app.mosaic.tasks.core.sync.SessionSyncGateway
 import app.mosaic.tasks.core.sync.SyncCoordinator
 import app.mosaic.tasks.core.sync.SyncOutcome
 import app.mosaic.tasks.core.sync.SyncRunner
@@ -26,6 +30,7 @@ import app.mosaic.tasks.core.sync.SyncStreamController
 import app.mosaic.tasks.core.sync.SyncStreamTransport
 import app.mosaic.tasks.core.wire.SyncCapabilitiesDto
 import app.mosaic.tasks.prefs.AppPreferences
+import app.mosaic.tasks.prefs.SyncMode
 import app.mosaic.tasks.prefs.UiPreferences
 import app.mosaic.tasks.sync.PeriodicSyncPolicy
 import app.mosaic.tasks.sync.PeriodicSyncTarget
@@ -42,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 class AccountCache(
     val account: SessionAccount,
@@ -78,6 +84,38 @@ data class LocalDataClearResult(
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val apiFactory = MosaicApiFactory()
+
+    /**
+     * 前台判定：有 Activity 处于 started 即视为前台。用系统 Activity 生命周期回调计数，
+     * 不新增进程生命周期依赖；配置变更引起的 stop/start 短暂归零最多推迟一个轮询窗口。
+     */
+    private val foregroundCount = AtomicInteger(0)
+
+    init {
+        (appContext as? Application)?.registerActivityLifecycleCallbacks(
+            object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityStarted(activity: Activity) {
+                    foregroundCount.incrementAndGet()
+                }
+
+                override fun onActivityStopped(activity: Activity) {
+                    foregroundCount.decrementAndGet()
+                }
+
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+                override fun onActivityResumed(activity: Activity) = Unit
+
+                override fun onActivityPaused(activity: Activity) = Unit
+
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+                override fun onActivityDestroyed(activity: Activity) = Unit
+            },
+        )
+    }
+
+    private fun isForeground(): Boolean = foregroundCount.get() > 0
 
     val preferences = AppPreferences(appContext)
     val deviceIdentity = DeviceIdentity(appContext, "android-${BuildConfig.VERSION_NAME}")
@@ -149,7 +187,8 @@ class AppContainer(context: Context) {
             refreshTaskWidget()
         }
         applicationScope.launch {
-            session.state.collect { state -> reconcileSyncStream(state) }
+            combine(session.state, preferences.state) { state, prefs -> state to prefs }
+                .collect { (state, prefs) -> reconcileSyncStream(state, prefs) }
         }
         applicationScope.launch {
             combine(session.state, preferences.state) { state, prefs -> state to prefs }
@@ -164,15 +203,18 @@ class AppContainer(context: Context) {
 
     /**
      * 实时同步订阅的唯一开关点：
-     * - 会话 Active → 为该账号启动 [SyncStreamController]（是否连接由服务端 capabilities 决定）；
-     * - 退出登录、会话过期或切换账号 → 取消旧协程并立即关闭连接。
+     * - 会话 Active 且自动同步模式 → 为该账号启动 [SyncStreamController]
+     *   （是否连接由服务端 capabilities 决定）；
+     * - 退出登录、会话过期、切换账号或切到仅手动模式 → 取消旧协程并立即关闭连接，
+     *   同时停掉前台状态轮询。
      * 恢复阶段（Initializing）不连接：还没有可信令牌。
      */
-    private fun reconcileSyncStream(state: SessionState) {
+    private fun reconcileSyncStream(state: SessionState, uiPreferences: UiPreferences) {
         val active = state as? SessionState.Active
+        val automatic = uiPreferences.sync.mode == SyncMode.AUTOMATIC
         synchronized(syncStreamLock) {
             val current = syncStreamController
-            if (active != null && current != null &&
+            if (active != null && automatic && current != null &&
                 current.account == active.identity.account && syncStreamJob?.isActive == true
             ) {
                 return
@@ -180,9 +222,11 @@ class AppContainer(context: Context) {
             syncStreamJob?.cancel()
             syncStreamJob = null
             syncStreamController = null
-            if (active == null) return
+            if (active == null || !automatic) return
             val account = active.identity.account
             val cache = cacheFor(account)
+            // N26：前台且流未连通时的轻量状态探测；与服务端 N24 的 /v1/sync/state 对齐。
+            val stateGateway = SessionSyncGateway(session, account)
             val controller = SyncStreamController(
                 scope = applicationScope,
                 account = account,
@@ -194,6 +238,10 @@ class AppContainer(context: Context) {
                 localStateProvider = { RoomSyncStore(cache.database).load(account.serverUrl) },
                 // 复用既有常规同步入口；流异常不会改动它。
                 sync = { cache.syncRunner.run() },
+                stateProvider = { stateGateway.getState() },
+                isForeground = ::isForeground,
+                // 偏好变化会重启/取消协程，这里再读一次实时值，切到手动模式后立即停止轮询。
+                pollingEnabled = { preferences.state.value.sync.mode == SyncMode.AUTOMATIC },
             )
             syncStreamController = controller
             syncStreamJob = applicationScope.launch { controller.run() }
