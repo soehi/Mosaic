@@ -2323,6 +2323,7 @@
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksViewModel.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt",
         "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt",
         "mobile-android/app/src/main/res/values/strings.xml",
         "mobile-android/app/src/main/res/values-zh/strings.xml",
@@ -2336,7 +2337,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.OfflineModeInstrumentedTest",
       "commit": "31a49bb",
-      "note": "复核·N31 PASS；P2 文案与只读交互修正提交 31a49bb，设备测试 1/1 + 回归 4/4。",
+      "note": "复核 PASS；提交 31a49bb。",
       "parent": "ANDROID-M2"
     },
     {
@@ -2367,7 +2368,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.ServerChoiceInstrumentedTest",
       "commit": "",
-      "note": "",
+      "note": "失效：上游 [N31] 契约变更（节点更新（files））；路径 N31→N32；待对齐后再排。",
       "parent": "N31"
     },
     {
