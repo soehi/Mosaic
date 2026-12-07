@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#FFF8F5FF</color>
+
+    <!-- 启动图标：深紫底 + 奶油瓷砖 + 琥珀焦点（与 Compose 主题 primary/tertiary 一致）。 -->
+    <color name="ic_launcher_background">#FF5B4B8A</color>
+    <color name="ic_launcher_tile">#FFFFF8EE</color>
+    <color name="ic_launcher_accent">#FFFFB85C</color>
 </resources>

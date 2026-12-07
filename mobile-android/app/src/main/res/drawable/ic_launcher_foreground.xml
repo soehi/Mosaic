@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Mosaic 母题：2×2 四块圆角瓷砖，右下角为琥珀色焦点。
+  瓷砖尺寸 22×22，间距 4，整体 48×48 居中于 108×108 画布；
+  圆角半径 5，最远点距中心约 31.9dp，落在 66dp 直径安全圆（半径 33dp）内。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 左上 -->
+    <path
+        android:fillColor="@color/ic_launcher_tile"
+        android:pathData="M35,30H47A5,5 0 0 1 52,35V47A5,5 0 0 1 47,52H35A5,5 0 0 1 30,47V35A5,5 0 0 1 35,30Z" />
+    <!-- 右上 -->
+    <path
+        android:fillColor="@color/ic_launcher_tile"
+        android:pathData="M61,30H73A5,5 0 0 1 78,35V47A5,5 0 0 1 73,52H61A5,5 0 0 1 56,47V35A5,5 0 0 1 61,30Z" />
+    <!-- 左下 -->
+    <path
+        android:fillColor="@color/ic_launcher_tile"
+        android:pathData="M35,56H47A5,5 0 0 1 52,61V73A5,5 0 0 1 47,78H35A5,5 0 0 1 30,73V61A5,5 0 0 1 35,56Z" />
+    <!-- 右下（琥珀色焦点） -->
+    <path
+        android:fillColor="@color/ic_launcher_accent"
+        android:pathData="M61,56H73A5,5 0 0 1 78,61V73A5,5 0 0 1 73,78H61A5,5 0 0 1 56,73V61A5,5 0 0 1 61,56Z" />
+</vector>

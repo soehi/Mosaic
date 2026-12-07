@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 13+ 主题图标单色层：与 foreground 完全相同的四块瓷砖轮廓，
+  纯白填充由系统按主题取色，间隙透明形成马赛克分割。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M35,30H47A5,5 0 0 1 52,35V47A5,5 0 0 1 47,52H35A5,5 0 0 1 30,47V35A5,5 0 0 1 35,30Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M61,30H73A5,5 0 0 1 78,35V47A5,5 0 0 1 73,52H61A5,5 0 0 1 56,47V35A5,5 0 0 1 61,30Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M35,56H47A5,5 0 0 1 52,61V73A5,5 0 0 1 47,78H35A5,5 0 0 1 30,73V61A5,5 0 0 1 35,56Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M61,56H73A5,5 0 0 1 78,61V73A5,5 0 0 1 73,78H61A5,5 0 0 1 56,73V61A5,5 0 0 1 61,56Z" />
+</vector>
