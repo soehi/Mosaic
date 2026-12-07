@@ -3,7 +3,12 @@ using System.Text.Json;
 
 namespace Mosaic.Server.Auth;
 
-internal sealed record MobileRelease(Uri Origin, string ApkPath, string CertificateSha256)
+internal sealed record MobileRelease(
+    Uri Origin,
+    string ApkPath,
+    string ApkFileName,
+    string Sha256,
+    string CertificateSha256)
 {
     public const string PackageName = "app.mosaic.tasks";
 
@@ -39,7 +44,9 @@ internal sealed record MobileRelease(Uri Origin, string ApkPath, string Certific
             }
 
             var fingerprint = string.Join(':', manifest.CertificateSha256!.ToUpperInvariant().Chunk(2).Select(pair => new string(pair)));
-            return new MobileRelease(origin, apkPath, fingerprint);
+            // ApkFileName feeds the public release manifest; never expose the
+            // resolved filesystem path.
+            return new MobileRelease(origin, apkPath, Path.GetFileName(apkPath), manifest.Sha256!, fingerprint);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException or UnauthorizedAccessException or ArgumentException)
         {

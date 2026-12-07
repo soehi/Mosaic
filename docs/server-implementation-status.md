@@ -481,3 +481,11 @@ Coolify 应用 `mosaic-server`（`gykt2qbykphjomgnffily3ng`）的 `git_repositor
 - 行为：200 `{"protocol":2,"epoch":"<32hex>","cursor":"<十进制字符串>","lastChangeAtUtc":"<ISO8601 或 null>"}`；未认证 401；新账号 `epoch=""`、`cursor="0"`、`lastChangeAtUtc=null`。cursor 与 `/pull` nextCursor、回执 ackCursor 同源，提交即前进。
 - 验收：`dotnet test server/tests/Mosaic.Server.Tests --filter "FullyQualifiedName~SyncV2Tests"` 33/33；独立 opus 复核通过。
 - 回滚：Coolify 对上一份成功部署重新 Deploy 回到 0.1.11；无数据迁移、无 schema 变更。
+
+### N29 官网下载页嵌入与只读发布清单（0.1.13，2026-12-07）
+
+- 根因位置：`ServerApplication.cs:144`（基线）没有站点入口，`DeviceEndpoints.cs:134-140`（基线）根 JSON 无下载字段，`MobileRelease.cs:6`（基线）记录没有可公开的 APK 文件名与 SHA-256，`website/assets/site.js:225` 请求的 `/device/release.json` 无服务端实现；csproj 与 Docker 构建也未打包 `website/`。
+- 改动位置：新增 `Site/WebsiteEndpoints.cs`（`/download` 与 `/download/assets/{file}` 从嵌入资源输出，含 Content-Type 与缓存头，未知资源 404）；`Mosaic.Server.csproj:13-20` 嵌入 `website/index.html` 与 `website/assets/**`；根 `Dockerfile:12`、`server/Dockerfile:10` 在 restore 前 `COPY website/ /website/`；`MobileRelease.cs:6-11/49` 增加 `ApkFileName`、`Sha256`；`MobilePairingEndpoints.cs:64-79` 新增无鉴权 `/device/release.json`（release 未加载时 404，不泄露路径）；`DeviceEndpoints.cs:139` 根 JSON 增加 `download`；`ServerApplication.cs:151` 挂载站点；版本 `Directory.Build.props:12` 升至 0.1.13；新增 `WebsiteTests.cs`。
+- 行为：`GET /download` 与 `/download/` 返回 `text/html; charset=utf-8` + `Cache-Control: no-cache`；`GET /download/assets/{file}` 支持 css/js/svg/png，`Cache-Control: public,max-age=3600`；`GET /device/release.json` 返回 `{"package","apk","sha256","certificateSha256"}`（证书 64 位十六进制、无冒号）；根 `/` 增加 `"download":"/download"`，其余三字段不变。
+- 验收：`dotnet test ... --filter "FullyQualifiedName~WebsiteTests"` 7/7；`dotnet build server/src/Mosaic.Server` 0 警告 0 错误；本机临时端口真实进程 curl 验证 `/download`（200，html）、`/download/assets/site.css`（200，text/css）、`/download/assets/missing.css`（404）、`/device/release.json`（200，字段与临时清单一致）、`/`（200，含 mosaic-server 与 download），原始输出见 `D:\Code\Mosaic\.graph\evidence\N29\accept.log`。容器构建未实跑（本机无 Docker）。
+- 回滚：还原上述文件并删除新文件与服务端回 0.1.12；无 schema 变更与数据迁移，`deploy/release.json` 与 `website/` 未动。

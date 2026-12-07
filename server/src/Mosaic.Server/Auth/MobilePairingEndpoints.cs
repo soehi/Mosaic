@@ -58,6 +58,26 @@ internal static class MobilePairingEndpoints
             });
         });
 
+        // Read-only public manifest for the landing page: no authentication and
+        // no filesystem paths. It disappears together with the rest of the
+        // mobile component when no valid release has been loaded.
+        app.MapGet("/device/release.json", (HttpContext http) =>
+        {
+            if (release is null)
+            {
+                return Results.NotFound();
+            }
+
+            http.Response.Headers.CacheControl = "no-cache";
+            return Results.Json(new
+            {
+                package = MobileRelease.PackageName,
+                apk = release.ApkFileName,
+                sha256 = release.Sha256,
+                certificateSha256 = release.CertificateSha256.Replace(":", string.Empty, StringComparison.Ordinal),
+            });
+        });
+
         if (release is null)
         {
             return;

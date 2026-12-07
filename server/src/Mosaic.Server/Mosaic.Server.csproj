@@ -10,4 +10,12 @@
   <ItemGroup>
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The landing site is part of the assembly so containers and single-file
+         deployments need no extra static file directory. Paths are relative to
+         this project: server/src/Mosaic.Server -> repository root. -->
+    <EmbeddedResource Include="..\..\..\website\index.html" LogicalName="site/index.html" />
+    <EmbeddedResource Include="..\..\..\website\assets\**\*"
+                      LogicalName="site/assets/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

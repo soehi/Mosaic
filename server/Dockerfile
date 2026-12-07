@@ -4,6 +4,10 @@ WORKDIR /src
 
 COPY server/Directory.Build.props server/Directory.Packages.props server/NuGet.config ./
 COPY server/src/Mosaic.Server/Mosaic.Server.csproj src/Mosaic.Server/
+# The server csproj embeds website/ as resources; its three-level relative path
+# resolves to /website from /src/src/Mosaic.Server, so the source must exist
+# before restore/build.
+COPY website/ /website/
 RUN dotnet restore src/Mosaic.Server/Mosaic.Server.csproj
 
 COPY server/src/ src/

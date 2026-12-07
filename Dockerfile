@@ -7,6 +7,9 @@ WORKDIR /src
 
 COPY server/Directory.Build.props server/Directory.Packages.props server/NuGet.config ./
 COPY server/src/Mosaic.Server/Mosaic.Server.csproj src/Mosaic.Server/
+# Same as server/Dockerfile: the embedded website lives at /website, which is
+# what the csproj's ..\..\..\website resolves to from /src/src/Mosaic.Server.
+COPY website/ /website/
 RUN dotnet restore src/Mosaic.Server/Mosaic.Server.csproj
 
 COPY server/src/ src/

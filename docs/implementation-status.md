@@ -1,5 +1,45 @@
 # Mosaic：实施与验证记录
 
+## 官网下载页嵌入服务端与只读发布清单（N29 / 服务端 0.1.13，2026-12-07）
+
+### 根因位置
+
+- `server/src/Mosaic.Server/ServerApplication.cs:144`（基线）只映射账户、设备、备份、附件、同步、管理与健康端点，没有站点入口；N28 产出的 `website/` 是独立静态目录，线上 `https://mosaic.bansonic.top/download` 只能靠反向代理另行挂载，站点与服务器发布事实脱节。
+- `server/src/Mosaic.Server/Auth/DeviceEndpoints.cs:134-140`（基线）根路径 JSON 只有 `name`、`service`、`health`，调用方无从得知下载页入口。
+- `server/src/Mosaic.Server/Auth/MobileRelease.cs:6`（基线）的 `MobileRelease` 记录只有 `Origin`、`ApkPath`、`CertificateSha256`，没有可公开的 APK 文件名与 SHA-256；`website/assets/site.js:225` 会请求同源 `/device/release.json`，但服务端从未实现该端点，页面只能一直使用内置回退值。
+- `server/src/Mosaic.Server/Mosaic.Server.csproj` 未把 `website/` 打进程序集；两个 Dockerfile 的构建目录是 `/src`，缺少站点文件时 csproj 的 `..\..\..\website`（从 `/src/src/Mosaic.Server` 解析为 `/website`）在容器里为空，构建会直接失败或产物不含页面。
+
+### 改动位置
+
+- 新增 `server/src/Mosaic.Server/Site/WebsiteEndpoints.cs`：`MapWebsiteEndpoints`（`:25`）注册 `GET /download`（`:32`，路由本身兼容 `/download/`）与 `GET /download/assets/{file}`（`:33`）；`ServeIndex` 读取嵌入资源 `site/index.html`，输出 `text/html; charset=utf-8` 与 `Cache-Control: no-cache`；`ServeAsset` 只接受 `.css`/`.js`/`.svg`/`.png`，分别输出 `text/css`、`text/javascript`、`image/svg+xml`、`image/png` 与 `Cache-Control: public,max-age=3600`，含路径分隔符、`..` 或未知扩展名/缺失资源返回 404；`ReadResource` 通过 `Assembly.GetManifestResourceStream` 读取，不依赖文件系统。未注册 catch-all。
+- `server/src/Mosaic.Server/Mosaic.Server.csproj:13-20`：新增 `EmbeddedResource`，`index.html` 逻辑名 `site/index.html`，`assets/**/*` 逻辑名 `site/assets/%(RecursiveDir)%(Filename)%(Extension)`；相对路径为项目目录向上三级到仓库根 `website/`。
+- 根 `Dockerfile:12`、`server/Dockerfile:10`：在 `dotnet restore` 前增加 `COPY website/ /website/`，保持原有层顺序；两处构建目录均为 `/src`，站点落点为 `/website`，与 csproj 相对路径一致。
+- `server/src/Mosaic.Server/Auth/MobileRelease.cs:6-11`：记录增加 `ApkFileName` 与 `Sha256`；`:49` 由 `Load` 填充（`Path.GetFileName(apkPath)` 只保留文件名，`manifest.Sha256` 原值），`CertificateSha256` 继续保存带冒号的指纹供 assetlinks 使用。
+- `server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs:64-79`：新增无鉴权 `GET /device/release.json`，仅当 `release` 非空时返回 `{package, apk, sha256, certificateSha256}`（证书去掉冒号为 64 位十六进制，与 `site.js` 的格式判断一致），未加载发布清单时 404；响应不包含 APK 路径、Origin 或其他内部值。
+- `server/src/Mosaic.Server/Auth/DeviceEndpoints.cs:139`：根 `/` JSON 增加 `download: "/download"`；`name`、`service`、`health` 语义与取值不变。
+- `server/src/Mosaic.Server/ServerApplication.cs:151`：在既有端点之后挂载 `MapWebsiteEndpoints()`。
+- `server/Directory.Build.props:12`：服务端版本 `0.1.12` → `0.1.13`。
+- 新增 `server/tests/Mosaic.Server.Tests/WebsiteTests.cs`：7 条用例走真实 `TestServerHost.StartAsync`，覆盖 `/download` 与 `/download/` 的 HTML/`Mosaic` 文本、`site.css` 的 `text/css`、缺失资源 404、公开清单字段与无清单 404、根 JSON 的 `mosaic-server` 与 `download`。
+- `deploy/release.json`、`website/`、桌面端与 Android 端未改动。
+
+### 验收命令与结果
+
+- `dotnet build server/src/Mosaic.Server/Mosaic.Server.csproj -c Release`：0 警告 0 错误，退出码 0。
+- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter "FullyQualifiedName~WebsiteTests"`：7/7 通过，退出码 0。
+- 本机真实进程（`dotnet server/src/Mosaic.Server/bin/Release/net10.0/Mosaic.Server.dll --urls http://127.0.0.1:5099`，临时 `MOSAIC_DATA_DIR`、`MOSAIC_PUBLIC_URL=https://mosaic.test`、临时清单）`curl` 实测：
+  - `GET /download` → 200，`Content-Type: text/html; charset=utf-8`，`Cache-Control: no-cache`，正文含 `Mosaic`；`GET /download/` → 200 且字节一致。
+  - `GET /download/assets/site.css` → 200，`text/css`，`Cache-Control: public,max-age=3600`；`site.js` → 200 `text/javascript`；`icon.svg` → 200 `image/svg+xml`；`og.png` → 200 `image/png`。
+  - `GET /download/assets/missing.css` → 404。
+  - `GET /device/release.json` → 200，`{"package":"app.mosaic.tasks","apk":"test.apk","sha256":"DC48EF04…7656272","certificateSha256":"AAAA…AAAA"}`，字段与临时清单一致且不含路径。
+  - `GET /` → 200，`{"name":"Mosaic","service":"mosaic-server","health":"/health","download":"/download"}`；`/health` 版本为 `0.1.13+71031e9…`。
+  - 原始输出：`D:\Code\Mosaic\.graph\evidence\N29\accept.log`（含构建、测试与全部 curl 头/体）。
+- 容器构建本机无 Docker，未实跑；两个 Dockerfile 的复制位置按 `/src/src/Mosaic.Server → /website` 推导，与 csproj 相对路径一致。
+
+### 回滚
+
+- 删除 `server/src/Mosaic.Server/Site/WebsiteEndpoints.cs` 与 `server/tests/Mosaic.Server.Tests/WebsiteTests.cs`；还原 `ServerApplication.cs`、`DeviceEndpoints.cs`、`MobilePairingEndpoints.cs`、`MobileRelease.cs`、`Mosaic.Server.csproj`、两个 `Dockerfile`、`server/Directory.Build.props` 与本文档；服务端回 0.1.12 后 `/download` 与 `/device/release.json` 回到 404。
+- 无数据库迁移、无 schema 变更；`deploy/release.json` 与 `website/` 未动，站点可继续由反代独立托管。Coolify 对上一份成功部署重新 Deploy 即回滚镜像。
+
 ## 手机端启动图标补齐与马赛克自适应图标（2026-12-07，N34）
 
 ### 根因位置
@@ -30,34 +70,6 @@
 - 还原 `mobile-android/app/src/main/AndroidManifest.xml` 的 `android:icon` 与 `android:roundIcon` 两行（`git checkout HEAD~ -- ...` 后按 N34 前内容手工保留其他改动）。
 - 删除 `res/mipmap-anydpi-v26/` 下两个自适应图标、`res/drawable/ic_launcher_{background,foreground,monochrome}.xml`、`androidTest/.../AppIconInstrumentedTest.kt`，并将 `values/colors.xml` 三行图标颜色移除。其他资源/逻辑无迁移，旧安装升级后桌面图标随 APK 资源更新。
 
-## Android 本机离线模式（N31，2026-12-07）
-
-- 根因位置：
-  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/auth/SessionManager.kt` 的 `SessionState`（基线行 30）：只有 Initializing/SignedOut/Active/Expired 四种状态；未登录只能停在 `AuthFlow`，任务页、设置页与小组件的账号解析都依赖 `SessionState.Active`，因此“无服务端”等于“无任务空间”。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt` 的 `AppContainer.start`（基线行 184）：启动无条件调用 `session.restore(preferences.lastServer)`；没有持久化的本机模式入口，进程重建后只能回到登录页。
-  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt` 的 `TaskWriter.enqueue`（基线行 189）：所有本地写入（含删除/附件元数据）都无条件插入 outbox，无法表达“只落本机、永不推送”的账户。
-  - `TasksScreen.kt` 的同步状态条/手动刷新、`TaskDetailScreen.kt` 的“添加附件”、`SettingsScreen.kt` 的同步分区与服务器行、`MosaicApp.kt` 的账户标签，均无本机分支；若直接复用服务端账户会持续访问网络并产生错误提示。
-- 改动位置：
-  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/auth/SessionManager.kt`：新增 `LocalSessionAccount`（`:34`，`SessionAccount("local://mosaic","local")`）、`SessionAccount.isLocal`、`SessionIdentity` 为空的 `email` 与 `deviceLabel = "本机"`；`SessionState.Local(identity)`（`:61`）；`SessionManager` 构造参数 `onServerSessionAdopted`（`:81`）并在 `adopt`（`:174`）成功后回调；`enterLocalMode()`（`:181`，不读令牌/不访问网络）与 `exitLocalMode()`（`:190`，回到 SignedOut，保留本机库）。
-  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt`：构造参数 `enqueueOutbox: Boolean = true`（`:33`）；`enqueue` 在 `false` 时直接返回（`:195`）。本机账户 CRUD 只写 Room，服务端账户行为不变。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/prefs/AppPreferences.kt`：持久化 `localMode`（`:105`，key `localMode`，默认 false，不进入 `UiPreferences` 流）。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt`：`SessionManager` 注入 `onServerSessionAdopted = { preferences.localMode = false }`（`:132`）；`cacheFor` 按 `account.isLocal` 创建 `enqueueOutbox=false` 的 `TaskWriter`（`:141`）；`start` 优先读 `preferences.localMode`，true 时 `session.enterLocalMode()` 否则原样 `restore`（`:188`）；`clearLocalData` 本机分支清库后直接返回、不跑引导同步（`:317`）；`clearLocalDataAndSignOut` 本机分支调用 `exitLocalMode`（`:355`）；新增 `enterLocalMode()`/`exitLocalMode()`（`:396`/`:403`）持久化标记并刷新小组件。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt`：抽出 `MainContent`（`:145`）供 Active/Local 共用；`MainShell` 读取 `cache.account.isLocal`（`:163`），`visibleTab` 把本机模式下的 ACCOUNT 归一到任务页（`:167`），底部导航隐藏账户项（`:180`）。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt`：登录/过期页新增次级按钮 `auth_offline`（`:387`）与副文案（`:399`）；`AuthViewModel.useOffline()`（`:137`）只调用 `container.enterLocalMode()`，不校验地址、不访问网络。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt`：`localMode = viewModel.isLocal`（`:97`）；隐藏刷新按钮（`:151`）；用常驻 `LocalModeBar` 替换同步状态条（`:224`/`:545`）；隐藏冲突横幅（`:243`）；新建弹窗按模式传入 `supportingText`（`:138`）；本机模式绕开 `PullToRefreshBox`，列表主体抽到 `TasksListContent`（`:265-289`、`:690`）。`TasksViewModel.kt` 新增 `isLocal`（`:39`），`isCurrentAccount` 认可 Local，`refresh()` 仍仅 Active 放行。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt`：`TaskDetailContent` 接收 `localMode`（`:177`），编辑弹窗按模式传入 `supportingText`（`:123`），本机隐藏“服务端版本”行（`:245`）、隐藏“添加附件”（`:332`）并显示离线说明（`:351`），附件行 `readOnly`（`:375`、`:508-551`）禁用点击与下载按钮。`TaskDetailViewModel.kt` 提供 `isLocal`（`:45`）。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt`：`TaskEditorDialog` 新增可选 `supportingText`（`:51`，默认沿用 `task_editor_supporting`，调用方无需容器依赖）并透传给 `MosaicModalContainer`（`:67`）；本机模式由任务页/详情页按 `isLocal` 传入“仅保存在此设备，不会上传或同步。”。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt`：本机卡片置顶 `settings_local_card`（`:92`），卡片内直接提供 `settings_exit_local`（`:112`，避免主操作沉到页面底部）；隐藏同步分区（`:238`）；清除按钮文案切到“清除本机数据”（`:397`）；本机确认框改用独立标题/正文（`:477`/`:485`），不再出现“从服务器重新拉取”；服务器行显示“本机”（`:448`）。`SettingsViewModel.kt` 提供 `isLocal`（`:46`）、`exitLocalMode()` 与本机清库后的专用提示（`:110`）。
-  - `mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt`：`snapshot`（`:181`）与 `applyAction`（`:209`）把 `SessionState.Local` 视为可读账户；动作只写本机库，`syncRunner.run()` 仍只在 Active 时执行（`:221`）。
-  - `mobile-android/app/src/main/res/values/strings.xml` 与 `values-zh/strings.xml`：新增 `auth_offline_use`/`auth_offline_note`、`tasks_local_mode_banner`、`task_local_attachment_note`、`settings_local_mode_title`/`settings_local_mode_note`/`settings_local_server_value`/`settings_exit_local`/`settings_clear_local`/`settings_local_cleared`（中英各 `:25`、`:48`、`:165`、`:215-221` 附近）；复核修正新增 `task_editor_supporting_local`（`:132`）、`settings_clear_local_confirm`/`settings_clear_local_message`（`:241` 附近）。
-  - 新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/OfflineModeInstrumentedTest.kt`：真实 `MainActivity` 端到端覆盖登录页离线入口 → 本机任务创建 → Activity 重建 → 设置页本机卡片/无同步分区/退出离线；并直接断言本机小组件快照可读本机任务、组件完成动作只改本机库且 outbox 始终为 0（`:97-121`）。
-- 验收：
-  - `cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin`：退出码 0（`BUILD SUCCESSFUL`）。
-  - 模拟器 `MosaicAcceptance35`（1080×1920 / 480dpi / font_scale 1.0）设备验收通过：`OfflineModeInstrumentedTest` 1/1（0 失败/0 错误）；回归 `OutboxAndDetailActionsInstrumentedTest` 4/4；`TaskWidgetInstrumentedTest` 可独立执行子集 3/3（`signedOutWidgetHasNoActionButtons`、两个尺寸用例）。其服务端用例（`widgetShowsCurrentAccountPendingTasks`、组件完成/归档写库用例）依赖 M1 服务端 Active 前置，本阶段未配置服务端，未执行。
-  - 截图与原始输出：`D:\Code\Mosaic\.graph\evidence\N31\01-login-offline.png`、`02-local-tasks.png`、`03-settings-local.png`（均 1080×1920），`accept.log` 记录命令、计数、截图路径与设备恢复命令。
-  - 复核修正（P2-1/P2-2/P3）后复测：`assembleDebug` + `compileDebugAndroidTestKotlin` 退出码 0；`OfflineModeInstrumentedTest` 1/1（0 失败/0 错误）；`OutboxAndDetailActionsInstrumentedTest` 4/4。截图不重拍，本机编辑弹窗文案、清库确认框、详情服务端版本行/附件只读、任务页下拉手势均为设备实测路径覆盖。
-- 回滚：`git revert <N31 提交>`；本机模式仅新增偏好键 `localMode`（`SharedPreferences`，应用私有），删除该键即回到原启动流程；本机 Room 库与附件目录按 `local://mosaic` + `local` 摘要命名，可在应用数据中单独删除，不影响任何服务端账户库。
-
 ## 账户页会话折叠：默认三条与查看全部（N33，未发布）
 
 ### 根因与基线
@@ -85,16 +97,16 @@
 
 ## Android 任务弹窗 Material 3 Expressive 重构（N30，2026-12-07）
 
-- 根因位置：`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt` 的 `TaskEditorDialog`（交付行 `:45`）直接使用 `AlertDialog` 的固定 title/text/buttons 布局，标题与字段层级扁平、没有滚动与 IME 内边距，字体放大到 1.3x 时备注字段会贴近操作栏；`TaskDialogs.kt` 的 `DeleteTaskDialog`（`:135`）、`ui/common/UiSupport.kt` 的 `ConfirmDialog`（`:80`）、`ui/tasks/TasksScreen.kt` 的 `OutboxDetailsDialog`（`:492`） 各自维护一套 `AlertDialog`，关闭语义、触控目标与返回行为不一致。键盘 Done/Next 没有绑定保存动作，返回手势仅由自定义 `PredictiveBackHandler` 平移实现，与 Sheet 容器不兼容。
+- 根因位置：`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt:38` 的 `TaskEditorDialog` 直接使用 `AlertDialog` 的固定 title/text/buttons 布局，标题与字段层级扁平、没有滚动与 IME 内边距，字体放大到 1.3x 时备注字段会贴近操作栏；`TaskDialogs.kt:107` 的 `DeleteTaskDialog`、`ui/common/UiSupport.kt:79` 的 `ConfirmDialog`、`ui/tasks/TasksScreen.kt:492` 的 `OutboxDetailsDialog` 各自维护一套 `AlertDialog`，关闭语义、触控目标与返回行为不一致。键盘 Done/Next 没有绑定保存动作，返回手势仅由自定义 `PredictiveBackHandler` 平移实现，与 Sheet 容器不兼容。
 - 改动位置：
   - 新增 `mobile-android/app/src/main/java/app/mosaic/tasks/ui/common/MosaicDialogScaffold.kt`：`MosaicModalContainer` 按 `LocalConfiguration.screenWidthDp` 分流，<600dp 使用 `ModalBottomSheet`（`skipPartiallyExpanded=true`、`dialog_drag_handle`、`contentWindowInsets` 取 `safeDrawing` 的横向+底部，统一吸收 IME 与导航栏），>=600dp 使用 `Dialog` + `Surface`（`widthIn(max=560dp)` 在前、`fillMaxWidth()` 在后确保上限生效，28dp 圆角、`tonalElevation=6dp`、`windowInsetsPadding(safeDrawing)`）；`MosaicModalBody` 统一标题、`heading()` 语义、装饰性图标（不重复播报）、`dialog_close` 关闭按钮（`action_close`）、内容区与操作栏，body 不再叠加 `imePadding`。
-  - `ui/tasks/TaskDialogs.kt:45` `TaskEditorDialog`：公开签名不变，改用 `MosaicModalContainer`；新建 `AddTask` / 编辑 `EditNote` 图标，辅助说明 `task_editor_supporting`，标题自动聚焦且 `ImeAction.Next` 跳备注，备注 `ImeAction.Done` 在标题非空时保存，标题空白禁用 `FilledTonalButton`；保留 `task_editor_title`、`task_editor_notes`、`task_editor_confirm`，新增 `task_editor_dismiss`；表单 `verticalScroll`。
-  - `ui/tasks/TaskDialogs.kt:135` `DeleteTaskDialog`：同一容器，删除按钮 `errorContainer/onErrorContainer` + `DeleteOutline`，保留 `task_delete_confirm`。
-  - `ui/common/UiSupport.kt:80` `ConfirmDialog`：同一容器，确认改 `FilledTonalButton`，回调与文案不变。
-  - `ui/tasks/TasksScreen.kt:492` `OutboxDetailsDialog`：同一容器，保留 `outbox_operations`。
+  - `ui/tasks/TaskDialogs.kt:33` `TaskEditorDialog`：公开签名不变，改用 `MosaicModalContainer`；新建 `AddTask` / 编辑 `EditNote` 图标，辅助说明 `task_editor_supporting`，标题自动聚焦且 `ImeAction.Next` 跳备注，备注 `ImeAction.Done` 在标题非空时保存，标题空白禁用 `FilledTonalButton`；保留 `task_editor_title`、`task_editor_notes`、`task_editor_confirm`，新增 `task_editor_dismiss`；表单 `verticalScroll`。
+  - `ui/tasks/TaskDialogs.kt:122` `DeleteTaskDialog`：同一容器，删除按钮 `errorContainer/onErrorContainer` + `DeleteOutline`，保留 `task_delete_confirm`。
+  - `ui/common/UiSupport.kt:74` `ConfirmDialog`：同一容器，确认改 `FilledTonalButton`，回调与文案不变。
+  - `ui/tasks/TasksScreen.kt:487` `OutboxDetailsDialog`：同一容器，保留 `outbox_operations`。
   - `res/values/strings.xml:128`、`res/values-zh/strings.xml:128`：新增 `task_editor_supporting`，文案为「保存后仅存于本机，联网时自动同步。」/「Kept on this device after saving. It syncs when online.」。
   - 新增 `app/src/androidTest/java/app/mosaic/tasks/TaskEditorDialogInstrumentedTest.kt`：空白禁用、保存回调一次、编辑预填、备注 Done 保存、关闭与返回不回调、深色渲染、宽屏 560dp 上限与关闭断言、IME 整屏截图、三张弹窗截图；下滑用例按 `screenWidthDp < 600` 分支，宽屏改走 `dialog_close`。`TaskEditorBackInstrumentedTest.kt` 改为取消返回保留草稿、再次返回关闭。
-- 验收记录（真实矩阵）：`:app:assembleDebug :app:compileDebugAndroidTestKotlin` 退出码 0。窄屏 MosaicAcceptance35（物理 320×640 / 160dpi，320dp）：`TaskEditorDialogInstrumentedTest` 12 项（1 项宽屏用例按 `Assume` 跳过）+ `TaskEditorBackInstrumentedTest` 1 项，合计 13 项、0 失败、0 错误。宽屏 `wm size 1440x1920 / density 240`（960dp）与 `1600x1920 / density 240`（1066dp）分别执行 `wideLayoutCapsSurfaceAndCloseDismisses` 与 `dismissGestureDismissesWithoutConfirming`，2/2 通过；宽屏用例内实测 `dialog_surface` 宽度 ≤560dp，关闭按钮回调恰好一次且不触发保存；下滑手势仅在窄屏 Sheet 分支执行，宽屏 Dialog 无下滑语义。`font_scale=1.3` 窄屏重跑两测试类，13 项、0 失败、1 跳过。截图证据（均晚于修复提交 `a76eb0b`）：`D:\Code\Mosaic\.graph\evidence\N30\new-task-light.png`、`new-task-dark.png`、`edit-task-light.png`（2026-12-07 18:58:25 +0800，1080×1213）；`ime-narrow.png`（18:55:53 +0800，1080×1920）显示软键盘弹出时操作栏紧贴键盘上方。
+- 验收记录（真实矩阵）：`:app:assembleDebug :app:compileDebugAndroidTestKotlin` 退出码 0。窄屏 MosaicAcceptance35（物理 320×640 / 160dpi，320dp）：`TaskEditorDialogInstrumentedTest` 12 项（1 项宽屏用例按 `Assume` 跳过）+ `TaskEditorBackInstrumentedTest` 1 项，合计 13 项、0 失败、0 错误。宽屏 `wm size 1440x2400 / density 240`（960dp）与 `1600x2560 / density 240`（1066dp）分别执行 `wideLayoutCapsSurfaceAndCloseDismisses` 与 `dismissGestureDismissesWithoutConfirming`，2/2 通过；宽屏用例内实测 `dialog_surface` 宽度 ≤560dp，关闭按钮回调恰好一次且不触发保存；下滑手势仅在窄屏 Sheet 分支执行，宽屏 Dialog 无下滑语义。`font_scale=1.3` 窄屏重跑两测试类，13 项、0 失败、1 跳过。截图证据（均晚于修复提交 `a76eb0b`）：`D:\Code\Mosaic\.graph\evidence\N30\new-task-light.png`、`new-task-dark.png`、`edit-task-light.png`（2026-12-07 18:58:25 +0800，1080×1213）；`ime-narrow.png`（18:55:53 +0800，1080×1920）显示软键盘弹出时操作栏紧贴键盘上方。
 - 回滚：还原 `TaskDialogs.kt`、`UiSupport.kt`、`TasksScreen.kt`、两份 `strings.xml`、`TaskEditorBackInstrumentedTest.kt`，删除 `MosaicDialogScaffold.kt` 与 `TaskEditorDialogInstrumentedTest.kt`；无数据或配置迁移。
 
 ## 断流状态标记补同步（0.19.26 / 0.4.4，2026-12-07）
@@ -780,31 +792,6 @@ Android 15 安装 APK 与交付文件 `artifacts/android/Mosaic-debug-0.1.0-m3-e
 ### 升级与回滚
 
 包名沿用 `app.mosaic.tasks`。投影表、配对配置及同步协议沿用既有格式，备注标志从已安装设备上的任务负载直接计算，无需补数据或重配对。验收时对同签 `0.3.13` 使用覆盖安装，确认桌面实例、已绑定账户及待同步任务均可继续使用。源码可回退本提交。已升级的设备需要用同签、且版本号至少为 19 的回滚构建，才能覆盖安装并保留本地数据。
-
-## 账户页会话折叠：默认三条与查看全部（N33，未发布）
-
-### 根因与基线
-
-- 根因位置：`src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml:287`（交付基线；旧基线 `0d82e69` 为 `:271`）。会话区 `ItemsControl` 直接 `ItemsSource="{Binding Sessions}"`，`AccountViewModel` 没有可见子集，登录会话有多少条就渲染多少条，长列表把撤销与刷新操作挤到页面下方。
-- 次要原因：`Sessions` 只按服务端返回顺序保存，页面无法保证当前设备排在首行。
-
-### 改动位置
-
-- `src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs`
-  - `:35` 新增 `CollapsedSessionCount = 3`；`:84-86` 新增 `_visibleSessions`、`_showAllSessions`、`_sessionsAccountId`；`:117` 创建 `VisibleSessions`；`:135` 创建 `ToggleSessionsCommand`。
-  - `:380-403` 新增 `VisibleSessions`、`HasMoreSessions`、`ShowAllSessions`、`SessionsToggleLabel`。`Sessions` 继续保存完整列表，`HasSessions`（`:383`）与 `HasBoundMobile`（`:384`）仍基于完整 `Sessions`；撤销全部会话同样基于完整列表。
-  - `:635-671` 改写 `ReplaceSessions` 并提供 `ToggleSessions`、`RefreshVisibleSessions`、`ResetSessionsExpansion`：当前设备优先、其余按 `LastSeenAtUtc` 倒序（LINQ 稳定排序，同时间保持服务端顺序）；条目降至 3 条及以下自动收起；刷新不改变展开选择。
-  - `:488-491` `DisposeAsync` 清空展开标记；`:1178-1190` `OnAuthChanged` 在账号 `UserId` 变化时重置为收起，同一账号的令牌刷新保持展开。
-- `src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml`：`:287` 改绑 `VisibleSessions`；`:326-331` 在刷新/登出其他设备同一 `WrapPanel` 加入 `SessionsToggleButton`，内容绑定 `SessionsToggleLabel`、命令绑定 `ToggleSessionsCommand`、可见性绑定 `HasMoreSessions`，沿用 `MosaicTheme.QuietButtonKey` 动态资源，`MinHeight="36"`，无硬编码颜色。
-- `src/Modules/Auth/Mosaic.Auth.Wpf/Localization/zh.xaml:124-125`、`en.xaml:104-105`：新增 `Auth.Sessions.ShowAll`（`查看全部会话（{0}）` / `Show all sessions ({0})`）与 `Auth.Sessions.Collapse`（`收起会话` / `Collapse sessions`）。
-- `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs:1013-1136`：新增三项测试，覆盖默认 3 条与当前设备首位、总量与文案、展开/收起、刷新保持展开、折叠态撤销补足、展开态撤销保持、降至 3 条隐藏按钮、账号切换与签出重置收起。
-- 无服务端改动：`ListSessions` / `RevokeSession` 契约未变，未新增请求；会话行内的设备名、平台、最近活跃、当前设备标记与撤销按钮未改。展开状态不做持久化，不涉及数据目录或配置迁移，已有安装无影响。
-
-### 验证、证据与回滚
-
-- 验收命令：`dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release --filter "FullyQualifiedName~AccountViewModelTests"`，退出码 0，53/53 通过（含本次新增 3 项与基线已有用例），耗时约 7 秒。
-- 截图：未截取。本机运行的是安装版 `Mosaic v0.19.26`，不含本次改动；没有独立的可登录测试账号，未用假数据渲染冒充真实账户截图。证据目录 `D:\Code\Mosaic\.graph\evidence\N33` 含 `diff.patch`、`accept.log`、`accept-recheck.log`。
-- 回滚：还原 `AccountViewModel.cs`、`AccountView.xaml`、`zh.xaml`、`en.xaml`、`AccountViewModelTests.cs` 与本记录章节即可，无数据或配置操作。
 
 ## Windows 桌面 Fluent 2 改版（0.19.11）
 

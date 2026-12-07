@@ -10,6 +10,7 @@ using Mosaic.Server.Health;
 using Mosaic.Server.Http;
 using Mosaic.Server.RateLimiting;
 using Mosaic.Server.Security;
+using Mosaic.Server.Site;
 using Mosaic.Server.Sync;
 
 namespace Mosaic.Server;
@@ -147,6 +148,7 @@ public static class ServerApplication
         app.MapSyncEndpoints();
         app.MapAdminEndpoints();
         app.MapHealthEndpoints();
+        app.MapWebsiteEndpoints();
         return app;
     }
 }
