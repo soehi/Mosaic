@@ -2223,7 +2223,7 @@
       "id": "N28",
       "title": "官网宣传与下载页",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "交付可独立托管的 Mosaic 官网静态页面，展示产品价值、功能分区、桌面与 Android 下载入口、版本与校验信息、安装步骤与常见问题。",
       "contract": "1. 新建 website/ 独立静态站点：index.html、assets/site.css、assets/site.js、assets/icon.svg、assets/og.svg、check-site.mjs、README.md；无构建步骤，无外部 CDN、字体或脚本依赖，双击 index.html 或任意静态服务器可直接打开。\n2. 首屏含品牌主张与双端下载：Windows MSI 指向 https://github.com/soehi/Mosaic/releases/latest，Android APK 指向 https://mosaic.bansonic.top/device/mobile.apk；附手机配对页 https://mosaic.bansonic.top/device/mobile 与 GitHub 仓库链接。版本展示桌面 0.19.26、Android 0.4.4；页面尝试读取同源 /device/release.json 覆盖 Android 版本与 SHA-256，file:// 或请求失败时回退静态值且不报错。\n3. 功能分区覆盖任务、速览、悬浮窗、多端同步（含断流补同步）、本地优先与备份、主题与无障碍；安装步骤与系统要求取自 README（Windows 10 2004/Windows 11 x64，MSI 自带 .NET 运行时不需 SDK）。\n4. 视觉采用暖白/琥珀/墨色品牌配色与自绘 CSS 界面示意（任务列表、速览、手机 2×4 小组件），不依赖截图文件；桌面与手机布局各自成立。\n5. 响应式：≥1024px 双栏 hero，768–1023 单栏，<768 手机单列；导航在窄屏可折叠，触控目标≥44px；支持 prefers-color-scheme 深色与 prefers-reduced-motion。\n6. 无障碍：语义化 landmark、唯一 h1、键盘可达、下载链接有明确可读名称、图标 aria-hidden 或带替代文本、正文对比度≥4.5:1。\n7. check-site.mjs 为零依赖 Node 20 校验：必需文件存在、HTML 只引用本地 assets、下载链接与版本号存在、CSS 含响应式断点与深色媒体查询、JS 语法通过 node --check、README 含预览与独立托管说明；输出 site-checks: N passed，失败退出码 1。\n8. README.md 写明本地预览命令、Nginx/Caddy 静态托管方式、服务端 /download 托管方式与回滚（删除 website/ 即还原）。",
       "files": [
@@ -2240,8 +2240,8 @@
         "DELIVERY-METADATA"
       ],
       "accept": "node website/check-site.mjs",
-      "commit": "",
-      "note": "复核·N28-B（opus，新实例）复核中。",
+      "commit": "78a46c4",
+      "note": "复核·N28-B PASS；P3 收尾提交 78a46c4，check-site 35/35。",
       "parent": "DELIVERY-METADATA"
     },
     {
@@ -2305,7 +2305,7 @@
       "id": "N31",
       "title": "安卓离线本机模式",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "让原生 Android 在未登录、无服务端时也能进入本机任务空间，完成任务的增删改查与小组件展示，且不产生同步请求或错误提示。",
       "contract": "1. 会话状态新增 `SessionState.Local(identity)`，本机账户固定为 `SessionAccount(\"local://mosaic\", \"local\")`，identity 的 email 为空、deviceLabel 为“本机”。`SessionManager` 增加 `enterLocalMode()` 与 `exitLocalMode()`：前者不读令牌、不发网络请求，后者回到 SignedOut；登录/注册/配对 `adopt` 成功后清除本机模式。\n2. `AppPreferences` 新增持久化布尔 `localMode`（默认 false，key `localMode`）。`AppContainer.start` 先读该偏好：为 true 时进入 Local，否则按 lastServer 恢复；Android 重启、进程重建后仍停留本机模式。\n3. 本机账户的 `cacheFor` 使用独立 Room 库（沿用 `serverUrl+userId` 摘要命名），`TaskWriter` 增加可选 `enqueueOutbox`（本机为 false），本机任务的创建/编辑/完成/归档/删除全部落 Room，不产生 outbox、不触发同步。服务端账户仍按原样写 outbox。\n4. 同步收敛：Local 不启动 `SyncStreamController`、不创建周期任务、不调用 `syncRunner.run()`；`clearLocalData` 对本机只删任务/附件文件并重建空库，不得调用同步；`clearLocalDataAndSignOut` 对本机执行退出本机模式。小组件 `TaskWidgetProvider` 把 Local 视为可读账户，展示本机任务、完成/归档动作只改本机库，不发起同步。\n5. 登录页（SignedOut 与 Expired）新增次级按钮“离线使用”，testTag `auth_offline`，副文案说明“任务只保存在本机，稍后可登录”。点击后进入本机模式并直达任务列表；不得先访问网络。\n6. 本机模式主界面只显示“任务 / 设置”两个标签，不显示账户页。设置页顶部显示“本机模式”卡片，服务器行显示“本机”，隐藏同步模式/周期/仅 Wi-Fi 分区，新增“退出离线模式”按钮 testTag `settings_exit_local`，退出后回到登录页；版本、主题、语言、动态取色、关于与清除本机数据保留。\n7. 任务页在本机模式隐藏手动同步入口与同步失败提示，改为“本机模式 · 任务保存在此设备”的常驻说明；创建/编辑/完成/归档/删除照常可用，无错误横幅。任务详情在本机模式隐藏“添加附件”按钮并说明离线模式不支持附件上传；已有附件列表与下载按钮保持只读展示。\n8. 数据边界：本机库与各服务端账户库互不覆盖；从本机模式登录服务端账户后本机库保留，退出该账户或再次进入离线使用仍能看到原任务；本机模式退出与重新进入不丢数据。\n9. 新增 `OfflineModeInstrumentedTest`（真实 MainActivity，清空 prefs/本机库后启动）：登录页出现“离线使用”；点击进入任务页；创建“离线任务”并显示；Activity 重建后仍在本机模式且任务仍在；设置页显示“本机模式/本机”且无同步分区；点“退出离线模式”回到登录页。测试期间不配置任何服务端，不得出现登录错误或网络错误横幅。\n10. 更新 `docs/implementation-status.md`：根因位置、逐文件改动位置、验收命令与结果、回滚（还原上述文件与本机偏好键）。\n11. 验收截图保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N31：登录页离线入口、本机任务列表、设置页本机卡片各一张（1080×1920）。",
       "files": [
@@ -2335,7 +2335,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.OfflineModeInstrumentedTest",
       "commit": "",
-      "note": "执行代理：执行·N31（sonnet）；先实现与编译，设备测试待 N34 复核释放模拟器。",
+      "note": "复核·N31（opus）复核中。",
       "parent": "ANDROID-M2"
     },
     {
