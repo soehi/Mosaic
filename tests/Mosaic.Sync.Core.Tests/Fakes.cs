@@ -149,6 +149,10 @@ internal sealed class FakeSyncTransport : ISyncTransport, ISyncStreamClient
     public int MinClientProtocol { get; set; } = 2;
     public OperationError? CapabilitiesFailure { get; set; }
     public OperationError? CommandFailure { get; set; }
+    public OperationError? StateFailure { get; set; }
+    public SyncServerState State { get; set; } = new(2, "epoch", "0", null);
+    public int StateQueries { get; private set; }
+    public CountSignal StateSignal { get; } = new();
     public OperationError? PullFailure { get; set; }
     public OperationError? SnapshotFailure { get; set; }
     public SyncPage PullPage { get; set; } = new([], 1000, false, 0, "epoch");
@@ -178,6 +182,17 @@ internal sealed class FakeSyncTransport : ISyncTransport, ISyncStreamClient
         return CapabilitiesFailure is { } failure
             ? Task.FromResult(OperationResult<SyncCapabilities>.Failure(failure))
             : Task.FromResult(OperationResult<SyncCapabilities>.Success(new(2, MinClientProtocol, Snapshot.Epoch, "ready", [], false, "test")));
+    }
+
+    public Task<OperationResult<SyncServerState>> GetStateAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default)
+    {
+        StateQueries++;
+        StateSignal.Increment();
+        Calls.Add("state");
+        LastToken = accessToken;
+        return Task.FromResult(StateFailure is { } failure
+            ? OperationResult<SyncServerState>.Failure(failure)
+            : OperationResult<SyncServerState>.Success(State));
     }
 
     public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken cancellationToken = default)

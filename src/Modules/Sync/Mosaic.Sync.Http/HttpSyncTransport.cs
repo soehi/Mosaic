@@ -31,6 +31,8 @@ public sealed class HttpSyncTransport : ISyncTransport, ISyncStreamClient
 
     public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default) =>
         SendAsync<SyncCapabilities>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/capabilities", null, token);
+    public Task<OperationResult<SyncServerState>> GetStateAsync(ServerEndpoint endpoint, string accessToken, CancellationToken token = default) =>
+        SendAsync<SyncServerState>(endpoint, accessToken, HttpMethod.Get, "/v1/sync/state", null, token);
     public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken token = default) =>
         SendAsync<SyncCommandResult>(endpoint, accessToken, HttpMethod.Post, "/v1/sync/changes", command, token);
     public Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint endpoint, string accessToken, Guid taskId, CancellationToken token = default) =>

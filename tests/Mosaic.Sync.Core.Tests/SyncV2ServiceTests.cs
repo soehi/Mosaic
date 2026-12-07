@@ -1419,7 +1419,7 @@ public sealed class SyncStreamTests
         public ManualTimeProvider Clock { get; } = new();
         public SyncModule Module { get; private set; } = null!;
 
-        public async Task<Fixture> StartAsync(bool streamDeclared = true)
+        public async Task<Fixture> StartAsync(bool streamDeclared = true, TimeSpan? stateInterval = null)
         {
             Settings.Values["sync.autoSyncEnabled"] = false;
             Store.Epoch = "epoch";
@@ -1431,6 +1431,7 @@ public sealed class SyncStreamTests
             Store.AddTask(task);
             Transport.StreamDeclared = streamDeclared;
             Module = new SyncModule(new(Auth, Transport, Tasks, Store, Settings, new Gate(), Diagnostics, Clock: Clock, TaskChanges: Changes));
+            if (stateInterval is { } interval) Module.StreamStateInterval = interval;
             await Module.ActivateAsync();
             await Settings.ApplySourcesAsync();
             return this;
@@ -1545,6 +1546,84 @@ public sealed class SyncStreamTests
 
         Assert.True(fixture.Transport.StreamSupportsChecks >= 1);
         Assert.Equal(0, fixture.Transport.StreamConnects);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Disconnected_state_advance_runs_one_full_sync_after_poll()
+    {
+        var fixture = await new Fixture().StartAsync(streamDeclared: false, stateInterval: TimeSpan.FromSeconds(1));
+
+        // 第一轮查询未发现服务端前进：不能凭“未连通”就盲目同步。
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.StateQueries >= 1, "断流时应开始状态轮询");
+        Assert.Equal(0, fixture.Transport.Pushes);
+        Assert.Equal(0, fixture.Transport.Pulls);
+
+        // 服务端 cursor 前进：下一轮轮询应排一次先推 outbox、再拉的完整同步。
+        fixture.Transport.State = new(2, "epoch", "2000", null);
+        fixture.Transport.PullPage = new([], 2000, false, 0, "epoch");
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.StateQueries >= 2, "状态前进后应轮询到", maxSeconds: 16);
+        await fixture.Transport.PullSignal.WaitForAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        await fixture.Store.ApplySignal.WaitForAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, fixture.Transport.Pushes);
+        Assert.Equal(1, fixture.Transport.Pulls);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Disconnected_unchanged_state_does_not_request_sync()
+    {
+        var fixture = await new Fixture().StartAsync(streamDeclared: false, stateInterval: TimeSpan.FromSeconds(1));
+        fixture.Transport.State = new(2, "epoch", "1000", null);
+
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.StateQueries >= 3, "断流时应持续轮询状态");
+
+        Assert.Equal(0, fixture.Transport.Pushes);
+        Assert.Equal(0, fixture.Transport.Pulls);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task State_query_failure_backs_off_then_retries_without_sync_failure()
+    {
+        var fixture = await new Fixture().StartAsync(streamDeclared: false, stateInterval: TimeSpan.FromSeconds(1));
+        fixture.Transport.StateFailure = new(SyncErrorCodes.NetworkUnavailable, "offline");
+
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.StateQueries >= 2, "状态查询失败后应按既有退避重试", maxSeconds: 10);
+        Assert.Equal(0, fixture.Transport.Pushes);
+        Assert.Equal(0, fixture.Transport.Pulls);
+        // 查询失败不能写进同步状态或诊断，手动同步不受影响。
+        Assert.Empty(fixture.Diagnostics.Reported);
+
+        // 恢复后状态前进，退避重试成功即补一次完整同步。
+        fixture.Transport.StateFailure = null;
+        fixture.Transport.State = new(2, "epoch", "2000", null);
+        fixture.Transport.PullPage = new([], 2000, false, 0, "epoch");
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.StateQueries >= 3, "退避重试应继续轮询", maxSeconds: 16);
+        await fixture.Transport.PullSignal.WaitForAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        await fixture.Store.ApplySignal.WaitForAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, fixture.Transport.Pushes);
+        await fixture.Module.StopAsync();
+    }
+
+    [Fact]
+    public async Task Signing_out_stops_state_polling()
+    {
+        var fixture = await new Fixture().StartAsync(streamDeclared: false, stateInterval: TimeSpan.FromSeconds(1));
+        await AdvanceUntilAsync(fixture.Clock, () => fixture.Transport.StateQueries >= 1, "断流时应开始状态轮询");
+
+        fixture.Auth.State = AuthState.SignedOut(Server);
+        fixture.Auth.Raise();
+        var baseline = fixture.Transport.StateQueries;
+
+        // 继续推进受控时钟：登出后即使间隔到点也不能再发状态查询。
+        for (var second = 0; second < 6; second++)
+        {
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+            for (var spin = 0; spin < 8; spin++) await Task.Yield();
+        }
+
+        Assert.Equal(baseline, fixture.Transport.StateQueries);
         await fixture.Module.StopAsync();
     }
 

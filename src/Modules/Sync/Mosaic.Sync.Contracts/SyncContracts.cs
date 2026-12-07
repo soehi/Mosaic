@@ -46,6 +46,12 @@ public sealed record SyncCapabilities(int Protocol, int MinClientProtocol, strin
 public sealed record SyncSnapshot(string SnapshotId, long Sequence, string Epoch, string Cursor, string Floor, IReadOnlyList<SyncAuthoritative> Items, IReadOnlyList<SyncAttachmentRef> Attachments, IReadOnlyDictionary<string, object?>? Settings = null);
 public sealed record SyncPage(IReadOnlyList<SyncAuthoritative> Items, long NextCursor, bool HasMore, long Floor, string Epoch, string? SnapshotId = null);
 public sealed record SyncStatus(bool IsRunning, int PendingOperations, int ConflictCount, long Cursor, string? Epoch, DateTimeOffset? LastAttemptAtUtc, DateTimeOffset? LastSuccessAtUtc, string? LastError);
+/// <summary>
+/// GET /v1/sync/state 的轻量状态标记（N24）：只含 protocol/epoch/cursor/lastChangeAtUtc，
+/// 不含任何任务或附件 payload。cursor 是与 pull 及回执 ackCursor 同源的十进制字符串；
+/// 新账号无 epoch 行时服务端返回 epoch=""、cursor="0"、lastChangeAtUtc=null。
+/// </summary>
+public sealed record SyncServerState(int Protocol, string Epoch, string Cursor, DateTimeOffset? LastChangeAtUtc);
 public sealed record SyncRunSummary(int Pushed, int Pulled, int Conflicts, bool ResetRequired, string? Detail = null);
 public sealed record SyncMigrationResult(string Epoch, int Imported, int Conflicts, int Unchanged, bool MigrationRequired);
 public sealed record SyncItemResponse(SyncAuthoritative Item, string? Epoch);
@@ -61,6 +67,9 @@ public interface ISyncTransport
     Task<OperationResult<SyncItemResponse>> GetTaskAsync(ServerEndpoint endpoint, string accessToken, Guid taskId, CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult<SyncItemResponse>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持按任务读取。")));
     Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default);
+    /// <summary>GET /v1/sync/state 的轻量状态标记；不支持的传输返回 CapabilityUnavailable（既有 fake 不受影响）。</summary>
+    Task<OperationResult<SyncServerState>> GetStateAsync(ServerEndpoint endpoint, string accessToken, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<SyncServerState>.Failure(new(ErrorCodes.CapabilityUnavailable, "同步传输不支持查询同步状态。")));
     Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint endpoint, string accessToken, string deviceId, SyncCommand command, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncReceipt>> GetReceiptAsync(ServerEndpoint endpoint, string accessToken, string operationId, CancellationToken cancellationToken = default);
     Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint endpoint, string accessToken, string deviceId, string after, string epoch, int limit, CancellationToken cancellationToken = default);
