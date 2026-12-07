@@ -2249,7 +2249,7 @@
       "id": "N29",
       "title": "服务端托管官网下载页",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "把 website/ 静态站点嵌入服务端并在 https://mosaic.bansonic.top/download 提供，同时暴露只读发布清单端点供页面显示版本与校验值。",
       "contract": "1. 新增 Site/WebsiteEndpoints.cs：GET /download 与 /download/ 返回 website/index.html；GET /download/assets/{file} 返回对应 CSS/JS/SVG，Content-Type 正确（text/html; charset=utf-8、text/css、text/javascript、image/svg+xml），未知资源 404；索引页 Cache-Control: no-cache，assets 为 public,max-age=3600；不注册任何会吞掉既有路由的 catch-all。\n2. 站点以嵌入资源打包：server/src/Mosaic.Server/Mosaic.Server.csproj 增加 website/index.html 与 website/assets/** 的 EmbeddedResource（LogicalName site/index.html、site/assets/...），运行时按资源名读取，不依赖文件系统路径；根 Dockerfile 与 server/Dockerfile 在 dotnet restore 前增加 COPY website/ /website/（构建目录内 csproj 到站点根为 /website，注意 WORKDIR /src 下的路径层级）。\n3. 新增 GET /device/release.json（无鉴权，仅当 release 已加载）：返回 JSON {package, apk, sha256, certificateSha256}；MobileRelease 记录增加 ApkFileName 与 Sha256 字段并由 Load 填充；release 未加载时 404。\n4. 根 / 的 JSON 增加 download: \"/download\" 字段，name/service/health 三字段语义与取值不变。\n5. WebsiteTests：/download 200 且 text/html 含 \"Mosaic\"；/download/assets/site.css 200 且 text/css；/download/assets/missing.css 404；/device/release.json 字段与测试清单一致；/ 仍返回 mosaic-server 且含 download 字段；全部走真实 CreateAsync 主机（TestServerHost.StartAsync）。\n6. 服务端版本从 0.1.12 升到 0.1.13（server/Directory.Build.props），更新 docs/implementation-status.md（根因位置、改动位置、验收命令与结果）、docs/server-implementation-status.md（新增 0.1.13 节点小节：接口、根因、改动位置、验收、回滚）与 docs/arch.md 的站点入口一句；不改 deploy/release.json 既有字段语义，不改桌面与 Android 客户端。\n7. 验收测试项目：server/tests/Mosaic.Server.Tests；只跑 WebsiteTests 定向过滤器。",
       "files": [
@@ -2271,8 +2271,8 @@
         "N28"
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter \"FullyQualifiedName~WebsiteTests\"",
-      "commit": "",
-      "note": "复核·N29（opus）复核中。",
+      "commit": "0075232",
+      "note": "复核·N29-B PASS；提交 0075232，WebsiteTests 7/7 + 真实进程 curl。",
       "parent": "N28"
     },
     {
