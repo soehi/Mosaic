@@ -1,5 +1,19 @@
 # Mosaic：实施与验证记录
 
+## Android 任务弹窗 Material 3 Expressive 重构（N30，2026-12-07）
+
+- 根因位置：`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt` 的 `TaskEditorDialog`（交付行 `:45`）直接使用 `AlertDialog` 的固定 title/text/buttons 布局，标题与字段层级扁平、没有滚动与 IME 内边距，字体放大到 1.3x 时备注字段会贴近操作栏；`TaskDialogs.kt` 的 `DeleteTaskDialog`（`:135`）、`ui/common/UiSupport.kt` 的 `ConfirmDialog`（`:80`）、`ui/tasks/TasksScreen.kt` 的 `OutboxDetailsDialog`（`:492`） 各自维护一套 `AlertDialog`，关闭语义、触控目标与返回行为不一致。键盘 Done/Next 没有绑定保存动作，返回手势仅由自定义 `PredictiveBackHandler` 平移实现，与 Sheet 容器不兼容。
+- 改动位置：
+  - 新增 `mobile-android/app/src/main/java/app/mosaic/tasks/ui/common/MosaicDialogScaffold.kt`：`MosaicModalContainer` 按 `LocalConfiguration.screenWidthDp` 分流，<600dp 使用 `ModalBottomSheet`（`skipPartiallyExpanded=true`、`dialog_drag_handle`、`contentWindowInsets` 取 `safeDrawing` 的横向+底部，统一吸收 IME 与导航栏），>=600dp 使用 `Dialog` + `Surface`（`widthIn(max=560dp)` 在前、`fillMaxWidth()` 在后确保上限生效，28dp 圆角、`tonalElevation=6dp`、`windowInsetsPadding(safeDrawing)`）；`MosaicModalBody` 统一标题、`heading()` 语义、装饰性图标（不重复播报）、`dialog_close` 关闭按钮（`action_close`）、内容区与操作栏，body 不再叠加 `imePadding`。
+  - `ui/tasks/TaskDialogs.kt:45` `TaskEditorDialog`：公开签名不变，改用 `MosaicModalContainer`；新建 `AddTask` / 编辑 `EditNote` 图标，辅助说明 `task_editor_supporting`，标题自动聚焦且 `ImeAction.Next` 跳备注，备注 `ImeAction.Done` 在标题非空时保存，标题空白禁用 `FilledTonalButton`；保留 `task_editor_title`、`task_editor_notes`、`task_editor_confirm`，新增 `task_editor_dismiss`；表单 `verticalScroll`。
+  - `ui/tasks/TaskDialogs.kt:135` `DeleteTaskDialog`：同一容器，删除按钮 `errorContainer/onErrorContainer` + `DeleteOutline`，保留 `task_delete_confirm`。
+  - `ui/common/UiSupport.kt:80` `ConfirmDialog`：同一容器，确认改 `FilledTonalButton`，回调与文案不变。
+  - `ui/tasks/TasksScreen.kt:492` `OutboxDetailsDialog`：同一容器，保留 `outbox_operations`。
+  - `res/values/strings.xml:128`、`res/values-zh/strings.xml:128`：新增 `task_editor_supporting`，文案为「保存后仅存于本机，联网时自动同步。」/「Kept on this device after saving. It syncs when online.」。
+  - 新增 `app/src/androidTest/java/app/mosaic/tasks/TaskEditorDialogInstrumentedTest.kt`：空白禁用、保存回调一次、编辑预填、备注 Done 保存、关闭与返回不回调、深色渲染、宽屏 560dp 上限与关闭断言、IME 整屏截图、三张弹窗截图；下滑用例按 `screenWidthDp < 600` 分支，宽屏改走 `dialog_close`。`TaskEditorBackInstrumentedTest.kt` 改为取消返回保留草稿、再次返回关闭。
+- 验收记录（真实矩阵）：`:app:assembleDebug :app:compileDebugAndroidTestKotlin` 退出码 0。窄屏 MosaicAcceptance35（物理 320×640 / 160dpi，320dp）：`TaskEditorDialogInstrumentedTest` 12 项（1 项宽屏用例按 `Assume` 跳过）+ `TaskEditorBackInstrumentedTest` 1 项，合计 13 项、0 失败、0 错误。宽屏 `wm size 1440x1920 / density 240`（960dp）与 `1600x1920 / density 240`（1066dp）分别执行 `wideLayoutCapsSurfaceAndCloseDismisses` 与 `dismissGestureDismissesWithoutConfirming`，2/2 通过；宽屏用例内实测 `dialog_surface` 宽度 ≤560dp，关闭按钮回调恰好一次且不触发保存；下滑手势仅在窄屏 Sheet 分支执行，宽屏 Dialog 无下滑语义。`font_scale=1.3` 窄屏重跑两测试类，13 项、0 失败、1 跳过。截图证据（均晚于修复提交 `a76eb0b`）：`D:\Code\Mosaic\.graph\evidence\N30\new-task-light.png`、`new-task-dark.png`、`edit-task-light.png`（2026-12-07 18:58:25 +0800，1080×1213）；`ime-narrow.png`（18:55:53 +0800，1080×1920）显示软键盘弹出时操作栏紧贴键盘上方。
+- 回滚：还原 `TaskDialogs.kt`、`UiSupport.kt`、`TasksScreen.kt`、两份 `strings.xml`、`TaskEditorBackInstrumentedTest.kt`，删除 `MosaicDialogScaffold.kt` 与 `TaskEditorDialogInstrumentedTest.kt`；无数据或配置迁移。
+
 ## 断流状态标记补同步（0.19.26 / 0.4.4，2026-12-07）
 
 - 根因位置：`src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs` 只在 hello/change 帧与既有定时器触发同步，WebSocket 断开期间前台没有状态探测；服务端缺少轻量「是否有新东西」的查询端点。原生 Android 对应 `mobile-android/core/.../sync/SyncStream.kt:56` 只在 change/hello/重连触发，前台断流期间落后到 15 分钟周期任务。
