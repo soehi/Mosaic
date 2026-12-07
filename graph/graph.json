@@ -2425,7 +2425,7 @@
       "id": "N35",
       "title": "桌面同步墓碑崩溃修复",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "修复服务端墓碑记录导致桌面同步整体失败（KeyNotFoundException → STORAGE_UNAVAILABLE），恢复任务完成状态落地与备份上传可用；补墓碑与 IsBusy 回归测试。",
       "contract": "1. 根因修复：`SqliteTaskSyncRepository.ApplyCoreAsync` 的本地行查询目前是 `SELECT server_revision,payload_json FROM task_sync_state`，但 :327 读取 `local[0].Int64(\"deleted\")`；任何服务端墓碑记录（`record.Deleted=true`）遇到本地已同步行就抛 `KeyNotFoundException`，DatabaseWorker 转成 STORAGE_UNAVAILABLE，整页变更回滚。查询改为同时读取 `deleted`，并新增回归测试证明不再抛异常。\n2. 墓碑语义修正：增量同步收到服务端墓碑且本地无待发 outbox 时，删除本地任务与投影（同步正常落地对端删除）；本地存在待发 outbox 时沿用现有冲突流程（`sync_conflicts` 可见，不静默丢弃本地编辑）。快照/备份重建中的墓碑仅在本地有 pending outbox 时保留该任务，其余照常删除。不得再用“本地未删除”作为跳过条件。\n3. `SyncService.RunAsync` 的 `finally` 增加兜底：若 `_status.IsRunning` 仍为 true（未预期异常逃逸），发布 `IsRunning=false` 并置 `LastError=STORAGE_UNAVAILABLE`，保证上传/恢复按钮不会因 IsBusy 卡死；正常成功/失败路径不重复发布。异常仍向上抛给既有调用方，不吞掉。\n4. 测试：\n   - 存储层：已同步任务收到增量墓碑 → 任务被删除、同步成功；\n   - 已同步任务收到墓碑且有待发编辑 → 进入冲突、任务保留、无异常；\n   - 快照重建含墓碑 + pending → pending 任务保留；无 pending → 删除；\n   - 复现原始崩溃：本地行有 server_revision>0、deleted=0，应用墓碑不再抛 KeyNotFoundException；\n   - 同步层：注入抛异常的存储/传输后，`State.IsBusy=false`，异常不被吞。\n5. 更新 docs/implementation-status.md：根因位置 `SqliteTaskSyncRepository.cs:322/:327`（cb321694 移除 task_version 时误删 deleted 列）、改动位置、验收命令与结果、回滚。\n6. 不改同步协议、服务器、Android、数据库 schema；只改桌面存储/同步与测试。",
       "files": [
@@ -2438,8 +2438,8 @@
       "readonly": [],
       "deps": [],
       "accept": "dotnet test tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Release --filter \"FullyQualifiedName~SyncV2PersistenceTests\" && dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Release --filter \"FullyQualifiedName~SyncV2ServiceTests\"",
-      "commit": "",
-      "note": "执行代理：执行·N35（sonnet）；修复墓碑查询与 IsBusy 兜底。",
+      "commit": "97af26e",
+      "note": "复核·N35-B PASS；提交 97af26e，存储 50/50、同步 104/104。",
       "parent": "WINDOWS"
     }
   ]
