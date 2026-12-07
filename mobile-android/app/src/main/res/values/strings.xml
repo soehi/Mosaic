@@ -33,6 +33,9 @@
     <string name="auth_server_label">Server address</string>
     <string name="auth_server_placeholder">https://mosaic.example.com</string>
     <string name="auth_server_help">HTTPS is required. Plain HTTP is accepted only for localhost during development. Nothing connects until you submit.</string>
+    <string name="server_choice_default">Default server</string>
+    <string name="server_choice_other">Other server</string>
+    <string name="auth_server_default_note">Uses the built-in Mosaic server.</string>
     <string name="auth_email_label">Email</string>
     <string name="auth_password_label">Password</string>
     <string name="auth_password_confirm">Confirm password</string>
@@ -216,6 +219,7 @@
     <string name="settings_local_mode_title">Local mode</string>
     <string name="settings_local_mode_note">Tasks are saved only on this device. No server connection or sync.</string>
     <string name="settings_local_server_value">This device</string>
+    <string name="settings_default_server_value">Default server</string>
     <string name="settings_exit_local">Exit offline mode</string>
     <string name="settings_clear_local">Clear local data</string>
     <string name="settings_local_cleared">Local data cleared.</string>

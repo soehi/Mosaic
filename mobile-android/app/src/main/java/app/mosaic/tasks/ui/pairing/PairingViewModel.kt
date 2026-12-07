@@ -3,12 +3,14 @@ package app.mosaic.tasks.ui.pairing
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mosaic.tasks.AppContainer
+import app.mosaic.tasks.BuildConfig
 import app.mosaic.tasks.R
 import app.mosaic.tasks.core.config.PairingDeepLink
 import app.mosaic.tasks.core.config.PairingLink
-import app.mosaic.tasks.core.config.ServerAddress
 import app.mosaic.tasks.ui.ErrorMessages
 import app.mosaic.tasks.ui.UiMessage
+import app.mosaic.tasks.ui.auth.ServerChoice
+import app.mosaic.tasks.ui.auth.ServerChoices
 import app.mosaic.tasks.core.wire.ApiException
 import app.mosaic.tasks.core.wire.PairingPollDto
 import kotlinx.coroutines.CancellationException
@@ -35,6 +37,7 @@ sealed interface PairingPhase {
 }
 
 data class PairingUiState(
+    val serverChoice: ServerChoice = ServerChoice.DEFAULT,
     val serverAddress: String = "",
     val reference: String = "",
     val phase: PairingPhase = PairingPhase.Idle,
@@ -42,16 +45,17 @@ data class PairingUiState(
 
 /**
  * 配对：`/claim` 取 6 位确认码 → 轮询 `/poll` → 桌面端确认后拿到会话。
- * 配对接口只走 HTTPS（回环 HTTP 明确拒绝）；reference 固定 43 位。
+ * 服务器默认使用内置正式地址且界面不显示域名；扫码/深链带自定义服务器时切到
+ * 「其他服务器」并预填。配对接口只走 HTTPS（回环 HTTP 明确拒绝）；reference 固定 43 位。
  */
 class PairingViewModel(private val container: AppContainer) : ViewModel() {
-    private val _state = MutableStateFlow(
-        PairingUiState(serverAddress = container.preferences.lastServer),
-    )
+    private val _state = MutableStateFlow(initialState(container.preferences.lastServer))
     val state: StateFlow<PairingUiState> = _state.asStateFlow()
 
     private var pairingJob: Job? = null
     private var appliedLink: PairingLink? = null
+
+    fun setServerChoice(choice: ServerChoice) = _state.update { it.copy(serverChoice = choice) }
 
     fun onServerChanged(value: String) = _state.update { it.copy(serverAddress = value) }
 
@@ -65,7 +69,11 @@ class PairingViewModel(private val container: AppContainer) : ViewModel() {
         cancel()
         appliedLink = link
         _state.update { current ->
-            current.copy(reference = link.reference, serverAddress = link.serverUrl ?: current.serverAddress)
+            current.copy(
+                reference = link.reference,
+                serverAddress = link.serverUrl ?: current.serverAddress,
+                serverChoice = link.serverChoice(current.serverChoice),
+            )
         }
     }
 
@@ -85,6 +93,7 @@ class PairingViewModel(private val container: AppContainer) : ViewModel() {
             current.copy(
                 reference = link.reference,
                 serverAddress = link.serverUrl ?: current.serverAddress,
+                serverChoice = link.serverChoice(current.serverChoice),
                 phase = PairingPhase.Idle,
             )
         }
@@ -95,7 +104,11 @@ class PairingViewModel(private val container: AppContainer) : ViewModel() {
         val state = _state.value
         if (state.phase is PairingPhase.Claiming || state.phase is PairingPhase.Waiting) return
 
-        val config = ServerAddress.normalize(state.serverAddress)
+        val config = ServerChoices.resolveAddress(
+            choice = state.serverChoice,
+            typedAddress = state.serverAddress,
+            defaultUrl = BuildConfig.DEFAULT_SERVER_URL,
+        )
         if (config == null) {
             _state.update { it.copy(phase = PairingPhase.Failed(UiMessage.code(R.string.error_server_invalid))) }
             return
@@ -168,8 +181,19 @@ class PairingViewModel(private val container: AppContainer) : ViewModel() {
     fun close() {
         cancel()
         appliedLink = null
-        _state.value = PairingUiState(serverAddress = container.preferences.lastServer)
+        _state.value = initialState(container.preferences.lastServer)
     }
+
+    private fun initialState(lastServer: String): PairingUiState {
+        val choice = ServerChoices.initial(lastServer, BuildConfig.DEFAULT_SERVER_URL)
+        return PairingUiState(
+            serverChoice = choice,
+            serverAddress = if (choice == ServerChoice.OTHER) lastServer else "",
+        )
+    }
+
+    private fun PairingLink.serverChoice(current: ServerChoice): ServerChoice =
+        if (serverUrl != null) ServerChoice.OTHER else current
 }
 
 internal suspend fun awaitPairing(

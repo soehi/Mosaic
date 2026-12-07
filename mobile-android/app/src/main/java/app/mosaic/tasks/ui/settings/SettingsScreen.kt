@@ -444,10 +444,11 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                         AboutRow(stringResource(R.string.settings_protocol), "v2")
                         AboutRow(
                             stringResource(R.string.settings_server),
-                            if (localMode) {
-                                stringResource(R.string.settings_local_server_value)
-                            } else {
-                                viewModel.serverUrl
+                            when {
+                                localMode -> stringResource(R.string.settings_local_server_value)
+                                viewModel.usesDefaultServer ->
+                                    stringResource(R.string.settings_default_server_value)
+                                else -> viewModel.serverUrl
                             },
                         )
                         AboutRow(stringResource(R.string.settings_pairing_host), viewModel.pairingHost)

@@ -3,8 +3,8 @@ package app.mosaic.tasks.ui.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.mosaic.tasks.AppContainer
+import app.mosaic.tasks.BuildConfig
 import app.mosaic.tasks.R
-import app.mosaic.tasks.core.config.ServerAddress
 import app.mosaic.tasks.core.config.ServerConfiguration
 import app.mosaic.tasks.core.wire.LoginRequest
 import app.mosaic.tasks.core.wire.RegisterRequest
@@ -21,6 +21,7 @@ enum class AuthMode { LOGIN, REGISTER, FORGOT }
 
 data class AuthUiState(
     val mode: AuthMode = AuthMode.LOGIN,
+    val serverChoice: ServerChoice = ServerChoice.DEFAULT,
     val serverAddress: String = "",
     val email: String = "",
     val password: String = "",
@@ -32,16 +33,29 @@ data class AuthUiState(
 )
 
 /**
- * 登录 / 注册 / 忘记密码。服务器地址默认取“上次成功地址”，只做输入预填；
- * 所有网络调用都由用户点击触发，不存在启动即连接。
+ * 登录 / 注册 / 忘记密码。服务器默认使用内置正式地址且界面不显示域名；
+ * 「其他服务器」才读取上次成功地址做预填。所有网络调用都由用户点击触发，
+ * 不存在启动即连接。
  */
 class AuthViewModel(private val container: AppContainer) : ViewModel() {
-    private val _state = MutableStateFlow(
-        AuthUiState(serverAddress = container.preferences.lastServer),
-    )
+    private val _state = MutableStateFlow(initialState(container.preferences.lastServer))
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
-    fun onServerChanged(value: String) = _state.update { it.copy(serverAddress = value, error = null) }
+    fun setServerChoice(choice: ServerChoice) {
+        _state.update { it.copy(serverChoice = choice, error = null) }
+        if (choice == ServerChoice.DEFAULT) {
+            // 记住选择本身，下次启动仍停在默认项；该值只用于预填，不触发连接。
+            container.preferences.lastServer = BuildConfig.DEFAULT_SERVER_URL
+        }
+    }
+
+    fun onServerChanged(value: String) {
+        _state.update { it.copy(serverAddress = value, error = null) }
+        if (_state.value.serverChoice == ServerChoice.OTHER) {
+            // 与其他偏好一样只做本机预填，不发起连接；清空后下次启动回到默认项。
+            container.preferences.lastServer = value.trim()
+        }
+    }
 
     fun onEmailChanged(value: String) = _state.update { it.copy(email = value, error = null) }
 
@@ -82,7 +96,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
             )
             container.session.adopt(config, session)
             container.preferences.lastServer = config.baseUrl
-            _state.value = AuthUiState(serverAddress = config.baseUrl)
+            _state.value = initialState(config.baseUrl)
         }
     }
 
@@ -126,7 +140,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
             )
             container.session.adopt(config, session)
             container.preferences.lastServer = config.baseUrl
-            _state.value = AuthUiState(serverAddress = config.baseUrl)
+            _state.value = initialState(config.baseUrl)
         }
     }
 
@@ -190,7 +204,12 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
     // -----------------------------------------------------------------------
 
     private fun validatedConfig(): ServerConfiguration? {
-        val config = ServerAddress.normalize(_state.value.serverAddress)
+        val state = _state.value
+        val config = ServerChoices.resolveAddress(
+            choice = state.serverChoice,
+            typedAddress = state.serverAddress,
+            defaultUrl = BuildConfig.DEFAULT_SERVER_URL,
+        )
         if (config == null) showError(UiMessage.code(R.string.error_server_invalid))
         return config
     }
@@ -235,5 +254,13 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
     companion object {
         /** 与服务端 `PasswordPolicy.MinLength` 对齐。 */
         const val MIN_PASSWORD_LENGTH = 10
+    }
+
+    private fun initialState(lastServer: String): AuthUiState {
+        val choice = ServerChoices.initial(lastServer, BuildConfig.DEFAULT_SERVER_URL)
+        return AuthUiState(
+            serverChoice = choice,
+            serverAddress = if (choice == ServerChoice.OTHER) lastServer else "",
+        )
     }
 }

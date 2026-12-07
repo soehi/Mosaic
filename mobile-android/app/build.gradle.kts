@@ -50,6 +50,8 @@ android {
         manifestPlaceholders["pairingHost"] = pairingHost
         buildConfigField("String", "PAIRING_HOST", "\"$pairingHost\"")
         buildConfigField("String", "SUGGESTED_SERVER", "\"$suggestedServer\"")
+        // 内置正式服务器：「默认服务器」选项直接使用它，登录/配对界面不显示该域名。
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://$pairingHost/\"")
     }
 
     buildFeatures {

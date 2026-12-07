@@ -1,5 +1,41 @@
 # Mosaic：实施与验证记录
 
+## 登录/配对页服务器二选一：默认服务器与其他服务器（N32，2026-12-07）
+
+### 根因位置
+
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt` 的登录表单（基线 `:147`）只有单个 `auth_server` 地址输入框，首启也强制用户看到并填写 `https://mosaic.example.com` 占位符；`AuthViewModel`（基线 `:61`）把“上次成功地址”无条件预填并作为唯一提交来源，普通用户必须理解并输入服务器域名才能登录。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingScreen.kt`（基线 `:151`）同样只有地址输入框，默认值来自 `lastServer` 或扫码深链；没有“使用内置正式服务器”的静默路径。
+- `mobile-android/app/build.gradle.kts` 已有 `PAIRING_HOST`/`SUGGESTED_SERVER`，但没有把正式服务器暴露为运行时可直接提交的常量，界面只能显示示例域名。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt`（基线 `:448`）与 `AccountScreen.kt`（基线 `:94`）直接展示 `account.serverUrl`，正式服务器会把域名暴露在设置/账户页。
+
+### 改动位置
+
+- `mobile-android/app/build.gradle.kts:54`：新增 `buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://$pairingHost/\"")`，值随 `-Pmosaic.pairingHost`/`MOSAIC_PAIRING_HOST` 解析，正式包为 `https://mosaic.bansonic.top/`；`PAIRING_HOST` 与 `SUGGESTED_SERVER` 行为不变。
+- 新建 `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/ServerChoice.kt`：`ServerChoice { DEFAULT, OTHER }` 与纯函数 `ServerChoices.initial/resolveAddress/isDefaultServer`。首启、空值、无法解析或规范化后等于默认地址 → `DEFAULT`；其他合法地址 → `OTHER`；`DEFAULT` 固定解析内置地址，`OTHER` 必须通过 `ServerAddress.normalize`，否则返回 null。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthViewModel.kt:24,41,44-58,206-215,259-265`：状态新增 `serverChoice`；首状态与登录/注册成功后的重置都走 `initialState(lastServer)`；`setServerChoice(DEFAULT)` 把 `lastServer` 记为内置地址，`onServerChanged` 在 `OTHER` 下持久化输入（仅预填，不连接）；`validatedConfig` 改用 `ServerChoices.resolveAddress`。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt:143-193`：服务器输入框替换为 `SingleChoiceSegmentedButtonRow`，两项 `auth_server_default`/`auth_server_other`；仅 `OTHER` 渲染 `auth_server` 输入框与 HTTPS 帮助；`DEFAULT` 显示 `auth_server_default_note`（“使用内置的 Mosaic 服务器。”），不含域名。切换只更新选择与错误，不动邮箱/密码。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingViewModel.kt:40,52,58,72-97,106-112,181-196`：`PairingUiState` 新增 `serverChoice`；扫码/深链带自定义服务器时切 `OTHER` 并预填，未带服务器则保持当前选择；`start()` 用同一解析函数，手动配对校验（reference、HTTPS）不变。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingScreen.kt:149-192`：与登录页相同的二选一控件（`pairing_server_default`/`pairing_server_other`），`OTHER` 才显示 `pairing_server` 输入框。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsViewModel.kt:46-48` 新增 `usesDefaultServer`；`SettingsScreen.kt:447-452` 在非本机模式下，规范化等于默认地址显示“默认服务器”，其他地址仍显示原 URL；本机模式仍显示“本机”。
+- `mobile-android/app/src/main/java/app/mosaic/tasks/ui/account/AccountScreen.kt:89-97`：账户页服务器行同样把默认地址映射为“默认服务器”。
+- `mobile-android/app/src/main/res/values/strings.xml` 与 `values-zh/strings.xml`：新增 `server_choice_default`、`server_choice_other`、`auth_server_default_note`、`settings_default_server_value`（中英齐全）。
+- 新增 `mobile-android/app/src/test/java/app/mosaic/tasks/ui/auth/ServerChoiceTest.kt`：7 条纯函数用例覆盖首启/空值/默认地址变体/无效历史值 → DEFAULT，其他地址 → OTHER，DEFAULT 解析内置地址，OTHER 空/非 HTTPS/非回环 HTTP 拒绝、回环地址通过，以及 `isDefaultServer` 的规范化比较。
+- 新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/ServerChoiceInstrumentedTest.kt`：首启默认选中、无 `auth_server` 输入框、语义树无默认域名；切换保留邮箱/密码；空地址提交显示 `error_server_invalid`；输入 `http://127.0.0.1:5080/` 后偏好持久化、新建 ViewModel 与 Activity 重建都恢复 OTHER 并预填；切回 DEFAULT 输入框消失、错误清空。
+- `mobile-android/app/src/androidTest/java/app/mosaic/tasks/M1TestSession.kt:39-44`：`signInM1()` 在填地址前先点 `auth_server_other`，供 `LoginSyncInstrumentedTest` 及全部 M1 登录用例复用；`LoginSyncInstrumentedTest` 本身未改逻辑。
+
+### 验收命令与结果
+
+- `cd mobile-android && ANDROID_HOME=D:/Android/Sdk ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest --tests "app.mosaic.tasks.ui.auth.ServerChoiceTest"`：`BUILD SUCCESSFUL`；单测 `tests=7 failures=0 errors=0 skipped=0`。
+- `adb shell pm clear app.mosaic.tasks.debug` 后在 MosaicAcceptance35（Android 15 / SDK 35，1080×1920 / 480dpi / font_scale 1.0）执行 `./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.ServerChoiceInstrumentedTest`：`tests=1 failures=0 errors=0 skipped=0`，用例 `defaultServerIsSelectedAndOtherServerValidatesAndPersists` 通过。原始输出 `D:\Code\Mosaic\.graph\evidence\N32\accept.log`。
+- 截图（1080×1920）：`D:\Code\Mosaic\.graph\evidence\N32\default-server.png`（默认服务器选中，仅“使用内置的 Mosaic 服务器。”，无域名）、`D:\Code\Mosaic\.graph\evidence\N32\other-server.png`（其他服务器选中，显示地址输入框与 HTTPS 帮助，无域名）。
+- 已知影响（不在 N32 可写范围，需后续节点同步）：`AccessibilityInstrumentedTest.kt:221-222` 仍断言登录页存在 `auth_server`，`SearchInstrumentedTest.kt:43-48` 仍靠 `auth_server` 判断是否登录；两者在默认态下需先点 `auth_server_other` 再取输入框，否则会在登录页断言/超时。N32 未修改这两个文件。
+
+### 回滚
+
+- `git revert <N32 提交>`；无数据迁移：仅复用既有 `lastServer`（`SharedPreferences`，应用私有）存储默认/其他服务器选择，删除该键即回到首启默认服务器。设置/账户页对本机模式与自定义地址的展示逻辑不变。
+- 若只想关闭二选一：保留 `ServerChoice.kt` 与 `DEFAULT_SERVER_URL`，把 `AuthScreen`/`PairingScreen` 的 `SingleChoiceSegmentedButtonRow` 换回原 `OutlinedTextField`，并将 `validatedConfig`/`start` 恢复为 `ServerAddress.normalize(serverAddress)`。
+
 ## 手机端启动图标补齐与马赛克自适应图标（2026-12-07，N34）
 
 ### 根因位置

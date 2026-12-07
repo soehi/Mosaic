@@ -140,24 +140,58 @@ private fun AuthScreen(
             )
         }
 
-        OutlinedTextField(
-            value = state.serverAddress,
-            onValueChange = viewModel::onServerChanged,
-            modifier = Modifier.fillMaxWidth().testTag("auth_server"),
-            label = { Text(stringResource(R.string.auth_server_label)) },
-            placeholder = { Text(suggested) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Next,
-            ),
-            supportingText = {
-                Text(
-                    text = stringResource(R.string.auth_server_help),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            },
-        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            ServerChoice.entries.forEachIndexed { index, choice ->
+                SegmentedButton(
+                    selected = state.serverChoice == choice,
+                    onClick = { viewModel.setServerChoice(choice) },
+                    shape = SegmentedButtonDefaults.itemShape(index, ServerChoice.entries.size),
+                    enabled = !state.busy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(
+                            when (choice) {
+                                ServerChoice.DEFAULT -> "auth_server_default"
+                                ServerChoice.OTHER -> "auth_server_other"
+                            },
+                        ),
+                ) {
+                    Text(
+                        when (choice) {
+                            ServerChoice.DEFAULT -> stringResource(R.string.server_choice_default)
+                            ServerChoice.OTHER -> stringResource(R.string.server_choice_other)
+                        },
+                    )
+                }
+            }
+        }
+
+        if (state.serverChoice == ServerChoice.OTHER) {
+            OutlinedTextField(
+                value = state.serverAddress,
+                onValueChange = viewModel::onServerChanged,
+                modifier = Modifier.fillMaxWidth().testTag("auth_server"),
+                label = { Text(stringResource(R.string.auth_server_label)) },
+                placeholder = { Text(suggested) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Next,
+                ),
+                supportingText = {
+                    Text(
+                        text = stringResource(R.string.auth_server_help),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                },
+            )
+        } else {
+            Text(
+                text = stringResource(R.string.auth_server_default_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             AuthMode.entries.forEachIndexed { index, mode ->

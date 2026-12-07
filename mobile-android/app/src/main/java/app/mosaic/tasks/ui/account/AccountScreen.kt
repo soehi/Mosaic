@@ -40,11 +40,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.mosaic.tasks.BuildConfig
 import app.mosaic.tasks.R
 import app.mosaic.tasks.core.auth.SessionState
 import app.mosaic.tasks.core.data.db.SyncStateEntity
 import app.mosaic.tasks.core.util.IsoTime
 import app.mosaic.tasks.ui.MosaicViewModelFactory
+import app.mosaic.tasks.ui.auth.ServerChoices
 import app.mosaic.tasks.ui.common.ConfirmDialog
 import app.mosaic.tasks.ui.common.MessageBanner
 import app.mosaic.tasks.ui.common.SectionTitle
@@ -85,7 +87,16 @@ fun AccountScreen(factory: MosaicViewModelFactory) {
                     ) {
                         InfoRow(stringResource(R.string.account_email), identity?.email.orEmpty())
                         InfoRow(stringResource(R.string.account_user_id), identity?.userId.orEmpty())
-                        InfoRow(stringResource(R.string.account_server), identity?.serverUrl.orEmpty())
+                        InfoRow(
+                            stringResource(R.string.account_server),
+                            identity?.serverUrl.orEmpty().let { url ->
+                                if (ServerChoices.isDefaultServer(url, BuildConfig.DEFAULT_SERVER_URL)) {
+                                    stringResource(R.string.settings_default_server_value)
+                                } else {
+                                    url
+                                }
+                            },
+                        )
                         InfoRow(stringResource(R.string.account_device), identity?.deviceLabel.orEmpty())
 
                         SessionBadge(degraded = active?.degraded != false)
