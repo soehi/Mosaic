@@ -1,5 +1,35 @@
 # Mosaic：实施与验证记录
 
+## 手机端启动图标补齐与马赛克自适应图标（2026-12-07，N34）
+
+### 根因位置
+
+- `mobile-android/app/src/main/AndroidManifest.xml:8` 的 `<application>` 在基线（`git show HEAD`）中只声明 name/allowBackup/label/networkSecurityConfig/supportsRtl/theme，未声明 `android:icon` 与 `android:roundIcon`；`mobile-android/app/src/main/res/` 下也不存在 `mipmap*` 启动图标资源。Android 因此在 PackageManager 中回落到系统默认图标，桌面、最近任务与设置页都显示默认的绿色机器人图标。
+
+### 改动位置
+
+- `mobile-android/app/src/main/AndroidManifest.xml:11` 新增 `android:icon="@mipmap/ic_launcher"`；`:14` 新增 `android:roundIcon="@mipmap/ic_launcher_round"`。其余 application 属性、activity、receiver、applicationId、签名、label、widget 图标均未改动。
+- 新建 `mobile-android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml`、`ic_launcher_round.xml`：自适应图标，background/foreground/monochrome 分别指向 `@drawable/ic_launcher_background|foreground|monochrome`。minSdk 26，纯 XML 无需位图。
+- 新建 `mobile-android/app/src/main/res/drawable/ic_launcher_background.xml`：108×108 VectorDrawable，纯深紫 `@color/ic_launcher_background` 铺底。
+- 新建 `mobile-android/app/src/main/res/drawable/ic_launcher_foreground.xml`：Mosaic 母题，2×2 四块 22dp 圆角（r=5dp）瓷砖、间距 4dp，整体 48dp 居中；左上/右上/左下奶油色，右下琥珀色焦点。最远点距中心 31.87dp，落在 66dp 直径安全圆（半径 33dp）内；无文字、无字母、无细线。
+- 新建 `mobile-android/app/src/main/res/drawable/ic_launcher_monochrome.xml`：与 foreground 同一四块瓷砖轮廓的纯白 alpha 剪影，供 Android 13+ 主题图标取色。
+- `mobile-android/app/src/main/res/values/colors.xml:6-8` 新增 `ic_launcher_background=#FF5B4B8A`、`ic_launcher_tile=#FFFFF8EE`、`ic_launcher_accent=#FFFFB85C`；未改应用主色、主题与启动页逻辑。
+- 新建 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/AppIconInstrumentedTest.kt`：3 条 instrumented 用例，只读资源与 PackageManager，不登录、不联网。
+
+### 验收命令与结果
+
+- `cd mobile-android && ANDROID_HOME=D:/Android/Sdk ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin`：`BUILD SUCCESSFUL`，退出码 0。
+- `./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AppIconInstrumentedTest`：MosaicAcceptance35(AVD) - Android 15（SDK 35）上 3/3 通过、0 failure，退出码 0。覆盖 `applicationInfo.icon` 非 0、`getActivityIcon(MainActivity)` 可加载且 intrinsic>0、图标与圆形图标均为带 foreground/background 的 AdaptiveIconDrawable。
+- 公开 SDK 的 `ApplicationInfo` 不暴露 `roundIcon` 字段（`roundIconRes` 为隐藏字段）（运行时为 `roundIconRes`，hidden-api 标记 BLOCKED，反射被阻断），测试改为解析 APK 内编译后的 AXML：读取 `application` 的 `android:roundIcon(0x0101052c)`，断言为资源引用且等于 `mipmap/ic_launcher_round`，并实际加载该 AdaptiveIconDrawable。
+- `D:/Android/Sdk/build-tools/36.0.0/aapt2.exe dump badging app/build/outputs/apk/debug/app-debug.apk`：出现 `application-icon-160/240/320/480/640`，且 `application: label='Mosaic' icon='res/mipmap-anydpi-v26/ic_launcher.xml'`；compiled manifest 含 `icon(0x01010002)=@0x7f0b0000`、`roundIcon(0x0101052c)=@0x7f0b0001`。
+- 模拟器安装 debug APK 后回到桌面：UI Automator 抓到 `text="Mosaic"`，停靠栏第三个图标即马赛克图案（截图 `D:\Code\Mosaic\.graph\evidence\N34\home.png`、放大 `dock-icon-zoom.png`）。
+- 商店与小尺寸预览由同一 108dp 几何/颜色渲染：`icon-512.png`（512×512）、`icon-48.png`（48×48）、`icon-108-safezone.png`（含安全圆参考）；原始输出 `accept.log`。均在 `D:\Code\Mosaic\.graph\evidence\N34\`。
+
+### 回滚
+
+- 还原 `mobile-android/app/src/main/AndroidManifest.xml` 的 `android:icon` 与 `android:roundIcon` 两行（`git checkout HEAD~ -- ...` 后按 N34 前内容手工保留其他改动）。
+- 删除 `res/mipmap-anydpi-v26/` 下两个自适应图标、`res/drawable/ic_launcher_{background,foreground,monochrome}.xml`、`androidTest/.../AppIconInstrumentedTest.kt`，并将 `values/colors.xml` 三行图标颜色移除。其他资源/逻辑无迁移，旧安装升级后桌面图标随 APK 资源更新。
+
 ## Android 本机离线模式（N31，2026-12-07）
 
 - 根因位置：
@@ -27,6 +57,31 @@
   - 截图与原始输出：`D:\Code\Mosaic\.graph\evidence\N31\01-login-offline.png`、`02-local-tasks.png`、`03-settings-local.png`（均 1080×1920），`accept.log` 记录命令、计数、截图路径与设备恢复命令。
   - 复核修正（P2-1/P2-2/P3）后复测：`assembleDebug` + `compileDebugAndroidTestKotlin` 退出码 0；`OfflineModeInstrumentedTest` 1/1（0 失败/0 错误）；`OutboxAndDetailActionsInstrumentedTest` 4/4。截图不重拍，本机编辑弹窗文案、清库确认框、详情服务端版本行/附件只读、任务页下拉手势均为设备实测路径覆盖。
 - 回滚：`git revert <N31 提交>`；本机模式仅新增偏好键 `localMode`（`SharedPreferences`，应用私有），删除该键即回到原启动流程；本机 Room 库与附件目录按 `local://mosaic` + `local` 摘要命名，可在应用数据中单独删除，不影响任何服务端账户库。
+
+## 账户页会话折叠：默认三条与查看全部（N33，未发布）
+
+### 根因与基线
+
+- 根因位置：`src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml:287`（交付基线；旧基线 `0d82e69` 为 `:271`）。会话区 `ItemsControl` 直接 `ItemsSource="{Binding Sessions}"`，`AccountViewModel` 没有可见子集，登录会话有多少条就渲染多少条，长列表把撤销与刷新操作挤到页面下方。
+- 次要原因：`Sessions` 只按服务端返回顺序保存，页面无法保证当前设备排在首行。
+
+### 改动位置
+
+- `src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs`
+  - `:35` 新增 `CollapsedSessionCount = 3`；`:84-86` 新增 `_visibleSessions`、`_showAllSessions`、`_sessionsAccountId`；`:117` 创建 `VisibleSessions`；`:135` 创建 `ToggleSessionsCommand`。
+  - `:380-403` 新增 `VisibleSessions`、`HasMoreSessions`、`ShowAllSessions`、`SessionsToggleLabel`。`Sessions` 继续保存完整列表，`HasSessions`（`:383`）与 `HasBoundMobile`（`:384`）仍基于完整 `Sessions`；撤销全部会话同样基于完整列表。
+  - `:635-671` 改写 `ReplaceSessions` 并提供 `ToggleSessions`、`RefreshVisibleSessions`、`ResetSessionsExpansion`：当前设备优先、其余按 `LastSeenAtUtc` 倒序（LINQ 稳定排序，同时间保持服务端顺序）；条目降至 3 条及以下自动收起；刷新不改变展开选择。
+  - `:488-491` `DisposeAsync` 清空展开标记；`:1178-1190` `OnAuthChanged` 在账号 `UserId` 变化时重置为收起，同一账号的令牌刷新保持展开。
+- `src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml`：`:287` 改绑 `VisibleSessions`；`:326-331` 在刷新/登出其他设备同一 `WrapPanel` 加入 `SessionsToggleButton`，内容绑定 `SessionsToggleLabel`、命令绑定 `ToggleSessionsCommand`、可见性绑定 `HasMoreSessions`，沿用 `MosaicTheme.QuietButtonKey` 动态资源，`MinHeight="36"`，无硬编码颜色。
+- `src/Modules/Auth/Mosaic.Auth.Wpf/Localization/zh.xaml:124-125`、`en.xaml:104-105`：新增 `Auth.Sessions.ShowAll`（`查看全部会话（{0}）` / `Show all sessions ({0})`）与 `Auth.Sessions.Collapse`（`收起会话` / `Collapse sessions`）。
+- `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs:1013-1136`：新增三项测试，覆盖默认 3 条与当前设备首位、总量与文案、展开/收起、刷新保持展开、折叠态撤销补足、展开态撤销保持、降至 3 条隐藏按钮、账号切换与签出重置收起。
+- 无服务端改动：`ListSessions` / `RevokeSession` 契约未变，未新增请求；会话行内的设备名、平台、最近活跃、当前设备标记与撤销按钮未改。展开状态不做持久化，不涉及数据目录或配置迁移，已有安装无影响。
+
+### 验证、证据与回滚
+
+- 验收命令：`dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release --filter "FullyQualifiedName~AccountViewModelTests"`，退出码 0，53/53 通过（含本次新增 3 项与基线已有用例），耗时约 7 秒。
+- 截图：未截取。本机运行的是安装版 `Mosaic v0.19.26`，不含本次改动；没有独立的可登录测试账号，未用假数据渲染冒充真实账户截图。证据目录 `D:\Code\Mosaic\.graph\evidence\N33` 含 `diff.patch`、`accept.log`、`accept-recheck.log`。
+- 回滚：还原 `AccountViewModel.cs`、`AccountView.xaml`、`zh.xaml`、`en.xaml`、`AccountViewModelTests.cs` 与本记录章节即可，无数据或配置操作。
 
 ## Android 任务弹窗 Material 3 Expressive 重构（N30，2026-12-07）
 
