@@ -543,7 +543,15 @@ internal sealed class SyncService(
             State = State with { IsBusy = false }; StateChanged?.Invoke(this, EventArgs.Empty);
             return OperationResult<SyncRunSummary>.Failure(new(ErrorCodes.Canceled, "同步已取消。"));
         }
-        finally { _mutex.Release(); }
+        finally
+        {
+            // 未预期异常逃逸时的兜底：发布 IsRunning=false 并标记本机存储暂不可用，
+            // 否则上传/恢复按钮会被 IsBusy 卡死。正常成功/失败/取消路径已自行发布，
+            // 这里只在 IsRunning 仍为 true 时补一次；异常继续向上抛，不吞掉。
+            if (_status.IsRunning)
+                Publish(_status with { IsRunning = false, LastError = ErrorCodes.StorageUnavailable });
+            _mutex.Release();
+        }
     }
 
     /// <summary>网络/超时/5xx：请求可能已送达服务端，业务结果未知。</summary>

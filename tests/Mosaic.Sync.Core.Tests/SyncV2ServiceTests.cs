@@ -1081,6 +1081,32 @@ public sealed class SyncV2ServiceTests
         Assert.Equal(attachmentId, transport.Uploaded[0].Id);
     }
 
+    [Fact]
+    public async Task Store_exception_resets_busy_state_and_is_not_swallowed()
+    {
+        var store = new Store { PendingException = new InvalidOperationException("storage failed") };
+        var service = Create(store, new Transport());
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SynchronizeAsync());
+        Assert.Equal("storage failed", thrown.Message);
+        Assert.False(service.State.IsBusy);
+        var status = (await service.GetStatusAsync()).Value;
+        Assert.False(status.IsRunning);
+        Assert.Equal(ErrorCodes.StorageUnavailable, status.LastError);
+    }
+
+    [Fact]
+    public async Task Transport_exception_resets_busy_state_and_is_not_swallowed()
+    {
+        var transport = new Transport { CapabilitiesException = new TimeoutException("transport exploded") };
+        var service = Create(new Store(), transport);
+        var thrown = await Assert.ThrowsAsync<TimeoutException>(() => service.SynchronizeAsync());
+        Assert.Equal("transport exploded", thrown.Message);
+        Assert.False(service.State.IsBusy);
+        var status = (await service.GetStatusAsync()).Value;
+        Assert.False(status.IsRunning);
+        Assert.Equal(ErrorCodes.StorageUnavailable, status.LastError);
+    }
+
     private static SyncService Create(Store store, Transport transport, FakeTaskTransfer? taskTransfer = null)
     {
         var auth = new Auth();
@@ -1123,6 +1149,7 @@ public sealed class SyncV2ServiceTests
     }
     private sealed class SyncService(object inner)
     {
+        public SyncState State => (SyncState)inner.GetType().GetProperty("State")!.GetValue(inner)!;
         public Task<OperationResult<SyncRunSummary>> SynchronizeAsync() => (Task<OperationResult<SyncRunSummary>>)inner.GetType().GetMethod("SynchronizeAsync")!.Invoke(inner, [CancellationToken.None])!;
         public Task<OperationResult<RestoreSummary>> DownloadAndReplaceAsync() => (Task<OperationResult<RestoreSummary>>)inner.GetType().GetMethod("DownloadAndReplaceAsync")!.Invoke(inner, [CancellationToken.None])!;
         public Task<OperationResult<SyncRunSummary>> UploadTasksAsync() => (Task<OperationResult<SyncRunSummary>>)inner.GetType().GetMethod("UploadTasksAsync")!.Invoke(inner, [CancellationToken.None])!;
@@ -1148,7 +1175,11 @@ public sealed class SyncV2ServiceTests
         public int ImportConflicts;
         public IReadOnlyList<SyncMigrationConflict>? MigrationConflicts;
         public Action? BeforeReceipt { get; set; }
-        public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) => Result(new SyncCapabilities(2, MinClientProtocol, "epoch", "ready", [], false, "test"));
+        public Exception? CapabilitiesException { get; set; }
+        public Task<OperationResult<SyncCapabilities>> CapabilitiesAsync(ServerEndpoint e, string t, CancellationToken c = default) =>
+            CapabilitiesException is { } ex
+                ? Task.FromException<OperationResult<SyncCapabilities>>(ex)
+                : Result(new SyncCapabilities(2, MinClientProtocol, "epoch", "ready", [], false, "test"));
         public Task<OperationResult<SyncCommandResult>> SendCommandAsync(ServerEndpoint e, string t, string d, SyncCommand command, CancellationToken c = default)
         {
             Calls.Add("push"); Commands.Add(command);
@@ -1274,7 +1305,11 @@ public sealed class SyncV2ServiceTests
         /// <summary>模拟历史恢复：任务投影被删掉，但仍留下待发 outbox 项。</summary>
         public void DropProjection() => _records.Clear();
         public Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> ListItemsAsync(CancellationToken t = default) => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(_records));
-        public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> Pending() => Task.FromResult(OperationResult<IReadOnlyList<TaskSyncPending>>.Success(_pending));
+        public Exception? PendingException { get; set; }
+        public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> Pending() =>
+            PendingException is { } ex
+                ? Task.FromException<OperationResult<IReadOnlyList<TaskSyncPending>>>(ex)
+                : Task.FromResult(OperationResult<IReadOnlyList<TaskSyncPending>>.Success(_pending));
         public Task<OperationResult<IReadOnlyList<TaskSyncPending>>> ListPendingAsync(CancellationToken t = default) => Pending();
         public Task<OperationResult<TaskSyncRecord?>> GetItemAsync(string kind, string key, CancellationToken t = default)
         {

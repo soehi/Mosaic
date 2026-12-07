@@ -1,44 +1,38 @@
 # Mosaic：实施与验证记录
 
-## 官网下载页嵌入服务端与只读发布清单（N29 / 服务端 0.1.13，2026-12-07）
+## 同步墓碑崩溃与运行状态兜底（2026-12-07，N35）
 
 ### 根因位置
 
-- `server/src/Mosaic.Server/ServerApplication.cs:144`（基线）只映射账户、设备、备份、附件、同步、管理与健康端点，没有站点入口；N28 产出的 `website/` 是独立静态目录，线上 `https://mosaic.bansonic.top/download` 只能靠反向代理另行挂载，站点与服务器发布事实脱节。
-- `server/src/Mosaic.Server/Auth/DeviceEndpoints.cs:134-140`（基线）根路径 JSON 只有 `name`、`service`、`health`，调用方无从得知下载页入口。
-- `server/src/Mosaic.Server/Auth/MobileRelease.cs:6`（基线）的 `MobileRelease` 记录只有 `Origin`、`ApkPath`、`CertificateSha256`，没有可公开的 APK 文件名与 SHA-256；`website/assets/site.js:225` 会请求同源 `/device/release.json`，但服务端从未实现该端点，页面只能一直使用内置回退值。
-- `server/src/Mosaic.Server/Mosaic.Server.csproj` 未把 `website/` 打进程序集；两个 Dockerfile 的构建目录是 `/src`，缺少站点文件时 csproj 的 `..\..\..\website`（从 `/src/src/Mosaic.Server` 解析为 `/website`）在容器里为空，构建会直接失败或产物不含页面。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs:322`（基线）：`ApplyCoreAsync` 的本地行查询只选 `server_revision,payload_json`；同一方法 `:327` 的墓碑分支仍读取 `local[0].Int64("deleted")`。同步收到任意服务端墓碑（`record.Deleted=true`）且本地已有该任务行时，字典索引器找不到 `deleted` 列，抛 `KeyNotFoundException: The given key 'deleted' was not present in the dictionary`；`DatabaseWorker` 将该异常映射为 `System.InvalidOperationException: sync failure STORAGE_UNAVAILABLE`，整页变更事务回滚，手机端完成/删除永远无法落地。此时「上传备份」按 `IsBusy` 禁用，点「从备份恢复」重建投影后绕过了坏行，同步才恢复。
+- 引入提交：`cb32169`（merge task N21，移除任务版本相关代码）把该查询从 `server_revision,payload_json,task_version` 改成 `server_revision,payload_json`，但保留了下方 `local[0].Int64("deleted")`，见 `git show cb32169 -- src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs`。
+- 次生问题：`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 的 `RunAsync` 只在成功/失败/取消路径发布 `IsRunning=false`；若存储异常从 `store.ListPendingAsync`/`ApplyChangesAsync` 等位置逃逸，`finally` 只释放互斥量，`_status.IsRunning` 与 `State.IsBusy` 永久为 true，上传/恢复按钮被 `IsBusy` 卡死。
 
 ### 改动位置
 
-- 新增 `server/src/Mosaic.Server/Site/WebsiteEndpoints.cs`：`MapWebsiteEndpoints`（`:25`）注册 `GET /download`（`:32`，路由本身兼容 `/download/`）与 `GET /download/assets/{file}`（`:33`）；`ServeIndex` 读取嵌入资源 `site/index.html`，输出 `text/html; charset=utf-8` 与 `Cache-Control: no-cache`；`ServeAsset` 只接受 `.css`/`.js`/`.svg`/`.png`，分别输出 `text/css`、`text/javascript`、`image/svg+xml`、`image/png` 与 `Cache-Control: public,max-age=3600`，含路径分隔符、`..` 或未知扩展名/缺失资源返回 404；`ReadResource` 通过 `Assembly.GetManifestResourceStream` 读取，不依赖文件系统。未注册 catch-all。
-- `server/src/Mosaic.Server/Mosaic.Server.csproj:13-20`：新增 `EmbeddedResource`，`index.html` 逻辑名 `site/index.html`，`assets/**/*` 逻辑名 `site/assets/%(RecursiveDir)%(Filename)%(Extension)`；相对路径为项目目录向上三级到仓库根 `website/`。
-- 根 `Dockerfile:12`、`server/Dockerfile:10`：在 `dotnet restore` 前增加 `COPY website/ /website/`，保持原有层顺序；两处构建目录均为 `/src`，站点落点为 `/website`，与 csproj 相对路径一致。
-- `server/src/Mosaic.Server/Auth/MobileRelease.cs:6-11`：记录增加 `ApkFileName` 与 `Sha256`；`:49` 由 `Load` 填充（`Path.GetFileName(apkPath)` 只保留文件名，`manifest.Sha256` 原值），`CertificateSha256` 继续保存带冒号的指纹供 assetlinks 使用。
-- `server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs:64-79`：新增无鉴权 `GET /device/release.json`，仅当 `release` 非空时返回 `{package, apk, sha256, certificateSha256}`（证书去掉冒号为 64 位十六进制，与 `site.js` 的格式判断一致），未加载发布清单时 404；响应不包含 APK 路径、Origin 或其他内部值。
-- `server/src/Mosaic.Server/Auth/DeviceEndpoints.cs:139`：根 `/` JSON 增加 `download: "/download"`；`name`、`service`、`health` 语义与取值不变。
-- `server/src/Mosaic.Server/ServerApplication.cs:151`：在既有端点之后挂载 `MapWebsiteEndpoints()`。
-- `server/Directory.Build.props:12`：服务端版本 `0.1.12` → `0.1.13`。
-- 新增 `server/tests/Mosaic.Server.Tests/WebsiteTests.cs`：7 条用例走真实 `TestServerHost.StartAsync`，覆盖 `/download` 与 `/download/` 的 HTML/`Mosaic` 文本、`site.css` 的 `text/css`、缺失资源 404、公开清单字段与无清单 404、根 JSON 的 `mosaic-server` 与 `download`。
-- `deploy/release.json`、`website/`、桌面端与 Android 端未改动。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs:325`：查询改为 `SELECT server_revision,deleted,payload_json FROM task_sync_state WHERE task_id=$id`，`deleted` 与 `server_revision` 同批读取，原始 `KeyNotFoundException` 不再可能。
+- 同文件 `:332-348`（`ApplyCoreAsync` 墓碑分支）：删除“本地未删除”跳过条件（旧 `if (record.Deleted && localRevision > 0 && local[0].Int64("deleted") == 0) continue;`），改为三分支：
+  - 快照/备份重建（`replace=true`）且本地行存在（只剩 pending 行）→ 保留任务投影；
+  - 增量且本地有待发 outbox → 走既有冲突流程，`INSERT OR IGNORE INTO sync_conflicts`（`base_server_revision=record.ServerRevision`）后保留本地投影与队列项，不静默丢弃；
+  - 本地无 pending（含 `deleted=1` 同版本墓碑幂等）→ `WriteRecord` 删除 `tasks` 与 `task_attachments` 投影并写墓碑状态，同步成功。
+- 同文件 `:349-355`：非墓碑记录的既有 pending 冲突流程保持原样，仅把变量名改为 `pendingEdit`，语义不变。
+- 同文件 `:241-249`（`CommitRestoreAsync`）：手动「从备份恢复」应用快照记录时，`record.Deleted && PendingForTask(...)` 跳过 `WriteRecord`，墓碑 + 本地待发 outbox 的任务、附件投影与队列项一并保留；无 pending 的墓碑照常删除。`:511` 新增 `PendingForTask` 私有 helper，增量同步与恢复共用同一判定。恢复游标与 epoch 仍按暂存值推进（`:254-255`），`RestoreSummary.TaskCount` 统计快照记录条数，不按墓碑数计删除，被保留的 pending 任务不计入“已删除”。
+- `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:546-554`：`RunAsync` 的 `finally` 增加兜底——`_status.IsRunning` 仍为 true 时 `Publish(_status with { IsRunning = false, LastError = ErrorCodes.StorageUnavailable })`，触发 `StatusChanged`/`StateChanged`，保证 `IsBusy` 复位；正常成功/失败/取消路径已发布 `IsRunning=false`，不会重复发布；异常仍向上抛，不吞掉。
+- `tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs:210`、`:236`、`:265`、`:295`：新增 4 条持久化用例——原始崩溃复现（已同步行 + 墓碑不再抛 `KeyNotFoundException`）、增量墓碑删除任务与附件、墓碑 + pending 记 1 条冲突并保留本地编辑、快照墓碑有 pending 保留/无 pending 删除。
+- `tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs:328`、`:356`：新增 2 条恢复用例——恢复快照墓碑 + pending 保留任务与 outbox 且 cursor/epoch 前进到 42/`epoch-r`；恢复快照墓碑、无 pending 时删除任务与附件投影且 cursor 前进到 43。
+- `tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs:1085`、`:1098`：新增存储异常与传输异常两条用例，断言异常不被吞、`State.IsBusy=false`、`SyncStatus.IsRunning=false` 且 `LastError=STORAGE_UNAVAILABLE`；`:1152` 暴露 `State`，`:1178`/`:1308` 为 `Transport`/`Store` 增加异常注入点。
+- 未改同步协议、服务端、Android 客户端与数据库 schema；`task_sync_state` 列集合不变（仅查询补读既有 `deleted` 列）。
 
 ### 验收命令与结果
 
-- `dotnet build server/src/Mosaic.Server/Mosaic.Server.csproj -c Release`：0 警告 0 错误，退出码 0。
-- `dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter "FullyQualifiedName~WebsiteTests"`：7/7 通过，退出码 0。
-- 本机真实进程（`dotnet server/src/Mosaic.Server/bin/Release/net10.0/Mosaic.Server.dll --urls http://127.0.0.1:5099`，临时 `MOSAIC_DATA_DIR`、`MOSAIC_PUBLIC_URL=https://mosaic.test`、临时清单）`curl` 实测：
-  - `GET /download` → 200，`Content-Type: text/html; charset=utf-8`，`Cache-Control: no-cache`，正文含 `Mosaic`；`GET /download/` → 200 且字节一致。
-  - `GET /download/assets/site.css` → 200，`text/css`，`Cache-Control: public,max-age=3600`；`site.js` → 200 `text/javascript`；`icon.svg` → 200 `image/svg+xml`；`og.png` → 200 `image/png`。
-  - `GET /download/assets/missing.css` → 404。
-  - `GET /device/release.json` → 200，`{"package":"app.mosaic.tasks","apk":"test.apk","sha256":"DC48EF04…7656272","certificateSha256":"AAAA…AAAA"}`，字段与临时清单一致且不含路径。
-  - `GET /` → 200，`{"name":"Mosaic","service":"mosaic-server","health":"/health","download":"/download"}`；`/health` 版本为 `0.1.13+71031e9…`。
-  - 原始输出：`D:\Code\Mosaic\.graph\evidence\N29\accept.log`（含构建、测试与全部 curl 头/体）。
-- 容器构建本机无 Docker，未实跑；两个 Dockerfile 的复制位置按 `/src/src/Mosaic.Server → /website` 推导，与 csproj 相对路径一致。
+- `dotnet test tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Release --filter "FullyQualifiedName~SyncV2PersistenceTests"`：退出码 0，总计 13 / 失败 0 / 成功 13（含原有 4 条墓碑用例复跑）。
+- `dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Release`：退出码 0，总计 104 / 失败 0 / 成功 104。
+- `dotnet test tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Release`：退出码 0，总计 50 / 失败 0 / 成功 50。
+- 旧行为复核：在基线代码上新增的 `Original_tombstone_crash_no_longer_throws_key_not_found` 会因 `local[0].Int64("deleted")` 抛 `KeyNotFoundException` 而失败；修复后通过。
 
 ### 回滚
 
-- 删除 `server/src/Mosaic.Server/Site/WebsiteEndpoints.cs` 与 `server/tests/Mosaic.Server.Tests/WebsiteTests.cs`；还原 `ServerApplication.cs`、`DeviceEndpoints.cs`、`MobilePairingEndpoints.cs`、`MobileRelease.cs`、`Mosaic.Server.csproj`、两个 `Dockerfile`、`server/Directory.Build.props` 与本文档；服务端回 0.1.12 后 `/download` 与 `/device/release.json` 回到 404。
-- 无数据库迁移、无 schema 变更；`deploy/release.json` 与 `website/` 未动，站点可继续由反代独立托管。Coolify 对上一份成功部署重新 Deploy 即回滚镜像。
+- 还原 `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs` 的 `ApplyCoreAsync` 查询与墓碑分支、`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs` 的 `finally` 兜底，并删除上述两个测试文件里的 8 条新增用例；无数据库迁移、无配置变更，旧数据目录与已安装版本不受影响（回滚后墓碑崩溃会重现）。
 
 ## 手机端启动图标补齐与马赛克自适应图标（2026-12-07，N34）
 
@@ -125,16 +119,16 @@
 
 ## Android 任务弹窗 Material 3 Expressive 重构（N30，2026-12-07）
 
-- 根因位置：`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt:38` 的 `TaskEditorDialog` 直接使用 `AlertDialog` 的固定 title/text/buttons 布局，标题与字段层级扁平、没有滚动与 IME 内边距，字体放大到 1.3x 时备注字段会贴近操作栏；`TaskDialogs.kt:107` 的 `DeleteTaskDialog`、`ui/common/UiSupport.kt:79` 的 `ConfirmDialog`、`ui/tasks/TasksScreen.kt:492` 的 `OutboxDetailsDialog` 各自维护一套 `AlertDialog`，关闭语义、触控目标与返回行为不一致。键盘 Done/Next 没有绑定保存动作，返回手势仅由自定义 `PredictiveBackHandler` 平移实现，与 Sheet 容器不兼容。
+- 根因位置：`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt` 的 `TaskEditorDialog`（交付行 `:45`）直接使用 `AlertDialog` 的固定 title/text/buttons 布局，标题与字段层级扁平、没有滚动与 IME 内边距，字体放大到 1.3x 时备注字段会贴近操作栏；`TaskDialogs.kt` 的 `DeleteTaskDialog`（`:135`）、`ui/common/UiSupport.kt` 的 `ConfirmDialog`（`:80`）、`ui/tasks/TasksScreen.kt` 的 `OutboxDetailsDialog`（`:492`） 各自维护一套 `AlertDialog`，关闭语义、触控目标与返回行为不一致。键盘 Done/Next 没有绑定保存动作，返回手势仅由自定义 `PredictiveBackHandler` 平移实现，与 Sheet 容器不兼容。
 - 改动位置：
   - 新增 `mobile-android/app/src/main/java/app/mosaic/tasks/ui/common/MosaicDialogScaffold.kt`：`MosaicModalContainer` 按 `LocalConfiguration.screenWidthDp` 分流，<600dp 使用 `ModalBottomSheet`（`skipPartiallyExpanded=true`、`dialog_drag_handle`、`contentWindowInsets` 取 `safeDrawing` 的横向+底部，统一吸收 IME 与导航栏），>=600dp 使用 `Dialog` + `Surface`（`widthIn(max=560dp)` 在前、`fillMaxWidth()` 在后确保上限生效，28dp 圆角、`tonalElevation=6dp`、`windowInsetsPadding(safeDrawing)`）；`MosaicModalBody` 统一标题、`heading()` 语义、装饰性图标（不重复播报）、`dialog_close` 关闭按钮（`action_close`）、内容区与操作栏，body 不再叠加 `imePadding`。
-  - `ui/tasks/TaskDialogs.kt:33` `TaskEditorDialog`：公开签名不变，改用 `MosaicModalContainer`；新建 `AddTask` / 编辑 `EditNote` 图标，辅助说明 `task_editor_supporting`，标题自动聚焦且 `ImeAction.Next` 跳备注，备注 `ImeAction.Done` 在标题非空时保存，标题空白禁用 `FilledTonalButton`；保留 `task_editor_title`、`task_editor_notes`、`task_editor_confirm`，新增 `task_editor_dismiss`；表单 `verticalScroll`。
-  - `ui/tasks/TaskDialogs.kt:122` `DeleteTaskDialog`：同一容器，删除按钮 `errorContainer/onErrorContainer` + `DeleteOutline`，保留 `task_delete_confirm`。
-  - `ui/common/UiSupport.kt:74` `ConfirmDialog`：同一容器，确认改 `FilledTonalButton`，回调与文案不变。
-  - `ui/tasks/TasksScreen.kt:487` `OutboxDetailsDialog`：同一容器，保留 `outbox_operations`。
+  - `ui/tasks/TaskDialogs.kt:45` `TaskEditorDialog`：公开签名不变，改用 `MosaicModalContainer`；新建 `AddTask` / 编辑 `EditNote` 图标，辅助说明 `task_editor_supporting`，标题自动聚焦且 `ImeAction.Next` 跳备注，备注 `ImeAction.Done` 在标题非空时保存，标题空白禁用 `FilledTonalButton`；保留 `task_editor_title`、`task_editor_notes`、`task_editor_confirm`，新增 `task_editor_dismiss`；表单 `verticalScroll`。
+  - `ui/tasks/TaskDialogs.kt:135` `DeleteTaskDialog`：同一容器，删除按钮 `errorContainer/onErrorContainer` + `DeleteOutline`，保留 `task_delete_confirm`。
+  - `ui/common/UiSupport.kt:80` `ConfirmDialog`：同一容器，确认改 `FilledTonalButton`，回调与文案不变。
+  - `ui/tasks/TasksScreen.kt:492` `OutboxDetailsDialog`：同一容器，保留 `outbox_operations`。
   - `res/values/strings.xml:128`、`res/values-zh/strings.xml:128`：新增 `task_editor_supporting`，文案为「保存后仅存于本机，联网时自动同步。」/「Kept on this device after saving. It syncs when online.」。
   - 新增 `app/src/androidTest/java/app/mosaic/tasks/TaskEditorDialogInstrumentedTest.kt`：空白禁用、保存回调一次、编辑预填、备注 Done 保存、关闭与返回不回调、深色渲染、宽屏 560dp 上限与关闭断言、IME 整屏截图、三张弹窗截图；下滑用例按 `screenWidthDp < 600` 分支，宽屏改走 `dialog_close`。`TaskEditorBackInstrumentedTest.kt` 改为取消返回保留草稿、再次返回关闭。
-- 验收记录（真实矩阵）：`:app:assembleDebug :app:compileDebugAndroidTestKotlin` 退出码 0。窄屏 MosaicAcceptance35（物理 320×640 / 160dpi，320dp）：`TaskEditorDialogInstrumentedTest` 12 项（1 项宽屏用例按 `Assume` 跳过）+ `TaskEditorBackInstrumentedTest` 1 项，合计 13 项、0 失败、0 错误。宽屏 `wm size 1440x2400 / density 240`（960dp）与 `1600x2560 / density 240`（1066dp）分别执行 `wideLayoutCapsSurfaceAndCloseDismisses` 与 `dismissGestureDismissesWithoutConfirming`，2/2 通过；宽屏用例内实测 `dialog_surface` 宽度 ≤560dp，关闭按钮回调恰好一次且不触发保存；下滑手势仅在窄屏 Sheet 分支执行，宽屏 Dialog 无下滑语义。`font_scale=1.3` 窄屏重跑两测试类，13 项、0 失败、1 跳过。截图证据（均晚于修复提交 `a76eb0b`）：`D:\Code\Mosaic\.graph\evidence\N30\new-task-light.png`、`new-task-dark.png`、`edit-task-light.png`（2026-12-07 18:58:25 +0800，1080×1213）；`ime-narrow.png`（18:55:53 +0800，1080×1920）显示软键盘弹出时操作栏紧贴键盘上方。
+- 验收记录（真实矩阵）：`:app:assembleDebug :app:compileDebugAndroidTestKotlin` 退出码 0。窄屏 MosaicAcceptance35（物理 320×640 / 160dpi，320dp）：`TaskEditorDialogInstrumentedTest` 12 项（1 项宽屏用例按 `Assume` 跳过）+ `TaskEditorBackInstrumentedTest` 1 项，合计 13 项、0 失败、0 错误。宽屏 `wm size 1440x1920 / density 240`（960dp）与 `1600x1920 / density 240`（1066dp）分别执行 `wideLayoutCapsSurfaceAndCloseDismisses` 与 `dismissGestureDismissesWithoutConfirming`，2/2 通过；宽屏用例内实测 `dialog_surface` 宽度 ≤560dp，关闭按钮回调恰好一次且不触发保存；下滑手势仅在窄屏 Sheet 分支执行，宽屏 Dialog 无下滑语义。`font_scale=1.3` 窄屏重跑两测试类，13 项、0 失败、1 跳过。截图证据（均晚于修复提交 `a76eb0b`）：`D:\Code\Mosaic\.graph\evidence\N30\new-task-light.png`、`new-task-dark.png`、`edit-task-light.png`（2026-12-07 18:58:25 +0800，1080×1213）；`ime-narrow.png`（18:55:53 +0800，1080×1920）显示软键盘弹出时操作栏紧贴键盘上方。
 - 回滚：还原 `TaskDialogs.kt`、`UiSupport.kt`、`TasksScreen.kt`、两份 `strings.xml`、`TaskEditorBackInstrumentedTest.kt`，删除 `MosaicDialogScaffold.kt` 与 `TaskEditorDialogInstrumentedTest.kt`；无数据或配置迁移。
 
 ## 断流状态标记补同步（0.19.26 / 0.4.4，2026-12-07）
@@ -820,6 +814,31 @@ Android 15 安装 APK 与交付文件 `artifacts/android/Mosaic-debug-0.1.0-m3-e
 ### 升级与回滚
 
 包名沿用 `app.mosaic.tasks`。投影表、配对配置及同步协议沿用既有格式，备注标志从已安装设备上的任务负载直接计算，无需补数据或重配对。验收时对同签 `0.3.13` 使用覆盖安装，确认桌面实例、已绑定账户及待同步任务均可继续使用。源码可回退本提交。已升级的设备需要用同签、且版本号至少为 19 的回滚构建，才能覆盖安装并保留本地数据。
+
+## 账户页会话折叠：默认三条与查看全部（N33，未发布）
+
+### 根因与基线
+
+- 根因位置：`src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml:287`（交付基线；旧基线 `0d82e69` 为 `:271`）。会话区 `ItemsControl` 直接 `ItemsSource="{Binding Sessions}"`，`AccountViewModel` 没有可见子集，登录会话有多少条就渲染多少条，长列表把撤销与刷新操作挤到页面下方。
+- 次要原因：`Sessions` 只按服务端返回顺序保存，页面无法保证当前设备排在首行。
+
+### 改动位置
+
+- `src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs`
+  - `:35` 新增 `CollapsedSessionCount = 3`；`:84-86` 新增 `_visibleSessions`、`_showAllSessions`、`_sessionsAccountId`；`:117` 创建 `VisibleSessions`；`:135` 创建 `ToggleSessionsCommand`。
+  - `:380-403` 新增 `VisibleSessions`、`HasMoreSessions`、`ShowAllSessions`、`SessionsToggleLabel`。`Sessions` 继续保存完整列表，`HasSessions`（`:383`）与 `HasBoundMobile`（`:384`）仍基于完整 `Sessions`；撤销全部会话同样基于完整列表。
+  - `:635-671` 改写 `ReplaceSessions` 并提供 `ToggleSessions`、`RefreshVisibleSessions`、`ResetSessionsExpansion`：当前设备优先、其余按 `LastSeenAtUtc` 倒序（LINQ 稳定排序，同时间保持服务端顺序）；条目降至 3 条及以下自动收起；刷新不改变展开选择。
+  - `:488-491` `DisposeAsync` 清空展开标记；`:1178-1190` `OnAuthChanged` 在账号 `UserId` 变化时重置为收起，同一账号的令牌刷新保持展开。
+- `src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml`：`:287` 改绑 `VisibleSessions`；`:326-331` 在刷新/登出其他设备同一 `WrapPanel` 加入 `SessionsToggleButton`，内容绑定 `SessionsToggleLabel`、命令绑定 `ToggleSessionsCommand`、可见性绑定 `HasMoreSessions`，沿用 `MosaicTheme.QuietButtonKey` 动态资源，`MinHeight="36"`，无硬编码颜色。
+- `src/Modules/Auth/Mosaic.Auth.Wpf/Localization/zh.xaml:124-125`、`en.xaml:104-105`：新增 `Auth.Sessions.ShowAll`（`查看全部会话（{0}）` / `Show all sessions ({0})`）与 `Auth.Sessions.Collapse`（`收起会话` / `Collapse sessions`）。
+- `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs:1013-1136`：新增三项测试，覆盖默认 3 条与当前设备首位、总量与文案、展开/收起、刷新保持展开、折叠态撤销补足、展开态撤销保持、降至 3 条隐藏按钮、账号切换与签出重置收起。
+- 无服务端改动：`ListSessions` / `RevokeSession` 契约未变，未新增请求；会话行内的设备名、平台、最近活跃、当前设备标记与撤销按钮未改。展开状态不做持久化，不涉及数据目录或配置迁移，已有安装无影响。
+
+### 验证、证据与回滚
+
+- 验收命令：`dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release --filter "FullyQualifiedName~AccountViewModelTests"`，退出码 0，53/53 通过（含本次新增 3 项与基线已有用例），耗时约 7 秒。
+- 截图：未截取。本机运行的是安装版 `Mosaic v0.19.26`，不含本次改动；没有独立的可登录测试账号，未用假数据渲染冒充真实账户截图。证据目录 `D:\Code\Mosaic\.graph\evidence\N33` 含 `diff.patch`、`accept.log`、`accept-recheck.log`。
+- 回滚：还原 `AccountViewModel.cs`、`AccountView.xaml`、`zh.xaml`、`en.xaml`、`AccountViewModelTests.cs` 与本记录章节即可，无数据或配置操作。
 
 ## Windows 桌面 Fluent 2 改版（0.19.11）
 

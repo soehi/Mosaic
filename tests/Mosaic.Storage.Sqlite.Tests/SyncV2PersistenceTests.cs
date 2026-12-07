@@ -207,6 +207,181 @@ public sealed class SyncV2PersistenceTests
     }
 
     [Fact]
+    public async Task Original_tombstone_crash_no_longer_throws_key_not_found()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var id = Guid.NewGuid();
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            // 复现生产崩溃前置：本地已有已同步行（server_revision>0、deleted=0）。
+            Assert.True((await tasks.Repository.InsertAsync(new(id, "已完成任务", "", true, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1))).IsSuccess);
+            var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 1)).IsSuccess);
+
+            // 原缺陷：查询未选 deleted，此处 local[0].Int64("deleted") 抛 KeyNotFoundException。
+            var tombstone = new TaskSyncRecord(new(id, "已完成任务", "", true, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 2), true, 2, null, []);
+            var applied = await tasks.SyncStore.ApplyChangesAsync([tombstone], 2, "epoch", null);
+            Assert.True(applied.IsSuccess, applied.Error?.Message);
+            Assert.Equal(0, (await tasks.SyncStore.ConflictsAsync()).Value);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Incremental_tombstone_deletes_synced_task_and_attachments()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var id = Guid.NewGuid();
+        var attachmentId = Guid.NewGuid();
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            Assert.True((await tasks.Repository.InsertAsync(new(id, "手机端完成任务", "", true, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1))).IsSuccess);
+            var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 1)).IsSuccess);
+            Assert.Empty((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.True((await tasks.AttachmentRepository.InsertAsync(new(attachmentId, id, "photo.bin", 3, DateTimeOffset.UnixEpoch), "/attachments/photo.bin")).IsSuccess);
+
+            // 增量同步收到服务端墓碑、本地无待发 outbox：删除任务与附件投影并成功返回。
+            var tombstone = new TaskSyncRecord(new(id, "手机端完成任务", "", true, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 2), true, 2, null, []);
+            var applied = await tasks.SyncStore.ApplyChangesAsync([tombstone], 2, "epoch", null);
+            Assert.True(applied.IsSuccess, applied.Error?.Message);
+            Assert.Empty((await tasks.Repository.QueryAsync(new())).Value);
+            Assert.Empty((await tasks.AttachmentRepository.ListByTaskAsync(id)).Value);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Incremental_tombstone_with_pending_edit_records_conflict_and_keeps_task()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var id = Guid.NewGuid();
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            Assert.True((await tasks.Repository.InsertAsync(new(id, "任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1))).IsSuccess);
+            var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 1)).IsSuccess);
+
+            // 本地有待发编辑：服务端墓碑不得静默覆盖本地意图。
+            Assert.True((await tasks.Repository.ReplaceAsync(new(id, "本地编辑", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(2), 2), 1)).IsSuccess);
+            Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+
+            var tombstone = new TaskSyncRecord(new(id, "服务端已删除", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 2), true, 2, null, []);
+            var applied = await tasks.SyncStore.ApplyChangesAsync([tombstone], 2, "epoch", null);
+            Assert.True(applied.IsSuccess, applied.Error?.Message);
+            Assert.Equal(1, (await tasks.SyncStore.ConflictsAsync()).Value);
+            Assert.Equal("本地编辑", Assert.Single((await tasks.Repository.QueryAsync(new())).Value).Title);
+            Assert.Equal("task." + id, Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value).Key);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Snapshot_tombstone_keeps_pending_task_and_deletes_pushed_task()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var pendingId = Guid.NewGuid();
+        var syncedId = Guid.NewGuid();
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            Assert.True((await tasks.Repository.InsertAsync(new(pendingId, "待发任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1))).IsSuccess);
+            Assert.True((await tasks.Repository.InsertAsync(new(syncedId, "已同步任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1))).IsSuccess);
+            var syncedPending = (await tasks.SyncStore.ListPendingAsync()).Value.Single(item => item.Key == "task." + syncedId);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(syncedPending.OperationId, 1)).IsSuccess);
+
+            // 快照/备份重建含墓碑：本地有 pending 的任务保留，无 pending 的任务删除。
+            var tombstones = new[]
+            {
+                new TaskSyncRecord(new(pendingId, "待发任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 2), true, 2, null, []),
+                new TaskSyncRecord(new(syncedId, "已同步任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 2), true, 2, null, []),
+            };
+            var replaced = await tasks.SyncStore.ReplaceSnapshotAsync(tombstones, "epoch-2", 10);
+            Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+            var remaining = Assert.Single((await tasks.Repository.QueryAsync(new())).Value);
+            Assert.Equal(pendingId, remaining.Id);
+            Assert.Equal("task." + pendingId, Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value).Key);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Restore_snapshot_tombstone_keeps_pending_task_and_advances_cursor()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var id = Guid.NewGuid();
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            Assert.True((await tasks.Repository.InsertAsync(new(id, "待发任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1))).IsSuccess);
+            Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+
+            // 手动“从备份恢复”：服务端快照含该任务墓碑，但本地仍有待发 outbox → 保留任务与队列项。
+            var tombstone = new TaskSyncRecord(new(id, "待发任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 2), true, 2, null, []);
+            Assert.True((await tasks.SyncStore.PrepareRestoreAsync([tombstone], "epoch-r", 42)).IsSuccess);
+            var restored = await tasks.SyncStore.CommitRestoreAsync([tombstone], "epoch-r", 42, null, null);
+            Assert.True(restored.IsSuccess, restored.Error?.Message);
+            Assert.Equal(42, (await tasks.SyncStore.GetCursorAsync()).Value);
+            Assert.Equal("epoch-r", (await tasks.SyncStore.GetEpochAsync()).Value);
+            Assert.Equal(id, Assert.Single((await tasks.Repository.QueryAsync(new())).Value).Id);
+            Assert.Equal("task." + id, Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value).Key);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Restore_snapshot_tombstone_without_pending_deletes_task_and_attachments()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var id = Guid.NewGuid();
+        var attachmentId = Guid.NewGuid();
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            Assert.True((await tasks.Repository.InsertAsync(new(id, "已同步任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1))).IsSuccess);
+            var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 1)).IsSuccess);
+            Assert.True((await tasks.AttachmentRepository.InsertAsync(new(attachmentId, id, "photo.bin", 3, DateTimeOffset.UnixEpoch), "/attachments/photo.bin")).IsSuccess);
+
+            var tombstone = new TaskSyncRecord(new(id, "已同步任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 2), true, 2, null, []);
+            Assert.True((await tasks.SyncStore.PrepareRestoreAsync([tombstone], "epoch-r", 43)).IsSuccess);
+            var restored = await tasks.SyncStore.CommitRestoreAsync([tombstone], "epoch-r", 43, null, null);
+            Assert.True(restored.IsSuccess, restored.Error?.Message);
+            Assert.Equal(43, (await tasks.SyncStore.GetCursorAsync()).Value);
+            Assert.Empty((await tasks.Repository.QueryAsync(new())).Value);
+            Assert.Empty((await tasks.AttachmentRepository.ListByTaskAsync(id)).Value);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
     public async Task Retry_attempts_persist_across_repository_instances_and_clear_after_push()
     {
         var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");

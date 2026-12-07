@@ -240,7 +240,13 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             // 本地任务而无法重建命令（历史缺陷）。快照中的同 id 记录随后照常覆盖这些行。
             ClearProjectionKeepingPending(session);
             session.Execute(new("DELETE FROM sync_conflicts"));
-            foreach (var record in records) WriteRecord(session, record);
+            foreach (var record in records)
+            {
+                // 快照含墓碑时与 ApplyCoreAsync 的快照重建语义一致：本地仍有待发 outbox 的任务
+                // 保留任务/附件投影与队列项，留待后续上传；无 pending 的墓碑照常删除。
+                if (record.Deleted && PendingForTask(session, record.Task.Id.ToString()).Count > 0) continue;
+                WriteRecord(session, record);
+            }
             if (settings is not null && settingsRestore is not null)
             {
                 var committed = settingsRestore.Commit(session, settings, cancellationToken);
@@ -319,19 +325,38 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             foreach (var record in records)
             {
                 var id = record.Task.Id.ToString();
-                var local = session.Query(new("SELECT server_revision,payload_json FROM task_sync_state WHERE task_id=$id", new Dictionary<string, object?> { ["$id"] = id }));
+                // 查询必须一并读取 deleted：只选 server_revision/payload_json 时，下方墓碑分支读取
+                // local[0].Int64("deleted") 会抛 KeyNotFoundException，DatabaseWorker 转
+                // STORAGE_UNAVAILABLE 并回滚整页变更，手机端完成/删除永远无法落地。
+                var local = session.Query(new("SELECT server_revision,deleted,payload_json FROM task_sync_state WHERE task_id=$id", new Dictionary<string, object?> { ["$id"] = id }));
                 var newer = true;
                 if (local.Count > 0)
                 {
                     var localRevision = local[0].Int64("server_revision");
-                    if (record.Deleted && localRevision > 0 && local[0].Int64("deleted") == 0) continue;
                     if (record.ServerRevision < localRevision) continue;
                     newer = record.ServerRevision > localRevision;
-                    var pending = session.Query(new("SELECT operation_id FROM sync_outbox WHERE item_key=$key ORDER BY sequence LIMIT 1", new Dictionary<string, object?> { ["$key"] = "task." + id }));
-                    if (!replace && pending.Count > 0 && record.ServerRevision >= localRevision)
+                    if (record.Deleted)
+                    {
+                        // 快照/备份重建：仍有待发 outbox 的任务投影保留（无 pending 的行已被
+                        // ClearProjectionKeepingPending 清除，local.Count 为 0 时照常写墓碑）。
+                        if (replace) continue;
+                        var pending = PendingForTask(session, id);
+                        if (pending.Count > 0)
+                        {
+                            // 本地有待发编辑：墓碑走既有冲突流程，写 sync_conflicts、保留本地投影，不静默丢弃。
+                            session.Execute(new("INSERT OR IGNORE INTO sync_conflicts(operation_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,created_at) VALUES($operation,'task',$key,$base,$authoritative,$local,$now)", new Dictionary<string, object?> { ["$operation"] = pending[0].String("operation_id"), ["$key"] = "task." + id, ["$base"] = record.ServerRevision, ["$authoritative"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options), ["$local"] = local[0].NullableString("payload_json"), ["$now"] = DateTimeOffset.UtcNow.ToString("O") }));
+                            continue;
+                        }
+                        // 本地已是同版本墓碑：幂等，无需重复写投影。
+                        if (local[0].Int64("deleted") == 1 && record.ServerRevision == localRevision) continue;
+                        WriteRecord(session, record with { SnapshotId = snapshotId, BaseProofJson = snapshotId is null ? null : JsonSerializer.Serialize(new { snapshotId, itemServerRevision = record.ServerRevision }) }, newer);
+                        continue;
+                    }
+                    var pendingEdit = PendingForTask(session, id);
+                    if (!replace && pendingEdit.Count > 0 && record.ServerRevision >= localRevision)
                     {
                         if (record.ServerRevision == localRevision) continue;
-                        session.Execute(new("INSERT OR IGNORE INTO sync_conflicts(operation_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,created_at) VALUES($operation,'task',$key,$base,$authoritative,$local,$now)", new Dictionary<string, object?> { ["$operation"] = pending[0].String("operation_id"), ["$key"] = "task." + id, ["$base"] = record.ServerRevision, ["$authoritative"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options), ["$local"] = local[0].NullableString("payload_json"), ["$now"] = DateTimeOffset.UtcNow.ToString("O") }));
+                        session.Execute(new("INSERT OR IGNORE INTO sync_conflicts(operation_id,kind,item_key,base_server_revision,authoritative_json,local_payload_json,created_at) VALUES($operation,'task',$key,$base,$authoritative,$local,$now)", new Dictionary<string, object?> { ["$operation"] = pendingEdit[0].String("operation_id"), ["$key"] = "task." + id, ["$base"] = record.ServerRevision, ["$authoritative"] = JsonSerializer.Serialize(SyncTaskFlatten.Flat(record.Task, record.Attachments), SyncJson.Options), ["$local"] = local[0].NullableString("payload_json"), ["$now"] = DateTimeOffset.UtcNow.ToString("O") }));
                         continue;
                     }
                 }
@@ -482,6 +507,9 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         session.Execute(new("DELETE FROM tasks WHERE id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
         session.Execute(new("DELETE FROM task_sync_state WHERE task_id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
     }
+    /// <summary>该任务最早的待发 outbox 项；增量同步与快照/恢复的墓碑分支共用同一判定。</summary>
+    private static IReadOnlyList<SqlRow> PendingForTask(ITransactionSession session, string id) =>
+        session.Query(new("SELECT operation_id FROM sync_outbox WHERE item_key=$key ORDER BY sequence LIMIT 1", new Dictionary<string, object?> { ["$key"] = "task." + id }));
     private async Task<OperationResult<IReadOnlyList<TaskSyncAttachment>>> AttachmentsAsync(Guid id, CancellationToken token)
     {
         var table = await database.QueryAsync(new("SELECT name FROM sqlite_master WHERE type='table' AND name='task_attachments'"), token).ConfigureAwait(false);
