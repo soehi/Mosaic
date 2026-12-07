@@ -160,6 +160,7 @@ class AccessibilityInstrumentedTest {
         assertRole("settings_toggle_wifi_only", Role.Switch, "设置页")
         scrollToTag("settings_clear_signout")
         assertLabelledClickables("设置页底部")
+        assertNoBuiltInServerDomain("设置页")
     }
 
     // ------------------------------------------------------------------
@@ -218,6 +219,7 @@ class AccessibilityInstrumentedTest {
         renderShell()
         for (scale in listOf(1.0f, 1.3f, 2.0f)) {
             show("login", scale)
+            selectOtherServer()
             assertVisible("auth_server", "auth_email", "auth_password", "auth_submit")
             assertVerticalOrder("auth_server", "auth_email", "auth_password", "auth_submit")
 
@@ -298,6 +300,29 @@ class AccessibilityInstrumentedTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    /** 界面任何位置都不得直接显示内置正式服务器域名。 */
+    private fun assertNoBuiltInServerDomain(stage: String) {
+        val host = android.net.Uri.parse(BuildConfig.DEFAULT_SERVER_URL).host.orEmpty()
+        if (host.isEmpty()) return
+        assertEquals(
+            "$stage 不得显示内置服务器域名",
+            0,
+            compose.onAllNodesWithText(host, substring = true).fetchSemanticsNodes().size,
+        )
+    }
+
+    /**
+     * 登录页默认使用内置正式服务器，`auth_server` 输入框只在「其他服务器」下存在。
+     * 需要校验地址字段的用例先切到「其他服务器」；切换是幂等的，多次 show 后可重复调用。
+     */
+    private fun selectOtherServer() {
+        if (compose.onAllNodesWithTag("auth_server").fetchSemanticsNodes().isNotEmpty()) return
+        compose.onNodeWithTag("auth_server_other").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag("auth_server").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun show(screen: String, scale: Float) {

@@ -36,6 +36,11 @@ internal fun ComposeTestRule.signInM1(
     waitUntil(timeoutMillis = 15_000) {
         onAllNodesWithTag("auth_email").fetchSemanticsNodes().isNotEmpty()
     }
+    // 登录页默认用内置正式服务器；测试服务端走「其他服务器」输入框。
+    onNodeWithTag("auth_server_other").performClick()
+    waitUntil(timeoutMillis = 5_000) {
+        onAllNodesWithTag("auth_server").fetchSemanticsNodes().isNotEmpty()
+    }
     onNodeWithTag("auth_server").performTextReplacement(server)
     onNodeWithTag("auth_email").performTextReplacement(email)
     onNodeWithTag("auth_password").performTextReplacement("Mosaic-M1-Password")

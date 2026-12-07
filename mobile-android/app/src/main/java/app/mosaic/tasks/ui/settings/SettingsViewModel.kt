@@ -15,6 +15,7 @@ import app.mosaic.tasks.prefs.SyncMode
 import app.mosaic.tasks.prefs.ThemeMode
 import app.mosaic.tasks.prefs.UiPreferences
 import app.mosaic.tasks.ui.UiMessage
+import app.mosaic.tasks.ui.auth.ServerChoices
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,8 +40,11 @@ class SettingsViewModel(
     val message: StateFlow<UiMessage?> = _message
 
     val versionName: String = BuildConfig.VERSION_NAME
-    val pairingHost: String = BuildConfig.PAIRING_HOST
     val serverUrl: String = cache.account.serverUrl
+
+    /** 规范化后等于内置正式地址：设置页显示「默认服务器」而不是域名。 */
+    val usesDefaultServer: Boolean =
+        ServerChoices.isDefaultServer(cache.account.serverUrl, BuildConfig.DEFAULT_SERVER_URL)
 
     /** 本机（离线）账户：隐藏同步分区，服务器行显示“本机”，提供退出离线入口。 */
     val isLocal: Boolean = cache.account.isLocal

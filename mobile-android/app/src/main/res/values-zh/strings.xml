@@ -33,6 +33,9 @@
     <string name="auth_server_label">服务器地址</string>
     <string name="auth_server_placeholder">https://mosaic.example.com</string>
     <string name="auth_server_help">必须使用 HTTPS；仅本机开发可对 localhost 使用 HTTP。提交前不会发起任何连接。</string>
+    <string name="server_choice_default">默认服务器</string>
+    <string name="server_choice_other">其他服务器</string>
+    <string name="auth_server_default_note">使用内置的 Mosaic 服务器。</string>
     <string name="auth_email_label">邮箱</string>
     <string name="auth_password_label">密码</string>
     <string name="auth_password_confirm">确认密码</string>
@@ -216,6 +219,7 @@
     <string name="settings_local_mode_title">本机模式</string>
     <string name="settings_local_mode_note">任务只保存在此设备，不连接服务器，也不会自动同步。</string>
     <string name="settings_local_server_value">本机</string>
+    <string name="settings_default_server_value">默认服务器</string>
     <string name="settings_exit_local">退出离线模式</string>
     <string name="settings_clear_local">清除本机数据</string>
     <string name="settings_local_cleared">本机任务已清除。</string>
@@ -251,7 +255,6 @@
     <string name="settings_version">版本</string>
     <string name="settings_protocol">同步协议</string>
     <string name="settings_server">服务器</string>
-    <string name="settings_pairing_host">配对域名</string>
     <string name="settings_m1_note">预览版客户端：任务读写、附件与离线同步已可用；小组件动作与正式签名发布在后续里程碑提供。</string>
 
     <!-- 错误 -->

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,6 +29,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -40,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,6 +57,7 @@ import app.mosaic.tasks.AppContainer
 import app.mosaic.tasks.R
 import app.mosaic.tasks.core.config.PairingLink
 import app.mosaic.tasks.ui.MosaicViewModelFactory
+import app.mosaic.tasks.ui.auth.ServerChoice
 import app.mosaic.tasks.ui.UiMessage
 import app.mosaic.tasks.ui.common.MessageBanner
 
@@ -140,18 +146,52 @@ fun PairingScreen(
                 Text(stringResource(R.string.pairing_scan_button))
             }
 
-            OutlinedTextField(
-                value = state.serverAddress,
-                onValueChange = viewModel::onServerChanged,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.pairing_server_label)) },
-                singleLine = true,
-                enabled = !busy,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = androidx.compose.ui.text.input.ImeAction.Next,
-                ),
-            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                ServerChoice.entries.forEachIndexed { index, choice ->
+                    SegmentedButton(
+                        selected = state.serverChoice == choice,
+                        onClick = { viewModel.setServerChoice(choice) },
+                        shape = SegmentedButtonDefaults.itemShape(index, ServerChoice.entries.size),
+                        enabled = !busy,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(
+                                when (choice) {
+                                    ServerChoice.DEFAULT -> "pairing_server_default"
+                                    ServerChoice.OTHER -> "pairing_server_other"
+                                },
+                            ),
+                    ) {
+                        Text(
+                            when (choice) {
+                                ServerChoice.DEFAULT -> stringResource(R.string.server_choice_default)
+                                ServerChoice.OTHER -> stringResource(R.string.server_choice_other)
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (state.serverChoice == ServerChoice.OTHER) {
+                OutlinedTextField(
+                    value = state.serverAddress,
+                    onValueChange = viewModel::onServerChanged,
+                    modifier = Modifier.fillMaxWidth().testTag("pairing_server"),
+                    label = { Text(stringResource(R.string.pairing_server_label)) },
+                    singleLine = true,
+                    enabled = !busy,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Next,
+                    ),
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.auth_server_default_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             OutlinedTextField(
                 value = state.reference,

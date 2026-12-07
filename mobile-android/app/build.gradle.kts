@@ -43,13 +43,15 @@ android {
         applicationId = "app.mosaic.tasks"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "0.4.4"
+        versionCode = 28
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         manifestPlaceholders["pairingHost"] = pairingHost
         buildConfigField("String", "PAIRING_HOST", "\"$pairingHost\"")
         buildConfigField("String", "SUGGESTED_SERVER", "\"$suggestedServer\"")
+        // 内置正式服务器：「默认服务器」选项直接使用它，登录/配对界面不显示该域名。
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://$pairingHost/\"")
     }
 
     buildFeatures {
