@@ -9,7 +9,11 @@
         "N9",
         "N10"
       ],
-      "notes": "通知只含 epoch、cursor 与任务键，不含任务内容；客户端据此触发既有 pull，不新增 HTTP 同步端点。"
+      "notes": "通知只含 epoch、cursor 与任务键，不含任务内容；客户端据此触发既有 pull，不新增 HTTP 同步端点。",
+      "source": "server/src/Mosaic.Server/Sync/SyncEndpoints.cs",
+      "symbol": "MapSyncEndpoints",
+      "status": "frozen",
+      "digest": "681566c1f161c49c4834fd54512ab5213e686489f5723b9bb652f3cf74c8e93f"
     }
   ]
 }
