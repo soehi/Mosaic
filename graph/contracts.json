@@ -13,7 +13,7 @@
       "source": "server/src/Mosaic.Server/Sync/SyncEndpoints.cs",
       "symbol": "MapSyncEndpoints",
       "status": "frozen",
-      "digest": "681566c1f161c49c4834fd54512ab5213e686489f5723b9bb652f3cf74c8e93f"
+      "digest": "154796e393c6aba96f0ed27385ba06a6d671da35e69f171c4ed3bc6e17b11819"
     }
   ]
 }
