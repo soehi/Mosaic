@@ -1,5 +1,12 @@
 # Mosaic：实施与验证记录
 
+## 下载页相对资源 404 修复（0.1.14，2026-12-07）
+
+- 根因位置：`server/src/Mosaic.Server/Site/WebsiteEndpoints.cs:32` 只把 `/download` 当作页面路径直接返回 HTML。页面用相对 URL `assets/site.css`、`assets/site.js`、`assets/icon.svg`；浏览器在地址 `/download`（无尾斜杠）下把相对地址解析成 `/assets/*`，服务端没有该路由，于是 404，且响应无 Content-Type，浏览器的严格 MIME 检查拒绝执行/应用。
+- 改动位置：`WebsiteEndpoints.cs:25-45` 拆分 `ServeLanding`：路径不以 `/` 结尾时 301 到 `/download/`，再由 `ServeIndex` 返回页面；`/download/assets/{file}` 保持不变。`Auth/DeviceEndpoints.cs:139` 根 JSON 的 `download` 改为 `/download/`；`server/tests/Mosaic.Server.Tests/WebsiteTests.cs` 的首条用例改为断言 301 + `Location: /download/`，尾斜杠用例继续断言 200 与 text/html。站点静态回退值同步到桌面 0.19.27 / Android 0.5.0，`website/check-site.mjs` 的预期值与 `deploy/release.json` 对齐，`og:url` 与 canonical 改为 `/download/`。
+- 验收：`dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter "FullyQualifiedName~WebsiteTests"` 7/7；`node website/check-site.mjs` 35/35；线上 `/download` 301 → `/download/`，页面内 CSS/JS/icon 均 200。
+- 回滚：还原上述文件并重新部署 0.1.13；无数据迁移。
+
 ## Android 0.5.0 发布（2026-12-07）
 
 ### 根因位置

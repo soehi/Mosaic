@@ -226,9 +226,9 @@ check("HTML 不依赖第三方脚本或样式", () => {
 });
 
 check("版本号同时出现在可见内容中", () => {
-  assert(text.includes("0.19.26"), "可见文本缺少桌面版本 0.19.26");
-  assert(text.includes("0.4.4"), "可见文本缺少 Android 版本 0.4.4");
-  return "0.19.26 / 0.4.4";
+  assert(text.includes("0.19.27"), "可见文本缺少桌面版本 0.19.27");
+  assert(text.includes("0.5.0"), "可见文本缺少 Android 版本 0.5.0");
+  return "0.19.27 / 0.5.0";
 });
 
 check("下载、配对与仓库链接完整", () => {
@@ -255,11 +255,11 @@ check("校验值与安装包文件名已写入", () => {
   return includesAll(
     html,
     [
-      "Mosaic-0.19.26-win-x64.msi",
-      "mosaic-mobile-0.4.4-release.apk",
+      "Mosaic-0.19.27-win-x64.msi",
+      "mosaic-mobile-0.5.0-release.apk",
       "app.mosaic.tasks",
-      "7DB5A1AB36B290EDC6921B4535F381984F2B9093BCB77F3E144616E65F366FB0",
-      "07FE008AA4ED8DF40271684F5EA331804E11D81F899C8DDD37D6AC7429B05AED",
+      "B5C6F277650958F09D9DD0C1BBDC8CF8E03D366C021EF2ACB023D66606068446",
+      "D2311C2FA959F21AA58C6CAF4A21EEABCEA0FCE047042EBBAB0886A26AA693B8",
       "33486EFAAC7543EA5DF61F958DAA895FBF7489F6337ADC9B39BB9FA43B3DD601"
     ],
     "版本与校验信息"
@@ -296,7 +296,7 @@ check("校验值格式与 deploy/release.json 一致", () => {
 
 check("社交预览与 canonical 元数据", () => {
   const image = "https://mosaic.bansonic.top/download/assets/og.png";
-  const url = "https://mosaic.bansonic.top/download";
+  const url = "https://mosaic.bansonic.top/download/";
   assert(metaContent(html, "og:image") === image, "og:image 不是约定 PNG 绝对地址");
   assert(metaContent(html, "og:image:type") === "image/png", "og:image:type 不是 image/png");
   assert(metaContent(html, "og:image:width") === "1200", "og:image:width 不是 1200");
@@ -350,15 +350,15 @@ check("Android 静态回退值可用于无 JS 场景", () => {
   const versionFallbacks = elementsWithAttr(html, "data-android-version");
   assert(versionFallbacks.length >= 1, "缺少 data-android-version 回退节点");
   const versionPattern = new RegExp(
-    String.raw`<span[^>]*data-android-version[^>]*>\s*0\.4\.4\s*</span>`
+    String.raw`<span[^>]*data-android-version[^>]*>\s*0.5.0\s*</span>`
   );
-  assert(versionPattern.test(html), "data-android-version 回退值不是 0.4.4");
+  assert(versionPattern.test(html), "data-android-version 回退值不是 0.5.0");
   assert(
-    /data-android-file[^>]*>\s*mosaic-mobile-0\.4\.4-release\.apk\s*</.test(html),
+    /data-android-file[^>]*>\s*mosaic-mobile-0.5.0-release\.apk\s*</.test(html),
     "Android 文件名回退值缺失"
   );
   assert(
-    /data-android-sha[^>]*>\s*07FE008AA4ED8DF40271684F5EA331804E11D81F899C8DDD37D6AC7429B05AED\s*</.test(html),
+    /data-android-sha[^>]*>\s*D2311C2FA959F21AA58C6CAF4A21EEABCEA0FCE047042EBBAB0886A26AA693B8\s*</.test(html),
     "Android SHA-256 回退值缺失"
   );
   return `${versionFallbacks.length} 个版本节点，无 JS 时仍完整`;

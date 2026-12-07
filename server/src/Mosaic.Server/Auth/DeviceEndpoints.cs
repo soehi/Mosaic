@@ -136,7 +136,7 @@ public static class DeviceEndpoints
             name = options.ServerName,
             service = "mosaic-server",
             health = "/health",
-            download = "/download",
+            download = "/download/",
         }));
     }
 }

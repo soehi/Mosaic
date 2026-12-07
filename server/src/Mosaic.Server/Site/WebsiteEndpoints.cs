@@ -25,12 +25,24 @@ public static class WebsiteEndpoints
     public static void MapWebsiteEndpoints(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
-        // Endpoint routing already treats /download/ as the same route as
-        // /download, so a second pattern would be ambiguous. No catch-all route
-        // is registered: every other path keeps falling through to the existing
-        // endpoints.
-        app.MapGet("/download", ServeIndex);
+        // Routing treats "/download" and "/download/" as the same pattern, but
+        // the browser keeps the requested path as the base URL. The page uses
+        // relative asset URLs, so "/download" would resolve them to "/assets/*".
+        // Redirect to the canonical trailing-slash path before serving the page.
+        // No catch-all route is registered: every other path keeps falling
+        // through to the existing endpoints.
+        app.MapGet("/download", ServeLanding);
         app.MapGet("/download/assets/{file}", ServeAsset);
+    }
+
+    private static IResult ServeLanding(HttpContext http)
+    {
+        if (http.Request.Path.Value is { } path && !path.EndsWith('/'))
+        {
+            return Results.Redirect("/download/", permanent: true);
+        }
+
+        return ServeIndex(http);
     }
 
     private static IResult ServeIndex(HttpContext http)

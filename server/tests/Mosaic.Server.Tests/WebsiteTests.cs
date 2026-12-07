@@ -10,16 +10,12 @@ public sealed class WebsiteTests
     private static readonly string ReleaseSha256 = Convert.ToHexString(SHA256.HashData(ReleaseContents));
 
     [Fact]
-    public async Task Download_page_is_served_from_the_embedded_site()
+    public async Task Download_page_without_trailing_slash_redirects_to_canonical_path()
     {
         await using var host = await TestServerHost.StartAsync();
         using var response = await host.GetAsync("/download");
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
-        Assert.Equal("utf-8", response.Content.Headers.ContentType?.CharSet);
-        Assert.True(response.Headers.CacheControl?.NoCache);
-        var html = await response.Content.ReadAsStringAsync();
-        Assert.Contains("Mosaic", html, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.MovedPermanently, response.StatusCode);
+        Assert.Equal("/download/", response.Headers.Location?.OriginalString);
     }
 
     [Fact]
@@ -82,7 +78,7 @@ public sealed class WebsiteTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await TestServerHost.JsonAsync(response);
         Assert.Equal("mosaic-server", body.GetProperty("service").GetString());
-        Assert.Equal("/download", body.GetProperty("download").GetString());
+        Assert.Equal("/download/", body.GetProperty("download").GetString());
     }
 
     private static void ConfigureRelease(ServerOptions options)
