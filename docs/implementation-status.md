@@ -70,6 +70,34 @@
 - 还原 `mobile-android/app/src/main/AndroidManifest.xml` 的 `android:icon` 与 `android:roundIcon` 两行（`git checkout HEAD~ -- ...` 后按 N34 前内容手工保留其他改动）。
 - 删除 `res/mipmap-anydpi-v26/` 下两个自适应图标、`res/drawable/ic_launcher_{background,foreground,monochrome}.xml`、`androidTest/.../AppIconInstrumentedTest.kt`，并将 `values/colors.xml` 三行图标颜色移除。其他资源/逻辑无迁移，旧安装升级后桌面图标随 APK 资源更新。
 
+## Android 本机离线模式（N31，2026-12-07）
+
+- 根因位置：
+  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/auth/SessionManager.kt` 的 `SessionState`（基线行 30）：只有 Initializing/SignedOut/Active/Expired 四种状态；未登录只能停在 `AuthFlow`，任务页、设置页与小组件的账号解析都依赖 `SessionState.Active`，因此“无服务端”等于“无任务空间”。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt` 的 `AppContainer.start`（基线行 184）：启动无条件调用 `session.restore(preferences.lastServer)`；没有持久化的本机模式入口，进程重建后只能回到登录页。
+  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt` 的 `TaskWriter.enqueue`（基线行 189）：所有本地写入（含删除/附件元数据）都无条件插入 outbox，无法表达“只落本机、永不推送”的账户。
+  - `TasksScreen.kt` 的同步状态条/手动刷新、`TaskDetailScreen.kt` 的“添加附件”、`SettingsScreen.kt` 的同步分区与服务器行、`MosaicApp.kt` 的账户标签，均无本机分支；若直接复用服务端账户会持续访问网络并产生错误提示。
+- 改动位置：
+  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/auth/SessionManager.kt`：新增 `LocalSessionAccount`（`:34`，`SessionAccount("local://mosaic","local")`）、`SessionAccount.isLocal`、`SessionIdentity` 为空的 `email` 与 `deviceLabel = "本机"`；`SessionState.Local(identity)`（`:61`）；`SessionManager` 构造参数 `onServerSessionAdopted`（`:81`）并在 `adopt`（`:174`）成功后回调；`enterLocalMode()`（`:181`，不读令牌/不访问网络）与 `exitLocalMode()`（`:190`，回到 SignedOut，保留本机库）。
+  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt`：构造参数 `enqueueOutbox: Boolean = true`（`:33`）；`enqueue` 在 `false` 时直接返回（`:195`）。本机账户 CRUD 只写 Room，服务端账户行为不变。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/prefs/AppPreferences.kt`：持久化 `localMode`（`:105`，key `localMode`，默认 false，不进入 `UiPreferences` 流）。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt`：`SessionManager` 注入 `onServerSessionAdopted = { preferences.localMode = false }`（`:132`）；`cacheFor` 按 `account.isLocal` 创建 `enqueueOutbox=false` 的 `TaskWriter`（`:141`）；`start` 优先读 `preferences.localMode`，true 时 `session.enterLocalMode()` 否则原样 `restore`（`:188`）；`clearLocalData` 本机分支清库后直接返回、不跑引导同步（`:317`）；`clearLocalDataAndSignOut` 本机分支调用 `exitLocalMode`（`:355`）；新增 `enterLocalMode()`/`exitLocalMode()`（`:396`/`:403`）持久化标记并刷新小组件。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt`：抽出 `MainContent`（`:145`）供 Active/Local 共用；`MainShell` 读取 `cache.account.isLocal`（`:163`），`visibleTab` 把本机模式下的 ACCOUNT 归一到任务页（`:167`），底部导航隐藏账户项（`:180`）。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt`：登录/过期页新增次级按钮 `auth_offline`（`:387`）与副文案（`:399`）；`AuthViewModel.useOffline()`（`:137`）只调用 `container.enterLocalMode()`，不校验地址、不访问网络。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt`：`localMode = viewModel.isLocal`（`:97`）；隐藏刷新按钮（`:151`）；用常驻 `LocalModeBar` 替换同步状态条（`:224`/`:545`）；隐藏冲突横幅（`:243`）；新建弹窗按模式传入 `supportingText`（`:138`）；本机模式绕开 `PullToRefreshBox`，列表主体抽到 `TasksListContent`（`:265-289`、`:690`）。`TasksViewModel.kt` 新增 `isLocal`（`:39`），`isCurrentAccount` 认可 Local，`refresh()` 仍仅 Active 放行。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt`：`TaskDetailContent` 接收 `localMode`（`:177`），编辑弹窗按模式传入 `supportingText`（`:123`），本机隐藏“服务端版本”行（`:245`）、隐藏“添加附件”（`:332`）并显示离线说明（`:351`），附件行 `readOnly`（`:375`、`:508-551`）禁用点击与下载按钮。`TaskDetailViewModel.kt` 提供 `isLocal`（`:45`）。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt`：`TaskEditorDialog` 新增可选 `supportingText`（`:51`，默认沿用 `task_editor_supporting`，调用方无需容器依赖）并透传给 `MosaicModalContainer`（`:67`）；本机模式由任务页/详情页按 `isLocal` 传入“仅保存在此设备，不会上传或同步。”。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt`：本机卡片置顶 `settings_local_card`（`:92`），卡片内直接提供 `settings_exit_local`（`:112`，避免主操作沉到页面底部）；隐藏同步分区（`:238`）；清除按钮文案切到“清除本机数据”（`:397`）；本机确认框改用独立标题/正文（`:477`/`:485`），不再出现“从服务器重新拉取”；服务器行显示“本机”（`:448`）。`SettingsViewModel.kt` 提供 `isLocal`（`:46`）、`exitLocalMode()` 与本机清库后的专用提示（`:110`）。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt`：`snapshot`（`:181`）与 `applyAction`（`:209`）把 `SessionState.Local` 视为可读账户；动作只写本机库，`syncRunner.run()` 仍只在 Active 时执行（`:221`）。
+  - `mobile-android/app/src/main/res/values/strings.xml` 与 `values-zh/strings.xml`：新增 `auth_offline_use`/`auth_offline_note`、`tasks_local_mode_banner`、`task_local_attachment_note`、`settings_local_mode_title`/`settings_local_mode_note`/`settings_local_server_value`/`settings_exit_local`/`settings_clear_local`/`settings_local_cleared`（中英各 `:25`、`:48`、`:165`、`:215-221` 附近）；复核修正新增 `task_editor_supporting_local`（`:132`）、`settings_clear_local_confirm`/`settings_clear_local_message`（`:241` 附近）。
+  - 新增 `mobile-android/app/src/androidTest/java/app/mosaic/tasks/OfflineModeInstrumentedTest.kt`：真实 `MainActivity` 端到端覆盖登录页离线入口 → 本机任务创建 → Activity 重建 → 设置页本机卡片/无同步分区/退出离线；并直接断言本机小组件快照可读本机任务、组件完成动作只改本机库且 outbox 始终为 0（`:97-121`）。
+- 验收：
+  - `cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin`：退出码 0（`BUILD SUCCESSFUL`）。
+  - 模拟器 `MosaicAcceptance35`（1080×1920 / 480dpi / font_scale 1.0）设备验收通过：`OfflineModeInstrumentedTest` 1/1（0 失败/0 错误）；回归 `OutboxAndDetailActionsInstrumentedTest` 4/4；`TaskWidgetInstrumentedTest` 可独立执行子集 3/3（`signedOutWidgetHasNoActionButtons`、两个尺寸用例）。其服务端用例（`widgetShowsCurrentAccountPendingTasks`、组件完成/归档写库用例）依赖 M1 服务端 Active 前置，本阶段未配置服务端，未执行。
+  - 截图与原始输出：`D:\Code\Mosaic\.graph\evidence\N31\01-login-offline.png`、`02-local-tasks.png`、`03-settings-local.png`（均 1080×1920），`accept.log` 记录命令、计数、截图路径与设备恢复命令。
+  - 复核修正（P2-1/P2-2/P3）后复测：`assembleDebug` + `compileDebugAndroidTestKotlin` 退出码 0；`OfflineModeInstrumentedTest` 1/1（0 失败/0 错误）；`OutboxAndDetailActionsInstrumentedTest` 4/4。截图不重拍，本机编辑弹窗文案、清库确认框、详情服务端版本行/附件只读、任务页下拉手势均为设备实测路径覆盖。
+- 回滚：`git revert <N31 提交>`；本机模式仅新增偏好键 `localMode`（`SharedPreferences`，应用私有），删除该键即回到原启动流程；本机 Room 库与附件目录按 `local://mosaic` + `local` 摘要命名，可在应用数据中单独删除，不影响任何服务端账户库。
+
 ## 账户页会话折叠：默认三条与查看全部（N33，未发布）
 
 ### 根因与基线
