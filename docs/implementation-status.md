@@ -1,5 +1,12 @@
 # Mosaic：实施与验证记录
 
+## 断流状态标记补同步（0.19.26 / 0.4.4，2026-12-07）
+
+- 根因位置：`src/Modules/Sync/Mosaic.Sync.Core/SyncModule.cs` 只在 hello/change 帧与既有定时器触发同步，WebSocket 断开期间前台没有状态探测；服务端缺少轻量「是否有新东西」的查询端点。原生 Android 对应 `mobile-android/core/.../sync/SyncStream.kt:56` 只在 change/hello/重连触发，前台断流期间落后到 15 分钟周期任务。
+- 改动位置：服务端 `server/src/Mosaic.Server/Sync/SyncEndpoints.cs:30` 新增 `GET /v1/sync/state`、`SyncService.cs:82-86` 单条 SQL 读取；桌面 `SyncContracts.cs:49-72`（`SyncServerState` + `GetStateAsync` 默认实现）、`HttpSyncTransport.cs:146-149`、`SyncModule.cs`（30 秒可注入轮询、状态判定、hello 标记与 Stop 取消）；Android `SyncContracts.kt`、`SessionSyncGateway.kt:66-87`、`SyncStream.kt`（前台断流轮询）、`AppContainer.kt:92-118/212-226`（前后台计数与取消）。
+- 验收：服务端 `SyncV2Tests` 33/33；桌面 `Sync.Core` 102/102（两轮）；Android core 单测 85/85 与仪表编译通过。独立复核 N24/N25/N26 均通过。
+- 回滚：桌面与 Android 卸载重装上一版，服务端回 0.1.11；新增端点无数据迁移。
+
 ## Android 小组件默认 2 行 4 列（0.4.3，2026-12-06）
 
 - 根因位置：`mobile-android/app/src/main/res/xml/task_widget_info.xml:6/10` 声明 `minWidth="180dp"`、`targetCellWidth="3"`，默认仅 3 列宽。

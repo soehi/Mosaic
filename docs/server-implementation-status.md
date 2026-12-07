@@ -473,3 +473,11 @@ Coolify 应用 `mosaic-server`（`gykt2qbykphjomgnffily3ng`）的 `git_repositor
 - `dotnet build server/Mosaic.Server.sln -c Release` → 0 警告 0 错误；`dotnet test server/tests/Mosaic.Server.Tests -c Release` → 138/138。
 - 部署后：`GET /health` 版本应为 `0.1.10`；`GET /v1/sync/capabilities` 的 features 含 `stream`、不含 `taskVersions`（需 Bearer）。
 - 回滚：在 Coolify 对上一份成功部署重新 Deploy 即回到 0.1.9；数据库无需回退，`sync_task_versions` 旧行保留；仓库侧 `git revert` N14/N5 对应提交即可。
+
+### N24 同步状态标记接口（0.1.12，2026-12-07）
+
+- 根因位置：`server/src/Mosaic.Server/Sync/SyncEndpoints.cs` 只有 capabilities/pull/stream/changes 等端点，客户端无法只查询「账号是否有新修订」而不拉取数据。
+- 改动位置：`SyncEndpoints.cs:30` 新增 `GET /v1/sync/state`；`SyncService.cs:82-86` 新增 `StateAsync`（单条 SELECT，读 `sync_epochs` 的 epoch/cursor 与最新变更 `created_at`，按 userId 隔离，不写库）；`server/README.md:306/334-345` 写明返回与错误码。
+- 行为：200 `{"protocol":2,"epoch":"<32hex>","cursor":"<十进制字符串>","lastChangeAtUtc":"<ISO8601 或 null>"}`；未认证 401；新账号 `epoch=""`、`cursor="0"`、`lastChangeAtUtc=null`。cursor 与 `/pull` nextCursor、回执 ackCursor 同源，提交即前进。
+- 验收：`dotnet test server/tests/Mosaic.Server.Tests --filter "FullyQualifiedName~SyncV2Tests"` 33/33；独立 opus 复核通过。
+- 回滚：Coolify 对上一份成功部署重新 Deploy 回到 0.1.11；无数据迁移、无 schema 变更。

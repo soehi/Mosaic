@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.25",
+  "currentReleaseId": "mosaic-0.19.26",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1326,6 +1326,20 @@
         "仅桌面客户端行为变更，无协议、服务端或数据目录变更，升级安装即可生效。"
       ],
       "contentSha256": "8255D4153DE02141F76D1CACD1C1D3E1FA92A175CE8BFBBBC773C1BB7518569E"
+    },
+    {
+      "releaseId": "mosaic-0.19.26",
+      "version": "0.19.26",
+      "releasedOn": "2026-12-07",
+      "previousReleaseId": "mosaic-0.19.25",
+      "added": [
+        "服务端新增 GET /v1/sync/state：按账号返回最新 epoch、cursor 与 lastChangeAtUtc，只读、不返回任务数据，作为离线端上线时的待同步标记。",
+        "桌面端与原生 Android 在 WebSocket 未连通（未 hello 或断线退避中）时每 30 秒查询一次状态标记；标记前进才执行完整同步（先推 outbox 再拉取），未变化不发任何同步请求。",
+        "WebSocket 建立 hello 或重连成功后立即按状态标记补一次完整同步，离线期间其他设备的最后一次更新在连线时落地。"
+      ],
+      "improved": [],
+      "fixed": [],
+      "contentSha256": "44B05C4BB9B05360FBD4F1987EC0E742D52466F33F873033937FB4FF0EC1F0DD"
     }
   ]
 }
