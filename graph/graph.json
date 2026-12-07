@@ -2249,7 +2249,7 @@
       "id": "N29",
       "title": "服务端托管官网下载页",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "把 website/ 静态站点嵌入服务端并在 https://mosaic.bansonic.top/download 提供，同时暴露只读发布清单端点供页面显示版本与校验值。",
       "contract": "1. 新增 Site/WebsiteEndpoints.cs：GET /download 与 /download/ 返回 website/index.html；GET /download/assets/{file} 返回对应 CSS/JS/SVG，Content-Type 正确（text/html; charset=utf-8、text/css、text/javascript、image/svg+xml），未知资源 404；索引页 Cache-Control: no-cache，assets 为 public,max-age=3600；不注册任何会吞掉既有路由的 catch-all。\n2. 站点以嵌入资源打包：server/src/Mosaic.Server/Mosaic.Server.csproj 增加 website/index.html 与 website/assets/** 的 EmbeddedResource（LogicalName site/index.html、site/assets/...），运行时按资源名读取，不依赖文件系统路径；根 Dockerfile 与 server/Dockerfile 在 dotnet restore 前增加 COPY website/ /website/（构建目录内 csproj 到站点根为 /website，注意 WORKDIR /src 下的路径层级）。\n3. 新增 GET /device/release.json（无鉴权，仅当 release 已加载）：返回 JSON {package, apk, sha256, certificateSha256}；MobileRelease 记录增加 ApkFileName 与 Sha256 字段并由 Load 填充；release 未加载时 404。\n4. 根 / 的 JSON 增加 download: \"/download\" 字段，name/service/health 三字段语义与取值不变。\n5. WebsiteTests：/download 200 且 text/html 含 \"Mosaic\"；/download/assets/site.css 200 且 text/css；/download/assets/missing.css 404；/device/release.json 字段与测试清单一致；/ 仍返回 mosaic-server 且含 download 字段；全部走真实 CreateAsync 主机（TestServerHost.StartAsync）。\n6. 服务端版本从 0.1.12 升到 0.1.13（server/Directory.Build.props），更新 docs/implementation-status.md（根因位置、改动位置、验收命令与结果）、docs/server-implementation-status.md（新增 0.1.13 节点小节：接口、根因、改动位置、验收、回滚）与 docs/arch.md 的站点入口一句；不改 deploy/release.json 既有字段语义，不改桌面与 Android 客户端。\n7. 验收测试项目：server/tests/Mosaic.Server.Tests；只跑 WebsiteTests 定向过滤器。",
       "files": [
@@ -2272,7 +2272,7 @@
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter \"FullyQualifiedName~WebsiteTests\"",
       "commit": "",
-      "note": "失效：上游 [N28] 契约变更（节点更新（files））；路径 N28→N29；待对齐后再排。",
+      "note": "执行代理：执行·N29（sonnet）；开始服务端 /download 托管。",
       "parent": "N28"
     },
     {
@@ -2306,7 +2306,7 @@
       "id": "N31",
       "title": "安卓离线本机模式",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "让原生 Android 在未登录、无服务端时也能进入本机任务空间，完成任务的增删改查与小组件展示，且不产生同步请求或错误提示。",
       "contract": "1. 会话状态新增 `SessionState.Local(identity)`，本机账户固定为 `SessionAccount(\"local://mosaic\", \"local\")`，identity 的 email 为空、deviceLabel 为“本机”。`SessionManager` 增加 `enterLocalMode()` 与 `exitLocalMode()`：前者不读令牌、不发网络请求，后者回到 SignedOut；登录/注册/配对 `adopt` 成功后清除本机模式。\n2. `AppPreferences` 新增持久化布尔 `localMode`（默认 false，key `localMode`）。`AppContainer.start` 先读该偏好：为 true 时进入 Local，否则按 lastServer 恢复；Android 重启、进程重建后仍停留本机模式。\n3. 本机账户的 `cacheFor` 使用独立 Room 库（沿用 `serverUrl+userId` 摘要命名），`TaskWriter` 增加可选 `enqueueOutbox`（本机为 false），本机任务的创建/编辑/完成/归档/删除全部落 Room，不产生 outbox、不触发同步。服务端账户仍按原样写 outbox。\n4. 同步收敛：Local 不启动 `SyncStreamController`、不创建周期任务、不调用 `syncRunner.run()`；`clearLocalData` 对本机只删任务/附件文件并重建空库，不得调用同步；`clearLocalDataAndSignOut` 对本机执行退出本机模式。小组件 `TaskWidgetProvider` 把 Local 视为可读账户，展示本机任务、完成/归档动作只改本机库，不发起同步。\n5. 登录页（SignedOut 与 Expired）新增次级按钮“离线使用”，testTag `auth_offline`，副文案说明“任务只保存在本机，稍后可登录”。点击后进入本机模式并直达任务列表；不得先访问网络。\n6. 本机模式主界面只显示“任务 / 设置”两个标签，不显示账户页。设置页顶部显示“本机模式”卡片，服务器行显示“本机”，隐藏同步模式/周期/仅 Wi-Fi 分区，新增“退出离线模式”按钮 testTag `settings_exit_local`，退出后回到登录页；版本、主题、语言、动态取色、关于与清除本机数据保留。\n7. 任务页在本机模式隐藏手动同步入口与同步失败提示，改为“本机模式 · 任务保存在此设备”的常驻说明；创建/编辑/完成/归档/删除照常可用，无错误横幅。任务详情在本机模式隐藏“添加附件”按钮并说明离线模式不支持附件上传；已有附件列表与下载按钮保持只读展示。\n8. 数据边界：本机库与各服务端账户库互不覆盖；从本机模式登录服务端账户后本机库保留，退出该账户或再次进入离线使用仍能看到原任务；本机模式退出与重新进入不丢数据。\n9. 新增 `OfflineModeInstrumentedTest`（真实 MainActivity，清空 prefs/本机库后启动）：登录页出现“离线使用”；点击进入任务页；创建“离线任务”并显示；Activity 重建后仍在本机模式且任务仍在；设置页显示“本机模式/本机”且无同步分区；点“退出离线模式”回到登录页。测试期间不配置任何服务端，不得出现登录错误或网络错误横幅。\n10. 更新 `docs/implementation-status.md`：根因位置、逐文件改动位置、验收命令与结果、回滚（还原上述文件与本机偏好键）。\n11. 验收截图保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N31：登录页离线入口、本机任务列表、设置页本机卡片各一张（1080×1920）。",
       "files": [
@@ -2335,8 +2335,8 @@
         "ANDROID-M2"
       ],
       "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.OfflineModeInstrumentedTest",
-      "commit": "",
-      "note": "复核·N31（opus）复核中。",
+      "commit": "31a49bb",
+      "note": "复核·N31 PASS；P2 文案与只读交互修正提交 31a49bb，设备测试 1/1 + 回归 4/4。",
       "parent": "ANDROID-M2"
     },
     {
