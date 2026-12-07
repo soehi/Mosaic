@@ -303,6 +303,7 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 | --- | --- | --- |
 | POST | `/v1/sync/changes` | `{deviceId, kind, key, payload, deleted, baseServerRevision, clientRevision, idempotencyKey}` |
 | GET | `/v1/sync/changes?cursor=0&limit=200&deviceId=...` | 按 `seq` 增量拉取；空 `cursor` 视为 `0` |
+| GET | `/v1/sync/state` | 账号级最新 `epoch`/`cursor` 的轻量查询（离线端上线时的待同步标记）；需 Bearer，只读幂等，不返回任务/附件 payload |
 
 推送成功：
 
@@ -329,6 +330,20 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 - `kind: "setting"` 的 `key` 同样受白名单约束，未知设置键返回 `400 sync.invalid`。
 - 拉取响应 `{changes:[...], nextCursor:"12", hasMore:false}`；`cursor` 为上一页 `nextCursor`，`limit` 1–500（默认 200）。附带 `deviceId` 时服务器记录该设备游标。
 - 变更日志按 `MOSAIC_SYNC_HISTORY_DAYS` 保留；推送时清理更早的行并记录清理水位。游标早于水位时返回 `410 sync.cursor_invalid`，错误信封附带 `details.requiresSnapshot=true` 与 `details.floor`，客户端应先下载最新备份快照再继续增量；`cursor` 非法（非数字/负数）返回 `400 sync.invalid`，同样带 `details.requiresSnapshot=true`。
+
+**账号同步状态（`GET /v1/sync/state`）**
+
+离线端上线时用来判断"是否需要 pull"的轻量探针，只回同步位标，不承载任何任务/附件内容：
+
+```json
+{ "protocol": 2, "epoch": "0123456789abcdef0123456789abcdef", "cursor": "12", "lastChangeAtUtc": "2026-01-01T00:00:00Z" }
+```
+
+- 认证：`Authorization: Bearer <accessToken>` 必填；缺失或无效返回 `401 auth.required`。
+- `cursor`：与 `/v1/sync/pull` 的 `nextCursor`、成功回执的 `ackCursor` 同源，均为账号最新 `sync_epochs.cursor`（账号最新 revision）。服务端每次成功提交后该值即前进，本端点不额外维护队列。
+- `epoch`：与实时同步 `hello` 帧一致；`lastChangeAtUtc`：账号最新一条变更的写入时间，尚无变更时为 `null`。
+- 空状态选择：新账号若尚未建立 v2 基线（`sync_epochs` 无行），返回 `{"epoch":"","cursor":"0","lastChangeAtUtc":null}`，**不**在此端点触发基线/快照创建；legacy 账户迁移完成前同样返回空 `epoch` 与 `cursor:"0"`。该端点只读、幂等，连续调用结果相同，单次仅做一次元数据读取（不扫描任务表、不生成快照），可安全轮询。
+- 错误码：仅可能因认证失败返回 `401 auth.required`（见下方错误码表）；正常情况恒为 `200`，不会因"无数据"返回 5xx。
 
 **任务版本历史（N21 起整体移除，旧数据只读保留）**
 

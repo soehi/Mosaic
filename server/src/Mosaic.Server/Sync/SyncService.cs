@@ -64,6 +64,30 @@ public sealed class SyncService(Database database, TimeProvider timeProvider, IL
             return epoch ?? throw new ApiException(503, "sync.migration_pending", "尚未完成受控 v2 迁移。");
         }, token).ConfigureAwait(false);
 
+    /// <summary>
+    /// Account-level sync status for the lightweight <c>GET /v1/sync/state</c> probe an offline
+    /// client uses to decide whether it needs to pull. It is a single metadata read of
+    /// <c>sync_epochs</c> (plus the newest change timestamp via the <c>(user_id,server_revision)</c>
+    /// index); it never scans <c>sync_items</c>, builds a snapshot, or writes anything, so it is
+    /// read-only and idempotent. The returned cursor is the same <c>sync_epochs.cursor</c> that
+    /// <c>/v1/sync/pull</c> pages from and that successful command receipts report as
+    /// <c>ackCursor</c>, so it advances in lockstep with every committed write.
+    /// A fresh account with no epoch row yields an empty epoch and cursor 0 instead of
+    /// provisioning a baseline (which would be a side effect); legacy accounts report the same
+    /// empty/0 pair the stream hello frame uses until their controlled migration completes.
+    /// </summary>
+    public async Task<SyncStateView> StateAsync(string userId, CancellationToken token) =>
+        await database.ReadAsync(async (connection, ct) =>
+        {
+            var row = await connection.SingleAsync(null, """
+                SELECT e.epoch,e.migration_state,e.cursor,
+                       (SELECT c.created_at FROM sync_changes c WHERE c.user_id=e.user_id ORDER BY c.server_revision DESC LIMIT 1) AS last_change_at
+                FROM sync_epochs e WHERE e.user_id=$user
+                """, r => new EpochStateRow(r.Str("epoch"), r.Str("migration_state"), r.Long("cursor"), r.LongOrNull("last_change_at")), ct, ("$user", userId)).ConfigureAwait(false);
+            if (row is null || row.MigrationState == "legacy") return new SyncStateView(string.Empty, 0, null);
+            return new SyncStateView(row.Epoch, row.Cursor, row.LastChangeAt is { } at ? TimeFormat.Iso(at) : null);
+        }, token).ConfigureAwait(false);
+
     public async Task<SyncPullResult> PullV2Async(string userId, string deviceId, long cursor, int limit, string? epoch, CancellationToken token)
     {
         if (cursor < 0) throw new ApiException(400, "sync.invalid_cursor", "同步游标无效。");
@@ -207,6 +231,8 @@ public sealed class SyncService(Database database, TimeProvider timeProvider, IL
     }
 
     private sealed record ImportOutcome(MigrationResult Result, string Epoch, long Cursor, string[] Keys);
+
+    private sealed record EpochStateRow(string Epoch, string MigrationState, long Cursor, long? LastChangeAt);
 
     internal static string LegacyKey(string kind, string key) => kind == V2Validation.TaskKind
         ? V2Validation.TaskId(default, key, true).ToLowerInvariant() : key;
@@ -392,3 +418,4 @@ public sealed record SyncChange(long Seq, long ServerRevision, string Kind, stri
 public sealed record SyncPullResult(IReadOnlyList<PageChange> Changes, long Cursor, bool HasMore, long Floor, string? Epoch = null, string? SnapshotId = null);
 public sealed record MigrationResult(string Epoch, int Imported, int Conflicts, int Unchanged);
 public sealed record SyncStreamState(string Epoch, long Cursor);
+public sealed record SyncStateView(string Epoch, long Cursor, string? LastChangeAtUtc);

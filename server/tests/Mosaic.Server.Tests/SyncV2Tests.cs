@@ -1008,6 +1008,106 @@ public sealed class SyncV2Tests
             .Single(entry => entry.GetProperty("key").GetString() == key).GetProperty("deleted").GetBoolean());
     }
 
+    [Fact]
+    public async Task Sync_state_requires_authentication()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var anonymous = await server.GetAsync("/v1/sync/state");
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var body = JsonDocument.Parse(await anonymous.Content.ReadAsStringAsync());
+        Assert.Equal("auth.required", body.RootElement.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Sync_state_returns_200_matching_epoch_ack_and_pull_cursor()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var token = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
+
+        // 基线由 capabilities 建立，state 必须回报同一 epoch（与 hello 帧同源）。
+        var caps = await TestServerHost.JsonAsync(await server.GetAsync("/v1/sync/capabilities", token));
+        var epoch = caps.GetProperty("epoch").GetString()!;
+        Assert.Matches("^[0-9a-f]{32}$", epoch);
+
+        var id = Guid.NewGuid();
+        var sent = await server.PostAsync("/v1/sync/changes",
+            Command("task." + id, "00000000000040008000000000000081", 0, TaskPayload(id, "状态探针")), token);
+        Assert.True(sent.StatusCode == HttpStatusCode.OK, await sent.Content.ReadAsStringAsync());
+        using var receipt = JsonDocument.Parse(await sent.Content.ReadAsStringAsync());
+        var ackCursor = receipt.RootElement.GetProperty("ackCursor").GetString();
+
+        var response = await server.GetAsync("/v1/sync/state", token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var state = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(2, state.RootElement.GetProperty("protocol").GetInt32());
+        Assert.Equal(epoch, state.RootElement.GetProperty("epoch").GetString());
+        Assert.Equal(ackCursor, state.RootElement.GetProperty("cursor").GetString());
+        Assert.Equal(JsonValueKind.String, state.RootElement.GetProperty("lastChangeAtUtc").ValueKind);
+        // 契约 1：不返回任何任务/附件 payload。
+        Assert.DoesNotContain("状态探针", state.RootElement.GetRawText());
+        Assert.DoesNotContain("payload", state.RootElement.GetRawText());
+
+        // 契约 3：cursor 与 /v1/sync/pull 的最新值同源。
+        var pull = await TestServerHost.JsonAsync(await server.GetAsync("/v1/sync/pull?deviceId=desktop-state&cursor=0", token));
+        Assert.Equal(pull.GetProperty("nextCursor").GetString(), state.RootElement.GetProperty("cursor").GetString());
+    }
+
+    [Fact]
+    public async Task Sync_state_reports_empty_epoch_and_zero_cursor_for_fresh_account_without_creating_state()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var token = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
+
+        // 未调用 capabilities：不得凭空 provisioning sync_epochs（无副作用）。
+        var response = await server.GetAsync("/v1/sync/state", token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("", body.RootElement.GetProperty("epoch").GetString());
+        Assert.Equal("0", body.RootElement.GetProperty("cursor").GetString());
+        Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("lastChangeAtUtc").ValueKind);
+        Assert.Equal(0, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_epochs")));
+    }
+
+    [Fact]
+    public async Task Sync_state_is_read_only_and_idempotent()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var token = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
+        var id = Guid.NewGuid();
+        var sent = await server.PostAsync("/v1/sync/changes",
+            Command("task." + id, "00000000000040008000000000000082", 0, TaskPayload(id)), token);
+        Assert.True(sent.StatusCode == HttpStatusCode.OK, await sent.Content.ReadAsStringAsync());
+
+        var first = await TestServerHost.JsonAsync(await server.GetAsync("/v1/sync/state", token));
+        var second = await TestServerHost.JsonAsync(await server.GetAsync("/v1/sync/state", token));
+        Assert.Equal(first.GetProperty("epoch").GetString(), second.GetProperty("epoch").GetString());
+        Assert.Equal(first.GetProperty("cursor").GetString(), second.GetProperty("cursor").GetString());
+        Assert.Equal(first.GetProperty("lastChangeAtUtc").GetString(), second.GetProperty("lastChangeAtUtc").GetString());
+        // 只读：不新增变更行、不推进 cursor。
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, "SELECT COUNT(*) FROM sync_changes")));
+        Assert.Equal(1, Convert.ToInt64(await ScalarAsync(server, "SELECT cursor FROM sync_epochs")));
+    }
+
+    [Fact]
+    public async Task Sync_state_cursor_advances_after_each_committed_write()
+    {
+        await using var server = await TestServerHost.StartAsync();
+        var token = TestServerHost.AccessToken((await server.RegisterAsync()).Session);
+
+        var id = Guid.NewGuid();
+        var first = await server.PostAsync("/v1/sync/changes",
+            Command("task." + id, "00000000000040008000000000000083", 0, TaskPayload(id, "一")), token);
+        Assert.True(first.StatusCode == HttpStatusCode.OK, await first.Content.ReadAsStringAsync());
+        var afterFirst = await TestServerHost.JsonAsync(await server.GetAsync("/v1/sync/state", token));
+        Assert.Equal("1", afterFirst.GetProperty("cursor").GetString());
+
+        var second = await server.PostAsync("/v1/sync/changes",
+            Command("task." + id, "00000000000040008000000000000084", 1, TaskPayload(id, "二", 2), clientRevision: 2), token);
+        Assert.True(second.StatusCode == HttpStatusCode.OK, await second.Content.ReadAsStringAsync());
+        var afterSecond = await TestServerHost.JsonAsync(await server.GetAsync("/v1/sync/state", token));
+        Assert.Equal("2", afterSecond.GetProperty("cursor").GetString());
+    }
+
     private static object Command(
         string key,
         string operationId,

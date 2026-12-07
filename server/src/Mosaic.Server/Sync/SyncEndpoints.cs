@@ -25,6 +25,21 @@ public static class SyncEndpoints
             });
         });
 
+        // N24：离线端上线时的轻量待同步标记。只回 epoch/cursor/最后变更时间，不返回任何
+        // 任务/附件 payload，不建快照；单次元数据读取，与 pull/回执 cursor 同源（sync_epochs.cursor）。
+        app.MapGet("/v1/sync/state", async (HttpContext http, SessionService sessions, SyncService sync, CancellationToken token) =>
+        {
+            var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
+            var state = await sync.StateAsync(user.Id, token).ConfigureAwait(false);
+            return Results.Ok(new
+            {
+                protocol = 2,
+                epoch = state.Epoch,
+                cursor = state.Cursor.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                lastChangeAtUtc = state.LastChangeAtUtc,
+            });
+        });
+
         // Live change notification: the socket carries only epoch/cursor/keys hints and
         // every write still goes through the HTTP command and pull endpoints.
         app.MapGet("/v1/sync/stream", async (HttpContext http, SessionService sessions, SyncService sync, SyncStreamHub stream, CancellationToken token) =>
