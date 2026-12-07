@@ -2223,7 +2223,7 @@
       "id": "N28",
       "title": "官网宣传与下载页",
       "type": "task",
-      "status": "doing",
+      "status": "check",
       "goal": "交付可独立托管的 Mosaic 官网静态页面，展示产品价值、功能分区、桌面与 Android 下载入口、版本与校验信息、安装步骤与常见问题。",
       "contract": "1. 新建 website/ 独立静态站点：index.html、assets/site.css、assets/site.js、assets/icon.svg、assets/og.svg、check-site.mjs、README.md；无构建步骤，无外部 CDN、字体或脚本依赖，双击 index.html 或任意静态服务器可直接打开。\n2. 首屏含品牌主张与双端下载：Windows MSI 指向 https://github.com/soehi/Mosaic/releases/latest，Android APK 指向 https://mosaic.bansonic.top/device/mobile.apk；附手机配对页 https://mosaic.bansonic.top/device/mobile 与 GitHub 仓库链接。版本展示桌面 0.19.26、Android 0.4.4；页面尝试读取同源 /device/release.json 覆盖 Android 版本与 SHA-256，file:// 或请求失败时回退静态值且不报错。\n3. 功能分区覆盖任务、速览、悬浮窗、多端同步（含断流补同步）、本地优先与备份、主题与无障碍；安装步骤与系统要求取自 README（Windows 10 2004/Windows 11 x64，MSI 自带 .NET 运行时不需 SDK）。\n4. 视觉采用暖白/琥珀/墨色品牌配色与自绘 CSS 界面示意（任务列表、速览、手机 2×4 小组件），不依赖截图文件；桌面与手机布局各自成立。\n5. 响应式：≥1024px 双栏 hero，768–1023 单栏，<768 手机单列；导航在窄屏可折叠，触控目标≥44px；支持 prefers-color-scheme 深色与 prefers-reduced-motion。\n6. 无障碍：语义化 landmark、唯一 h1、键盘可达、下载链接有明确可读名称、图标 aria-hidden 或带替代文本、正文对比度≥4.5:1。\n7. check-site.mjs 为零依赖 Node 20 校验：必需文件存在、HTML 只引用本地 assets、下载链接与版本号存在、CSS 含响应式断点与深色媒体查询、JS 语法通过 node --check、README 含预览与独立托管说明；输出 site-checks: N passed，失败退出码 1。\n8. README.md 写明本地预览命令、Nginx/Caddy 静态托管方式、服务端 /download 托管方式与回滚（删除 website/ 即还原）。",
       "files": [
@@ -2241,7 +2241,7 @@
       ],
       "accept": "node website/check-site.mjs",
       "commit": "",
-      "note": "执行代理：执行·N28（sonnet）；开始官网静态站点。",
+      "note": "执行代理产出（sonnet）已集成到 graph/N28，提交 d0467bd；待独立复核。",
       "parent": "DELIVERY-METADATA"
     },
     {
@@ -2278,7 +2278,7 @@
       "id": "N30",
       "title": "手机端任务弹窗 UI 优化",
       "type": "task",
-      "status": "check",
+      "status": "review",
       "goal": "用 Material 3 Expressive 重构 Android 新建、编辑任务弹窗及配套确认弹窗，提升信息层级、键盘体验与无障碍，同时保持现有回调与测试语义。",
       "contract": "1. 新建 ui/common/MosaicDialogScaffold.kt：提供 MosaicModalContainer(title, icon, supportingText, onDismiss, actions, content)。可用宽度 <600dp 时使用 ModalBottomSheet（rememberModalBottomSheetState(skipPartiallyExpanded=true)、DragHandle、imePadding、safeDrawing insets），≥600dp 时使用 Dialog + Surface（28dp 圆角、tonalElevation 6dp、宽度上限 560dp）；两种容器共用同一内容与操作栏，关闭按钮 testTag 为 dialog_close 且 contentDescription 使用 action_close。\n2. TaskEditorDialog 的公开签名（heading、initialTitle、initialNotes、onDismiss、onConfirm）保持不变，内部改用 MosaicModalContainer；表单包含图标（新建 AddTask、编辑 EditNote）、标题、辅助说明（本地保存，联网后自动同步）、标题单行自动聚焦、备注 4–8 行；保留 task_editor_title、task_editor_notes、task_editor_confirm 三个既有 testTag，新增 task_editor_dismiss；保存按钮使用 FilledTonalButton，标题空白时禁用。\n3. 键盘与滚动：表单整体 verticalScroll 并 imePadding，底部操作栏随 IME 上移；标题 IME 动作为 Next 跳到备注，备注 IME 动作为 Done，标题非空时触发保存；字体放大到 1.3x 时字段与按钮不重叠。\n4. 视觉：标题 headlineSmall，说明 bodyMedium，字段 OutlinedTextField（16dp 圆角），间距 8/12dp；使用 MaterialTheme.colorScheme 与 MaterialExpressiveTheme 动效，不硬编码颜色、不新增依赖；深色与动态取色下保持一致层次。\n5. DeleteTaskDialog、UiSupport.ConfirmDialog、TasksScreen.OutboxDetailsDialog 改用同一容器；删除主按钮使用 errorContainer/onErrorContainer 色调并带 DeleteOutline 图标，保留 task_delete_confirm 与 outbox_operations 既有 testTag；确认/取消文案与既有行为不变。\n6. 无障碍：对话框标题加 heading() 语义；关闭按钮、图标、操作按钮均有可读名称；触控目标≥48dp；TalkBack 顺序为标题→标题字段→备注→取消→保存；返回键与预测式返回仍关闭且不保存。\n7. 新增 TaskEditorDialogInstrumentedTest：空白标题保存禁用；输入标题后保存回调恰好一次并带标题/备注；编辑模式预填原文；备注 IME Done 保存；关闭按钮与下滑关闭不触发回调；深色主题冒泡渲染。更新 TaskEditorBackInstrumentedTest 适配新容器：返回后草稿保留、再次返回关闭，不再断言横向位移。\n8. 验收机为 MosaicAcceptance35（API 35）。执行前启动模拟器；测试使用真实 Activity + Compose rule，不依赖登录。截图证据：新建弹窗（浅色、深色）与编辑弹窗各一张，保存到 .graph/evidence/N30/。\n9. 更新 docs/implementation-status.md：根因位置（TaskDialogs.kt:38 等）、改动位置（逐文件与符号）、验收命令与结果、回滚（还原上述文件）。",
       "files": [
@@ -2298,7 +2298,124 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.TaskEditorDialogInstrumentedTest,app.mosaic.tasks.TaskEditorBackInstrumentedTest",
       "commit": "",
-      "note": "执行代理：执行·N30（sonnet），提交 7eb5c7c + 文案修正 e169f6d；待独立复核。",
+      "note": "复核·N30-B（opus，新实例）复核返工提交 a76eb0b + 0d28d8d。",
+      "parent": "ANDROID-M4-UI"
+    },
+    {
+      "id": "N31",
+      "title": "安卓离线本机模式",
+      "type": "task",
+      "status": "todo",
+      "goal": "让原生 Android 在未登录、无服务端时也能进入本机任务空间，完成任务的增删改查与小组件展示，且不产生同步请求或错误提示。",
+      "contract": "1. 会话状态新增 `SessionState.Local(identity)`，本机账户固定为 `SessionAccount(\"local://mosaic\", \"local\")`，identity 的 email 为空、deviceLabel 为“本机”。`SessionManager` 增加 `enterLocalMode()` 与 `exitLocalMode()`：前者不读令牌、不发网络请求，后者回到 SignedOut；登录/注册/配对 `adopt` 成功后清除本机模式。\n2. `AppPreferences` 新增持久化布尔 `localMode`（默认 false，key `localMode`）。`AppContainer.start` 先读该偏好：为 true 时进入 Local，否则按 lastServer 恢复；Android 重启、进程重建后仍停留本机模式。\n3. 本机账户的 `cacheFor` 使用独立 Room 库（沿用 `serverUrl+userId` 摘要命名），`TaskWriter` 增加可选 `enqueueOutbox`（本机为 false），本机任务的创建/编辑/完成/归档/删除全部落 Room，不产生 outbox、不触发同步。服务端账户仍按原样写 outbox。\n4. 同步收敛：Local 不启动 `SyncStreamController`、不创建周期任务、不调用 `syncRunner.run()`；`clearLocalData` 对本机只删任务/附件文件并重建空库，不得调用同步；`clearLocalDataAndSignOut` 对本机执行退出本机模式。小组件 `TaskWidgetProvider` 把 Local 视为可读账户，展示本机任务、完成/归档动作只改本机库，不发起同步。\n5. 登录页（SignedOut 与 Expired）新增次级按钮“离线使用”，testTag `auth_offline`，副文案说明“任务只保存在本机，稍后可登录”。点击后进入本机模式并直达任务列表；不得先访问网络。\n6. 本机模式主界面只显示“任务 / 设置”两个标签，不显示账户页。设置页顶部显示“本机模式”卡片，服务器行显示“本机”，隐藏同步模式/周期/仅 Wi-Fi 分区，新增“退出离线模式”按钮 testTag `settings_exit_local`，退出后回到登录页；版本、主题、语言、动态取色、关于与清除本机数据保留。\n7. 任务页在本机模式隐藏手动同步入口与同步失败提示，改为“本机模式 · 任务保存在此设备”的常驻说明；创建/编辑/完成/归档/删除照常可用，无错误横幅。任务详情在本机模式隐藏“添加附件”按钮并说明离线模式不支持附件上传；已有附件列表与下载按钮保持只读展示。\n8. 数据边界：本机库与各服务端账户库互不覆盖；从本机模式登录服务端账户后本机库保留，退出该账户或再次进入离线使用仍能看到原任务；本机模式退出与重新进入不丢数据。\n9. 新增 `OfflineModeInstrumentedTest`（真实 MainActivity，清空 prefs/本机库后启动）：登录页出现“离线使用”；点击进入任务页；创建“离线任务”并显示；Activity 重建后仍在本机模式且任务仍在；设置页显示“本机模式/本机”且无同步分区；点“退出离线模式”回到登录页。测试期间不配置任何服务端，不得出现登录错误或网络错误横幅。\n10. 更新 `docs/implementation-status.md`：根因位置、逐文件改动位置、验收命令与结果、回滚（还原上述文件与本机偏好键）。\n11. 验收截图保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N31：登录页离线入口、本机任务列表、设置页本机卡片各一张（1080×1920）。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/auth/SessionManager.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/prefs/AppPreferences.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/widget/TaskWidgetProvider.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/OfflineModeInstrumentedTest.kt",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "ANDROID-M1",
+        "ANDROID-M2"
+      ],
+      "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.OfflineModeInstrumentedTest",
+      "commit": "",
+      "note": "",
+      "parent": "ANDROID-M2"
+    },
+    {
+      "id": "N32",
+      "title": "安卓服务器默认项选择",
+      "type": "task",
+      "status": "align",
+      "goal": "把登录与配对页的服务器地址输入改为“默认服务器/其他服务器”二选一：默认内置正式服务器且不显示域名，仅自定义时显示地址输入。",
+      "contract": "1. `app/build.gradle.kts` 新增 `buildConfigField(\"String\",\"DEFAULT_SERVER_URL\",\"\\\"https://$pairingHost/\\\"\")`，作为内置默认服务器地址；界面任何位置不得直接显示该域名。保留 `SUGGESTED_SERVER` 行为不变。\n2. 登录状态新增服务器选择 `ServerChoice { DEFAULT, OTHER }`。首次启动、lastServer 为空、或 lastServer 规范化后等于默认地址时选 DEFAULT；lastServer 为其他地址时选 OTHER 并预填该地址。提交登录/注册/找回时 DEFAULT 使用 `BuildConfig.DEFAULT_SERVER_URL`，OTHER 必须通过既有 `ServerAddress.normalize` 校验，失败显示 `error_server_invalid`，不得发起连接。\n3. `AuthScreen` 用 `SingleChoiceSegmentedButtonRow` 替换服务器地址输入框：两项文案仅为“默认服务器”“其他服务器”，testTag 分别为 `auth_server_default`、`auth_server_other`；只有 OTHER 显示地址输入框（testTag 保持 `auth_server`）与其 HTTPS 帮助文案。DEFAULT 的辅助说明为“使用内置的 Mosaic 服务器”，不出现域名。选择切换时清空错误，已输入的邮箱/密码保留。\n4. `PairingScreen` 同样使用“默认服务器 / 其他服务器”两项；默认项使用内置地址且不显示域名；扫码/深链带来的自定义服务器选中 OTHER 并预填地址；手动配对提交校验与既有行为一致。\n5. 设置页与账户页的服务器展示：地址规范化后等于默认地址时显示“默认服务器”，其他地址显示原 URL；本机模式仍显示“本机”。\n6. 文本与无障碍：两张选项按钮均可聚焦、选中态有语义；输入框 label 为“服务器地址”；新增中英文字符串；页面语义树中不得出现默认域名文本。\n7. 新增 `ServerChoiceInstrumentedTest`：首启默认选中“默认服务器”且无 `auth_server` 输入框、语义树无域名；切换“其他服务器”后输入框出现且空地址提交报 `error_server_invalid`；输入 `http://127.0.0.1:5080/` 后重启应用仍选“其他服务器”并预填；切回默认后不显示输入框。另加纯函数单测覆盖 DEFAULT/OTHER/无效地址解析。\n8. 更新 `LoginSyncInstrumentedTest.signInM1()`：在输入 `127.0.0.1` 前先选择“其他服务器”，避免默认项吞掉自定义地址。\n9. 更新 `docs/implementation-status.md`：根因位置、逐文件改动位置、验收命令与结果、回滚（还原上述文件）。\n10. 验收截图保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N32：默认服务器选中态、其他服务器输入态各一张（1080×1920）。",
+      "files": [
+        "mobile-android/app/build.gradle.kts",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/auth/AuthViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/pairing/PairingViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/settings/SettingsViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/account/AccountScreen.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/ServerChoiceInstrumentedTest.kt",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/LoginSyncInstrumentedTest.kt",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N31"
+      ],
+      "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.ServerChoiceInstrumentedTest",
+      "commit": "",
+      "note": "",
+      "parent": "N31"
+    },
+    {
+      "id": "N33",
+      "title": "桌面会话列表折叠",
+      "type": "task",
+      "status": "review",
+      "goal": "减少账户页已登录会话的默认显示条数：默认 3 条、当前设备优先，提供查看全部/收起，并保持撤销与刷新行为。",
+      "contract": "1. 账户页「已登录会话」默认最多显示 3 条：当前设备排第一，其余按 LastSeenAtUtc 倒序，保持同时间稳定顺序；完整列表仍保留在 Sessions，HasSessions/HasBoundMobile/撤销全部会话基于完整列表。\n2. AccountViewModel 增加 VisibleSessions、HasMoreSessions、ShowAllSessions、ToggleSessionsCommand、SessionsToggleLabel：总数 ≤3 时按钮隐藏；超过 3 条时显示“查看全部会话（N）”，展开后显示全部并变为“收起会话”。中英文资源同步新增。\n3. AccountView.xaml 的 ItemsControl 改绑 VisibleSessions；在刷新/登出其他设备按钮同一 WrapPanel 加入折叠按钮，AutomationId 为 SessionsToggleButton，最小高度 36，键盘可达，不用固定颜色。\n4. 刷新列表后保持当前展开状态；条目数降到 ≤3 时自动回到收起且隐藏按钮；签出、切换账号或页面关闭后重置为收起。\n5. 折叠状态下撤销某条会话：VisibleSessions 自动补足到 3 条（若还有更多），按钮计数同步；展开状态下撤销保持展开。\n6. 会话条目本身的设备名、平台、最近活跃、当前设备标记与撤销按钮不变；不新增服务端请求，不修改 ListSessions/RevokeSession 契约。\n7. AccountViewModelTests 新增/更新：8 条会话默认 VisibleSessions=3、HasMoreSessions=true、按钮文案含总数；展开后 8 条、文案为收起；收起后再展开；撤销一条后计数与可见条数正确；切换到 ≤3 条时按钮隐藏；账号切换重置收起；当前设备始终排第一。\n8. 更新 docs/implementation-status.md：根因位置（AccountView.xaml:287 直接绑定全部 Sessions）、逐文件改动位置、验收命令与结果、回滚（还原上述文件）。\n9. 如能在本机登录测试账号，则用真实账户页截取折叠态与展开态各一张保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N33；无法登录时在交付中说明未截图，不得伪造。",
+      "files": [
+        "src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs",
+        "src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml",
+        "src/Modules/Auth/Mosaic.Auth.Wpf/Localization/zh.xaml",
+        "src/Modules/Auth/Mosaic.Auth.Wpf/Localization/en.xaml",
+        "tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [],
+      "accept": "dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release --filter \"FullyQualifiedName~AccountViewModelTests\"",
+      "commit": "",
+      "note": "复核·N33（opus）复核中。",
+      "parent": "WINDOWS"
+    },
+    {
+      "id": "N34",
+      "title": "安卓自适应应用图标",
+      "type": "task",
+      "status": "todo",
+      "goal": "为原生 Android 补齐并优化启动图标：Mosaic 马赛克母题的自适应图标、圆形图标与 Android 13 单色主题图标，替换当前系统默认图标。",
+      "contract": "1. 新增自适应启动图标：`res/mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml`，background 指向 `@drawable/ic_launcher_background`，foreground 指向 `@drawable/ic_launcher_foreground`，monochrome 指向 `@drawable/ic_launcher_monochrome`；minSdk 26，无需旧版 PNG，但 AndroidManifest 必须补 `android:icon=\"@mipmap/ic_launcher\"` 与 `android:roundIcon=\"@mipmap/ic_launcher_round\"`。\n2. 设计采用 Mosaic 马赛克母题：深紫底 `#5B4B8A`（应用 primary），4 块奶油色 `#FFF8EE` 圆角瓷砖拼成 2×2，其中一块为琥珀色 `#FFB85C`（tertiary）作为焦点；无文字、无字母、无细线，48dp 下仍可辨识。所有前景元素落在 108dp 画布的 66dp 直径安全圆内。\n3. foreground 为 VectorDrawable（108×108 viewport，元素居中），background 为纯色/简单矢量，monochrome 为同一瓷砖轮廓的单色 alpha 剪影，供 Android 13+ 主题图标使用。\n4. 不修改应用主色、主题、启动页逻辑；不改 applicationId、签名、label 或 widget 图标。新增颜色写入既有 `res/values/colors.xml`，命名 `ic_launcher_background`、`ic_launcher_tile`、`ic_launcher_accent`。\n5. 新增 `AppIconInstrumentedTest`：`applicationInfo.icon` 非 0；`PackageManager.getActivityIcon(MainActivity)` 可加载且 intrinsic 尺寸 >0；`applicationInfo.roundIcon` 非 0；API 26+ 下 `ic_launcher` 能解析为 AdaptiveIconDrawable 且 foreground/background 非空；测试不依赖登录与网络。\n6. `aapt2 dump badging app/build/outputs/apk/debug/app-debug.apk` 输出必须含 application-icon-160/240/320/480/640 与 `application: label='Mosaic'`，且不再出现默认图标缺失告警。\n7. 生成 512×512 PNG 商店预览与 48dp 小尺寸预览各一张，保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N34；预览必须由与 VectorDrawable 相同的形状/颜色绘制（可用等价的 SVG/HTML 渲染），不得另画一套设计。截图另含一张模拟器桌面实际图标（若启动器可用）。\n8. 更新 docs/implementation-status.md：根因位置（AndroidManifest.xml:9 附近 application 未声明 icon/roundIcon）、逐文件改动、验收命令与结果、回滚（还原 manifest 与新增资源）。",
+      "files": [
+        "mobile-android/app/src/main/AndroidManifest.xml",
+        "mobile-android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+        "mobile-android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml",
+        "mobile-android/app/src/main/res/drawable/ic_launcher_background.xml",
+        "mobile-android/app/src/main/res/drawable/ic_launcher_foreground.xml",
+        "mobile-android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+        "mobile-android/app/src/main/res/values/colors.xml",
+        "mobile-android/app/src/androidTest/java/app/mosaic/tasks/AppIconInstrumentedTest.kt",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "ANDROID-M4-UI"
+      ],
+      "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.AppIconInstrumentedTest",
+      "commit": "",
+      "note": "",
       "parent": "ANDROID-M4-UI"
     }
   ]
