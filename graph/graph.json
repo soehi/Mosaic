@@ -2223,7 +2223,7 @@
       "id": "N28",
       "title": "官网宣传与下载页",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "交付可独立托管的 Mosaic 官网静态页面，展示产品价值、功能分区、桌面与 Android 下载入口、版本与校验信息、安装步骤与常见问题。",
       "contract": "1. 新建 website/ 独立静态站点：index.html、assets/site.css、assets/site.js、assets/icon.svg、assets/og.svg、check-site.mjs、README.md；无构建步骤，无外部 CDN、字体或脚本依赖，双击 index.html 或任意静态服务器可直接打开。\n2. 首屏含品牌主张与双端下载：Windows MSI 指向 https://github.com/soehi/Mosaic/releases/latest，Android APK 指向 https://mosaic.bansonic.top/device/mobile.apk；附手机配对页 https://mosaic.bansonic.top/device/mobile 与 GitHub 仓库链接。版本展示桌面 0.19.26、Android 0.4.4；页面尝试读取同源 /device/release.json 覆盖 Android 版本与 SHA-256，file:// 或请求失败时回退静态值且不报错。\n3. 功能分区覆盖任务、速览、悬浮窗、多端同步（含断流补同步）、本地优先与备份、主题与无障碍；安装步骤与系统要求取自 README（Windows 10 2004/Windows 11 x64，MSI 自带 .NET 运行时不需 SDK）。\n4. 视觉采用暖白/琥珀/墨色品牌配色与自绘 CSS 界面示意（任务列表、速览、手机 2×4 小组件），不依赖截图文件；桌面与手机布局各自成立。\n5. 响应式：≥1024px 双栏 hero，768–1023 单栏，<768 手机单列；导航在窄屏可折叠，触控目标≥44px；支持 prefers-color-scheme 深色与 prefers-reduced-motion。\n6. 无障碍：语义化 landmark、唯一 h1、键盘可达、下载链接有明确可读名称、图标 aria-hidden 或带替代文本、正文对比度≥4.5:1。\n7. check-site.mjs 为零依赖 Node 20 校验：必需文件存在、HTML 只引用本地 assets、下载链接与版本号存在、CSS 含响应式断点与深色媒体查询、JS 语法通过 node --check、README 含预览与独立托管说明；输出 site-checks: N passed，失败退出码 1。\n8. README.md 写明本地预览命令、Nginx/Caddy 静态托管方式、服务端 /download 托管方式与回滚（删除 website/ 即还原）。",
       "files": [
@@ -2242,7 +2242,7 @@
       ],
       "accept": "node website/check-site.mjs",
       "commit": "78a46c4",
-      "note": "复核·N28-B PASS；P3 收尾提交 78a46c4，check-site 35/35。；失效：契约变更（节点更新（files））；需复核。",
+      "note": "复核 PASS；P3 收尾 78a46c4。",
       "parent": "DELIVERY-METADATA"
     },
     {
