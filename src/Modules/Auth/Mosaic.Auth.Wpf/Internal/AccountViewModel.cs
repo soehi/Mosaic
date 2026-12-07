@@ -30,6 +30,9 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     private const string SyncEnabledId = "sync.enabled";
     private const string SyncIncludeSettingsId = "sync.includeSettings";
     private const string SyncIncludeAttachmentsId = "sync.includeAttachments";
+    // The sessions card shows the current device plus the two most recently active devices by
+    // default; the toggle expands it to the full list. See ReplaceSessions for the ordering.
+    private const int CollapsedSessionCount = 3;
 
     private readonly IAuthApi _auth;
     private readonly ISyncApi _sync;
@@ -78,6 +81,9 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     private string? _snapshotSummary;
     private string? _restoreSummary;
     private readonly ObservableCollection<AuthSessionInfoDto> _sessions = [];
+    private readonly ObservableCollection<AuthSessionInfoDto> _visibleSessions = [];
+    private bool _showAllSessions;
+    private Guid? _sessionsAccountId;
     private bool _sessionsBusy;
     private bool _deleteDialogVisible;
     private bool _deleteUseCode;
@@ -108,6 +114,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         _openUri = openUri ?? DefaultOpenUri;
         _copyText = copyText ?? DefaultCopy;
         Sessions = new(_sessions);
+        VisibleSessions = new(_visibleSessions);
 
         StartDeviceCommand = Async(StartDeviceAsync);
         CancelDeviceCommand = Async(CancelDeviceAsync);
@@ -125,6 +132,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         RefreshSessionsCommand = Async(RefreshSessionsAsync, () => _auth.State.Status == AuthStatus.SignedIn && !SessionsBusy);
         RevokeSessionCommand = new AsyncRelayCommand<string>(RevokeSessionAsync);
         RevokeAllSessionsCommand = Async(RevokeAllSessionsAsync, () => _auth.State.Status == AuthStatus.SignedIn);
+        ToggleSessionsCommand = new RelayCommand(ToggleSessions);
         ShowDeleteDialogCommand = new RelayCommand(ShowDeleteDialog);
         CancelDeleteCommand = new RelayCommand(CancelDelete);
         SendDeleteCodeCommand = Async(SendDeleteCodeAsync, () => CooldownSeconds == 0);
@@ -154,6 +162,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     public IAsyncRelayCommand RefreshSessionsCommand { get; }
     public IAsyncRelayCommand<string> RevokeSessionCommand { get; }
     public IAsyncRelayCommand RevokeAllSessionsCommand { get; }
+    public IRelayCommand ToggleSessionsCommand { get; }
     public IRelayCommand ShowDeleteDialogCommand { get; }
     public IRelayCommand CancelDeleteCommand { get; }
     public IAsyncRelayCommand SendDeleteCodeCommand { get; }
@@ -363,10 +372,35 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
 
     public ReadOnlyObservableCollection<AuthSessionInfoDto> Sessions { get; }
 
+    /// <summary>
+    /// The rows the card renders: at most <see cref="CollapsedSessionCount"/> while collapsed,
+    /// the whole ordered list while expanded. <see cref="Sessions"/> always keeps every session,
+    /// so loading, empty state and "sign out other devices" still see the full picture.
+    /// </summary>
+    public ReadOnlyObservableCollection<AuthSessionInfoDto> VisibleSessions { get; }
+
     public bool HasSessions => Sessions.Count > 0;
 
     public bool HasBoundMobile => Sessions.Any(session => session.ExpiresAtUtc > DateTimeOffset.UtcNow
         && string.Equals(session.Platform, "android", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>True when the full list outgrows the collapsed rows; the toggle stays visible while expanded so it can collapse again.</summary>
+    public bool HasMoreSessions => Sessions.Count > CollapsedSessionCount;
+
+    public bool ShowAllSessions
+    {
+        get => _showAllSessions;
+        private set
+        {
+            if (!SetProperty(ref _showAllSessions, value)) return;
+            OnPropertyChanged(nameof(SessionsToggleLabel));
+            RefreshVisibleSessions();
+        }
+    }
+
+    public string SessionsToggleLabel => _showAllSessions
+        ? L("Auth.Sessions.Collapse", "收起会话")
+        : string.Format(CultureInfo.CurrentCulture, L("Auth.Sessions.ShowAll", "查看全部会话（{0}）"), Sessions.Count);
 
     public bool ShowSessionsLoading => !HasSessions && SessionsBusy;
 
@@ -454,6 +488,9 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         _cooldown?.Cancel();
         _cooldown?.Dispose();
         _cooldown = null;
+        // The account page view model is recreated per visit, so no expansion state survives a
+        // page close; clearing it here also covers a disposal while the page is still open.
+        _showAllSessions = false;
         _lifetime.Cancel();
         _lifetime.Dispose();
         return ValueTask.CompletedTask;
@@ -599,9 +636,38 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     {
         _sessions.Clear();
         foreach (var session in sessions) _sessions.Add(session);
+        _sessionsAccountId = _auth.State.Account?.UserId;
+        // Refresh and revoke keep the user's expanded choice, but a list that shrank to three
+        // rows can no longer justify the toggle, so it falls back to collapsed.
+        if (_sessions.Count <= CollapsedSessionCount) ResetSessionsExpansion();
         OnPropertyChanged(nameof(HasSessions));
         OnPropertyChanged(nameof(HasBoundMobile));
         OnPropertyChanged(nameof(ShowSessionsLoading));
+        RefreshVisibleSessions();
+    }
+
+    private void ToggleSessions() => ShowAllSessions = !_showAllSessions;
+
+    // Current device first, then most recently active. LINQ's sort is stable, so sessions with
+    // identical LastSeenAtUtc keep the order the server returned.
+    private void RefreshVisibleSessions()
+    {
+        var ordered = _sessions
+            .OrderBy(session => session.Current ? 0 : 1)
+            .ThenByDescending(session => session.LastSeenAtUtc);
+        var count = _showAllSessions ? _sessions.Count : Math.Min(CollapsedSessionCount, _sessions.Count);
+        _visibleSessions.Clear();
+        foreach (var session in ordered.Take(count)) _visibleSessions.Add(session);
+        OnPropertyChanged(nameof(HasMoreSessions));
+        OnPropertyChanged(nameof(SessionsToggleLabel));
+    }
+
+    private void ResetSessionsExpansion()
+    {
+        if (!_showAllSessions) return;
+        _showAllSessions = false;
+        OnPropertyChanged(nameof(ShowAllSessions));
+        OnPropertyChanged(nameof(SessionsToggleLabel));
     }
 
     private async Task RefreshSessionsAsync()
@@ -1117,6 +1183,9 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         {
             SetOfflineChosen(false);
             if (Mode == AccountMode.Device) SetMode(AccountMode.Login);
+            // A different account starts collapsed instead of inheriting the previous account's
+            // expansion. Profile/token events for the same account keep the current state.
+            if (_sessionsAccountId != _auth.State.Account?.UserId) ResetSessionsExpansion();
             return;
         }
         if (Mode == AccountMode.Device) SetMode(AccountMode.Login);

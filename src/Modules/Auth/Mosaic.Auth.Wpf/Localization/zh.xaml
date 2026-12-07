@@ -121,6 +121,8 @@
     <sys:String x:Key="Auth.Sessions.RevokeOthers.Title">登出其他设备</sys:String>
     <sys:String x:Key="Auth.Sessions.RevokeOthers.Message">除当前设备外，其他所有设备都会被登出，需要重新登录。是否继续？</sys:String>
     <sys:String x:Key="Auth.Sessions.RevokeOthers.Done">其他会话已撤销。</sys:String>
+    <sys:String x:Key="Auth.Sessions.ShowAll">查看全部会话（{0}）</sys:String>
+    <sys:String x:Key="Auth.Sessions.Collapse">收起会话</sys:String>
 
     <sys:String x:Key="Auth.Delete.Title">删除账号</sys:String>
     <sys:String x:Key="Auth.Delete.Description">永久删除账号及云端保存的全部备份；本机数据保留。</sys:String>

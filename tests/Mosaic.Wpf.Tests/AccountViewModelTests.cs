@@ -1010,6 +1010,131 @@ public sealed class AccountViewModelTests
     });
 
     [Fact]
+    public Task Sessions_show_three_by_default_with_the_current_device_first_and_expand_on_demand() => Run(async () =>
+    {
+        // 会话卡默认只显示当前设备与最近活跃的两台设备；展开状态只是展示选择，Sessions 始终保留全部。
+        var previous = MosaicLocalizationManager.Current;
+        using var registration = MosaicLocalizationManager.Register(
+            "n33-session-collapse", language => AuthLocalizationDictionaries.Dictionary(language == MosaicLanguage.English));
+        try
+        {
+            await using var fixture = await new Fixture().StartAsync(signedIn: true);
+            var now = DateTimeOffset.UtcNow;
+            fixture.Auth.SessionsResult = Enumerable.Range(1, 8)
+                .Select(index => new AuthSessionInfoDto(
+                    $"s-{index}", $"Device {index}", "windows", now, now.AddMinutes(-index), now.AddDays(10), index == 5))
+                .ToList();
+            var model = fixture.ViewModel;
+            await model.InitializeAsync();
+            var strings = AuthLocalizationDictionaries.Dictionary(
+                MosaicLocalizationManager.Current == MosaicLanguage.English);
+
+            Assert.Equal(8, model.Sessions.Count);
+            Assert.Equal(3, model.VisibleSessions.Count);
+            Assert.True(model.HasMoreSessions);
+            Assert.False(model.ShowAllSessions);
+            // 当前设备 s-5 排第一，其余按最近活跃倒序取前两条。
+            Assert.Equal(new[] { "s-5", "s-1", "s-2" }, model.VisibleSessions.Select(session => session.Id));
+            Assert.Equal(string.Format((string)strings["Auth.Sessions.ShowAll"], 8), model.SessionsToggleLabel);
+
+            model.ToggleSessionsCommand.Execute(null);
+
+            Assert.True(model.ShowAllSessions);
+            Assert.Equal(8, model.VisibleSessions.Count);
+            Assert.True(model.VisibleSessions[0].Current);
+            Assert.Equal((string)strings["Auth.Sessions.Collapse"], model.SessionsToggleLabel);
+
+            // 刷新完整列表后保持展开状态。
+            await model.RefreshSessionsCommand.ExecuteAsync(null);
+            Assert.True(model.ShowAllSessions);
+            Assert.Equal(8, model.VisibleSessions.Count);
+            Assert.True(model.VisibleSessions[0].Current);
+
+            model.ToggleSessionsCommand.Execute(null);
+
+            Assert.False(model.ShowAllSessions);
+            Assert.Equal(3, model.VisibleSessions.Count);
+            Assert.Equal(string.Format((string)strings["Auth.Sessions.ShowAll"], 8), model.SessionsToggleLabel);
+        }
+        finally
+        {
+            MosaicLocalizationManager.SetLanguage(previous);
+        }
+    });
+
+    [Fact]
+    public Task Revoking_a_session_refills_the_visible_rows_and_collapses_below_four() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        var now = DateTimeOffset.UtcNow;
+        fixture.Auth.SessionsResult = Enumerable.Range(1, 8)
+            .Select(index => new AuthSessionInfoDto(
+                $"s-{index}", $"Device {index}", "windows", now, now.AddMinutes(-index), now.AddDays(10), index == 5))
+            .ToList();
+        var model = fixture.ViewModel;
+        await model.InitializeAsync();
+
+        // 折叠状态下撤销一条：若还有更多会话，可见区自动补足为 3 条，按钮计数同步。
+        await model.RevokeSessionCommand.ExecuteAsync("s-1");
+
+        Assert.Equal(7, model.Sessions.Count);
+        Assert.Equal(3, model.VisibleSessions.Count);
+        Assert.Equal(new[] { "s-5", "s-2", "s-3" }, model.VisibleSessions.Select(session => session.Id));
+        Assert.True(model.HasMoreSessions);
+        Assert.Contains("7", model.SessionsToggleLabel, StringComparison.Ordinal);
+
+        // 展开状态撤销保持展开。
+        model.ToggleSessionsCommand.Execute(null);
+        await model.RevokeSessionCommand.ExecuteAsync("s-2");
+        Assert.True(model.ShowAllSessions);
+        Assert.Equal(6, model.Sessions.Count);
+        Assert.Equal(6, model.VisibleSessions.Count);
+
+        foreach (var id in new[] { "s-3", "s-4", "s-6" })
+            await model.RevokeSessionCommand.ExecuteAsync(id);
+
+        // 降到 3 条时自动收起并隐藏按钮。
+        Assert.Equal(3, model.Sessions.Count);
+        Assert.False(model.ShowAllSessions);
+        Assert.False(model.HasMoreSessions);
+        Assert.Equal(3, model.VisibleSessions.Count);
+        Assert.Equal(new[] { "s-5", "s-7", "s-8" }, model.VisibleSessions.Select(session => session.Id));
+    });
+
+    [Fact]
+    public Task Switching_accounts_or_signing_out_reset_the_session_list_to_collapsed() => Run(async () =>
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        var now = DateTimeOffset.UtcNow;
+        fixture.Auth.SessionsResult = Enumerable.Range(1, 8)
+            .Select(index => new AuthSessionInfoDto(
+                $"s-{index}", $"Device {index}", "windows", now, now.AddMinutes(-index), now.AddDays(10), index == 5))
+            .ToList();
+        var model = fixture.ViewModel;
+        await model.InitializeAsync();
+        model.ToggleSessionsCommand.Execute(null);
+        Assert.Equal(8, model.VisibleSessions.Count);
+
+        fixture.Auth.State = new AuthState(
+            AuthStatus.SignedIn,
+            new AuthAccountDto(Guid.Parse("33333333-3333-3333-3333-333333333333"), "other@example.com", "另一位用户"),
+            Server);
+        fixture.Auth.RaiseStateChanged();
+
+        Assert.False(model.ShowAllSessions);
+        Assert.Equal(3, model.VisibleSessions.Count);
+        Assert.Equal(8, model.Sessions.Count);
+        Assert.Equal("s-5", model.VisibleSessions[0].Id);
+
+        await model.LogoutCommand.ExecuteAsync(null);
+
+        Assert.False(model.ShowAllSessions);
+        Assert.Empty(model.Sessions);
+        Assert.Empty(model.VisibleSessions);
+        Assert.False(model.HasMoreSessions);
+    });
+
+    [Fact]
     public Task Deleting_the_account_asks_for_confirmation_and_never_deletes_silently() => RunFixture(async fixture =>
     {
         await using var signedIn = await new Fixture().StartAsync(signedIn: true);

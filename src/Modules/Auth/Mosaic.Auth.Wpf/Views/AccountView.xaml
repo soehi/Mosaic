@@ -284,7 +284,7 @@
                                    Visibility="{Binding ShowSessionsLoading, Converter={StaticResource BoolVisibility}}"
                                    Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
                         <TextBlock Text="{DynamicResource Auth.Sessions.Empty}" Style="{StaticResource EmptySessions}"/>
-                        <ItemsControl ItemsSource="{Binding Sessions}" Visibility="{Binding HasSessions, Converter={StaticResource BoolVisibility}}">
+                        <ItemsControl ItemsSource="{Binding VisibleSessions}" Visibility="{Binding HasSessions, Converter={StaticResource BoolVisibility}}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border Padding="12,8" Margin="0,0,0,6" CornerRadius="4"
@@ -322,8 +322,13 @@
                                     AutomationProperties.AutomationId="RefreshSessionsButton"/>
                             <Button Content="{DynamicResource Auth.Sessions.RevokeOthers}" Command="{Binding RevokeAllSessionsCommand}"
                                     Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                                    Padding="12,7" MinHeight="36" Margin="0,0,0,4"
+                                    Padding="12,7" MinHeight="36" Margin="0,0,8,4"
                                     AutomationProperties.AutomationId="RevokeOtherSessionsButton"/>
+                            <Button Content="{Binding SessionsToggleLabel}" Command="{Binding ToggleSessionsCommand}"
+                                    Visibility="{Binding HasMoreSessions, Converter={StaticResource BoolVisibility}}"
+                                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                    Padding="12,7" MinHeight="36" Margin="0,0,0,4"
+                                    AutomationProperties.AutomationId="SessionsToggleButton"/>
                         </WrapPanel>
                     </StackPanel>
                 </Border>

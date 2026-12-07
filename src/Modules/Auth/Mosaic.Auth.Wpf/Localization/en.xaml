@@ -101,6 +101,8 @@
     <sys:String x:Key="Auth.Sessions.RevokeOthers.Title">Sign out other devices</sys:String>
     <sys:String x:Key="Auth.Sessions.RevokeOthers.Message">Every device except this one will be signed out and must sign in again. Continue?</sys:String>
     <sys:String x:Key="Auth.Sessions.RevokeOthers.Done">Other sessions revoked.</sys:String>
+    <sys:String x:Key="Auth.Sessions.ShowAll">Show all sessions ({0})</sys:String>
+    <sys:String x:Key="Auth.Sessions.Collapse">Collapse sessions</sys:String>
 
     <sys:String x:Key="Auth.Delete.Title">Delete account</sys:String>
     <sys:String x:Key="Auth.Delete.Description">Permanently deletes the account and every backup stored on the server. Tasks on this device are kept.</sys:String>
