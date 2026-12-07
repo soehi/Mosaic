@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import app.mosaic.tasks.R
 import app.mosaic.tasks.ui.common.MosaicModalContainer
 
-/** 新建与编辑共用；标题必填，备注可选。 */
+/** 新建与编辑共用；标题必填，备注可选。[supportingText] 由调用方按会话状态（如本机模式）覆盖。 */
 @Composable
 fun TaskEditorDialog(
     heading: String,
@@ -48,6 +48,7 @@ fun TaskEditorDialog(
     initialNotes: String,
     onDismiss: () -> Unit,
     onConfirm: (title: String, notes: String) -> Unit,
+    supportingText: String = stringResource(R.string.task_editor_supporting),
 ) {
     var title by rememberSaveable { mutableStateOf(initialTitle) }
     var notes by rememberSaveable { mutableStateOf(initialNotes) }
@@ -63,7 +64,7 @@ fun TaskEditorDialog(
     MosaicModalContainer(
         title = heading,
         icon = if (isEditing) Icons.Outlined.EditNote else Icons.Outlined.AddTask,
-        supportingText = stringResource(R.string.task_editor_supporting),
+        supportingText = supportingText,
         onDismiss = onDismiss,
         actions = {
             TextButton(

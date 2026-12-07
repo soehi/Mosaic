@@ -26,6 +26,11 @@ class TaskWriter(
     private val deviceId: String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newOperationId: () -> String = TaskCommands::newOperationId,
+    /**
+     * 本机（离线）账户为 false：变更只落 Room，不产生 outbox 意图，
+     * 因此不会触发推送或同步；服务端账户保持 true。
+     */
+    private val enqueueOutbox: Boolean = true,
 ) {
     suspend fun create(title: String, notes: String): String? {
         val cleanTitle = title.trim()
@@ -187,6 +192,7 @@ class TaskWriter(
         }
 
     private suspend fun enqueue(task: TaskEntity, deleted: Boolean, baseServerRevision: Long) {
+        if (!enqueueOutbox) return
         val ops = database.outboxDao().forTask(task.key)
         val conflict = ops.any { it.status == OutboxEntity.CONFLICT }
         // 已尝试过的 pending 可能已被服务端受理但回执丢失；不能删掉后换新 operationId，

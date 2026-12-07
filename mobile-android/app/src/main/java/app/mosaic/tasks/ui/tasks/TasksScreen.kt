@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -93,6 +94,7 @@ fun TasksScreen(
     onOpenTask: (String) -> Unit,
 ) {
     val viewModel: TasksViewModel = viewModel(factory = factory)
+    val localMode = viewModel.isLocal
 
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val scope by viewModel.selectedScope.collectAsStateWithLifecycle()
@@ -133,6 +135,9 @@ fun TasksScreen(
                 creating = false
                 viewModel.create(title, notes)
             },
+            supportingText = stringResource(
+                if (localMode) R.string.task_editor_supporting_local else R.string.task_editor_supporting,
+            ),
         )
     }
 
@@ -142,21 +147,24 @@ fun TasksScreen(
             title = { Text(stringResource(R.string.tasks_title)) },
             actions = {
                 SortToggleButton(sortOrder = sortOrder, onToggle = viewModel::toggleSortOrder)
-                IconButton(
-                    onClick = viewModel::refresh,
-                    enabled = !syncing,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    if (syncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = stringResource(R.string.action_retry),
-                        )
+                // 本机模式没有服务端可同步，隐藏手动同步入口。
+                if (!localMode) {
+                    IconButton(
+                        onClick = viewModel::refresh,
+                        enabled = !syncing,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        if (syncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = stringResource(R.string.action_retry),
+                            )
+                        }
                     }
                 }
             },
@@ -211,23 +219,28 @@ fun TasksScreen(
             }
         }
 
-        SyncStatusBar(
-            syncState = syncState,
-            syncing = syncing,
-            failedCount = visibleOutbox.count {
-                it.status == OutboxEntity.FAILED || it.status == OutboxEntity.CONFLICT
-            },
-            pendingCount = visibleOutbox.count {
-                it.status == OutboxEntity.PENDING || it.status == OutboxEntity.SENDING
-            },
-            onOpenOutbox = { showingOutbox = true },
-            error = syncError,
-            degraded = degraded,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        if (localMode) {
+            // 常驻说明替代同步状态条：本机模式没有同步、失败或冲突提示。
+            LocalModeBar(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        } else {
+            SyncStatusBar(
+                syncState = syncState,
+                syncing = syncing,
+                failedCount = visibleOutbox.count {
+                    it.status == OutboxEntity.FAILED || it.status == OutboxEntity.CONFLICT
+                },
+                pendingCount = visibleOutbox.count {
+                    it.status == OutboxEntity.PENDING || it.status == OutboxEntity.SENDING
+                },
+                onOpenOutbox = { showingOutbox = true },
+                error = syncError,
+                degraded = degraded,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
 
         androidx.compose.animation.AnimatedVisibility(
-            visible = conflict != null,
+            visible = !localMode && conflict != null,
             enter = androidx.compose.animation.expandVertically(
                 animationSpec = app.mosaic.tasks.ui.MosaicMotion.spatialSpec(),
             ) + androidx.compose.animation.fadeIn(
@@ -249,46 +262,30 @@ fun TasksScreen(
             }
         }
 
-        PullToRefreshBox(
-            isRefreshing = syncing,
-            onRefresh = viewModel::refresh,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            if (tasks.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    EmptyState(
-                        title = if (query.isNotBlank()) {
-                            stringResource(R.string.tasks_empty_search)
-                        } else {
-                            when (scope) {
-                                TaskScope.PENDING -> stringResource(R.string.tasks_empty_open)
-                                TaskScope.COMPLETED -> stringResource(R.string.tasks_empty_completed)
-                                TaskScope.ARCHIVED -> stringResource(R.string.tasks_empty_archived)
-                            }
-                        },
-                        subtitle = "",
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(tasks, key = { it.key }) { task ->
-                        TaskRow(
-                            task = task,
-                            onClick = { onOpenTask(task.key) },
-                            onToggleCompleted = { viewModel.setCompleted(task.key, !task.isCompleted) },
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = null,
-                                placementSpec = app.mosaic.tasks.ui.MosaicMotion.spatialSpec(),
-                                fadeOutSpec = null,
-                            ),
-                        )
-                    }
-                }
+        if (localMode) {
+            // 本机模式没有可同步的服务端，收起下拉刷新手势，避免用户误以为在同步。
+            TasksListContent(
+                tasks = tasks,
+                query = query,
+                scope = scope,
+                listState = listState,
+                onOpenTask = onOpenTask,
+                onToggleCompleted = { key, completed -> viewModel.setCompleted(key, completed) },
+            )
+        } else {
+            PullToRefreshBox(
+                isRefreshing = syncing,
+                onRefresh = viewModel::refresh,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                TasksListContent(
+                    tasks = tasks,
+                    query = query,
+                    scope = scope,
+                    listState = listState,
+                    onOpenTask = onOpenTask,
+                    onToggleCompleted = { key, completed -> viewModel.setCompleted(key, completed) },
+                )
             }
         }
         }
@@ -545,6 +542,32 @@ internal fun OutboxDetailsDialog(operations: List<OutboxEntity>, onDismiss: () -
 }
 
 @Composable
+internal fun LocalModeBar(modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier.fillMaxWidth().testTag("tasks_local_mode"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.CloudOff,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.tasks_local_mode_banner),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun SyncStatusBar(
     syncState: SyncStateEntity?,
     syncing: Boolean,
@@ -661,3 +684,51 @@ private data class SyncBarSpec(
     val container: androidx.compose.ui.graphics.Color,
     val content: androidx.compose.ui.graphics.Color,
 )
+
+/** 任务列表主体；本机模式与可下拉刷新两种外壳共用，避免复制空态/条目逻辑。 */
+@Composable
+private fun TasksListContent(
+    tasks: List<TaskEntity>,
+    query: String,
+    scope: TaskScope,
+    listState: LazyListState,
+    onOpenTask: (String) -> Unit,
+    onToggleCompleted: (String, Boolean) -> Unit,
+) {
+    if (tasks.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyState(
+                title = if (query.isNotBlank()) {
+                    stringResource(R.string.tasks_empty_search)
+                } else {
+                    when (scope) {
+                        TaskScope.PENDING -> stringResource(R.string.tasks_empty_open)
+                        TaskScope.COMPLETED -> stringResource(R.string.tasks_empty_completed)
+                        TaskScope.ARCHIVED -> stringResource(R.string.tasks_empty_archived)
+                    }
+                },
+                subtitle = "",
+            )
+        }
+    } else {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(tasks, key = { it.key }) { task ->
+                TaskRow(
+                    task = task,
+                    onClick = { onOpenTask(task.key) },
+                    onToggleCompleted = { onToggleCompleted(task.key, !task.isCompleted) },
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = null,
+                        placementSpec = app.mosaic.tasks.ui.MosaicMotion.spatialSpec(),
+                        fadeOutSpec = null,
+                    ),
+                )
+            }
+        }
+    }
+}

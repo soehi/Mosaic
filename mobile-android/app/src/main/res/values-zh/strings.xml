@@ -22,6 +22,7 @@
     <string name="tab_tasks">任务</string>
     <string name="tab_account">账户</string>
     <string name="tab_settings">设置</string>
+    <string name="tasks_local_mode_banner">本机模式 · 任务保存在此设备</string>
 
     <!-- 登录 -->
     <string name="auth_title">登录 Mosaic</string>
@@ -44,6 +45,8 @@
     <string name="auth_sign_in">登录</string>
     <string name="auth_create_account">创建账户</string>
     <string name="auth_pairing_entry">扫码配对</string>
+    <string name="auth_offline_use">离线使用</string>
+    <string name="auth_offline_note">任务只保存在本机，稍后可登录。</string>
     <string name="auth_code_sent">验证码已发送，%1$d 秒后可重发。</string>
     <string name="auth_code_sent_no_wait">验证码已发送，请查收邮箱。</string>
     <string name="auth_reset_sent">如果邮箱存在，重置验证码已发送。</string>
@@ -126,6 +129,7 @@
     <string name="task_field_title">标题</string>
     <string name="task_field_notes">备注</string>
     <string name="task_editor_supporting">保存后仅存于本机，联网时自动同步。</string>
+    <string name="task_editor_supporting_local">仅保存在此设备，不会上传或同步。</string>
     <string name="task_edit_title">编辑任务</string>
     <string name="task_delete_title">删除任务</string>
     <string name="task_delete_body">删除后会从所有设备移除该任务。</string>
@@ -159,6 +163,7 @@
     <string name="task_notes_empty">无备注。</string>
     <string name="task_attachments">附件</string>
     <string name="task_attachments_empty">无附件。</string>
+    <string name="task_local_attachment_note">离线模式不支持附件上传；已有附件仅只读展示。</string>
     <string name="task_attachment_hash">SHA-256：%1$s</string>
     <string name="attachment_add">添加附件</string>
     <string name="attachment_open">下载并打开</string>
@@ -208,6 +213,12 @@
     <string name="settings_theme_dark">深色</string>
     <string name="settings_dynamic_color">动态取色</string>
     <string name="settings_dynamic_color_note">Android 12 及以上使用壁纸取色。</string>
+    <string name="settings_local_mode_title">本机模式</string>
+    <string name="settings_local_mode_note">任务只保存在此设备，不连接服务器，也不会自动同步。</string>
+    <string name="settings_local_server_value">本机</string>
+    <string name="settings_exit_local">退出离线模式</string>
+    <string name="settings_clear_local">清除本机数据</string>
+    <string name="settings_local_cleared">本机任务已清除。</string>
     <string name="settings_language">语言</string>
     <string name="settings_language_system">跟随系统</string>
     <string name="settings_language_zh">中文</string>
@@ -226,6 +237,8 @@
     <string name="settings_clear_signout">清除本地数据并退出登录</string>
     <string name="settings_clear_scope_note">只删除当前账号的数据；主题、动态取色、语言与关于页保持原设置。</string>
     <string name="settings_clear_cache_confirm">清除当前账号的本地数据？</string>
+    <string name="settings_clear_local_confirm">清除本机数据？</string>
+    <string name="settings_clear_local_message">将删除本机任务与附件，不会连接服务器，也不会影响已登录账号。</string>
     <string name="settings_clear_cache_message">将删除当前账号的任务、附件元数据与已下载附件、同步游标以及尚未发送的离线修改；未同步的修改会丢失且无法恢复。其他账号、主题、动态取色、语言与关于页不受影响。登录状态保留，随后立即从服务器重新拉取。</string>
     <string name="settings_clear_signout_message">将删除当前账号的任务、附件元数据与已下载附件、同步游标以及尚未发送的离线修改；未同步的修改会丢失且无法恢复。其他账号、主题、动态取色、语言与关于页不受影响。完成后会退出登录，需要重新登录。</string>
     <string name="settings_cache_cleared">本地数据已清除。</string>

@@ -97,6 +97,17 @@ class AppPreferences(context: Context) {
             prefs.edit().putString(KEY_LAST_SERVER, value.trim()).apply()
         }
 
+    /**
+     * 本机（离线）模式标记。启动时优先于 [lastServer] 恢复；进程重建后仍停留本机模式。
+     * 登录/注册/配对成功接管会话或用户主动退出离线时清除。
+     * 不进入 [state]：同步编排只依赖会话状态，本机模式本身不触发界面偏好刷新。
+     */
+    var localMode: Boolean
+        get() = prefs.getBoolean(KEY_LOCAL_MODE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LOCAL_MODE, value).apply()
+        }
+
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME, mode.storage).apply()
         _state.value = _state.value.copy(themeMode = mode)
@@ -134,6 +145,7 @@ class AppPreferences(context: Context) {
         private const val KEY_DYNAMIC_COLOR = "dynamicColor"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_LAST_SERVER = "lastServer"
+        private const val KEY_LOCAL_MODE = "localMode"
         private const val KEY_SYNC_MODE = "syncMode"
         private const val KEY_SYNC_INTERVAL = "syncIntervalMinutes"
         private const val KEY_SYNC_WIFI_ONLY = "syncWifiOnly"

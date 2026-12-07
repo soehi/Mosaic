@@ -130,6 +130,23 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /**
+     * 离线使用：不校验服务器地址、不读令牌、不发网络请求，直接切到本机任务空间。
+     * 本机库与任何服务端账号库独立，稍后可正常登录。
+     */
+    fun useOffline() {
+        if (_state.value.busy) return
+        viewModelScope.launch {
+            try {
+                container.enterLocalMode()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(error = ErrorMessages.of(e)) }
+            }
+        }
+    }
+
     fun requestResetCode() {
         val config = validatedConfig() ?: return
         val email = validatedEmail() ?: return

@@ -10,6 +10,7 @@ import app.mosaic.tasks.core.auth.KeystoreTokenStore
 import app.mosaic.tasks.core.auth.SessionAccount
 import app.mosaic.tasks.core.auth.SessionManager
 import app.mosaic.tasks.core.auth.SessionState
+import app.mosaic.tasks.core.auth.isLocal
 import app.mosaic.tasks.core.config.ServerConfiguration
 import app.mosaic.tasks.core.data.AttachmentService
 import app.mosaic.tasks.core.data.RoomOutboxStore
@@ -127,6 +128,8 @@ class AppContainer(context: Context) {
         tokenStore = tokenStore,
         deviceIdentity = deviceIdentity,
         apiFactory = ::apiFor,
+        // 登录/注册/配对共用 adopt：接管服务端会话即离开本机模式。
+        onServerSessionAdopted = { preferences.localMode = false },
     )
 
     private val accountCaches = mutableMapOf<SessionAccount, AccountCache>()
@@ -134,7 +137,8 @@ class AppContainer(context: Context) {
     @Synchronized
     fun cacheFor(account: SessionAccount): AccountCache = accountCaches.getOrPut(account) {
         val database = MosaicDatabase.build(appContext, account)
-        val writer = TaskWriter(database, deviceIdentity.deviceId)
+        // 本机账户不产生 outbox：任务变更只落 Room，不会触发推送或同步。
+        val writer = TaskWriter(database, deviceIdentity.deviceId, enqueueOutbox = !account.isLocal)
         // 上传、下载与同步共用同一把锁：保证 PUT mirror 与推送 payload 互斥，
         // 也让“清理本地数据”与在途同步/下载串行，不会在清库/删目录后又被回填。
         val syncGate = Mutex()
@@ -180,10 +184,14 @@ class AppContainer(context: Context) {
     private var syncStreamController: SyncStreamController? = null
     private var syncStreamJob: Job? = null
 
-    /** 启动恢复只做一次：读 Keystore、按需刷新、`/auth/me` 校验（离线时保留本地会话）。 */
+    /** 启动恢复：本机模式优先于 lastServer，且不读令牌、不访问网络。 */
     fun start() {
         applicationScope.launch {
-            session.restore(preferences.lastServer)
+            if (preferences.localMode) {
+                session.enterLocalMode()
+            } else {
+                session.restore(preferences.lastServer)
+            }
             refreshTaskWidget()
         }
         applicationScope.launch {
@@ -306,6 +314,16 @@ class AppContainer(context: Context) {
         val files = clearAccountLocalData(cache, account)
         // 先让任务列表看到空库，再跑引导：清空的 sync_state 必然触发快照重建。
         refreshTaskWidget()
+        if (account.isLocal) {
+            // 本机账户没有服务端可引导：清库后保持空的本机库，不调用同步、不产生请求。
+            return LocalDataClearResult(
+                deletedFiles = files.deletedFiles,
+                failedPaths = files.failedPaths,
+                signedOut = false,
+                rebootstrap = null,
+                rebootstrapError = null,
+            )
+        }
         var rebootstrap: SyncOutcome? = null
         var rebootstrapError: String? = null
         try {
@@ -334,7 +352,12 @@ class AppContainer(context: Context) {
         val cache = cacheFor(account)
         val files = clearAccountLocalData(cache, account)
         refreshTaskWidget()
-        session.signOut(account)
+        if (account.isLocal) {
+            // 本机账户没有令牌可清：退出本机模式即可回到登录页，库已在上面清空。
+            exitLocalMode()
+        } else {
+            session.signOut(account)
+        }
         refreshTaskWidget()
         return LocalDataClearResult(
             deletedFiles = files.deletedFiles,
@@ -367,6 +390,20 @@ class AppContainer(context: Context) {
     /** 会话或任务数据变化后刷新桌面小组件；没有绑定的组件时立即返回。 */
     fun refreshTaskWidget() {
         TaskWidgets.refresh(appContext)
+    }
+
+    /** 登录页“离线使用”：先持久化标记再切状态，进程重建后仍停留本机模式。 */
+    suspend fun enterLocalMode() {
+        preferences.localMode = true
+        session.enterLocalMode()
+        refreshTaskWidget()
+    }
+
+    /** 设置页“退出离线模式”：清除标记并回到登录页；本机库保留，再次离线仍可读。 */
+    suspend fun exitLocalMode() {
+        preferences.localMode = false
+        session.exitLocalMode()
+        refreshTaskWidget()
     }
 
     private companion object {

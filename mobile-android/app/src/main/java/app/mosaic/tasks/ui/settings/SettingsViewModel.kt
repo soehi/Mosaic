@@ -7,6 +7,7 @@ import app.mosaic.tasks.AppContainer
 import app.mosaic.tasks.BuildConfig
 import app.mosaic.tasks.LocalDataClearResult
 import app.mosaic.tasks.R
+import app.mosaic.tasks.core.auth.isLocal
 import app.mosaic.tasks.core.data.db.SyncStateEntity
 import app.mosaic.tasks.core.sync.SyncOutcome
 import app.mosaic.tasks.prefs.LanguageMode
@@ -40,6 +41,24 @@ class SettingsViewModel(
     val versionName: String = BuildConfig.VERSION_NAME
     val pairingHost: String = BuildConfig.PAIRING_HOST
     val serverUrl: String = cache.account.serverUrl
+
+    /** 本机（离线）账户：隐藏同步分区，服务器行显示“本机”，提供退出离线入口。 */
+    val isLocal: Boolean = cache.account.isLocal
+
+    fun exitLocalMode() {
+        viewModelScope.launch {
+            try {
+                container.exitLocalMode()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _message.value = UiMessage.detail(
+                    R.string.error_generic_detail,
+                    e.message ?: e::class.java.simpleName,
+                )
+            }
+        }
+    }
 
     fun setTheme(mode: ThemeMode) = container.preferences.setThemeMode(mode)
 
@@ -87,6 +106,8 @@ class SettingsViewModel(
             R.string.settings_clear_rebootstrap_failed,
             result.rebootstrapError,
         )
+        // 本机模式清库没有服务端可引导，也不能用“同步待办”误导用户。
+        cache.account.isLocal -> UiMessage.code(R.string.settings_local_cleared)
         mode == LocalDataClearMode.SIGN_OUT && result.signedOut ->
             UiMessage.code(R.string.settings_clear_signed_out)
         mode == LocalDataClearMode.SIGN_OUT ->

@@ -7,6 +7,7 @@ import app.mosaic.tasks.AccountCache
 import app.mosaic.tasks.AppContainer
 import app.mosaic.tasks.R
 import app.mosaic.tasks.core.auth.SessionState
+import app.mosaic.tasks.core.auth.isLocal
 import app.mosaic.tasks.core.data.AttachmentException
 import app.mosaic.tasks.core.data.db.AttachmentEntity
 import app.mosaic.tasks.core.data.db.OutboxEntity
@@ -39,6 +40,9 @@ class TaskDetailViewModel(
 ) : ViewModel() {
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
+    /** 本机（离线）账户：不显示附件上传入口，附件区只读；变更只落本地库。 */
+    val isLocal: Boolean = cache.account.isLocal
 
     val task: StateFlow<TaskEntity?> = cache.repository.observeTask(taskKey)
         .onEach { _loaded.value = true }

@@ -175,8 +175,12 @@ internal object TaskWidgets {
         val state = withTimeoutOrNull(RESTORE_TIMEOUT_MS) {
             container.session.state.first { it !is SessionState.Initializing }
         } ?: container.session.state.value
-        val account = (state as? SessionState.Active)?.identity?.account
-            ?: return Snapshot.empty()
+        val account = when (state) {
+            // 本机模式也视为可读账户：小组件展示本机库，动作只改本机库、不发起同步。
+            is SessionState.Active -> state.identity.account
+            is SessionState.Local -> state.identity.account
+            else -> return Snapshot.empty()
+        }
         val repository = container.cacheFor(account).repository
         val count = runCatching { repository.countPending() }.getOrDefault(0)
         val pending = runCatching { repository.pending(MAX_ROWS) }.getOrDefault(emptyList())
@@ -189,8 +193,8 @@ internal object TaskWidgets {
     }
 
     /**
-     * 行内动作：与应用内 TaskWriter 相同路径写库并入队 outbox。
-     * 写库后立即刷新组件；会话为 Active 时触发一次同步并记录结果。
+     * 行内动作：与应用内 TaskWriter 相同路径写库并入队 outbox（本机模式不入队）。
+     * 写库后立即刷新组件；仅服务端 Active 会话触发一次同步并记录结果。
      *
      * @return true 表示本次确实改动了任务（写库返回 true）；false 表示未登录、
      * 任务不存在或已是目标状态，属于幂等无变化，组件仍按库内真实状态刷新。
@@ -200,7 +204,11 @@ internal object TaskWidgets {
         val state = withTimeoutOrNull(RESTORE_TIMEOUT_MS) {
             container.session.state.first { it !is SessionState.Initializing }
         } ?: container.session.state.value
-        val account = (state as? SessionState.Active)?.identity?.account ?: return false
+        val account = when (state) {
+            is SessionState.Active -> state.identity.account
+            is SessionState.Local -> state.identity.account
+            else -> return false
+        }
         val cache = container.cacheFor(account)
 
         val applied = runCatching {

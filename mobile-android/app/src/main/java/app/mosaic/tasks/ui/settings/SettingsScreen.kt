@@ -64,6 +64,7 @@ import app.mosaic.tasks.widget.TaskWidgetProvider
 @Composable
 fun SettingsScreen(factory: MosaicViewModelFactory) {
     val viewModel: SettingsViewModel = viewModel(factory = factory)
+    val localMode = viewModel.isLocal
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
@@ -81,6 +82,44 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (localMode) {
+                // 本机模式卡片置顶：说明任务只在本机、无服务端同步。
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        ),
+                        modifier = Modifier.testTag("settings_local_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_local_mode_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_local_mode_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = viewModel::exitLocalMode,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_exit_local"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(stringResource(R.string.settings_exit_local))
+                            }
+                        }
+                    }
+                }
+            }
+
             item { SectionTitle(stringResource(R.string.settings_appearance)) }
 
             item {
@@ -196,108 +235,110 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                 }
             }
 
-            item { SectionTitle(stringResource(R.string.settings_sync)) }
+            if (!localMode) {
+                item { SectionTitle(stringResource(R.string.settings_sync)) }
 
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
                     ) {
-                        Text(
-                            text = stringResource(R.string.settings_sync_mode),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            SyncMode.entries.forEachIndexed { index, mode ->
-                                SegmentedButton(
-                                    selected = preferences.sync.mode == mode,
-                                    onClick = { viewModel.setSyncMode(mode) },
-                                    shape = SegmentedButtonDefaults.itemShape(index, SyncMode.entries.size),
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            when (mode) {
-                                                SyncMode.AUTOMATIC -> R.string.settings_sync_mode_automatic
-                                                SyncMode.MANUAL -> R.string.settings_sync_mode_manual
-                                            },
-                                        ),
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                            }
-                        }
-
-                        if (preferences.sync.mode == SyncMode.MANUAL) {
-                            Text(
-                                text = stringResource(R.string.settings_sync_manual_note),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        Text(
-                            text = stringResource(R.string.settings_sync_interval),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            SyncPreferences.INTERVAL_MINUTES.forEachIndexed { index, minutes ->
-                                SegmentedButton(
-                                    selected = preferences.sync.intervalMinutes == minutes,
-                                    onClick = { viewModel.setSyncInterval(minutes) },
-                                    enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index,
-                                        SyncPreferences.INTERVAL_MINUTES.size,
-                                    ),
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.settings_sync_interval_minutes,
-                                            minutes,
-                                        ),
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .toggleable(
-                                    value = preferences.sync.wifiOnly,
-                                    enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
-                                    role = Role.Switch,
-                                    onValueChange = viewModel::setSyncWifiOnly,
-                                )
-                                .testTag("settings_toggle_wifi_only"),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_sync_mode),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                SyncMode.entries.forEachIndexed { index, mode ->
+                                    SegmentedButton(
+                                        selected = preferences.sync.mode == mode,
+                                        onClick = { viewModel.setSyncMode(mode) },
+                                        shape = SegmentedButtonDefaults.itemShape(index, SyncMode.entries.size),
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                when (mode) {
+                                                    SyncMode.AUTOMATIC -> R.string.settings_sync_mode_automatic
+                                                    SyncMode.MANUAL -> R.string.settings_sync_mode_manual
+                                                },
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (preferences.sync.mode == SyncMode.MANUAL) {
                                 Text(
-                                    text = stringResource(R.string.settings_sync_wifi_only),
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_sync_wifi_only_note),
+                                    text = stringResource(R.string.settings_sync_manual_note),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Switch(
-                                checked = preferences.sync.wifiOnly,
-                                onCheckedChange = null,
-                                enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
+
+                            Text(
+                                text = stringResource(R.string.settings_sync_interval),
+                                style = MaterialTheme.typography.titleSmall,
                             )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                SyncPreferences.INTERVAL_MINUTES.forEachIndexed { index, minutes ->
+                                    SegmentedButton(
+                                        selected = preferences.sync.intervalMinutes == minutes,
+                                        onClick = { viewModel.setSyncInterval(minutes) },
+                                        enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index,
+                                            SyncPreferences.INTERVAL_MINUTES.size,
+                                        ),
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.settings_sync_interval_minutes,
+                                                minutes,
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .toggleable(
+                                        value = preferences.sync.wifiOnly,
+                                        enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
+                                        role = Role.Switch,
+                                        onValueChange = viewModel::setSyncWifiOnly,
+                                    )
+                                    .testTag("settings_toggle_wifi_only"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.settings_sync_wifi_only),
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_sync_wifi_only_note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Switch(
+                                    checked = preferences.sync.wifiOnly,
+                                    onCheckedChange = null,
+                                    enabled = preferences.sync.mode == SyncMode.AUTOMATIC,
+                                )
+                            }
                         }
                     }
                 }
@@ -351,21 +392,27 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                 ) {
                     Icon(Icons.Outlined.DeleteSweep, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.settings_clear_cache))
+                    Text(
+                        stringResource(
+                            if (localMode) R.string.settings_clear_local else R.string.settings_clear_cache,
+                        ),
+                    )
                 }
             }
 
-            item {
-                OutlinedButton(
-                    onClick = { confirmMode = LocalDataClearMode.SIGN_OUT },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("settings_clear_signout"),
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.settings_clear_signout))
+            if (!localMode) {
+                item {
+                    OutlinedButton(
+                        onClick = { confirmMode = LocalDataClearMode.SIGN_OUT },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_clear_signout"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.settings_clear_signout))
+                    }
                 }
             }
 
@@ -397,7 +444,11 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                         AboutRow(stringResource(R.string.settings_protocol), "v2")
                         AboutRow(
                             stringResource(R.string.settings_server),
-                            viewModel.serverUrl,
+                            if (localMode) {
+                                stringResource(R.string.settings_local_server_value)
+                            } else {
+                                viewModel.serverUrl
+                            },
                         )
                         AboutRow(stringResource(R.string.settings_pairing_host), viewModel.pairingHost)
                         syncState?.let {
@@ -421,11 +472,19 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
 
     confirmMode?.let { mode ->
         ConfirmDialog(
-            title = stringResource(R.string.settings_clear_cache_confirm),
+            title = stringResource(
+                if (localMode) {
+                    R.string.settings_clear_local_confirm
+                } else {
+                    R.string.settings_clear_cache_confirm
+                },
+            ),
             message = stringResource(
-                when (mode) {
-                    LocalDataClearMode.KEEP_SESSION -> R.string.settings_clear_cache_message
-                    LocalDataClearMode.SIGN_OUT -> R.string.settings_clear_signout_message
+                when {
+                    // 本机模式没有服务端可重新拉取，不复用服务端清库文案。
+                    localMode -> R.string.settings_clear_local_message
+                    mode == LocalDataClearMode.KEEP_SESSION -> R.string.settings_clear_cache_message
+                    else -> R.string.settings_clear_signout_message
                 },
             ),
             confirmLabel = stringResource(

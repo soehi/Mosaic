@@ -22,6 +22,7 @@
     <string name="tab_tasks">Tasks</string>
     <string name="tab_account">Account</string>
     <string name="tab_settings">Settings</string>
+    <string name="tasks_local_mode_banner">Local mode · Tasks are saved on this device</string>
 
     <!-- Authentication -->
     <string name="auth_title">Sign in to Mosaic</string>
@@ -44,6 +45,8 @@
     <string name="auth_sign_in">Sign in</string>
     <string name="auth_create_account">Create account</string>
     <string name="auth_pairing_entry">Pair with QR code</string>
+    <string name="auth_offline_use">Use offline</string>
+    <string name="auth_offline_note">Tasks are saved only on this device. You can sign in later.</string>
     <string name="auth_code_sent">Code requested. You can resend in %1$d s.</string>
     <string name="auth_code_sent_no_wait">Code requested. Check your email.</string>
     <string name="auth_reset_sent">If the address exists, a reset code has been sent.</string>
@@ -126,6 +129,7 @@
     <string name="task_field_title">Title</string>
     <string name="task_field_notes">Notes</string>
     <string name="task_editor_supporting">Kept on this device after saving. It syncs when online.</string>
+    <string name="task_editor_supporting_local">Saved only on this device. It is never uploaded or synced.</string>
     <string name="task_edit_title">Edit task</string>
     <string name="task_delete_title">Delete task</string>
     <string name="task_delete_body">The task will be removed from all devices.</string>
@@ -159,6 +163,7 @@
     <string name="task_notes_empty">No notes.</string>
     <string name="task_attachments">Attachments</string>
     <string name="task_attachments_empty">No attachments.</string>
+    <string name="task_local_attachment_note">Attachment upload is not available in offline mode. Existing attachments are read-only.</string>
     <string name="task_attachment_hash">SHA-256: %1$s</string>
     <string name="attachment_add">Add attachment</string>
     <string name="attachment_open">Download and open</string>
@@ -208,6 +213,12 @@
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_dynamic_color">Dynamic color</string>
     <string name="settings_dynamic_color_note">Uses wallpaper colors on Android 12 and newer.</string>
+    <string name="settings_local_mode_title">Local mode</string>
+    <string name="settings_local_mode_note">Tasks are saved only on this device. No server connection or sync.</string>
+    <string name="settings_local_server_value">This device</string>
+    <string name="settings_exit_local">Exit offline mode</string>
+    <string name="settings_clear_local">Clear local data</string>
+    <string name="settings_local_cleared">Local data cleared.</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_system">Follow system</string>
     <string name="settings_language_zh">中文</string>
@@ -226,6 +237,8 @@
     <string name="settings_clear_signout">Clear local data and sign out</string>
     <string name="settings_clear_scope_note">Only this account\'s data is deleted. Theme, dynamic color, language and About stay as they are.</string>
     <string name="settings_clear_cache_confirm">Clear this account\'s local data?</string>
+    <string name="settings_clear_local_confirm">Clear local data?</string>
+    <string name="settings_clear_local_message">This deletes local tasks and attachments. No server connection is made, and signed-in accounts are unaffected.</string>
     <string name="settings_clear_cache_message">Deletes this account\'s tasks, attachment metadata and downloaded files, sync cursors and unsent offline edits. Unsent edits are lost and cannot be recovered. Other accounts, theme, dynamic color, language and About are untouched. You stay signed in and the data is pulled from the server again right away.</string>
     <string name="settings_clear_signout_message">Deletes this account\'s tasks, attachment metadata and downloaded files, sync cursors and unsent offline edits. Unsent edits are lost and cannot be recovered. Other accounts, theme, dynamic color, language and About are untouched. You will be signed out and must sign in again.</string>
     <string name="settings_cache_cleared">Local data cleared.</string>

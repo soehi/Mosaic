@@ -45,7 +45,9 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import app.mosaic.tasks.AccountCache
 import app.mosaic.tasks.AppContainer
 import app.mosaic.tasks.R
+import app.mosaic.tasks.core.auth.SessionAccount
 import app.mosaic.tasks.core.auth.SessionState
+import app.mosaic.tasks.core.auth.isLocal
 import app.mosaic.tasks.core.config.PairingLink
 import app.mosaic.tasks.ui.account.AccountScreen
 import app.mosaic.tasks.ui.auth.AuthFlow
@@ -81,10 +83,10 @@ fun MosaicApp(
                 targetState = sessionState,
                 contentKey = { state ->
                     // 账号切换视为不同内容，确保 MainShell/转场状态整体重建。
-                    if (state is SessionState.Active) {
-                        "Active:${state.identity.account.serverUrl}|${state.identity.account.userId}"
-                    } else {
-                        state.javaClass.simpleName
+                    when (state) {
+                        is SessionState.Active -> "Active:${state.identity.account.serverUrl}|${state.identity.account.userId}"
+                        is SessionState.Local -> "Local:${state.identity.account.serverUrl}|${state.identity.account.userId}"
+                        else -> state.javaClass.simpleName
                     }
                 },
                 transitionSpec = { rootFade },
@@ -105,18 +107,12 @@ fun MosaicApp(
                     )
 
                     is SessionState.Active -> key(state.identity.account) {
-                        val cache = remember { container.cacheFor(state.identity.account) }
-                        val owner = remember {
-                            object : ViewModelStoreOwner {
-                                override val viewModelStore = ViewModelStore()
-                            }
-                        }
-                        DisposableEffect(owner) {
-                            onDispose { owner.viewModelStore.clear() }
-                        }
-                        CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-                            MainShell(container, cache)
-                        }
+                        // 本机账户走同一套主界面/CRUD，但账户页与同步入口在 MainShell 内隐藏。
+                        MainContent(container, state.identity.account)
+                    }
+
+                    is SessionState.Local -> key(state.identity.account) {
+                        MainContent(container, state.identity.account)
                     }
                 }
             }
@@ -146,10 +142,29 @@ private fun SplashScreen() {
 }
 
 @Composable
+private fun MainContent(container: AppContainer, account: SessionAccount) {
+    val cache = remember(account) { container.cacheFor(account) }
+    val owner = remember(account) {
+        object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        }
+    }
+    DisposableEffect(owner) {
+        onDispose { owner.viewModelStore.clear() }
+    }
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+        MainShell(container, cache)
+    }
+}
+
+@Composable
 private fun MainShell(container: AppContainer, cache: AccountCache) {
     val factory = remember(container, cache) { MosaicViewModelFactory(container, cache) }
+    val localMode = cache.account.isLocal
     var tab by rememberSaveable { mutableStateOf(MainTab.TASKS) }
     var openTaskKey by rememberSaveable { mutableStateOf<String?>(null) }
+    // 本机模式没有账户页：即使恢复出的 tab 是 ACCOUNT，也落到任务页，保证账户页不可达。
+    val visibleTab = if (localMode && tab == MainTab.ACCOUNT) MainTab.TASKS else tab
 
     Scaffold(
         bottomBar = {
@@ -157,19 +172,21 @@ private fun MainShell(container: AppContainer, cache: AccountCache) {
             if (openTaskKey == null) {
                 NavigationBar {
                     NavigationBarItem(
-                        selected = tab == MainTab.TASKS,
+                        selected = visibleTab == MainTab.TASKS,
                         onClick = { tab = MainTab.TASKS },
                         icon = { Icon(Icons.Outlined.Checklist, contentDescription = null) },
                         label = { Text(stringResource(R.string.tab_tasks)) },
                     )
+                    if (!localMode) {
+                        NavigationBarItem(
+                            selected = visibleTab == MainTab.ACCOUNT,
+                            onClick = { tab = MainTab.ACCOUNT },
+                            icon = { Icon(Icons.Outlined.Person, contentDescription = null) },
+                            label = { Text(stringResource(R.string.tab_account)) },
+                        )
+                    }
                     NavigationBarItem(
-                        selected = tab == MainTab.ACCOUNT,
-                        onClick = { tab = MainTab.ACCOUNT },
-                        icon = { Icon(Icons.Outlined.Person, contentDescription = null) },
-                        label = { Text(stringResource(R.string.tab_account)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == MainTab.SETTINGS,
+                        selected = visibleTab == MainTab.SETTINGS,
                         onClick = { tab = MainTab.SETTINGS },
                         icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                         label = { Text(stringResource(R.string.tab_settings)) },
@@ -189,7 +206,7 @@ private fun MainShell(container: AppContainer, cache: AccountCache) {
                 list = {
                     // 底部标签内容切换用淡入淡出。
                     AnimatedContent(
-                        targetState = tab,
+                        targetState = visibleTab,
                         transitionSpec = { tabFade },
                         label = "tabFade",
                     ) { currentTab ->

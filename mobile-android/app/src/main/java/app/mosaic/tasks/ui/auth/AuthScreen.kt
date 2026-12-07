@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Visibility
@@ -379,6 +380,26 @@ private fun AuthScreen(
                 Text(stringResource(R.string.auth_pairing_entry))
             }
         }
+
+        // 离线使用：不访问网络、不读令牌，直接进入本机任务空间。
+        OutlinedButton(
+            onClick = viewModel::useOffline,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("auth_offline"),
+            enabled = !state.busy,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.CloudOff,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.auth_offline_use))
+        }
+        Text(
+            text = stringResource(R.string.auth_offline_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         Spacer(Modifier.height(24.dp))
     }

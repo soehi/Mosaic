@@ -27,6 +27,24 @@ data class SessionIdentity(
     val account: SessionAccount get() = SessionAccount(serverUrl, userId)
 }
 
+/**
+ * 本机（离线）账户的固定标识。它不是服务端账号，不参与令牌、认证接口或任何同步请求；
+ * Room 库与已下载附件目录仍按 `serverUrl + userId` 摘要隔离，因此与服务端账号互不覆盖。
+ */
+val LocalSessionAccount = SessionAccount(serverUrl = "local://mosaic", userId = "local")
+
+val SessionAccount.isLocal: Boolean
+    get() = this == LocalSessionAccount
+
+/** 本机身份没有邮箱，设备标签固定为“本机”。 */
+val LocalSessionIdentity = SessionIdentity(
+    serverUrl = LocalSessionAccount.serverUrl,
+    origin = LocalSessionAccount.serverUrl,
+    userId = LocalSessionAccount.userId,
+    email = "",
+    deviceLabel = "本机",
+)
+
 sealed interface SessionState {
     /** 启动后尚未完成令牌读取 + `/auth/me` 校验。 */
     data object Initializing : SessionState
@@ -38,6 +56,9 @@ sealed interface SessionState {
     data class Active(val identity: SessionIdentity, val degraded: Boolean) : SessionState
 
     data class Expired(val code: String?) : SessionState
+
+    /** 未登录、无服务端连接的本机任务空间：只读写独立 Room 库，不产生 outbox 与同步请求。 */
+    data class Local(val identity: SessionIdentity) : SessionState
 }
 
 class SessionExpiredException(val code: String?) : Exception(code ?: "auth.session_expired")
@@ -56,6 +77,8 @@ class SessionManager(
     private val deviceIdentity: DeviceIdentity,
     private val apiFactory: (ServerConfiguration) -> MosaicApi,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** 服务端会话接管成功后回调；用于清除持久化的本机模式标记（登录/注册/配对共用 adopt）。 */
+    private val onServerSessionAdopted: () -> Unit = {},
 ) {
     private data class ActiveSession(
         val config: ServerConfiguration,
@@ -76,6 +99,7 @@ class SessionManager(
 
     val identity: SessionIdentity?
         get() = active?.let { identityOf(it.config, it.tokens) }
+            ?: (_state.value as? SessionState.Local)?.identity
 
     val serverConfiguration: ServerConfiguration?
         get() = active?.config
@@ -147,6 +171,26 @@ class SessionManager(
         tokenStore.save(stored)
         active = ActiveSession(config, apiFactory(config), stored)
         _state.value = SessionState.Active(identityOf(config, stored), degraded = false)
+        onServerSessionAdopted()
+    }
+
+    /**
+     * 进入本机模式：不读令牌、不访问网络，也不启动同步。仅从登录页（未登录/会话过期）进入；
+     * 已保存的服务端令牌保持原样，退出离线模式后仍走既有恢复流程。
+     */
+    suspend fun enterLocalMode() = authMutex.withLock {
+        active = null
+        _state.value = SessionState.Local(LocalSessionIdentity)
+    }
+
+    /**
+     * 退出本机模式回到登录页。本机 Room 库与已下载附件目录保留在磁盘上，
+     * 再次进入本机模式仍能看到原任务；不清理令牌，也不发起任何请求。
+     */
+    suspend fun exitLocalMode() = authMutex.withLock {
+        if (_state.value is SessionState.Local) {
+            _state.value = SessionState.SignedOut
+        }
     }
 
     suspend fun signOut(account: SessionAccount) {

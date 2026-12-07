@@ -120,6 +120,13 @@ fun TaskDetailScreen(
                 editing = false
                 viewModel.edit(title, notes)
             },
+            supportingText = stringResource(
+                if (viewModel.isLocal) {
+                    R.string.task_editor_supporting_local
+                } else {
+                    R.string.task_editor_supporting
+                },
+            ),
         )
     }
     if (confirmingDelete) {
@@ -167,6 +174,7 @@ fun TaskDetailScreen(
                 task = current,
                 attachments = attachments,
                 busy = busy,
+                localMode = viewModel.isLocal,
                 contentPadding = padding,
                 onEdit = { editing = true },
                 onToggleCompleted = { viewModel.setCompleted(!current.isCompleted) },
@@ -198,6 +206,7 @@ private fun TaskDetailContent(
     task: TaskEntity,
     attachments: List<AttachmentEntity>,
     busy: AttachmentBusy,
+    localMode: Boolean,
     contentPadding: PaddingValues,
     onEdit: () -> Unit,
     onToggleCompleted: () -> Unit,
@@ -231,12 +240,15 @@ private fun TaskDetailContent(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = stringResource(R.string.task_server_revision, task.serverRevision),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    // 本机任务没有服务端版本；不展示服务端伪数据（0）。
+                    if (!localMode) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = stringResource(R.string.task_server_revision, task.serverRevision),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -317,17 +329,29 @@ private fun TaskDetailContent(
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.weight(1f),
                         )
-                        if (busy.uploading) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
+                        if (localMode) {
+                            // 本机模式没有会话令牌，上传入口不可用；已有附件（若有）只读展示。
+                        } else {
+                            if (busy.uploading) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            TextButton(
+                                onClick = onAddAttachment,
+                                enabled = !busy.uploading,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("attachment_add"),
+                            ) {
+                                Text(stringResource(R.string.attachment_add))
+                            }
                         }
-                        TextButton(
-                            onClick = onAddAttachment,
-                            enabled = !busy.uploading,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("attachment_add"),
-                        ) {
-                            Text(stringResource(R.string.attachment_add))
-                        }
+                    }
+                    if (localMode) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.task_local_attachment_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     if (attachments.isEmpty()) {
                         Spacer(Modifier.height(8.dp))
@@ -348,6 +372,7 @@ private fun TaskDetailContent(
                                     attachment = attachment,
                                     sizeText = Formatter.formatShortFileSize(context, attachment.sizeBytes),
                                     downloading = attachment.id in busy.downloadingIds,
+                                    readOnly = localMode,
                                     onDownload = { onDownloadAttachment(attachment) },
                                 )
                             }
@@ -484,6 +509,7 @@ private fun AttachmentRow(
     attachment: AttachmentEntity,
     sizeText: String,
     downloading: Boolean,
+    readOnly: Boolean,
     onDownload: () -> Unit,
 ) {
     Row(
@@ -491,7 +517,7 @@ private fun AttachmentRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(enabled = !downloading, onClick = onDownload),
+            .clickable(enabled = !readOnly && !downloading, onClick = onDownload),
     ) {
         Icon(
             imageVector = Icons.Outlined.AttachFile,
@@ -522,7 +548,7 @@ private fun AttachmentRow(
                 modifier = Modifier.size(20.dp).padding(2.dp),
                 strokeWidth = 2.dp,
             )
-        } else {
+        } else if (!readOnly) {
             IconButton(onClick = onDownload, modifier = Modifier.size(48.dp).testTag("attachment_download_${attachment.id}")) {
                 Icon(
                     imageVector = Icons.Outlined.Download,

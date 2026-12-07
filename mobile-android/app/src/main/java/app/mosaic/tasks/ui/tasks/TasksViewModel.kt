@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.mosaic.tasks.AccountCache
 import app.mosaic.tasks.AppContainer
 import app.mosaic.tasks.core.auth.SessionState
+import app.mosaic.tasks.core.auth.isLocal
 import app.mosaic.tasks.core.data.TaskSortOrder
 import app.mosaic.tasks.core.data.db.OutboxEntity
 import app.mosaic.tasks.core.data.db.SyncStateEntity
@@ -33,6 +34,9 @@ class TasksViewModel(
     val selectedScope: StateFlow<TaskScope> = scope
     val searchQuery: StateFlow<String> = query
     val sortOrder: StateFlow<TaskSortOrder> = _sortOrder
+
+    /** 本机（离线）账户：界面隐藏同步入口/失败提示，CRUD 只写本地库。 */
+    val isLocal: Boolean = cache.account.isLocal
 
     val tasks: StateFlow<List<TaskEntity>> = combine(scope, query, _sortOrder) { selected, search, order ->
         Triple(selected, search, order)
@@ -69,8 +73,12 @@ class TasksViewModel(
         }
     }
 
-    fun isCurrentAccount(session: SessionState): Boolean =
-        (session as? SessionState.Active)?.identity?.account == cache.account
+    /** 会话（含本机模式）与当前缓存账号一致时才展示 outbox/冲突；本机模式 outbox 恒为空。 */
+    fun isCurrentAccount(session: SessionState): Boolean = when (session) {
+        is SessionState.Active -> session.identity.account == cache.account
+        is SessionState.Local -> session.identity.account == cache.account
+        else -> false
+    }
 
     fun selectScope(value: TaskScope) {
         scope.value = value
@@ -94,6 +102,7 @@ class TasksViewModel(
     }
 
     fun refresh() {
+        // 本机模式与服务端会话之外的任何状态都不得触发同步（含 syncRunner.run）。
         if (container.session.state.value !is SessionState.Active) return
         viewModelScope.launch {
             _syncError.value = null
