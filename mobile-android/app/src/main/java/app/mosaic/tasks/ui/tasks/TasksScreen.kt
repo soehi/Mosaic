@@ -2,7 +2,6 @@ package app.mosaic.tasks.ui.tasks
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.Role
 import org.json.JSONObject
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +83,7 @@ import app.mosaic.tasks.core.util.IsoTime
 import app.mosaic.tasks.ui.MosaicViewModelFactory
 import app.mosaic.tasks.ui.UiMessage
 import app.mosaic.tasks.ui.common.EmptyState
+import app.mosaic.tasks.ui.common.MosaicModalContainer
 import app.mosaic.tasks.ui.common.asString
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -490,52 +490,58 @@ internal fun TaskRow(
 
 @Composable
 internal fun OutboxDetailsDialog(operations: List<OutboxEntity>, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.outbox_title)) },
-        text = {
-            if (operations.isEmpty()) {
-                Text(stringResource(R.string.outbox_empty))
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("outbox_operations"),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(operations, key = { it.operationId }) { operation ->
-                        val title = remember(operation.payloadJson) {
-                            operation.payloadJson?.let { payload ->
-                                runCatching { JSONObject(payload).opt("title") as? String }.getOrNull()
-                            }?.takeIf { it.isNotBlank() }
-                        }
-                        val operationLabel = stringResource(
-                            if (operation.deleted) R.string.outbox_operation_delete else R.string.outbox_operation_save,
+    MosaicModalContainer(
+        title = stringResource(R.string.outbox_title),
+        icon = Icons.Outlined.CloudUpload,
+        supportingText = null,
+        onDismiss = onDismiss,
+        actions = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.action_close))
+            }
+        },
+    ) {
+        if (operations.isEmpty()) {
+            Text(stringResource(R.string.outbox_empty))
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("outbox_operations"),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(operations, key = { it.operationId }) { operation ->
+                    val title = remember(operation.payloadJson) {
+                        operation.payloadJson?.let { payload ->
+                            runCatching { JSONObject(payload).opt("title") as? String }.getOrNull()
+                        }?.takeIf { it.isNotBlank() }
+                    }
+                    val operationLabel = stringResource(
+                        if (operation.deleted) R.string.outbox_operation_delete else R.string.outbox_operation_save,
+                    )
+                    val status = stringResource(when (operation.status) {
+                        OutboxEntity.PENDING -> R.string.outbox_status_pending
+                        OutboxEntity.SENDING -> R.string.outbox_status_sending
+                        OutboxEntity.CONFLICT -> R.string.outbox_status_conflict
+                        OutboxEntity.FAILED -> R.string.outbox_status_failed
+                        else -> R.string.outbox_status_unknown
+                    })
+                    Column {
+                        if (title != null) Text(title, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            stringResource(R.string.outbox_task_key, operation.taskKey),
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        val status = stringResource(when (operation.status) {
-                            OutboxEntity.PENDING -> R.string.outbox_status_pending
-                            OutboxEntity.SENDING -> R.string.outbox_status_sending
-                            OutboxEntity.CONFLICT -> R.string.outbox_status_conflict
-                            OutboxEntity.FAILED -> R.string.outbox_status_failed
-                            else -> R.string.outbox_status_unknown
-                        })
-                        Column {
-                            if (title != null) Text(title, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                stringResource(R.string.outbox_task_key, operation.taskKey),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            Text(
-                                stringResource(R.string.outbox_operation_status, operationLabel, status),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
+                        Text(
+                            stringResource(R.string.outbox_operation_status, operationLabel, status),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
-        },
-    )
+        }
+    }
 }
 
 @Composable

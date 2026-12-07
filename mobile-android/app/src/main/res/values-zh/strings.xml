@@ -125,6 +125,7 @@
     <string name="tasks_conflict_keep_local">保留本地重试</string>
     <string name="task_field_title">标题</string>
     <string name="task_field_notes">备注</string>
+    <string name="task_editor_supporting">保存后仅存于本机，联网时自动同步。</string>
     <string name="task_edit_title">编辑任务</string>
     <string name="task_delete_title">删除任务</string>
     <string name="task_delete_body">删除后会从所有设备移除该任务。</string>

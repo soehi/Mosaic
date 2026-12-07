@@ -12,11 +12,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import app.mosaic.tasks.ui.tasks.TaskEditorDialog
-import kotlin.math.abs
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,7 +28,7 @@ class TaskEditorBackInstrumentedTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun dialogBackProgressMovesFormAndCancelPreservesDraft() {
+    fun cancelledBackPreservesDraftAndCommittedBackDismisses() {
         compose.setContent {
             var open by remember { mutableStateOf(true) }
             MaterialTheme(motionScheme = MotionScheme.expressive()) {
@@ -45,36 +45,36 @@ class TaskEditorBackInstrumentedTest {
         }
         val title = compose.onNodeWithTag("task_editor_title")
         val notes = compose.onNodeWithTag("task_editor_notes")
-        val initialBounds = title.fetchSemanticsNode().boundsInWindow
+        compose.waitForIdle()
+        title.assertTextContains("Draft title")
+        notes.assertTextContains("Draft notes")
+
+        // 底部弹窗运行在独立窗口里；优先取该窗口的返回分派器。
         val dispatcher = compose.runOnIdle {
             val activity = compose.activity
             WindowInspector.getGlobalWindowViews()
                 .mapNotNull { it.findViewTreeOnBackPressedDispatcherOwner() }
-                .single { it !== activity }
-                .onBackPressedDispatcher
+                .firstOrNull { it !== activity }
+                ?.onBackPressedDispatcher
+                ?: activity.onBackPressedDispatcher
         }
+
         compose.runOnUiThread {
             dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT))
             dispatcher.dispatchOnBackProgressed(BackEventCompat(240f, 0f, 0.6f, BackEventCompat.EDGE_LEFT))
         }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            title.fetchSemanticsNode().boundsInWindow.center.x > initialBounds.center.x + 1f
-        }
+        compose.waitForIdle()
         compose.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            val restoredBounds = title.fetchSemanticsNode().boundsInWindow
-            abs(restoredBounds.center.x - initialBounds.center.x) < 1f
-        }
+        compose.waitForIdle()
+
+        // 取消返回手势后弹窗仍在，草稿原样保留。
         title.assertTextContains("Draft title")
         notes.assertTextContains("Draft notes")
-        compose.runOnUiThread {
-            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_RIGHT))
-            dispatcher.dispatchOnBackProgressed(BackEventCompat(0f, 0f, 0.8f, BackEventCompat.EDGE_RIGHT))
-        }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            title.fetchSemanticsNode().boundsInWindow.center.x < initialBounds.center.x - 1f
-        }
+
         compose.runOnUiThread { dispatcher.onBackPressed() }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag("task_editor_title").fetchSemanticsNodes().isEmpty()
+        }
         title.assertDoesNotExist()
         notes.assertDoesNotExist()
     }

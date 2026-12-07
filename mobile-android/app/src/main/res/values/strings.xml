@@ -125,6 +125,7 @@
     <string name="tasks_conflict_keep_local">Keep local</string>
     <string name="task_field_title">Title</string>
     <string name="task_field_notes">Notes</string>
+    <string name="task_editor_supporting">Kept on this device after saving. It syncs when online.</string>
     <string name="task_edit_title">Edit task</string>
     <string name="task_delete_title">Delete task</string>
     <string name="task_delete_body">The task will be removed from all devices.</string>
