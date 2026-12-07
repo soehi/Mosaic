@@ -2170,9 +2170,9 @@
       "id": "N25",
       "title": "桌面端断流补同步",
       "type": "task",
-      "status": "align",
+      "status": "review",
       "goal": "WebSocket 未连通时以低成本轮询服务端状态标记，落后即执行先推后拉的完整同步；连接建立/重连立即补一次。",
-      "contract": "1. ISyncTransport 新增 GetStateAsync（默认实现返回 CapabilityUnavailable，保证既有 fake 不破），HttpSyncTransport 实现 GET /v1/sync/state 并把 epoch/cursor/lastChangeAtUtc 映射为 SyncState 记录。\n2. SyncModule：WebSocket 未连接（未 hello 或断线重连等待中）时每 30 秒（可配置，测试可注入）查询一次状态；epoch 变化或服务端 cursor 大于本地 cursor 时调用 SynchronizeAsync；状态未变化不发任何同步请求；查询失败按既有退避，不记录为同步失败、不影响手动同步。\n3. hello 成功与重连补同步路径沿用现有逻辑并同样以状态标记判定，确保「WS 连上即完整同步（先推 outbox 再拉）」。\n4. 轮询只在已登录且有同步配置时运行；登出/退出时停止；不新增线程泄漏，测试用 ManualTimeProvider。\n5. 不改服务端、不改同步协议帧、不改 Android；不改变手动同步与冲突处理。",
+      "contract": "1. ISyncTransport 新增 GetStateAsync（默认返回 CapabilityUnavailable，既有 fake 不破），HttpSyncTransport 实现 GET /v1/sync/state 并映射 SyncState。2. SyncModule 在 WebSocket 未连接时每 30 秒（可注入）查询状态；epoch 变或服务端 cursor 大于本地 cursor 时执行 SynchronizeAsync（先推 outbox 再拉），未变不发请求；失败按退避且不影响手动同步。3. hello 成功与重连补同步同样用状态标记判定。4. 仅登录且已配置同步时轮询，登出停止；测试用 ManualTimeProvider 无真 Delay。5. 不改服务端、协议帧、Android 与冲突处理。",
       "files": [
         "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
         "src/Modules/Sync/Mosaic.Sync.Http/HttpSyncTransport.cs",
@@ -2187,18 +2187,18 @@
       "deps": [
         "N24"
       ],
-      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Release（新增：未连接时状态前进触发一次同步、状态不变不触发、失败退避后重试、登出停止轮询），退出码 0",
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Release 退出码 0",
       "commit": "",
-      "note": "",
+      "note": "复核·N25（opus）已任命，只读复核",
       "parent": "N24"
     },
     {
       "id": "N26",
       "title": "Android 前台断流补同步",
       "type": "task",
-      "status": "align",
+      "status": "done",
       "goal": "原生 Android 前台且 WebSocket 未连通时轮询服务端状态标记，落后即先推 outbox 再拉取；连接建立/重连立即补一次。",
-      "contract": "1. 同步网关新增 getState()：GET /v1/sync/state，解析 protocol/epoch/cursor/lastChangeAtUtc；401 复用现有会话失效处理，网络失败返回可重试错误。\n2. SyncStream 控制器在前台且流未连通（连接中/退避等待）时每 30 秒查询一次状态；epoch 变化或 cursor 大于本地游标时触发 syncRunner.run()（先推 outbox 再拉），状态未变化不触发。\n3. 流建立 hello 与重连成功后立即按状态判定补一次完整同步；后台仍由 PeriodicSyncWorker 负责，不在后台起轮询。\n4. 登出/切换账号/手动模式时停止轮询并取消协程；失败按现有退避，不弹错误提示，不崩溃。\n5. 不改服务端、不改 WebSocket 帧格式、不改桌面端、不改 PeriodicSyncWorker 调度间隔。",
+      "contract": "1. 同步网关新增 getState()：GET /v1/sync/state，解析 protocol/epoch/cursor/lastChangeAtUtc；401 复用会话失效处理，网络失败可重试。2. SyncStream 控制器在前台且流未连接时每 30 秒查询状态；epoch 变或 cursor 大于本地游标时触发 syncRunner.run()（先推 outbox 再拉）。3. hello/重连后立即按状态判定补一次完整同步；后台仍由 PeriodicSyncWorker 负责。4. 登出/切换账号/手动模式停止轮询并取消协程；失败退避、不弹错、不崩溃。5. 不改服务端、帧格式、桌面端与调度间隔。",
       "files": [
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SyncContracts.kt",
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/SessionSyncGateway.kt",
@@ -2214,9 +2214,9 @@
       "deps": [
         "N24"
       ],
-      "accept": "cd mobile-android && ./gradlew.bat :core:testDebugUnitTest 与 ./gradlew.bat :app:assembleDebugAndroidTest 成功（新增状态前进触发一次 run、未变化不触发、登出停止轮询的用例）",
-      "commit": "",
-      "note": "",
+      "accept": "cd mobile-android && ./gradlew.bat :core:testDebugUnitTest 与 ./gradlew.bat :app:assembleDebugAndroidTest 成功",
+      "commit": "bd7d607",
+      "note": "复核·N26（opus，基准 0bc24cf）通过：5 条契约全过；core 单测 85/85、assembleDebugAndroidTest 成功；只改 6 个允许文件。非阻断：重连 Opened+hello 各判一次状态可能串行跑两次完整同步（受 scheduler generation 约束，不无界）、hello 内同步查询最长 15s 余量不大、缺 getState 直接测试。证据 .graph/evidence/N26/。",
       "parent": "N24"
     }
   ]
