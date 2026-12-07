@@ -2257,6 +2257,7 @@
         "server/src/Mosaic.Server/ServerApplication.cs",
         "server/src/Mosaic.Server/Auth/MobileRelease.cs",
         "server/src/Mosaic.Server/Auth/MobilePairingEndpoints.cs",
+        "server/src/Mosaic.Server/Auth/DeviceEndpoints.cs",
         "server/src/Mosaic.Server/Mosaic.Server.csproj",
         "server/tests/Mosaic.Server.Tests/WebsiteTests.cs",
         "Dockerfile",
@@ -2272,7 +2273,7 @@
       ],
       "accept": "dotnet test server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release --filter \"FullyQualifiedName~WebsiteTests\"",
       "commit": "0075232",
-      "note": "复核·N29-B PASS；提交 0075232，WebsiteTests 7/7 + 真实进程 curl。",
+      "note": "复核 PASS；提交 0075232。",
       "parent": "N28"
     },
     {
