@@ -2345,7 +2345,7 @@
       "id": "N32",
       "title": "安卓服务器默认项选择",
       "type": "task",
-      "status": "todo",
+      "status": "review",
       "goal": "把登录与配对页的服务器地址输入改为“默认服务器/其他服务器”二选一：默认内置正式服务器且不显示域名，仅自定义时显示地址输入。",
       "contract": "1. `app/build.gradle.kts` 新增 `buildConfigField(\"String\",\"DEFAULT_SERVER_URL\",\"\\\"https://$pairingHost/\\\"\")`，作为内置默认服务器地址；界面任何位置不得直接显示该域名。保留 `SUGGESTED_SERVER` 行为不变。\n2. 登录状态新增服务器选择 `ServerChoice { DEFAULT, OTHER }`。首次启动、lastServer 为空、或 lastServer 规范化后等于默认地址时选 DEFAULT；lastServer 为其他地址时选 OTHER 并预填该地址。提交登录/注册/找回时 DEFAULT 使用 `BuildConfig.DEFAULT_SERVER_URL`，OTHER 必须通过既有 `ServerAddress.normalize` 校验，失败显示 `error_server_invalid`，不得发起连接。\n3. `AuthScreen` 用 `SingleChoiceSegmentedButtonRow` 替换服务器地址输入框：两项文案仅为“默认服务器”“其他服务器”，testTag 分别为 `auth_server_default`、`auth_server_other`；只有 OTHER 显示地址输入框（testTag 保持 `auth_server`）与其 HTTPS 帮助文案。DEFAULT 的辅助说明为“使用内置的 Mosaic 服务器”，不出现域名。选择切换时清空错误，已输入的邮箱/密码保留。\n4. `PairingScreen` 同样使用“默认服务器 / 其他服务器”两项；默认项使用内置地址且不显示域名；扫码/深链带来的自定义服务器选中 OTHER 并预填地址；手动配对提交校验与既有行为一致。\n5. 设置页与账户页的服务器展示：地址规范化后等于默认地址时显示“默认服务器”，其他地址显示原 URL；本机模式仍显示“本机”。\n6. 文本与无障碍：两张选项按钮均可聚焦、选中态有语义；输入框 label 为“服务器地址”；新增中英文字符串；页面语义树中不得出现默认域名文本。\n7. 新增 `ServerChoiceInstrumentedTest`：首启默认选中“默认服务器”且无 `auth_server` 输入框、语义树无域名；切换“其他服务器”后输入框出现且空地址提交报 `error_server_invalid`；输入 `http://127.0.0.1:5080/` 后重启应用仍选“其他服务器”并预填；切回默认后不显示输入框。另加纯函数单测覆盖 DEFAULT/OTHER/无效地址解析。\n8. 更新 `LoginSyncInstrumentedTest.signInM1()`：在输入 `127.0.0.1` 前先选择“其他服务器”，避免默认项吞掉自定义地址。\n9. 更新 `docs/implementation-status.md`：根因位置、逐文件改动位置、验收命令与结果、回滚（还原上述文件）。\n10. 验收截图保存到 D:\\Code\\Mosaic\\.graph\\evidence\\N32：默认服务器选中态、其他服务器输入态各一张（1080×1920）。",
       "files": [
@@ -2369,7 +2369,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew.bat :app:assembleDebug :app:compileDebugAndroidTestKotlin && ./gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.mosaic.tasks.ServerChoiceInstrumentedTest",
       "commit": "",
-      "note": "N31 已完成。",
+      "note": "复核·N32-C（opus 增量）复核中。",
       "parent": "N31"
     },
     {
