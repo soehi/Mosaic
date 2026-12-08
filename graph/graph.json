@@ -2441,6 +2441,29 @@
       "commit": "97af26e",
       "note": "复核·N35-B PASS；提交 97af26e，存储 50/50、同步 104/104。",
       "parent": "WINDOWS"
+    },
+    {
+      "id": "N36",
+      "title": "桌面多附件保留修复",
+      "type": "task",
+      "status": "doing",
+      "goal": "修复桌面端连续添加附件时旧附件从列表/数据库消失、而手机端仍显示全部的问题；保证本地、同步载荷、服务端变更与投影四处附件清单一致。",
+      "contract": "1. 先复现并锁定根因：新建任务 → 暂存附件1并保存 → 再添加附件2 → 再添加同一文件第3次。桌面端 `task_attachments` 必须始终为 2、3 行，任务详情列表同为 2、3 个；修复前测试必须红，修复后绿。断言直接查 SQLite 行，不只断言返回值。\n2. 重点核对链路：`SqliteTaskRepository.SyncMutation.Record` 生成的 outbox 载荷 `attachments` 是否包含全部本地附件；`SyncService.PrepareAttachmentsAsync` 的 `effective` 是否写入完整清单、`changes` 是否只含新上传；服务端任务 PageChange 的 payload 是否携带完整附件清单；客户端 `ParseRecords`/`ApplyChangesAsync` 的 `TaskSyncRecord.Attachments` 是否被附件子变更（kind=attachment）覆盖成“仅本次变更”；`SqliteTaskSyncRepository.ProjectAttachments` 是否据此误删其他 `server_revision>0` 的本地行。\n3. 修复原则：投影删除只能依据任务载荷中的完整 `attachments` 清单或权威清单，不得依据只包含本次新增/删除的子变更；本地已有字节且未被用户删除的附件必须保留。pending outbox 引用的附件继续受保护。不得放宽服务端“任务清单缺少既有附件”的 409 校验。\n4. 覆盖场景：一次拖入多个文件全部保留；连续两次拖入保留全部；重复添加同一文件生成独立附件记录（允许同名，id 不同）；删除其中一个只删该 id；重启/下一次同步后列表不缩水。\n5. UI 层：`TaskEditorViewModel.LoadAttachmentsAsync` 的并发加载若会造成旧结果覆盖新结果，需加代次/取消保护；连续添加后列表数量与 SQLite 一致。\n6. 不改同步协议、服务端接口、附件上传配额/大小规则、Android 客户端；只改桌面存储/同步/UI 与测试。\n7. 更新 docs/implementation-status.md：根因位置（文件:行号或类型.方法）、逐文件改动位置、验收命令与结果、回滚。",
+      "files": [
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskAttachmentService.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs",
+        "tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs",
+        "tests/Mosaic.Wpf.Tests/TaskEditorViewModelTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [],
+      "accept": "dotnet test tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Release && dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release --filter \"FullyQualifiedName~Attachment\"",
+      "commit": "",
+      "note": "执行代理：执行·N36（sonnet）；复现并修复多附件丢失。",
+      "parent": "WINDOWS"
     }
   ]
 }
