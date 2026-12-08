@@ -218,6 +218,7 @@ Mosaic.Sync.Contracts.SyncMigrationResult
 Mosaic.Sync.Contracts.SyncPage
 Mosaic.Sync.Contracts.SyncReceipt
 Mosaic.Sync.Contracts.SyncRunSummary
+Mosaic.Sync.Contracts.SyncServerState
 Mosaic.Sync.Contracts.SyncSnapshot
 Mosaic.Sync.Contracts.SyncState
 Mosaic.Sync.Contracts.SyncStatus

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.27",
+  "currentReleaseId": "mosaic-0.19.28",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1354,6 +1354,19 @@
         "修复同步收到服务端删除记录（墓碑）时的 `KeyNotFoundException`：桌面端不再整页回滚为 `STORAGE_UNAVAILABLE`，手机端完成/删除可以落地；手动从备份恢复也会保留带 pending 的本地任务；未预期异常不再把上传备份按钮卡在不可用。"
       ],
       "contentSha256": "08218B0324913B6BB5E9E6A4FE2546BFC4BE256E7BCD4898ECAC4F47A88E3A96"
+    },
+    {
+      "releaseId": "mosaic-0.19.28",
+      "version": "0.19.28",
+      "releasedOn": "2026-12-08",
+      "previousReleaseId": "mosaic-0.19.27",
+      "added": [],
+      "improved": [],
+      "fixed": [
+        "桌面端同步拉取不再把已同步附件清空：解析任务载荷的完整 `attachments` 清单，手机新增/删除的附件可在桌面收敛。",
+        "附件按逐附件真实 `server_revision` 投影；删除较早同步的附件不再因版本基准错误陷入 409 终止冲突；畸形载荷退化为非权威、不删本地。"
+      ],
+      "contentSha256": "71B671F22BD4E8D3B6D2011550BE99119047D52969EE546E438C6F34560FCE8E"
     }
   ]
 }

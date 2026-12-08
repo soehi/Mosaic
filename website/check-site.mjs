@@ -226,9 +226,9 @@ check("HTML 不依赖第三方脚本或样式", () => {
 });
 
 check("版本号同时出现在可见内容中", () => {
-  assert(text.includes("0.19.27"), "可见文本缺少桌面版本 0.19.27");
+  assert(text.includes("0.19.28"), "可见文本缺少桌面版本 0.19.28");
   assert(text.includes("0.5.0"), "可见文本缺少 Android 版本 0.5.0");
-  return "0.19.27 / 0.5.0";
+  return "0.19.28 / 0.5.0";
 });
 
 check("下载、配对与仓库链接完整", () => {
@@ -255,10 +255,10 @@ check("校验值与安装包文件名已写入", () => {
   return includesAll(
     html,
     [
-      "Mosaic-0.19.27-win-x64.msi",
+      "Mosaic-0.19.28-win-x64.msi",
       "mosaic-mobile-0.5.0-release.apk",
       "app.mosaic.tasks",
-      "B5C6F277650958F09D9DD0C1BBDC8CF8E03D366C021EF2ACB023D66606068446",
+      "43C0B2EE2F0722733FBCB5FC7E23543389639D60BD567E37AC6679062C40AE19",
       "D2311C2FA959F21AA58C6CAF4A21EEABCEA0FCE047042EBBAB0886A26AA693B8",
       "33486EFAAC7543EA5DF61F958DAA895FBF7489F6337ADC9B39BB9FA43B3DD601"
     ],

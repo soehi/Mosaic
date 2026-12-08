@@ -1,6 +1,6 @@
 # Mosaic：实施与验证记录
 
-## 桌面任务附件同步缩水修复（N36，2026-12-08）
+## 桌面任务附件同步缩水修复（N36，2026-12-08，0.19.28 已修复）
 
 ### 根因位置
 
@@ -36,6 +36,22 @@
 ### 回滚
 
 - 还原 `SyncService.cs` 的 `Records`/`PayloadAttachments`/`AttachmentRevisions`、`TaskSyncContracts.cs` 的 `AttachmentsAuthoritative`、`SqliteTaskSyncRepository.cs` 的权威投影与 UPSERT 版本规则、`TaskEditorViewModel.cs` 的加载代次改动，并删除测试文件中的新增用例即可；无 schema、数据迁移或配置变更。回滚后旧缺陷会重新按轮清空已同步附件、附件版本被任务版本覆盖（删除旧附件稳定 409）。
+
+## 站点回退值随 0.19.28 更新（2026-12-08）
+
+- 改动位置：`website/index.html` 的 Windows 版本、安装包文件名、文件大小、SHA-256 与「最近发布」卡片更新到桌面 0.19.28，Android 保持 0.5.0（最近发布卡片的 Android 项同步由 0.4.4 修正为 0.5.0）；`website/check-site.mjs` 的可见版本、安装包文件名与 Windows SHA-256 预期值同步；`server/Directory.Build.props` 0.1.14 → 0.1.15，因为 `server/src/Mosaic.Server/Mosaic.Server.csproj:17-18` 把 `website/index.html` 与 `website/assets/**` 作为嵌入资源打包，站点内容变化需要新的服务端版本标识。不部署，由规划代理部署。
+- 验收：`node website/check-site.mjs` 35/35；`dotnet build server/src/Mosaic.Server/Mosaic.Server.csproj -c Release` 0 错误。
+- 产物：`artifacts/installer/0.19.28/Mosaic-0.19.28-win-x64.msi`，52,693,242 字节，SHA-256 `43C0B2EE2F0722733FBCB5FC7E23543389639D60BD567E37AC6679062C40AE19`。
+- 回滚：还原上述文件并重新部署旧版本镜像；无数据迁移、无配置或数据库变更。
+
+## 0.19.28 发布前全量测试记录（2026-12-08）
+
+- `build/package.ps1`：`dotnet publish` + `verify-published` + `release_content_verify` + WiX 0.19.28 全部通过，退出码 0；日志 `artifacts/package-0.19.28.log` 含 `PASS: published payload is a release build with manifest mosaic-0.19.28.` 与 `PASS: MSI static structure, maintenance routing, dialogs, payload manifest and cabinet integrity verified for 0.19.28.`。该脚本不运行单元测试，本轮另行执行 `build/test.ps1`。
+- 全量测试（16 个工程）：除下列两项外全部通过——Architecture 5、Auth.Core 30、Auth.Http 46、DesktopPresence 17、FloatingWindows 12、Kernel 7、Maintenance 16、ReleaseSummary 21/22、Settings.Core 25、Settings.Sqlite 10、Storage.Sqlite 55、Sync.Core 108、Tasks.Contract 10、Tasks.Core 40、Wpf 214、Desktop.SmokeTests 55。
+  1. `Mosaic.Architecture.Tests.BoundaryTests.Exported_types_match_reviewable_api_inventory` 首轮报 `Extra: Mosaic.Sync.Contracts.SyncServerState`。根因位置：`src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs:54` 的公开记录 `SyncServerState`（0.19.26 同步状态标记）未登记进 `build/public-api.txt`，`tests/Mosaic.Architecture.Tests/BoundaryTests.cs:60-88` 据此判失败。改动位置：`build/public-api.txt:221` 按字母序补入 `Mosaic.Sync.Contracts.SyncServerState`。复跑 Architecture 5/5 通过；不涉及业务逻辑、协议或数据。
+  2. `Mosaic.Desktop.SmokeTests.DesktopTests.Floating_real_pointer_moves_resizes_clicks_and_restores_saved_bounds` 首轮实测位移 20、期望 56–64（`tests/Mosaic.Desktop.SmokeTests/FloatingDragTests.cs:45`）：本机存在残留的安装版 `Mosaic.Desktop.exe`（PID 49232，0.19.27）抢占前台。停止残留进程后单独复跑 `Mosaic.Desktop.SmokeTests` 55/55 通过（64s）。
+  3. `Mosaic.ReleaseSummary.Tests.Shipped_manifest_announces_every_version_after_the_last_receipt` 失败：以 0.12.2 回执拼装 0.13.0→0.19.28 的更新简要为 22,532 字符，超过 `src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskConstraints.cs:6` 的 `NotesMaxCharacters=20_000`，`ReleaseSummaryComposer.Compose` 裁剪起点落在 0.16.2，断言 `[0.13.0]` 不成立。基线核验：用 `git show HEAD:build/release-content.json`（0.19.27）复算同一函数为 22,362 字符、裁剪起点同为 0.16.2，该失败在本次发布前的基线上已存在，与本轮版本、站点、清单改动无关；修复需要缩短历史发布正文或调整任务备注上限（产品契约），不在发布代理范围。日志：`artifacts/test-0.19.28-r2.log`、`artifacts/test-remaining-0.19.28.log`。
+- 结论：发布内容通过构建、服务器 0 错误、站点 35/35、MSI 结构与负载清单校验；ReleaseSummary 一项按既有基线问题记录，未阻塞 0.19.28 发布。
 
 ## 下载页相对资源 404 修复（0.1.14，2026-12-07）
 
