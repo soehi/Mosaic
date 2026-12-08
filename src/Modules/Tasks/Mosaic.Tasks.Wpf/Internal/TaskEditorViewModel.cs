@@ -181,18 +181,34 @@ internal sealed class TaskEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(CanManageAttachments));
     }
 
+    /// <summary>
+    /// 连续加载（保存后随任务变更重载、逐次添加附件后的重载）可能并发；旧请求回来得晚时
+    /// 不得再把旧清单混入或覆盖较新的结果。用代次号丢弃过期结果，最后只在 UI 线程整体替换。
+    /// </summary>
+    private int _attachmentsLoadSerial;
+
     internal async Task LoadAttachmentsAsync()
     {
-        Attachments.Clear();
-        if (_current is null || _attachmentApi is null) return;
+        var serial = ++_attachmentsLoadSerial;
+        if (_current is null || _attachmentApi is null)
+        {
+            Attachments.Clear();
+            OnPropertyChanged(nameof(HasAttachments));
+            return;
+        }
+        var taskId = _current.Id;
         // 捕获 UI SynchronizationContext：回来后仍在 UI 线程改 ObservableCollection。
-        var result = await _attachmentApi.ListAsync(_current.Id);
+        var result = await _attachmentApi.ListAsync(taskId);
+        // 期间发起了更新的加载或已切换到别的任务：丢弃本次结果。
+        if (serial != _attachmentsLoadSerial || _current?.Id != taskId) return;
         if (!result.IsSuccess)
         {
             AttachmentStatus = TaskErrorLocalizer.Localize(result.Error!, _constraints);
             return;
         }
+        Attachments.Clear();
         foreach (var item in result.Value) Attachments.Add(item);
+        OnPropertyChanged(nameof(HasAttachments));
     }
 
     // 新建模式：任务尚未保存，先加入暂存清单，保存草稿后随任务一起落库。

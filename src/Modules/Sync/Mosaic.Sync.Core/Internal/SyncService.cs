@@ -1071,6 +1071,7 @@ internal sealed class SyncService(
     }
     private static OperationResult<IReadOnlyList<TaskSyncRecord>> Records(IReadOnlyList<SyncAuthoritative> items)
     {
+        var attachmentRevisions = AttachmentRevisions(items);
         var records = new List<TaskSyncRecord>();
         foreach (var item in items.Where(i => i.Kind == "task"))
         {
@@ -1080,7 +1081,27 @@ internal sealed class SyncService(
                 var id = Guid.Parse(rawKey);
                 var task = item.Deleted || item.Payload is null ? new TaskItemDto(id, "", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1) : ParseTask(item.Payload.Value);
                 if (task.Id != id) throw new JsonException("Task identifier differs from its item key.");
-                records.Add(new(task, item.Deleted, item.ServerRevision, null, item.AttachmentList.Select(a => new TaskSyncAttachment(a.Id, a.FileName, "", a.SizeBytes, ParseDateOrEpoch(a.AddedAtUtc), a.Sha256, a.Deleted, a.ServerRevision)).ToArray()));
+                IReadOnlyList<TaskSyncAttachment> attachments;
+                bool authoritative;
+                if (item.Attachments is { Count: > 0 } wire)
+                {
+                    // 快照/服务端当前项逐附件带真实 server_revision，优先使用。
+                    attachments = wire.Select(a => new TaskSyncAttachment(a.Id, a.FileName, "", a.SizeBytes, ParseDateOrEpoch(a.AddedAtUtc), a.Sha256, a.Deleted, a.ServerRevision)).ToArray();
+                    authoritative = true;
+                }
+                else
+                {
+                    // 增量页没有独立 attachments 字段时，任务载荷 attachments 是完整清单；
+                    // 每个附件的版本取元素 serverRevision，否则取同页 kind=attachment 变更，
+                    // 仍未知记 0（新行），绝不能用任务主版本冒充。
+                    var payloadAttachments = PayloadAttachments(item.Payload, attachmentRevisions);
+                    attachments = payloadAttachments.Items;
+                    authoritative = payloadAttachments.Known;
+                }
+                records.Add(new(task, item.Deleted, item.ServerRevision, null, attachments)
+                {
+                    AttachmentsAuthoritative = authoritative,
+                });
             }
             catch (Exception e) when (e is FormatException or JsonException or InvalidOperationException)
             { return OperationResult<IReadOnlyList<TaskSyncRecord>>.Failure(new(SyncErrorCodes.SnapshotInvalid, "快照包含无效任务（" + item.Key + "：" + e.GetType().Name + "），旧数据未修改。")); }
@@ -1089,6 +1110,76 @@ internal sealed class SyncService(
             .Select(group => group.OrderByDescending(record => record.ServerRevision).First())
             .OrderBy(record => record.ServerRevision).ToArray());
     }
+
+    /// <summary>同一 pull 页里 kind=attachment 变更的 id→server_revision：附件变更随所属任务命令写入。</summary>
+    private static Dictionary<string, long> AttachmentRevisions(IReadOnlyList<SyncAuthoritative> items)
+    {
+        var revisions = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items.Where(i => i.Kind == "attachment"))
+        {
+            var key = item.Key.StartsWith("attachment.", StringComparison.OrdinalIgnoreCase) ? item.Key["attachment.".Length..] : item.Key;
+            if (Guid.TryParse(key, out var id)) revisions[id.ToString("D")] = item.ServerRevision;
+        }
+        return revisions;
+    }
+
+    /// <summary>
+    /// 任务载荷里的完整附件清单（payload.attachments）。字段缺失时返回 Known=false：
+    /// 历史/迁移载荷没有该数组，不能据此收缩本地投影。元素畸形时同样返回 Known=false，
+    /// 记录诊断但不让整页拉取失败。
+    /// </summary>
+    private static (IReadOnlyList<TaskSyncAttachment> Items, bool Known) PayloadAttachments(JsonElement? payload, IReadOnlyDictionary<string, long> revisions)
+    {
+        if (payload is not { ValueKind: JsonValueKind.Object } root
+            || !TryProperty(root, "attachments", out var array)
+            || array.ValueKind != JsonValueKind.Array)
+            return ([], false);
+        var items = new List<TaskSyncAttachment>();
+        try
+        {
+            foreach (var element in array.EnumerateArray())
+            {
+                if (element.ValueKind != JsonValueKind.Object) throw new JsonException("附件载荷元素必须是对象。");
+                if (!TryProperty(element, "id", out var idElement) || idElement.ValueKind != JsonValueKind.String
+                    || !Guid.TryParse(idElement.GetString(), out var id))
+                    throw new JsonException("附件载荷缺少有效的 id。");
+                if (!TryProperty(element, "fileName", out var name) || name.ValueKind != JsonValueKind.String)
+                    throw new JsonException("附件载荷缺少 fileName。");
+                if (!TryProperty(element, "sizeBytes", out var size) || size.ValueKind != JsonValueKind.Number || !size.TryGetInt64(out var sizeBytes) || sizeBytes < 0)
+                    throw new JsonException("附件载荷缺少有效的 sizeBytes。");
+                var sha256 = TryProperty(element, "sha256", out var hash) && hash.ValueKind == JsonValueKind.String ? hash.GetString() : null;
+                var addedAt = TryProperty(element, "addedAtUtc", out var added) && added.ValueKind == JsonValueKind.String
+                    ? ParseDateOrEpoch(added.GetString())
+                    : DateTimeOffset.UnixEpoch;
+                var deleted = TryProperty(element, "deleted", out var deletedElement) && deletedElement.ValueKind == JsonValueKind.True;
+                var normalized = id.ToString("D");
+                var revision = TryProperty(element, "serverRevision", out var revisionElement) && revisionElement.TryGetInt64(out var parsedRevision)
+                    ? parsedRevision
+                    : revisions.TryGetValue(normalized, out var mapped) ? mapped : 0;
+                items.Add(new TaskSyncAttachment(normalized, name.GetString()!, "", sizeBytes, addedAt, sha256, deleted, revision));
+            }
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            System.Diagnostics.Trace.TraceWarning("附件载荷无法解析（" + e.GetType().Name + "：" + e.Message + "），本次记录按非权威清单处理。");
+            return ([], false);
+        }
+        return (items, true);
+    }
+
+    private static bool TryProperty(JsonElement element, string name, out JsonElement value)
+    {
+        if (element.TryGetProperty(name, out value)) return true;
+        foreach (var property in element.EnumerateObject())
+            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        value = default;
+        return false;
+    }
+
     internal static DateTimeOffset ParseDateOrEpoch(string? value) =>
         string.IsNullOrWhiteSpace(value) || !DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed)
             ? DateTimeOffset.UnixEpoch

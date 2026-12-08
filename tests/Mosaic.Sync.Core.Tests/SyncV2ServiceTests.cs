@@ -405,6 +405,123 @@ public sealed class SyncV2ServiceTests
         Assert.Equal(3, store.Cursor);
     }
 
+    [Fact]
+    public async Task Pull_reads_attachment_metadata_from_the_task_payload()
+    {
+        var taskId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+        var first = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
+        var second = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
+        var sha = new string('a', 64);
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            id = taskId, title = "对端任务", notes = "", isCompleted = false,
+            createdAtUtc = "2025-01-01T00:00:00Z", updatedAtUtc = "2025-01-01T00:00:00Z", revision = 3,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+            attachments = new[]
+            {
+                new { id = first, taskId, fileName = "phone.txt", sizeBytes = 4, sha256 = sha, addedAtUtc = "2025-01-01T00:00:00Z" },
+                new { id = second, taskId, fileName = "desk.txt", sizeBytes = 2, sha256 = sha, addedAtUtc = "2025-01-02T00:00:00Z" },
+            },
+        }, SyncCanonicalJson.Options);
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            // 增量拉取页：SyncAuthoritative 不携带独立 attachments 字段，清单只在任务载荷里；
+            // 同页的 kind=attachment 变更携带附件真实 server_revision（此处 second 为 4）。
+            PullItems =
+            [
+                new("attachment", second.ToString("D"), 4, false, null, null!, 4),
+                new("task", "task." + taskId, 3, false, payload, null!, 3),
+            ],
+            PullNextCursor = 1,
+        };
+
+        var result = await Create(store, transport).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var applied = Assert.Single(store.Applied);
+        Assert.True(applied.AttachmentsAuthoritative);
+        Assert.Equal(new[] { first, second }, applied.Attachments.Select(item => Guid.Parse(item.Id)).ToArray());
+        Assert.All(applied.Attachments, item => Assert.Equal("", item.StoredPath));
+        // 载荷未带 serverRevision 且同页无变更的 first 版本未知记 0（新行），绝不用任务版本 3 冒充。
+        Assert.Equal(0, applied.Attachments.Single(item => Guid.Parse(item.Id) == first).ServerRevision);
+        Assert.Equal(4, applied.Attachments.Single(item => Guid.Parse(item.Id) == second).ServerRevision);
+    }
+
+    [Fact]
+    public async Task Malformed_payload_attachment_marks_non_authoritative_without_failing_the_page()
+    {
+        var taskId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            id = taskId, title = "畸形附件", notes = "", isCompleted = false,
+            createdAtUtc = "2025-01-01T00:00:00Z", updatedAtUtc = "2025-01-01T00:00:00Z", revision = 2,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+            attachments = new[] { new { id = "not-a-guid", fileName = "broken.txt" } },
+        }, SyncCanonicalJson.Options);
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            PullItems = [new("task", "task." + taskId, 2, false, payload, null!, 2)],
+            PullNextCursor = 1,
+        };
+
+        var result = await Create(store, transport).SynchronizeAsync();
+
+        // 畸形元素只让该记录退化为非权威清单，不抛 SYNC_SNAPSHOT_INVALID、不阻断整页。
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var applied = Assert.Single(store.Applied);
+        Assert.False(applied.AttachmentsAuthoritative);
+        Assert.Empty(applied.Attachments);
+    }
+
+    [Fact]
+    public async Task Push_sends_tombstone_with_projected_real_revision_and_fake_server_accepts()
+    {
+        var store = new Store(); await store.AddAsync();
+        var attachmentId = Guid.NewGuid();
+        var sha = new string('d', 64);
+        // 本地投影来自更早的拉取：附件真实 rev2，任务之后推进到 rev3。
+        store.SetAttachments(Id, [new TaskSyncAttachment(attachmentId.ToString("D"), "old.txt", "", 5, DateTimeOffset.UnixEpoch, sha, true, 2)]);
+        var transport = new Transport
+        {
+            AttachmentManifest = new([new(attachmentId.ToString("D"), Id.ToString("D"), "old.txt", 5, sha, DateTimeOffset.UnixEpoch)], 5, 4096, 4096),
+            AttachmentRevisions = new() { [attachmentId.ToString("D")] = 2 },
+        };
+
+        var result = await Create(store, transport).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var change = Assert.Single(Assert.Single(transport.Commands).Attachments);
+        Assert.True(change.Deleted);
+        Assert.Equal(2, change.BaseServerRevision);
+    }
+
+    [Fact]
+    public async Task Pull_without_attachment_metadata_marks_the_record_non_authoritative()
+    {
+        var taskId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            id = taskId, title = "历史任务", notes = "", isCompleted = false,
+            createdAtUtc = "2025-01-01T00:00:00Z", updatedAtUtc = "2025-01-01T00:00:00Z", revision = 2,
+            completedAtUtc = (string?)null, archivedAtUtc = (string?)null, restoredAtUtc = (string?)null,
+        }, SyncCanonicalJson.Options);
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            PullItems = [new("task", "task." + taskId, 2, false, payload, null!, 2)],
+            PullNextCursor = 1,
+        };
+
+        var result = await Create(store, transport).SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var applied = Assert.Single(store.Applied);
+        Assert.False(applied.AttachmentsAuthoritative);
+        Assert.Empty(applied.Attachments);
+    }
+
     // ── 契约2：快照恢复写库前校验 ──────────────────────────────────────────
     [Fact]
     public async Task Restore_rejects_a_snapshot_without_an_id_before_touching_local_data()
@@ -1172,6 +1289,8 @@ public sealed class SyncV2ServiceTests
         /// <summary>pull 返回的增量与下一页游标；默认空页、游标原地不动。</summary>
         public IReadOnlyList<SyncAuthoritative> PullItems = [];
         public long? PullNextCursor;
+        /// <summary>fake 服务端记录的服务端附件真实版本：附件变更的 baseServerRevision 不匹配即 409。</summary>
+        public Dictionary<string, long>? AttachmentRevisions;
         public int ImportConflicts;
         public IReadOnlyList<SyncMigrationConflict>? MigrationConflicts;
         public Action? BeforeReceipt { get; set; }
@@ -1187,6 +1306,10 @@ public sealed class SyncV2ServiceTests
             if (UnknownFailures > 0) { UnknownFailures--; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(UnknownError)); }
             if (Offline) return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("SYNC_NETWORK", "offline")));
             if (MigrationRequiredOnce) { MigrationRequiredOnce = false; return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("sync.migration_required", "migrate"))); }
+            if (AttachmentRevisions is { } revisions)
+                foreach (var change in command.Attachments ?? [])
+                    if (revisions.TryGetValue(change.Id, out var expected) && change.BaseServerRevision != expected)
+                        return Task.FromResult(OperationResult<SyncCommandResult>.Failure(new("sync.attachment_conflict", "附件基准版本不匹配。")));
             var item = new SyncAuthoritative(command.Kind, command.Key, command.BaseServerRevision + 1, command.Deleted, command.Payload, []);
             BeforeReceipt?.Invoke();
             return Result(new SyncCommandResult(2, Outcome, false, new(command.ClientOperationId, "digest", Outcome, item.ServerRevision, AckCursor, AckCursor, null, []), AckCursor, AckCursor, [item], null, "epoch"));

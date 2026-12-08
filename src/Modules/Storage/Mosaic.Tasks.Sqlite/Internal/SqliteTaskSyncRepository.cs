@@ -262,10 +262,10 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
 
     public async Task<OperationResult> ApplyCurrentTaskAsync(TaskSyncRecord record, string epoch, CancellationToken cancellationToken = default, bool respectPendingOutbox = false)
     {
-        // 附件冲突恢复 / 编辑前刷新用。默认（respectPendingOutbox=false）以服务端当前附件为准强制重投影该任务，
+        // 附件 409 恢复用。默认（respectPendingOutbox=false）以服务端当前附件为准强制重投影该任务，
         // 绕过“存在 outbox 项即跳过或转冲突”的增量路径——这是附件 409 恢复明确需要的，服务端已删的附件行
         // 会被清除、已变的附件基线随 upsert 前进、本地未上传（server_revision=0）的新附件必须保留。
-        // respectPendingOutbox=true（编辑前刷新）必须遵守既有 outbox 跳过/冲突语义：该任务仍有待发编辑时
+        // respectPendingOutbox=true 必须遵守既有 outbox 跳过/冲突语义：该任务仍有待发编辑时
         // 不得覆盖本地投影，服务端更新更高时只记一条冲突交由既有冲突入口暴露，避免覆盖尚未送达的本地编辑。
         // 不回退：服务端主版本低于本地时直接成功返回，旧数据不动。
         var result = await database.TransactionAsync(session =>
@@ -349,7 +349,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                         }
                         // 本地已是同版本墓碑：幂等，无需重复写投影。
                         if (local[0].Int64("deleted") == 1 && record.ServerRevision == localRevision) continue;
-                        WriteRecord(session, record with { SnapshotId = snapshotId, BaseProofJson = snapshotId is null ? null : JsonSerializer.Serialize(new { snapshotId, itemServerRevision = record.ServerRevision }) }, newer);
+                        WriteRecord(session, record with { SnapshotId = snapshotId, BaseProofJson = snapshotId is null ? null : JsonSerializer.Serialize(new { snapshotId, itemServerRevision = record.ServerRevision }) }, newer, authoritativeAttachments: replace || record.AttachmentsAuthoritative);
                         continue;
                     }
                     var pendingEdit = PendingForTask(session, id);
@@ -360,7 +360,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                         continue;
                     }
                 }
-                WriteRecord(session, record with { SnapshotId = snapshotId, BaseProofJson = snapshotId is null ? null : JsonSerializer.Serialize(new { snapshotId, itemServerRevision = record.ServerRevision }) }, newer);
+                WriteRecord(session, record with { SnapshotId = snapshotId, BaseProofJson = snapshotId is null ? null : JsonSerializer.Serialize(new { snapshotId, itemServerRevision = record.ServerRevision }) }, newer, authoritativeAttachments: replace || record.AttachmentsAuthoritative);
             }
             SetMeta(session, "epoch", epoch);
             if (cursor is { } next) SetMeta(session, "cursor", next.ToString(CultureInfo.InvariantCulture));
@@ -369,7 +369,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         return result.Map();
     }
 
-    private static void WriteRecord(ITransactionSession session, TaskSyncRecord record, bool newer = true, bool protectPending = true)
+    private static void WriteRecord(ITransactionSession session, TaskSyncRecord record, bool newer = true, bool protectPending = true, bool authoritativeAttachments = true)
     {
         var id = record.Task.Id.ToString();
         if (record.Deleted)
@@ -390,7 +390,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                     completed_at=excluded.completed_at,archived_at=excluded.archived_at,restored_at=excluded.restored_at
                 """, values));
         }
-        ProjectAttachments(session, record, protectPending);
+        ProjectAttachments(session, record, protectPending, authoritativeAttachments);
         // task_sync_state.task_version 列保留（迁移 007），但 N21 起不再写入，仅留既有值只读。
         session.Execute(new("""
             INSERT INTO task_sync_state(task_id,server_revision,deleted,tombstone_revision,source_operation,payload_json,updated_at,base_proof_json,snapshot_id)
@@ -417,10 +417,14 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
     /// （outbox 仍引用其字节）必须保留；protectPending 时，仍被待发 outbox 载荷引用的
     /// 服务端附件也保留，避免快照恢复误删尚未送达的上传意图。
     /// </summary>
-    private static void ProjectAttachments(ITransactionSession session, TaskSyncRecord record, bool protectPending = true)
+    private static void ProjectAttachments(ITransactionSession session, TaskSyncRecord record, bool protectPending = true, bool authoritative = true)
     {
         var taskId = record.Task.Id.ToString("D");
         if (record.Deleted) return;
+        // record.Attachments 只有在权威输入下才是完整清单：任务载荷自带 attachments 数组
+        // （增量页的主要形态，Android 同样按它投影）、快照 attachments_json、服务端当前项。
+        // 非权威输入（历史/迁移载荷缺该属性、载荷元素畸形）不得据此删除本地行。
+        if (!authoritative) return;
         var active = record.Attachments.Where(attachment => !attachment.Deleted).ToArray();
         var keep = new Dictionary<string, object?> { ["$task"] = taskId, ["$tombstone"] = SqliteTaskAttachmentRepository.TombstonePrefix + "%" };
         var excluded = new List<string>();
@@ -455,7 +459,9 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                 INSERT INTO task_attachments(id,task_id,file_name,stored_path,size_bytes,added_at,server_revision)
                 VALUES($id,$task,$name,'',$size,$added,$revision)
                 ON CONFLICT(id) DO UPDATE SET task_id=excluded.task_id,file_name=excluded.file_name,
-                    size_bytes=excluded.size_bytes,added_at=excluded.added_at,server_revision=excluded.server_revision
+                    size_bytes=excluded.size_bytes,added_at=excluded.added_at,
+                    server_revision=CASE WHEN task_attachments.server_revision > 0
+                        THEN task_attachments.server_revision ELSE excluded.server_revision END
                 """, new Dictionary<string, object?>
             {
                 ["$id"] = attachment.Id, ["$task"] = taskId, ["$name"] = attachment.FileName,

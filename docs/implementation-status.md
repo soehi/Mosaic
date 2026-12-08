@@ -1,5 +1,42 @@
 # Mosaic：实施与验证记录
 
+## 桌面任务附件同步缩水修复（N36，2026-12-08）
+
+### 根因位置
+
+- 客户端解析：`src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:1083` 的 `Records()` 只用 `item.AttachmentList`（`src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs:40` 定义为 `Attachments ?? []`）构造 `TaskSyncRecord.Attachments`。增量拉取页（`GET /v1/sync/pull`）的 `PageChange` 在线协议里没有独立 `attachments` 字段（`server/src/Mosaic.Server/Sync/V2Contracts.cs:25`）；完整清单在任务载荷 `payload.attachments`，逐附件真实版本来自同页 `kind=attachment` 变更（服务端把附件变更与任务命令写在同一主版本）。Desktop 不解析载荷清单，导致增量记录附件清单为空、且无法区分“任务没有附件”与“未传输附件元数据”。
+- 投影删除与版本：`src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs` 的 `ProjectAttachments` 把空清单当作权威清单，`active.Length == 0` 时执行 `DELETE FROM task_attachments WHERE task_id=$task AND server_revision>0 ...`（复核基线 `:451`，当前 `:445/:455`）；UPSERT 又用 `server_revision=excluded.server_revision` 无条件覆盖，把每个附件的版本写成任务主版本。删除较早同步的附件时 `baseServerRevision` 与服务端记录的逐附件版本不一致，稳定 409，跨端同步回不来。
+- 本地应用路径：`ApplyCoreAsync` 的 `WriteRecord`（当前 `:363`）在推送成功后的同版本页回放也重写投影，于是每轮同步都重演上述删除/版本覆盖。
+- 已排除：`SyncMutation.Record`（`SqliteTaskRepository.cs:159-188`）从 `task_attachments` 全表重建 outbox 载荷，清单完整；`TaskAttachmentService.AddAsync`（`TaskAttachmentService.cs:30-114`）先插行再 `TouchForAttachmentAsync`，载荷含新行；同步器 `PrepareAttachmentsAsync`（`SyncService.cs:810-950`）以清单与本地行并集上传，不改写 409 校验。
+
+### 改动位置
+
+- `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:1074-1103,1115-1181`：`Records()` 优先使用 `item.Attachments`（快照/服务端当前项的逐附件真实版本，非空即权威）；否则解析载荷 `attachments`，版本取元素 `serverRevision`，缺省取同页 `kind=attachment` 变更的 `ServerRevision`，仍未知记 0（新行），不再回退任务版本。元素畸形（缺 id/fileName/sizeBytes 或非对象）时整条记录标记非权威并写 `Trace` 诊断，不抛 `SYNC_SNAPSHOT_INVALID`、不阻断整页。`AttachmentsAuthoritative` 显式传递权威性。
+- `src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskSyncContracts.cs:6-14`：`TaskSyncRecord` 新增 `AttachmentsAuthoritative` init 属性（默认 false，源兼容）。
+- `SqliteTaskSyncRepository.cs:352,363,372,393,420,427,445,455,463`：`WriteRecord`/`ProjectAttachments` 增加 `authoritativeAttachments` 参数；快照重建、备份恢复与 `ApplyCurrentTaskAsync`（409 恢复）保持权威，增量路径取 `replace || record.AttachmentsAuthoritative`。只有权威清单才删除不在清单中的 `server_revision>0` 行（pending outbox 引用除外）；UPSERT 对已存在行保留真实 `server_revision>0`（0 可升级为已知值，未知 0 不覆盖真实版本），新行使用传入版本（0 允许），元数据新增/更新保留 `stored_path`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs:188-213`：`LoadAttachmentsAsync` 增加代次号 `_attachmentsLoadSerial`；结果回来时若已发起更新加载或已切换任务则丢弃，最终在 UI 线程一次性 Clear+填充并通知 `HasAttachments`，避免旧清单混入/覆盖新清单。
+- `tests/Mosaic.Storage.Sqlite.Tests/TaskAttachmentSyncProjectionTests.cs`：1/2/3 回归（暂存附件 1 保存、添加 2、再次添加同名文件第 3 次；直接查 `task_attachments` 行数与列表 id 集合）、远端新增（本地 a1 + 载荷 [a1,a2] → 2 行，a2 `stored_path` 为空）、远端删除（载荷 [a1] → a2 行删除）、历史载荷缺 `attachments` 不删、附件版本保持（a1 真实 rev2 不被任务 rev3 覆盖，a2 用同页映射 rev4，删除 a1 时墓碑仍是 rev2）、outbox 载荷完整清单。
+- `tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs`：载荷清单解析（`item.Attachments` 优先、同页 `kind=attachment` 映射逐附件版本、未知 0）、畸形元素退化为非权威且整页成功、fake 服务端按真实附件版本校验删除命令（rev2 被接受；错误基准会被 409 拒绝）、历史缺属性非权威；`Transport` 增加 `AttachmentRevisions` 校验钩子。
+- `tests/Mosaic.Wpf.Tests/TaskEditorViewModelAttachmentTests.cs`：两次并发 `LoadAttachmentsAsync`，后发请求先回、先发请求后回，断言列表保持 2 条且为较新结果。
+
+### 验收命令与结果
+
+- 修复前红灯：
+  - 原版 `Records`（任务版本冒充附件版本）下 `Pull_reads_attachment_metadata_from_the_task_payload` → 失败：`Expected: 0 / Actual: 3`（未知版本被写成任务 rev3）。
+  - 原版 `Records` 解析畸形元素 → 整页失败 `SYNC_SNAPSHOT_INVALID`（`快照包含无效任务（…：JsonException）`）。
+  - 原版无条件 UPSERT 下 `Payload_projection_keeps_real_attachment_revision_for_later_deletion` → 失败：`Expected: 2 / Actual: 0`（真实 rev2 被载荷 0/任务版本覆盖）。
+  - 首版复现（记录写死空清单）→ `Expected: 1 / Actual: 0`（同步页清空已同步附件）；WPF → `Expected: 2 / Actual: 3`（旧加载结果混入）。
+- 修复后（全部退出码 0）：
+  - `dotnet test tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Release` → 总计 55，成功 55，失败 0。
+  - `dotnet test tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Release` → 总计 108，成功 108，失败 0。
+  - `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release --filter "FullyQualifiedName~Attachment"` → 30/30；全量 → 214/214。
+  - `dotnet build Mosaic.sln -c Release` → 0 警告 0 错误（14.55s）。未设 `DOTNET_CLI_UI_LANGUAGE`。
+- 未改同步协议、服务端接口、附件配额/大小规则与 Android；服务端 409 附件齐全性校验保持原样；磁盘 blob 仍按既有行为保留。
+
+### 回滚
+
+- 还原 `SyncService.cs` 的 `Records`/`PayloadAttachments`/`AttachmentRevisions`、`TaskSyncContracts.cs` 的 `AttachmentsAuthoritative`、`SqliteTaskSyncRepository.cs` 的权威投影与 UPSERT 版本规则、`TaskEditorViewModel.cs` 的加载代次改动，并删除测试文件中的新增用例即可；无 schema、数据迁移或配置变更。回滚后旧缺陷会重新按轮清空已同步附件、附件版本被任务版本覆盖（删除旧附件稳定 409）。
+
 ## 下载页相对资源 404 修复（0.1.14，2026-12-07）
 
 - 根因位置：`server/src/Mosaic.Server/Site/WebsiteEndpoints.cs:32` 只把 `/download` 当作页面路径直接返回 HTML。页面用相对 URL `assets/site.css`、`assets/site.js`、`assets/icon.svg`；浏览器在地址 `/download`（无尾斜杠）下把相对地址解析成 `/assets/*`，服务端没有该路由，于是 404，且响应无 Content-Type，浏览器的严格 MIME 检查拒绝执行/应用。
