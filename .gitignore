@@ -23,3 +23,5 @@ TestResults/
 .graph/evidence/
 
 mobile-android/.kotlin/
+.graph/
+graph/graph.json.bak-*

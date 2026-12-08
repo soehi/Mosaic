@@ -448,7 +448,7 @@
       "id": "WIN-SHELL",
       "title": "WPF Shell 与 Fluent 2",
       "type": "task",
-      "status": "check",
+      "status": "todo",
       "goal": "核对导航、主题、窗口和本地化。",
       "contract": "导航入口由模块贡献。亮暗主题和语言切换按设置生效。",
       "files": [
@@ -466,7 +466,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；在交互式桌面核对主题、缩放及键盘导航。",
       "commit": "",
-      "note": "Fluent 2 实现见 5ef1003，随 0.19.16 发布。0.19.18 WPF 记录为 200 项通过，待多 DPI 实机复核。 2026-12-04 复核·WIN-SHELL（opus，基准 67e87be）判定不过：两条契约实现与自动化证据成立（导航由模块贡献、主题/语言按设置生效），Wpf.Tests 200/200、退出 0；未闭环项为交互式桌面视觉/缩放/键盘导航与多 DPI 实机复核，本环境无法执行。自动化缺口：无测试从设置值驱动 ShellSettingSource.ApplyAsync 并断言 MosaicThemeManager.Current/MosaicLocalizationManager.Current。实现历史 5ef1003、0c4d621、5dbd485。证据 artifacts/graph-review/WIN-SHELL/。"
+      "note": "Fluent 2 实现见 5ef1003，随 0.19.16 发布。0.19.18 WPF 记录为 200 项通过，待多 DPI 实机复核。 2026-12-04 复核·WIN-SHELL（opus，基准 67e87be）判定不过：两条契约实现与自动化证据成立（导航由模块贡献、主题/语言按设置生效），Wpf.Tests 200/200、退出 0；未闭环项为交互式桌面视觉/缩放/键盘导航与多 DPI 实机复核，本环境无法执行。自动化缺口：无测试从设置值驱动 ShellSettingSource.ApplyAsync 并断言 MosaicThemeManager.Current/MosaicLocalizationManager.Current。实现历史 5ef1003、0c4d621、5dbd485。证据 artifacts/graph-review/WIN-SHELL/。；返工：2026-12-08 独立复核不过：MosaicWindowChrome.cs:97 高对比度主题标题栏不回退；NavigationService.cs:13 硬编码中文错误文案；无设置值→主题/语言驱动测试。"
     },
     {
       "id": "WIN-STORAGE",
@@ -613,7 +613,7 @@
       "id": "WIN-AUTH",
       "title": "桌面账户与备份",
       "type": "task",
-      "status": "check",
+      "status": "todo",
       "goal": "先显示本地账户，再静默更新会话和备份。",
       "contract": "自动刷新不占用页面提示。签出或换账号后丢弃旧响应。手动刷新保留错误反馈。",
       "files": [
@@ -632,7 +632,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；限制网络速度，打开账户与备份并复测账号切换。",
       "commit": "",
-      "note": "本地优先随 e53350c 发布，WPF 记录为 199 项通过。待结合分区导航在真实界面复测。 2026-12-04 复核·WIN-AUTH（opus，基准 67e87be，交付 e53350c/5dbd485）判定过，但契约二字面未完全满足，保持 check：自动刷新不占提示（AccountViewModel.cs:432-440/1138-1164 只走 diagnostics）、自动路径签出/换账号丢弃旧响应（:1123-1152 取消并校验 revision）、手动刷新保留错误（:587-596/GuardAsync:1193-1200）均成立，Wpf.Tests 200/200、AccountViewModelTests 47/47、定向用例全绿。残留缺口：手动 RefreshSessionsAsync（:607-622）await 后不校验 token/revision，外部签出或他窗换账号落在返回之后时旧会话列表可能回填；影响有限（下次登录 :1127-1128 清空）。其他缺项：限速网络与真实界面切换未执行；已登录 A→B 换账号分支无用例。返工：手动刷新加 token/revision 校验并补 A→B 用例。证据 artifacts/graph-review/WIN-AUTH/。 2026-12-04 返工提交 dfce09e（分支 worktree-agent-a61b4f0d7728ceace，基于 67e87be）：RefreshSessionsAsync 等待前捕获 _sessionRevision/UserId/Server，返回后 IsStaleSessionResponse 不一致即丢弃；签出/换账号/换服务器递增版本；补外部签出、A→B 换号、失败提示三条用例。Wpf.Tests 203/203、AccountViewModelTests 50/50、退出 0。待独立复核。 2026-12-04 复核2·WIN-AUTH（opus）判定过：三条契约成立（IsStaleSessionResponse 校验 revision/登录态/UserId/Server；签出/换号/换服务器/登录成功均递增版本；过期响应丢弃提示、未过期失败显示错误），AccountViewModelTests 50/50；全量 Wpf.Tests 6 次中 4 次 203/203、2 次因 PresenceTests 偶发失败，隔离 PresenceTests 26/26 为绿。因「限速网络 + 真实界面切换」未执行、RevokeSessionAsync 未纳入上下文校验、存在签出后立即重登的窄竞态，保持 check。"
+      "note": "本地优先随 e53350c 发布，WPF 记录为 199 项通过。待结合分区导航在真实界面复测。 2026-12-04 复核·WIN-AUTH（opus，基准 67e87be，交付 e53350c/5dbd485）判定过，但契约二字面未完全满足，保持 check：自动刷新不占提示（AccountViewModel.cs:432-440/1138-1164 只走 diagnostics）、自动路径签出/换账号丢弃旧响应（:1123-1152 取消并校验 revision）、手动刷新保留错误（:587-596/GuardAsync:1193-1200）均成立，Wpf.Tests 200/200、AccountViewModelTests 47/47、定向用例全绿。残留缺口：手动 RefreshSessionsAsync（:607-622）await 后不校验 token/revision，外部签出或他窗换账号落在返回之后时旧会话列表可能回填；影响有限（下次登录 :1127-1128 清空）。其他缺项：限速网络与真实界面切换未执行；已登录 A→B 换账号分支无用例。返工：手动刷新加 token/revision 校验并补 A→B 用例。证据 artifacts/graph-review/WIN-AUTH/。 2026-12-04 返工提交 dfce09e（分支 worktree-agent-a61b4f0d7728ceace，基于 67e87be）：RefreshSessionsAsync 等待前捕获 _sessionRevision/UserId/Server，返回后 IsStaleSessionResponse 不一致即丢弃；签出/换账号/换服务器递增版本；补外部签出、A→B 换号、失败提示三条用例。Wpf.Tests 203/203、AccountViewModelTests 50/50、退出 0。待独立复核。 2026-12-04 复核2·WIN-AUTH（opus）判定过：三条契约成立（IsStaleSessionResponse 校验 revision/登录态/UserId/Server；签出/换号/换服务器/登录成功均递增版本；过期响应丢弃提示、未过期失败显示错误），AccountViewModelTests 50/50；全量 Wpf.Tests 6 次中 4 次 203/203、2 次因 PresenceTests 偶发失败，隔离 PresenceTests 26/26 为绿。因「限速网络 + 真实界面切换」未执行、RevokeSessionAsync 未纳入上下文校验、存在签出后立即重登的窄竞态，保持 check。；2026-12-08 独立复核：C1-C4 缺项（撤销响应无 revision/账号护栏；手动刷新无护栏；换号不清旧提示；RevokeSessionCommand 绕过 GuardAsync），转 todo 返工。"
     },
     {
       "id": "WIN-ACCOUNT-NAV",
@@ -680,13 +680,13 @@
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；以隔离旧账户核对迁移、同步和恢复。",
       "commit": "",
-      "note": "2026-12-05 下游返工已合入：WIN-SYNC-CURSOR（快照/恢复写 cursor、重建保留 outbox）与 WIN-SYNC-RECOVERY（回执恢复、快照校验与附件恢复、迁移冲突落表、ackCursor 不推 pull 游标）均已 done 合并；测试项目编译范围已恢复全量（Sync.Core 66 项全参与）。本节点原返工范围四项已全部落地，待重新复核。"
+      "note": "2026-12-05 下游返工已合入：WIN-SYNC-CURSOR（快照/恢复写 cursor、重建保留 outbox）与 WIN-SYNC-RECOVERY（回执恢复、快照校验与附件恢复、迁移冲突落表、ackCursor 不推 pull 游标）均已 done 合并；测试项目编译范围已恢复全量（Sync.Core 66 项全参与）。本节点原返工范围四项已全部落地，待重新复核。；2026-12-08 独立复核不过：P1-a SyncService.cs:434-441 409 conflict 只计数不落表无收敛；P1-b :68-73 恢复不串行可覆盖 epoch/cursor；P1-c :718-722 + SqliteTaskSyncRepository.cs:64-71 换号跨账号上传/冻结项永久阻塞；P1-d SqliteTaskSyncRepository.cs:347-366 + V2CommandExecutor.cs:62-70 墓碑复活任务；SyncSettingsSource.cs:68 文案与实现相反。转 todo 返工。；缺陷已登记，待上游 WIN-AUTH 返工 done 后再转 todo 派返工。"
     },
     {
       "id": "WIN-MAINTENANCE",
       "title": "维护、卸载与诊断",
       "type": "task",
-      "status": "check",
+      "status": "todo",
       "goal": "验证维护模式、卸载的数据保留选项和诊断结果。",
       "contract": "维护入口可打开。卸载按选项保留数据。重定位结果可观察。",
       "files": [
@@ -703,7 +703,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Maintenance.Tests -c Release；在隔离 Windows 环境验收维护模式及保留数据。",
       "commit": "",
-      "note": "0.19.18 MSI 维护路线静态检查通过。待隔离环境实测安装维护流程。 2026-12-04 复核·WIN-MAINTENANCE（opus，基准 67e87be）判定代码与测试层三契约成立，实机验收缺项，保持 check：维护页由 MaintenanceUiModule.cs:38-49 注册并可打开（SettingsViewModel.cs:502-508）；卸载默认保留数据、删除需二次确认且非默认数据根直接拒绝（MaintenanceViewModel.cs:183-196、WindowsMaintenanceService.cs:34-49、WindowsProcessScheduler.cs:150-160、Package.wxs:24/28）；重定位结果写入并一次性读取 ConfigDirectory，迁移后仍可观察（StorageRelocation.cs:137-181、StartupStorageRelocation.cs:30-85、MaintenanceViewModel.cs:95-99）。Maintenance.Tests 16/16、Wpf 维护用例 14/14、脚本解析与试运行正常。缺项：未在隔离 Windows 环境完成 MSI 安装→维护页→卸载两分支→数据目录存在性→重定位重启查看；test-package-maintenance.ps1 只做静态校验；重定位到非默认盘后勾选删除会直接失败，与 UI 文案有预期差异。实现历史 b876995、077bfab、3f91fd3、cb892c5、5ef1003。证据 artifacts/graph-review/WIN-MAINTENANCE/。"
+      "note": "0.19.18 MSI 维护路线静态检查通过。待隔离环境实测安装维护流程。 2026-12-04 复核·WIN-MAINTENANCE（opus，基准 67e87be）判定代码与测试层三契约成立，实机验收缺项，保持 check：维护页由 MaintenanceUiModule.cs:38-49 注册并可打开（SettingsViewModel.cs:502-508）；卸载默认保留数据、删除需二次确认且非默认数据根直接拒绝（MaintenanceViewModel.cs:183-196、WindowsMaintenanceService.cs:34-49、WindowsProcessScheduler.cs:150-160、Package.wxs:24/28）；重定位结果写入并一次性读取 ConfigDirectory，迁移后仍可观察（StorageRelocation.cs:137-181、StartupStorageRelocation.cs:30-85、MaintenanceViewModel.cs:95-99）。Maintenance.Tests 16/16、Wpf 维护用例 14/14、脚本解析与试运行正常。缺项：未在隔离 Windows 环境完成 MSI 安装→维护页→卸载两分支→数据目录存在性→重定位重启查看；test-package-maintenance.ps1 只做静态校验；重定位到非默认盘后勾选删除会直接失败，与 UI 文案有预期差异。实现历史 b876995、077bfab、3f91fd3、cb892c5、5ef1003。证据 artifacts/graph-review/WIN-MAINTENANCE/。；返工：2026-12-08 独立复核：删数据确认文案错位、重定位后不删数据库、--data-root 阻断卸载、helper 静默失败、缺实机验收。"
     },
     {
       "id": "SERVER",
