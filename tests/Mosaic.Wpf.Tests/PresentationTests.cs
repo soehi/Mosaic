@@ -31,7 +31,8 @@ public sealed class PresentationTests
         public Task<bool> ConfirmAsync(string title, string message) => Task.FromResult(Delete);
         public Task<bool> ConfirmDeleteAsync(string title) => Task.FromResult(Delete);
         public Task<UnsavedChoice> AskUnsavedChangesAsync() { UnsavedPrompts++; return Task.FromResult(Choice); }
-        public Task ShowErrorAsync(string message) => Task.CompletedTask;
+        public Task ShowErrorAsync(string message) { LastError = message; return Task.CompletedTask; }
+        internal string? LastError;
     }
     private sealed class Api : ITasksApi
     {
@@ -2091,6 +2092,97 @@ public sealed class PresentationTests
         finally
         {
             await page.Controller.DisposeAsync();
+        }
+    });
+
+    // 契约（WIN-SHELL）：设置值 → 主题/语言生效。直接驱动 Shell 注册的 ISettingSource，
+    // 验证 appearance.theme 与 ui.language 会落到 MosaicThemeManager.Current /
+    // MosaicLocalizationManager.Current，而不只停留在设置模型里。
+    [Fact]
+    public Task Shell_setting_values_drive_the_active_theme_and_language() => Sta.Run(async () =>
+    {
+        UiTestApplication.EnsureTheme();
+        var previousLanguage = MosaicLocalizationManager.Current;
+        var previousTheme = MosaicThemeManager.Current;
+        // 先建一个 ShellWindow：ShellSettingsApplier 按当前窗口的调度器应用设置，
+        // 避免落到进程里更早创建、已经关闭的窗口调度器上。
+        var shell = new ShellWindow(new ContributionRegistry(), new Dialogs());
+        try
+        {
+            var source = new ShellSettingSource();
+            await source.ApplyAsync(new Dictionary<string, object?>
+            {
+                ["appearance.theme"] = "Dark",
+                ["ui.language"] = "English"
+            });
+            Assert.Equal(MosaicThemeVariant.Dark, MosaicThemeManager.Current);
+            Assert.Equal(MosaicLanguage.English, MosaicLocalizationManager.Current);
+            Assert.Contains(Application.Current!.Resources.MergedDictionaries,
+                dictionary => dictionary.Source?.OriginalString.EndsWith("/Dark.xaml", StringComparison.Ordinal) == true);
+
+            await source.ApplyAsync(new Dictionary<string, object?>
+            {
+                ["appearance.theme"] = "Light",
+                ["ui.language"] = "Chinese"
+            });
+            Assert.Equal(MosaicThemeVariant.Light, MosaicThemeManager.Current);
+            Assert.Equal(MosaicLanguage.Chinese, MosaicLocalizationManager.Current);
+            Assert.Contains(Application.Current!.Resources.MergedDictionaries,
+                dictionary => dictionary.Source?.OriginalString.EndsWith("/Light.xaml", StringComparison.Ordinal) == true);
+        }
+        finally
+        {
+            MosaicLocalizationManager.SetLanguage(previousLanguage);
+            if (Application.Current?.Resources is { } resources) MosaicThemeManager.Apply(resources, previousTheme);
+            await shell.DisposeAsync();
+            shell.Close();
+        }
+    });
+
+    // 契约（WIN-SHELL）B1：系统高对比度时必须回退标题栏，不能请求 DWM 深色模式；
+    // 非高对比度下深色主题仍应请求深色标题栏。
+    [Fact]
+    public void High_contrast_system_never_requests_a_dark_title_bar()
+    {
+        var method = typeof(MosaicWindowChrome).GetMethod(
+            "ResolveDarkTitleBar",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        int Resolve(bool highContrast, MosaicThemeVariant variant) =>
+            (int)method.Invoke(null, [highContrast, variant])!;
+
+        Assert.Equal(0, Resolve(true, MosaicThemeVariant.Dark));
+        Assert.Equal(0, Resolve(true, MosaicThemeVariant.HighContrast));
+        Assert.Equal(0, Resolve(false, MosaicThemeVariant.Light));
+        Assert.Equal(1, Resolve(false, MosaicThemeVariant.Dark));
+    }
+
+    // 契约（WIN-SHELL）B2：导航到未注册页面时，提示文案跟随 ui.language，而不是固定中文。
+    [Fact]
+    public Task Missing_page_message_follows_the_ui_language() => Sta.Run(async () =>
+    {
+        UiTestApplication.EnsureTheme();
+        var previousLanguage = MosaicLocalizationManager.Current;
+        var dialogs = new Dialogs();
+        var shell = new ShellWindow(new ContributionRegistry(), dialogs);
+        try
+        {
+            await shell.InitializeAsync();
+
+            MosaicLocalizationManager.SetLanguage(MosaicLanguage.English);
+            await Get<IAsyncRelayCommand<string?>>(shell.DataContext, "NavigateToViewCommand")
+                .ExecuteAsync("missing.view");
+            Assert.Equal("This page isn't available right now.", dialogs.LastError);
+
+            MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+            await Get<IAsyncRelayCommand<string?>>(shell.DataContext, "NavigateToViewCommand")
+                .ExecuteAsync("missing.view");
+            Assert.Equal("该页面暂不可用。", dialogs.LastError);
+        }
+        finally
+        {
+            MosaicLocalizationManager.SetLanguage(previousLanguage);
+            await shell.DisposeAsync();
+            shell.Close();
         }
     });
 

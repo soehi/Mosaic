@@ -93,9 +93,6 @@ public static class MosaicWindowChrome
 
     private static void Apply(Window window)
     {
-        // 高对比度主题下让系统自行绘制标题栏，不参与 DWM 着色，避免覆盖系统配色。
-        if (MosaicThemeManager.Current == MosaicThemeVariant.HighContrast) return;
-
         // ThemeChanged 可能在别的线程上触发（主题由另一条线程应用时，例如测试宿主或
         // 多 UI 线程场景）。HWND 与窗口线程绑定，跨线程直接取用会抛
         // InvalidOperationException 并打断整个主题应用，因此先切回窗口自己的调度器。
@@ -126,7 +123,10 @@ public static class MosaicWindowChrome
 
         if (handle == IntPtr.Zero) return;
 
-        var dark = MosaicThemeManager.Current == MosaicThemeVariant.Dark ? 1 : 0;
+        // 系统高对比度主题下标题栏配色由系统接管：不设置深色标记（写 0 同时清掉此前
+        // 深色主题可能留下的值），避免深色标题栏盖住系统的高对比度配色。
+        // Mosaic 自身固定为高对比度调色板时同样不请求深色标题栏。
+        var dark = ResolveDarkTitleBar(SystemParameters.HighContrast, MosaicThemeManager.Current);
         try
         {
             // 20H1（Build 19041）及 Windows 11 认属性 20；1809–1903（Build 17763–18363）
@@ -145,4 +145,11 @@ public static class MosaicWindowChrome
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    /// <summary>
+    /// 返回要写入 DWMWA_USE_IMMERSIVE_DARK_MODE 的值：1=深色标题栏，0=系统绘制。
+    /// 系统处于高对比度时一律交回系统，避免深色标题栏覆盖高对比度配色。
+    /// </summary>
+    internal static int ResolveDarkTitleBar(bool systemHighContrast, MosaicThemeVariant variant) =>
+        !systemHighContrast && variant == MosaicThemeVariant.Dark ? 1 : 0;
 }
