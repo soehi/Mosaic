@@ -1,0 +1,82 @@
+{
+  "node": "WIN-MAINTENANCE",
+  "rework": "A-D 2026-12-08 独立复核返工 r2",
+  "generatedAt": "2026-12-09",
+  "branch": "fix/review-rework-1208",
+  "staticCheck": {
+    "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/test-package-maintenance.ps1 -PackagePath artifacts/installer/0.19.28/Mosaic-0.19.28-win-x64.msi -ExpectedVersion 0.19.28",
+    "exitCode": 0,
+    "output": "Checked 470 cabinet members against manifest SHA-256. | PASS: MSI static structure, maintenance routing, dialogs, payload manifest and cabinet integrity verified for 0.19.28. | Live acceptance skipped (pass -Live ...)"
+  },
+  "unitTests": [
+    {
+      "project": "tests/Mosaic.Wpf.Tests (class Mosaic.Wpf.Tests.MaintenanceViewModelTests)",
+      "command": "Mosaic.Wpf.Tests.exe -class Mosaic.Wpf.Tests.MaintenanceViewModelTests -noColor",
+      "exitCode": 0,
+      "summary": "Total: 20, Errors: 0, Failed: 0, Skipped: 0",
+      "log": "docs/evidence/win-maintenance/test-wpf-maintenance-viewmodel.log"
+    },
+    {
+      "project": "tests/Mosaic.Maintenance.Tests",
+      "command": "Mosaic.Maintenance.Tests.exe -noColor",
+      "exitCode": 0,
+      "summary": "Total: 16, Errors: 0, Failed: 0, Skipped: 0",
+      "log": "docs/evidence/win-maintenance/test-maintenance.log"
+    }
+  ],
+  "build": [
+    "dotnet build src/Modules/Maintenance/Mosaic.Maintenance.Windows/Mosaic.Maintenance.Windows.csproj -c Release  -> 0 warnings 0 errors",
+    "dotnet build src/Modules/Maintenance/Mosaic.Maintenance.Wpf/Mosaic.Maintenance.Wpf.csproj -c Release -> 0 warnings 0 errors",
+    "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -> 0 warnings 0 errors",
+    "dotnet build tests/Mosaic.Maintenance.Tests/Mosaic.Maintenance.Tests.csproj -c Release -> 0 warnings 0 errors"
+  ],
+  "mutationChecks": [
+    {
+      "item": "A 删除数据确认文案",
+      "mutation": "将 MaintenanceViewModel.UninstallAsync 第二次确认回退为通用 ConfirmDeleteAsync(DeleteDataTitle)",
+      "build": "dotnet build tests/Mosaic.Wpf.Tests -c Release -> exit 0",
+      "run": "Mosaic.Wpf.Tests.exe -class ...MaintenanceViewModelTests -> exit 1",
+      "failedCases": [
+        "Uninstall_needs_a_second_confirmation_before_deleting_data: Assert.Equal Failure Expected: 2 Actual: 1 (MaintenanceViewModelTests.cs:131)",
+        "Uninstall_delete_confirmation_states_permanent_data_loss: 断言删除确认正文不含「本机任务/设置与附件/无法恢复」"
+      ],
+      "restored": true
+    },
+    {
+      "item": "B 重定位后删数据库",
+      "mutation": "将 WindowsMaintenanceService.CollectUninstallDataTargets 中收集重定位数据库文件的循环换成空集合（只删数据根本身）",
+      "build": "dotnet build Mosaic.Maintenance.Windows -c Release -> exit 0",
+      "run": "Mosaic.Wpf.Tests.exe -class ...MaintenanceViewModelTests -> exit 1",
+      "failedCases": [
+        "Uninstall_data_targets_include_the_relocated_database_and_attachments: Assert.False Failure Expected: False Actual: True (MaintenanceViewModelTests.cs:266) —— 重定位目录下的 mosaic.sqlite 未被删除"
+      ],
+      "restored": true
+    },
+    {
+      "item": "C --data-root 阻断卸载",
+      "mutation": "将 WindowsMaintenanceService.ResolveDataRoot 改回只取 fallback 参数（忽略注册表登记的数据根）",
+      "build": "dotnet build Mosaic.Maintenance.Windows -c Release -> exit 0",
+      "run": "Mosaic.Wpf.Tests.exe -class ...MaintenanceViewModelTests -> exit 1",
+      "failedCases": [
+        "Data_root_resolution_prefers_the_recorded_installer_root: Assert.Equal Failure Expected: \"D:\\\\MosaicData\" Actual: \"C:\\\\Users\\\\ASUS\\\\AppData\\\\Local\\\\Mosaic\" (MaintenanceViewModelTests.cs:285)"
+      ],
+      "restored": true
+    },
+    {
+      "item": "D helper 静默失败",
+      "mutation": "将 MaintenanceViewModel.Report 改回只设 StatusMessage、不写 _diagnostics.Report",
+      "build": "dotnet build tests/Mosaic.Wpf.Tests -c Release -> exit 0",
+      "run": "Mosaic.Wpf.Tests.exe -class ...MaintenanceViewModelTests -> exit 1",
+      "failedCases": [
+        "Uninstall_failure_result_is_shown_and_reported_to_diagnostics: Assert.Contains Failure: Filter not matched in collection, Collection: [] (MaintenanceViewModelTests.cs:209)"
+      ],
+      "restored": true
+    }
+  ],
+  "liveAcceptance": {
+    "executed": false,
+    "reason": "本机已安装正式版 0.19.28；同版本 MSI 会被 DetectInstallState 判为 BlockedSameVersion 拒绝。变体包（改 UpgradeCode/Name）虽可绕过版本阻断，但其 Component GUID 与正式产品共用，在已装正式版的机器上并装存在 MSI 组件引用计数/卸载互相破坏的风险。另外步骤 3、4 需在交互式 WPF 维护页点击确认，无人值守脚本无法可靠驱动。为不污染用户机器，本机未执行 msiexec 安装/卸载，也未以变体包强装。",
+    "scriptSupport": "build/test-package-maintenance.ps1 -Live 已实现 1)构建变体包 2)静默安装到临时目录并断言主程序就位 5)静默卸载并断言清理；步骤 3/4 在脚本中标记 Skipped 并说明原因。可在隔离机器上以 -Live 执行。",
+    "coveredInsteadBy": "删除范围语义由 Uninstall_data_targets_include_the_relocated_database_and_attachments（真实临时文件断言数据根、附件目录、重定位 mosaic.sqlite 均被删除且无关目录不受影响）覆盖。"
+  }
+}

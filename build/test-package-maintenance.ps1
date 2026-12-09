@@ -1,7 +1,10 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$PackagePath,
     [string]$ExpectedVersion = '0.17.5',
-    [switch]$SkipPayloadHash
+    [switch]$SkipPayloadHash,
+    # 实机验收：安装/卸载到临时目录。-Live 需要一台可安装变体包的隔离机器（见文末说明）。
+    [switch]$Live,
+    [string]$EvidenceDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $resolvedPackage = (Resolve-Path -LiteralPath $PackagePath).Path
@@ -477,4 +480,149 @@ try {
 finally {
     $database.Dispose()
     if (Test-Path -LiteralPath $temporaryRoot) { Remove-Item -LiteralPath $temporaryRoot -Recurse -Force }
+}
+
+# ---------------------------------------------------------------------------
+# 实机验收（-Live）。静态检查始终运行；下面的安装/卸载只在显式 -Live 且隔离机器上执行。
+#
+# 步骤覆盖：
+#   1) 构建一个 UpgradeCode/Name 与正式版不同的变体包（同版本正式包会被 DetectInstallState
+#      判为 BlockedSameVersion 拒绝安装）。
+#   2) msiexec /i 变体包 /qn INSTALLFOLDER=<临时目录>，断言退出码 0 且主程序就位。
+#   3) 启动 Mosaic.Desktop.exe --data-root <临时数据根>，进入维护页触发「保留数据」分支。
+#   4) 再触发「删除数据」分支，断言临时数据根下的 mosaic.sqlite 与附件目录被删。
+#   5) msiexec /x <ProductCode> /qn，断言退出码 0 且安装目录被清理。
+#
+# 说明：步骤 3、4 需要在交互式 WPF 维护页上点击确认，无人值守脚本无法可靠驱动，
+# 因此在 -Live 下也会把这两步标记为 Skipped 并写明原因；其数据删除语义由
+# tests/Mosaic.Wpf.Tests 中 Uninstall_data_targets_include_the_relocated_database_and_attachments
+# 用真实临时文件断言覆盖。
+if (-not $Live) {
+    Write-Output 'Live acceptance skipped (pass -Live to install/uninstall the package on an isolated machine).'
+    return
+}
+
+$evidenceRoot = $EvidenceDir
+if ([string]::IsNullOrWhiteSpace($evidenceRoot)) {
+    $evidenceRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'docs/evidence/win-maintenance'
+}
+New-Item -ItemType Directory -Force -Path $evidenceRoot | Out-Null
+$liveLog = Join-Path $evidenceRoot ('live-acceptance-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+$steps = New-Object System.Collections.ArrayList
+
+function Write-LiveLog([string]$message) {
+    $line = ('[{0}] {1}' -f (Get-Date -Format 'o'), $message)
+    Write-Output $line
+    Add-Content -LiteralPath $liveLog -Value $line -Encoding UTF8
+}
+function Add-Step([string]$name, [string]$status, [int]$exitCode, [string]$detail) {
+    [void]$steps.Add([ordered]@{ step = $name; status = $status; exitCode = $exitCode; detail = $detail })
+    Write-LiveLog ('step {0}: {1} (exit={2}) {3}' -f $name, $status, $exitCode, $detail)
+}
+
+$variantRoot = Join-Path ([IO.Path]::GetTempPath()) ('mosaic-live-' + [guid]::NewGuid().ToString('N'))
+$variantInstall = Join-Path $variantRoot 'install'
+$variantDataRoot = Join-Path $variantRoot 'data'
+$variantVersion = '0.0.1'
+$variantMsi = $null
+$productCode = $null
+try {
+    # ---- 步骤 1：构建变体包 ----
+    $payloadWxs = Join-Path (Split-Path $PSScriptRoot -Parent) 'artifacts/installer/Payload.wxs'
+    $actionsDll = Join-Path $PSScriptRoot 'installer/actions/bin/MosaicInstallerActions.dll'
+    $manifest = Join-Path (Split-Path $PSScriptRoot -Parent) 'artifacts/installer/Manifest.tsv'
+    $missing = @($payloadWxs, $actionsDll, $manifest) | Where-Object { -not (Test-Path -LiteralPath $_) }
+    if ($missing.Count -gt 0) {
+        Add-Step 'build-variant' 'Skipped' 0 ('缺少打包产物：' + ($missing -join '; ') + '。先运行 build/package.ps1 生成 Payload.wxs / Manifest.tsv / MosaicInstallerActions.dll。')
+    }
+    else {
+        New-Item -ItemType Directory -Force -Path $variantRoot | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer/Package.wxs') -Destination $variantRoot
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer/Dialogs.wxs') -Destination $variantRoot
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer/Mosaic.Installer.wixproj') -Destination $variantRoot
+        $packagePath = Join-Path $variantRoot 'Package.wxs'
+        $text = Get-Content -Raw -LiteralPath $packagePath
+        $newUpgrade = '{' + ([guid]::NewGuid().ToString().ToUpperInvariant()) + '}'
+        $text = [regex]::Replace($text, 'UpgradeCode="\{4D2B073C-72D5-4C3A-B845-65FC2C52D23C\}"', ('UpgradeCode="' + $newUpgrade + '"'), 1)
+        $text = [regex]::Replace($text, '(<Package\b[^>]*?Name=")Mosaic(")', ('${1}Mosaic Live Acceptance${2}'), 1)
+        Set-Content -LiteralPath $packagePath -Value $text -Encoding UTF8
+        $variantOut = Join-Path $variantRoot 'out'
+        New-Item -ItemType Directory -Force -Path $variantOut | Out-Null
+        $buildArgs = @(
+            'build', (Join-Path $variantRoot 'Mosaic.Installer.wixproj'), '-c', 'Release',
+            ('-p:ProductVersion=' + $variantVersion),
+            ('-p:PayloadFile=' + $payloadWxs),
+            ('-p:ActionsDll=' + $actionsDll),
+            ('-p:ManifestFile=' + $manifest),
+            ('-p:OutputPath=' + $variantOut)
+        )
+        & dotnet @buildArgs | Out-Null
+        $buildCode = $LASTEXITCODE
+        $variantMsi = Join-Path $variantOut ('Mosaic-' + $variantVersion + '-win-x64.msi')
+        if ($buildCode -eq 0 -and (Test-Path -LiteralPath $variantMsi)) {
+            Add-Step 'build-variant' 'Passed' 0 $variantMsi
+        }
+        else {
+            Add-Step 'build-variant' 'Failed' $buildCode 'dotnet build 未生成变体 MSI。'
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath $variantMsi)) {
+        Add-Step 'install' 'Skipped' 0 '变体包未生成，跳过安装。'
+        Add-Step 'keep-data-branch' 'Skipped' 0 '需要交互式维护页，无人值守未执行。'
+        Add-Step 'delete-data-branch' 'Skipped' 0 '需要交互式维护页，无人值守未执行。'
+        Add-Step 'uninstall' 'Skipped' 0 '未安装，跳过卸载。'
+    }
+    else {
+        # ---- 步骤 2：静默安装到临时目录 ----
+        $installLog = Join-Path $evidenceRoot 'install.log'
+        $installArgs = @('/i', ('"' + $variantMsi + '"'), '/qn', ('INSTALLFOLDER="' + $variantInstall + '"'), ('/l*v', ('"' + $installLog + '"')))
+        $install = Start-Process -FilePath 'msiexec.exe' -ArgumentList $installArgs -Wait -PassThru
+        $exe = Join-Path $variantInstall 'Mosaic.Desktop.exe'
+        if ($install.ExitCode -eq 0 -and (Test-Path -LiteralPath $exe)) {
+            Add-Step 'install' 'Passed' $install.ExitCode $variantInstall
+        }
+        else {
+            Add-Step 'install' 'Failed' $install.ExitCode ('安装后未找到 ' + $exe)
+        }
+
+        # ---- 步骤 3、4：维护页交互（无人值守跳过）----
+        Add-Step 'keep-data-branch' 'Skipped' 0 '启动 Mosaic.Desktop.exe --data-root 后需在 WPF 维护页点击「保留数据」，脚本不驱动交互界面；删除语义由单元测试的真实文件断言覆盖。'
+        Add-Step 'delete-data-branch' 'Skipped' 0 '同上。Uninstall_data_targets_include_the_relocated_database_and_attachments 已用临时目录真实文件断言删除范围。'
+
+        # ---- 步骤 5：静默卸载并断言清理 ----
+        $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+        $entry = Get-ChildItem -LiteralPath $uninstallKey -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
+            Where-Object { $_.DisplayName -eq 'Mosaic Live Acceptance' } |
+            Select-Object -First 1
+        if ($null -ne $entry) { $productCode = $entry.PSChildName }
+        if ($null -eq $productCode) {
+            Add-Step 'uninstall' 'Failed' -1 '未在卸载表登记中找到变体产品，无法卸载。'
+        }
+        else {
+            $uninstallLog = Join-Path $evidenceRoot 'uninstall.log'
+            $uninstall = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x', $productCode, '/qn', ('/l*v', ('"' + $uninstallLog + '"'))) -Wait -PassThru
+            $stillThere = Test-Path -LiteralPath $exe
+            if ($uninstall.ExitCode -eq 0 -and -not $stillThere) {
+                Add-Step 'uninstall' 'Passed' $uninstall.ExitCode '安装目录已清理。'
+            }
+            else {
+                Add-Step 'uninstall' 'Failed' $uninstall.ExitCode '卸载后安装目录仍在或有残留。'
+            }
+        }
+    }
+}
+finally {
+    $resultPath = Join-Path $evidenceRoot 'live-acceptance.json'
+    [ordered]@{
+        package = $resolvedPackage
+        expectedVersion = $ExpectedVersion
+        variantVersion = $variantVersion
+        generatedAt = (Get-Date -Format 'o')
+        live = $true
+        steps = $steps
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $resultPath -Encoding UTF8
+    if (Test-Path -LiteralPath $variantRoot) { Remove-Item -LiteralPath $variantRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-LiveLog ('evidence: ' + $resultPath)
 }

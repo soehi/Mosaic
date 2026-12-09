@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Mosaic.Contracts;
@@ -190,8 +191,11 @@ internal sealed class MaintenanceViewModel : ObservableObject, IPageController
             if (!await _dialogs.ConfirmAsync(
                     MaintenanceLocalization.Localize("Maintenance.Uninstall.Title", "卸载 Mosaic"), message).ConfigureAwait(true))
                 return;
-            if (DeleteUserData && !await _dialogs.ConfirmDeleteAsync(
-                    MaintenanceLocalization.Localize("Maintenance.Uninstall.DeleteDataTitle", "同时删除本机数据？")).ConfigureAwait(true))
+            if (DeleteUserData && !await _dialogs.ConfirmAsync(
+                    MaintenanceLocalization.Localize("Maintenance.Uninstall.DeleteDataTitle", "永久删除本机数据"),
+                    MaintenanceLocalization.Localize(
+                        "Maintenance.Uninstall.DeleteDataMessage",
+                        "本机任务、设置与附件将被永久删除，无法恢复。")).ConfigureAwait(true))
                 return;
             var prepared = await _maintenance.PrepareUninstallAsync(new UninstallRequest(DeleteUserData)).ConfigureAwait(true);
             if (!prepared.IsSuccess) { Report(prepared.Error); return; }
@@ -259,8 +263,19 @@ internal sealed class MaintenanceViewModel : ObservableObject, IPageController
         finally { IsBusy = false; }
     }
 
-    private void Report(OperationError? error) =>
+    private void Report(OperationError? error, [CallerMemberName] string correlation = "")
+    {
         StatusMessage = error?.Message ?? MaintenanceLocalization.Localize("Maintenance.Error.Unknown", "操作未完成，请稍后再试。");
+        if (error is null) return;
+        try
+        {
+            // 失败结果同样要进入诊断，让排障时能拿到错误码，而不只是界面上一闪而过的文案。
+            _diagnostics.Report(
+                string.IsNullOrEmpty(correlation) ? "maintenance.operation" : "maintenance." + correlation,
+                new InvalidOperationException((string.IsNullOrEmpty(error.Code) ? "OPERATION_FAILED" : error.Code) + ": " + error.Message));
+        }
+        catch { /* Diagnostics must never block the failure path it reports. */ }
+    }
 
     private static string FormatSize(long bytes) => bytes switch
     {

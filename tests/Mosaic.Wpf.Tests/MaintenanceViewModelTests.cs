@@ -4,6 +4,8 @@ using Mosaic.Maintenance.Wpf.Internal;
 using Mosaic.Presentation.Wpf;
 using Mosaic.Presentation.Contracts;
 using Mosaic.Storage.Contracts;
+using System.IO;
+using System.Reflection;
 
 namespace Mosaic.Wpf.Tests;
 
@@ -117,16 +119,40 @@ public sealed class MaintenanceViewModelTests
     {
         var relocation = new FakeRelocation();
         var maintenance = new FakeMaintenance { Info = Installed("0.16.6", @"C:\Program Files\Mosaic") };
-        var dialogs = new FakeDialogs { DeleteConfirmResult = false };
+        var dialogs = new FakeDialogs();
+        dialogs.ConfirmResults.Enqueue(true);   // 第一次：确认卸载
+        dialogs.ConfirmResults.Enqueue(false);  // 第二次：取消「永久删除本机数据」
         var viewModel = Create(relocation, maintenance, dialogs: dialogs);
         await viewModel.InitializeAsync();
         viewModel.DeleteUserData = true;
 
         await viewModel.UninstallCommand.ExecuteAsync(null);
 
-        Assert.True(dialogs.Confirmed);
-        Assert.True(dialogs.DeleteConfirmed);
+        Assert.Equal(2, dialogs.ConfirmCalls.Count);
         Assert.Null(maintenance.UninstallRequest);
+    }
+
+    [Fact]
+    public async Task Uninstall_delete_confirmation_states_permanent_data_loss()
+    {
+        var maintenance = new FakeMaintenance { Info = Installed("0.16.6", @"C:\Program Files\Mosaic") };
+        var dialogs = new FakeDialogs();
+        dialogs.ConfirmResults.Enqueue(true);   // 第一次：确认卸载
+        dialogs.ConfirmResults.Enqueue(true);   // 第二次：确认永久删除数据
+        var viewModel = Create(new FakeRelocation(), maintenance, dialogs: dialogs);
+        await viewModel.InitializeAsync();
+        viewModel.DeleteUserData = true;
+
+        await viewModel.UninstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, dialogs.ConfirmCalls.Count);
+        var deletePrompt = dialogs.ConfirmCalls[1];
+        Assert.Contains("永久删除", deletePrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("本机任务", deletePrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("设置与附件", deletePrompt.Message, StringComparison.Ordinal);
+        Assert.Contains("无法恢复", deletePrompt.Message, StringComparison.Ordinal);
+        // 删除分支的第一次确认不能是「数据会保留」的文案。
+        Assert.DoesNotContain("会保留", dialogs.ConfirmCalls[0].Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -159,6 +185,123 @@ public sealed class MaintenanceViewModelTests
         Assert.NotNull(maintenance.UninstallRequest);
         Assert.Equal(1, maintenance.CancelCalls);
         Assert.Equal("退出已取消，操作未执行。", viewModel.StatusMessage);
+    }
+
+    [Fact]
+    public async Task Uninstall_failure_result_is_shown_and_reported_to_diagnostics()
+    {
+        var maintenance = new FakeMaintenance
+        {
+            Info = Installed("0.16.6", @"C:\Program Files\Mosaic"),
+            PrepareUninstallResult = OperationResult.Failure(
+                new(ErrorCodes.InternalError, "维护助手启动后立即退出（退出码 1），操作未开始。"))
+        };
+        var dialogs = new FakeDialogs();
+        dialogs.ConfirmResults.Enqueue(true);
+        var diagnostics = new FakeDiagnostics();
+        var viewModel = Create(new FakeRelocation(), maintenance, dialogs: dialogs, diagnostics: diagnostics);
+        await viewModel.InitializeAsync();
+
+        await viewModel.UninstallCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasStatus);
+        Assert.Equal("维护助手启动后立即退出（退出码 1），操作未开始。", viewModel.StatusMessage);
+        Assert.Contains(diagnostics.Reports, report =>
+            report.Exception.Message.Contains("维护助手启动后立即退出", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Uninstall_exception_from_helper_is_shown_and_reported_to_diagnostics()
+    {
+        var maintenance = new FakeMaintenance
+        {
+            Info = Installed("0.16.6", @"C:\Program Files\Mosaic"),
+            PrepareUninstallError = new InvalidOperationException("无法启动维护助手进程。")
+        };
+        var dialogs = new FakeDialogs();
+        dialogs.ConfirmResults.Enqueue(true);
+        var diagnostics = new FakeDiagnostics();
+        var viewModel = Create(new FakeRelocation(), maintenance, dialogs: dialogs, diagnostics: diagnostics);
+        await viewModel.InitializeAsync();
+
+        await viewModel.UninstallCommand.ExecuteAsync(null);
+
+        Assert.Equal("无法启动维护助手进程。", viewModel.StatusMessage);
+        Assert.Contains(diagnostics.Reports, report => report.CorrelationId == "maintenance.uninstall");
+    }
+
+    [Fact]
+    public void Uninstall_data_targets_include_the_relocated_database_and_attachments()
+    {
+        var serviceType = WindowsMaintenanceServiceType();
+        var container = Path.Combine(Path.GetTempPath(), "mosaic-uninstall-" + Guid.NewGuid().ToString("N"));
+        var dataRoot = Path.Combine(container, "root");
+        var relocated = Path.Combine(container, "moved");
+        var untouched = Path.Combine(container, "default");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dataRoot, "Config"));
+            Directory.CreateDirectory(Path.Combine(dataRoot, "Attachments"));
+            Directory.CreateDirectory(Path.Combine(dataRoot, "Data"));
+            Directory.CreateDirectory(relocated);
+            Directory.CreateDirectory(untouched);
+            var jsonLocation = relocated.Replace("\\", "\\\\", StringComparison.Ordinal);
+            File.WriteAllText(
+                Path.Combine(dataRoot, "Config", "appsettings.json"),
+                "{\"settings\":{\"storage.location\":\"" + jsonLocation + "\",\"storage.filename\":\"mosaic.sqlite\"}}");
+            File.WriteAllText(Path.Combine(dataRoot, "Data", "mosaic.sqlite"), "source-copy");
+            File.WriteAllText(Path.Combine(dataRoot, "Attachments", "note.txt"), "attachment");
+            File.WriteAllText(Path.Combine(relocated, "mosaic.sqlite"), "relocated-db");
+            File.WriteAllText(Path.Combine(relocated, "mosaic.sqlite-wal"), "wal");
+            File.WriteAllText(Path.Combine(untouched, "keep.txt"), "keep");
+
+            var targets = ((IEnumerable<string>)InvokeStatic(
+                serviceType, "CollectUninstallDataTargets", new object?[] { new[] { dataRoot } })!).ToArray();
+            var failures = ((IEnumerable<string>)InvokeStatic(
+                serviceType, "DeleteUninstallData", new object?[] { targets })!).ToArray();
+
+            Assert.Empty(failures);
+            Assert.False(Directory.Exists(dataRoot));
+            Assert.False(File.Exists(Path.Combine(dataRoot, "Attachments", "note.txt")));
+            Assert.False(File.Exists(Path.Combine(relocated, "mosaic.sqlite")));
+            Assert.False(File.Exists(Path.Combine(relocated, "mosaic.sqlite-wal")));
+            Assert.True(File.Exists(Path.Combine(untouched, "keep.txt")));
+        }
+        finally
+        {
+            if (Directory.Exists(container)) Directory.Delete(container, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Data_root_resolution_prefers_the_recorded_installer_root()
+    {
+        var serviceType = WindowsMaintenanceServiceType();
+        var defaultRoot = (string)InvokeStatic(serviceType, "DefaultDataRoot", Array.Empty<object?>())!;
+        const string recorded = @"D:\MosaicData";
+        var resolved = (string)InvokeStatic(serviceType, "ResolveDataRoot", new object?[] { recorded, defaultRoot })!;
+        var fallback = (string)InvokeStatic(serviceType, "ResolveDataRoot", new object?[] { null, defaultRoot })!;
+
+        Assert.Equal(recorded, resolved);
+        Assert.NotEqual(defaultRoot, resolved);
+        Assert.Equal(Path.TrimEndingDirectorySeparator(defaultRoot), fallback);
+    }
+
+    [Fact]
+    public void Recorded_custom_root_is_deletable_but_an_unrecorded_one_is_refused()
+    {
+        var serviceType = WindowsMaintenanceServiceType();
+        var custom = Path.Combine(Path.GetTempPath(), "mosaic-recorded-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(custom);
+            Assert.True((bool)InvokeStatic(serviceType, "IsAllowedDeleteRoot", new object?[] { custom, custom })!);
+            Assert.False((bool)InvokeStatic(serviceType, "IsAllowedDeleteRoot", new object?[] { custom, @"D:\OtherRoot" })!);
+        }
+        finally
+        {
+            if (Directory.Exists(custom)) Directory.Delete(custom, recursive: true);
+        }
     }
 
     [Fact]
@@ -234,11 +377,49 @@ public sealed class MaintenanceViewModelTests
         FakeRelocation relocation,
         FakeMaintenance maintenance,
         FakeLifecycle? lifecycle = null,
-        FakeDialogs? dialogs = null) =>
-        new(relocation, maintenance, lifecycle ?? new FakeLifecycle(), dialogs ?? new FakeDialogs(), new FakeDiagnostics());
+        FakeDialogs? dialogs = null,
+        FakeDiagnostics? diagnostics = null) =>
+        new(relocation, maintenance, lifecycle ?? new FakeLifecycle(), dialogs ?? new FakeDialogs(), diagnostics ?? new FakeDiagnostics());
 
     private static MaintenanceInfo Installed(string version, string location) =>
         new(MaintenanceAvailability.Installed, "{4D2B073C-72D5-4C3A-B845-65FC2C52D23C}", location, version, @"C:\data");
+
+    // B/C 的实现在 Mosaic.Maintenance.Windows 中；本测试工程不引用它，因此按需从构建输出反射加载，
+    // 直接验证生产代码而非复制一份实现。运行前需先构建该工程（Release/Debug 与测试配置一致）。
+    private static Type WindowsMaintenanceServiceType()
+    {
+        var root = FindRepoRoot();
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release";
+        var dll = root is null
+            ? null
+            : Path.Combine(
+                root, "src", "Modules", "Maintenance", "Mosaic.Maintenance.Windows",
+                "bin", configuration, "net10.0-windows", "Mosaic.Maintenance.Windows.dll");
+        Assert.SkipUnless(
+            dll is not null && File.Exists(dll),
+            $"未找到 {configuration} 配置的 Mosaic.Maintenance.Windows.dll；请先构建 Mosaic.Maintenance.Windows 再运行本用例。");
+        var assembly = Assembly.LoadFrom(dll!);
+        return assembly.GetType("Mosaic.Maintenance.Windows.WindowsMaintenanceService")
+            ?? throw new InvalidOperationException("构建产物中未找到 WindowsMaintenanceService 类型。");
+    }
+
+    private static object? InvokeStatic(Type type, string method, object?[] arguments)
+    {
+        var info = type.GetMethod(method, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException($"未在 {type.FullName} 找到方法 {method}。");
+        return info.Invoke(null, arguments);
+    }
+
+    private static string? FindRepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "Mosaic.sln"))) return directory.FullName;
+            directory = directory.Parent;
+        }
+        return null;
+    }
 
     private sealed class FakeRelocation : IStorageRelocation
     {
@@ -276,6 +457,8 @@ public sealed class MaintenanceViewModelTests
         public MaintenanceInfo Info { get; set; } = new(MaintenanceAvailability.Portable, null, null, null, @"C:\data");
         public UninstallRequest? UninstallRequest { get; private set; }
         public int CancelCalls { get; private set; }
+        public OperationResult PrepareUninstallResult { get; set; } = OperationResult.Success();
+        public Exception? PrepareUninstallError { get; set; }
 
         public Task<OperationResult<MaintenanceInfo>> RefreshAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<MaintenanceInfo>.Success(Info));
@@ -283,7 +466,8 @@ public sealed class MaintenanceViewModelTests
         public Task<OperationResult> PrepareUninstallAsync(UninstallRequest request, CancellationToken cancellationToken = default)
         {
             UninstallRequest = request;
-            return Task.FromResult(OperationResult.Success());
+            if (PrepareUninstallError is not null) throw PrepareUninstallError;
+            return Task.FromResult(PrepareUninstallResult);
         }
 
         public Task<OperationResult> PrepareRepairAsync(CancellationToken cancellationToken = default) =>
@@ -320,7 +504,9 @@ public sealed class MaintenanceViewModelTests
     {
         public bool ConfirmResult { get; set; } = true;
         public bool DeleteConfirmResult { get; set; } = true;
-        public bool Confirmed { get; private set; }
+        public Queue<bool> ConfirmResults { get; } = new();
+        public List<(string Title, string Message)> ConfirmCalls { get; } = new();
+        public bool Confirmed => ConfirmCalls.Count > 0;
         public bool DeleteConfirmed { get; private set; }
 
         public Task<bool> ConfirmDeleteAsync(string title)
@@ -331,8 +517,8 @@ public sealed class MaintenanceViewModelTests
 
         public Task<bool> ConfirmAsync(string title, string message)
         {
-            Confirmed = true;
-            return Task.FromResult(ConfirmResult);
+            ConfirmCalls.Add((title, message));
+            return Task.FromResult(ConfirmResults.Count > 0 ? ConfirmResults.Dequeue() : ConfirmResult);
         }
 
         public Task<UnsavedChoice> AskUnsavedChangesAsync() => Task.FromResult(UnsavedChoice.Cancel);
@@ -342,6 +528,8 @@ public sealed class MaintenanceViewModelTests
 
     private sealed class FakeDiagnostics : IDiagnosticSink
     {
-        public void Report(string correlationId, Exception exception) { }
+        public List<(string CorrelationId, Exception Exception)> Reports { get; } = new();
+
+        public void Report(string correlationId, Exception exception) => Reports.Add((correlationId, exception));
     }
 }
