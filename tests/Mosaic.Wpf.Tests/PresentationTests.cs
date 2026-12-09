@@ -2133,10 +2133,72 @@ public sealed class PresentationTests
         finally
         {
             MosaicLocalizationManager.SetLanguage(previousLanguage);
-            if (Application.Current?.Resources is { } resources) MosaicThemeManager.Apply(resources, previousTheme);
+            // Apply 会把 _followSystem 永久置 false，同进程后续用例就不再跟随系统明暗。
+            // Attach 是它的反向操作：重新挂上资源字典并把跟随系统置回 true，
+            // 因此复原走 Attach，再按改动前的变体校准一次（系统跟随下 Attach 已自行探测）。
+            if (Application.Current?.Resources is { } resources)
+            {
+                MosaicThemeManager.Attach(resources);
+                if (MosaicThemeManager.Current != previousTheme)
+                    MosaicThemeManager.Apply(resources, previousTheme);
+            }
             await shell.DisposeAsync();
             shell.Close();
         }
+    });
+
+    // 契约（WIN-SHELL）B2：Shell 的用户可见文案只有 zh/en 两个来源，且键集必须一致
+    // （docs/plugins/ui-spec.md:224）。缺键时 {StaticResource} 会在加载时抛异常，
+    // 只有代码路径经 TryFindResource 才有回退，所以这里直接比对两个 xaml 的键集合。
+    [Fact]
+    public void Shell_localization_dictionaries_have_matching_keys()
+    {
+        var chinese = LoadShellDictionary("zh");
+        var english = LoadShellDictionary("en");
+        var chineseKeys = chinese.Keys.Cast<object>().Select(key => key.ToString()!).ToHashSet(StringComparer.Ordinal);
+        var englishKeys = english.Keys.Cast<object>().Select(key => key.ToString()!).ToHashSet(StringComparer.Ordinal);
+
+        Assert.NotEmpty(chineseKeys);
+        Assert.Equal(chineseKeys.OrderBy(key => key, StringComparer.Ordinal),
+            englishKeys.OrderBy(key => key, StringComparer.Ordinal));
+        Assert.Contains("Shell.Error.PageUnavailable", chineseKeys);
+    }
+
+    private static ResourceDictionary LoadShellDictionary(string language) =>
+        (ResourceDictionary)Application.LoadComponent(
+            new Uri($"/Mosaic.Shell.Wpf;component/Localization/{language}.xaml", UriKind.Relative));
+
+    // 契约（WIN-SHELL）：注销 owner 必须同时清掉字典工厂。只删 Owners 会让工厂永久驻留，
+    // 后续 SetLanguage 仍会为已注销的 owner 重建字典（以及重复创建 ShellWindow 时累积）。
+    [Fact]
+    public Task Disposed_localization_owner_is_not_rebuilt_on_language_change() => Sta.Run(() =>
+    {
+        UiTestApplication.EnsureTheme();
+        var previousLanguage = MosaicLocalizationManager.Current;
+        var builds = 0;
+        var registration = MosaicLocalizationManager.Register("win-shell-leak-probe", _ =>
+        {
+            builds++;
+            return new ResourceDictionary { ["Probe.Key"] = "probe" };
+        });
+        Assert.Equal(1, builds);
+
+        registration.Dispose();
+
+        var other = previousLanguage == MosaicLanguage.English
+            ? MosaicLanguage.Chinese
+            : MosaicLanguage.English;
+        try
+        {
+            MosaicLocalizationManager.SetLanguage(other);
+            Assert.Equal(1, builds);
+            Assert.Null(MosaicLocalizationManager.TryFindResource("Probe.Key"));
+        }
+        finally
+        {
+            MosaicLocalizationManager.SetLanguage(previousLanguage);
+        }
+        return Task.CompletedTask;
     });
 
     // 契约（WIN-SHELL）B1：系统高对比度时必须回退标题栏，不能请求 DWM 深色模式；

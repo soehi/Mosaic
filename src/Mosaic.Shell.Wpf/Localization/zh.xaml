@@ -16,4 +16,5 @@
     <sys:String x:Key="Shell.Dialog.Unsaved.Message">当前编辑尚未保存。&#x0a;&#x0a;是：保存并离开&#x0a;否：放弃更改&#x0a;取消：继续编辑</sys:String>
     <sys:String x:Key="Shell.Error.PageLoad">页面加载失败，请重新启动应用。</sys:String>
     <sys:String x:Key="Shell.Error.PageClose">页面关闭未完成，请重新启动应用。</sys:String>
+    <sys:String x:Key="Shell.Error.PageUnavailable">该页面暂不可用。</sys:String>
 </ResourceDictionary>

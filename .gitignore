@@ -25,3 +25,7 @@ TestResults/
 mobile-android/.kotlin/
 .graph/
 graph/graph.json.bak-*
+
+# Python 缓存
+__pycache__/
+*.pyc

@@ -1,5 +1,32 @@
 # Mosaic：实施与验证记录
 
+## WPF Shell 高对比度标题栏、导航本地化与字典泄漏（WIN-SHELL，2026-12-09）
+
+### 根因位置
+
+- **高对比度标题栏残留**：`src/Mosaic.Shell.Wpf/MosaicWindowChrome.cs` 的 `Apply` 开头（复核基线 `5b2c0d0` 前约 `:94-97`）有 `if (MosaicThemeManager.Current == MosaicThemeVariant.HighContrast) return;`。切到高对比度时直接返回，没有把 HWND 上的 `DWMWA_USE_IMMERSIVE_DARK_MODE` 写回 0，于是从深色主题切来时会残留深色标题栏，系统高对比度配色被覆盖。判定依据也不是应用内主题：`SystemParameters.HighContrast` 才是系统级开关，原来完全没读它。
+- **导航缺页提示写死中文**：`src/Mosaic.Shell.Wpf/NavigationService.cs` 的 `NavigateAsync` 里 `await dialogs.ShowErrorAsync("该页面暂不可用。")`，`ui.language` 切英文后该提示仍是中文。
+- **owner 名不稳定 + 字典工厂泄漏**：`NavigationService` 用 `shell-navigation-{Interlocked.Increment(ref _ownerSeed)}` 每个实例注册一个新 owner，违反 `docs/plugins/ui-spec.md:220`（owner 必须是稳定模块标识）；而 `src/Mosaic.Presentation.Wpf/MosaicLocalizationManager.cs` 的 `Register`（`:33-47`）写入 `Factories[owner]`，`OwnerRegistration.Dispose`（`:126-138`）只删 `Owners` 不删 `Factories`，于是每建一个 `ShellWindow` 就永久留一条工厂，`SetLanguage` 还会继续调用已注销 owner 的工厂重建字典。
+- **测试污染全局跟随系统状态**：`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 的 `Shell_setting_values_drive_the_active_theme_and_language` 在 `finally` 用 `MosaicThemeManager.Apply(resources, previousTheme)` 复原，`Apply` 会把 `_followSystem` 永久置 `false`，同进程后续用例不再跟随系统明暗。
+
+### 改动位置
+
+- `src/Mosaic.Shell.Wpf/MosaicWindowChrome.cs:129,149-154`：删除高对比度 early-return，改由 `ResolveDarkTitleBar(SystemParameters.HighContrast, MosaicThemeManager.Current)` 返回 `!systemHighContrast && variant == Dark ? 1 : 0`；写 0 同时清掉深色主题留下的旧标记。
+- `src/Mosaic.Shell.Wpf/Localization/zh.xaml:19`、`en.xaml:19`：新增 `Shell.Error.PageUnavailable`（中文「该页面暂不可用。」/ 英文 "This page isn't available right now."），两字典键集一致（16/16）。
+- `src/Mosaic.Shell.Wpf/NavigationService.cs:5-20`：删除 `NavigationLocalization` 类与 `MosaicLocalizationManager.Register` 调用，改为 `private const string PageUnavailableKey` + `ShellLocalization.Localize(PageUnavailableKey, "该页面暂不可用。")`，文案统一由 `ShellViewModel` 以稳定 owner `"shell"` 注册的 `Localization/{zh,en}.xaml` 提供。
+- `src/Mosaic.Presentation.Wpf/MosaicLocalizationManager.cs`：新增 `Tokens` 表（`:18`）；`Register`（`:35-53`）为每次注册生成令牌；`OwnerRegistration.Dispose`（`:139-174`）仅在令牌仍为当前登记时清 `Tokens`/`Factories`/`Owners`，并把 `MergedDictionaries.Remove` 编组到 UI 线程；`SetLanguage`（`:55-75`）与 `ApplyOwner`（`:107-126`）只挂当前登记的字典，避免延迟回调把已注销字典加回资源。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：`Shell_setting_values_drive_the_active_theme_and_language` 的 `finally` 改用 `MosaicThemeManager.Attach(resources)` 复原跟随系统状态；新增 `Shell_localization_dictionaries_have_matching_keys`（`:2153-2172`，比对 zh/en 键集并要求包含 `Shell.Error.PageUnavailable`）、`Disposed_localization_owner_is_not_rebuilt_on_language_change`（`:2174-2200`，注销后切语言不再调用该 owner 的工厂、`TryFindResource` 取不到该键）。
+
+### 验收命令与结果
+
+- `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` → 总计 219，成功 219，失败 0（21.9s）。
+- `dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release` → 0 警告 0 错误；随后 `dotnet test tests/Mosaic.Architecture.Tests -c Release` → 5/5（公开 API 基线 `build/public-api.txt` 未变）。
+- 未改同步协议、服务端接口与数据库 schema；无数据迁移或配置迁移。
+
+### 回滚
+
+`git revert <本次提交>`。该提交只动上述 6 个文件、无数据/配置迁移；回滚后 `PresentationTests` 仍可全绿（新增用例随之移除）。实机桌面证据若需复现：`python scripts/qa/capture_shell_acceptance.py --data-root "%LOCALAPPDATA%\\Mosaic" --database "E:/apps/Mosaic/Data/mosaic.sqlite" --system-high-contrast "HighContrast:Chinese" --switch-in-place`（脚本用 PrintWindow 截图并从 DWM 读 `DWMWA_USE_IMMERSIVE_DARK_MODE`）。
+
 ## 桌面任务附件同步缩水修复（N36，2026-12-08，0.19.28 已修复）
 
 ### 根因位置

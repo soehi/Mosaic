@@ -16,4 +16,5 @@
     <sys:String x:Key="Shell.Dialog.Unsaved.Message">The current edit has not been saved.&#x0a;&#x0a;Yes: save and leave&#x0a;No: discard changes&#x0a;Cancel: continue editing</sys:String>
     <sys:String x:Key="Shell.Error.PageLoad">The page could not load. Restart the app.</sys:String>
     <sys:String x:Key="Shell.Error.PageClose">The page did not close completely. Restart the app.</sys:String>
+    <sys:String x:Key="Shell.Error.PageUnavailable">This page isn't available right now.</sys:String>
 </ResourceDictionary>

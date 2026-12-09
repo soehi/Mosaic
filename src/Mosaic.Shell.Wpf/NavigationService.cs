@@ -1,4 +1,3 @@
-using System.Windows;
 using Mosaic.Presentation.Contracts;
 using Mosaic.Presentation.Wpf;
 
@@ -6,15 +5,10 @@ namespace Mosaic.Shell.Wpf;
 
 internal sealed class NavigationService(ContributionRegistry registry, IUserDialogService dialogs) : IAsyncDisposable
 {
-    // 导航自身的提示文案随 ui.language 切换。Shell 已把「shell」字典交给
-    // MosaicLocalizationManager 管，但导航错误不属于任何模块的贡献字典，所以在这里用同一套
-    // 机制（Register + 语言工厂）挂一个 Shell 自己的字典，参考 FloatingWindows/Presence 的做法。
-    // 每个实例用独立 owner，避免互相注册时把对方的字典移除。
-    private static int _ownerSeed;
-    private readonly IDisposable _localization =
-        MosaicLocalizationManager.Register(
-            $"shell-navigation-{Interlocked.Increment(ref _ownerSeed)}",
-            NavigationLocalization.Dictionary);
+    // 导航提示文案由 ShellViewModel 以稳定的「shell」owner 注册的 Localization/{zh,en}.xaml
+    // 提供，导航服务不再自行注册 owner：模块标识必须稳定且唯一（ui-spec.md:220），
+    // 每实例递增的 owner 会让同一个 Shell 累积多份字典。
+    private const string PageUnavailableKey = "Shell.Error.PageUnavailable";
 
     internal ViewPage? Current { get; private set; }
     internal string? CurrentViewId { get; private set; }
@@ -25,7 +19,7 @@ internal sealed class NavigationService(ContributionRegistry registry, IUserDial
         if (factory is null)
         {
             await dialogs.ShowErrorAsync(
-                ShellLocalization.Localize(NavigationLocalization.PageUnavailableKey, "该页面暂不可用。"));
+                ShellLocalization.Localize(PageUnavailableKey, "该页面暂不可用。"));
             return false;
         }
         if (Current is not null && !await Current.Controller.CanLeaveAsync()) return false;
@@ -45,23 +39,5 @@ internal sealed class NavigationService(ContributionRegistry registry, IUserDial
         CurrentViewId = null;
         return current is null ? ValueTask.CompletedTask : current.Controller.DisposeAsync();
     }
-    public async ValueTask DisposeAsync()
-    {
-        _localization.Dispose();
-        await ReleaseCurrentAsync();
-    }
-}
-
-internal static class NavigationLocalization
-{
-    internal const string PageUnavailableKey = "Shell.Error.PageUnavailable";
-
-    internal static ResourceDictionary Dictionary(MosaicLanguage language)
-    {
-        var english = language == MosaicLanguage.English;
-        return new ResourceDictionary
-        {
-            [PageUnavailableKey] = english ? "This page isn't available right now." : "该页面暂不可用。"
-        };
-    }
+    public ValueTask DisposeAsync() => ReleaseCurrentAsync();
 }
