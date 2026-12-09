@@ -622,7 +622,7 @@
       "id": "WIN-AUTH",
       "title": "桌面账户与备份",
       "type": "task",
-      "status": "todo",
+      "status": "review",
       "goal": "先显示本地账户，再静默更新会话和备份。",
       "contract": "自动刷新不占用页面提示。签出或换账号后丢弃旧响应。手动刷新保留错误反馈。",
       "files": [
@@ -642,7 +642,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；限制网络速度，打开账户与备份并复测账号切换。",
       "commit": "",
-      "note": "派执行·WIN-AUTH-r2（sonnet），第 2 轮：C1 撤销响应护栏、C2 手动刷新摘要护栏、C3 换号清提示、C4 RevokeSessionCommand 走 GuardAsync。基准 d29123a。；2026-12-09 执行代理按操作者要求停止（未交付），回到 todo 等待重派。"
+      "note": "派复核·WIN-AUTH-r2（opus）基准 a5190fb 交付 a712bf9"
     },
     {
       "id": "WIN-ACCOUNT-NAV",
