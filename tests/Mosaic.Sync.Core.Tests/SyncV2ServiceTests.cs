@@ -734,6 +734,145 @@ public sealed class SyncV2ServiceTests
         Assert.Equal(2, (await service.GetStatusAsync()).Value.ConflictCount);
     }
 
+    // ── WIN-SYNC P1-a：409 sync.conflict 落表（epoch/期望/实际）并按 N19 的重建路径收敛，不再只计数 ──
+    [Fact]
+    public async Task Sync_conflict_records_epoch_expected_actual_and_converges_after_one_rebuild()
+    {
+        using var serverTask = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"离线任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            CommandErrors = new(new[] { new OperationError("sync.conflict", "同步冲突。") }),
+            // 服务端当前项：该键已推进到 revision 2。
+            ItemResult = OperationResult<SyncItemResponse>.Success(new SyncItemResponse(
+                new SyncAuthoritative("task", "task." + Id, 2, false, serverTask.RootElement.Clone(), [], 2), "epoch")),
+            Snapshot = new("s2", 1, "epoch", "7", "2", [new("task", "task." + Id, 2, false, serverTask.RootElement.Clone(), [], 2)], []),
+        };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        // 先落可诊断冲突行（不消费队列项），再重建快照并按新基准重发一次；随后照常 pull。
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:snapshot:push:pull", string.Join(':', transport.Calls));
+        var recorded = Assert.Single(store.Quarantined);
+        Assert.Equal("sync-conflict:" + transport.Commands[0].ClientOperationId, recorded.OperationId);
+        Assert.Equal("task." + Id, recorded.Key);
+        var reason = Assert.Single(store.QuarantineReasons);
+        Assert.Contains("期望基准 0", reason);
+        Assert.Contains("服务端当前 2", reason);
+        Assert.Contains("epoch", reason);
+        // 重发使用重建后的服务端基线；队列项被正常消费。
+        Assert.Equal(2, transport.Commands.Count);
+        Assert.Equal(0, transport.Commands[0].BaseServerRevision);
+        Assert.Equal(2, transport.Commands[1].BaseServerRevision);
+        Assert.Equal(1, result.Value.Pushed);
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal("7", transport.LastPullAfter);
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+
+        // 第二轮不再重发原命令：队列已清空，只剩 pull。
+        transport.Calls.Clear();
+        Assert.True((await service.SynchronizeAsync()).IsSuccess);
+        Assert.Equal("pull", string.Join(':', transport.Calls));
+    }
+
+    [Fact]
+    public async Task Sync_conflict_persisting_after_the_rebuild_becomes_terminal_and_the_round_still_pulls()
+    {
+        using var serverTask = JsonDocument.Parse("{\"id\":\"" + Id + "\",\"title\":\"离线任务\",\"notes\":\"\",\"isCompleted\":false,\"createdAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"updatedAtUtc\":\"2025-01-01T00:00:00.0000000Z\",\"revision\":1,\"completedAtUtc\":null,\"archivedAtUtc\":null,\"restoredAtUtc\":null}");
+        var store = new Store(); await store.AddAsync();
+        var transport = new Transport
+        {
+            CommandErrors = new(new[] { new OperationError("sync.conflict", "同步冲突。"), new OperationError("sync.conflict", "重建后仍冲突。") }),
+            ItemResult = OperationResult<SyncItemResponse>.Success(new SyncItemResponse(
+                new SyncAuthoritative("task", "task." + Id, 2, false, serverTask.RootElement.Clone(), [], 2), "epoch")),
+            Snapshot = new("s2", 1, "epoch", "7", "2", [new("task", "task." + Id, 2, false, serverTask.RootElement.Clone(), [], 2)], []),
+        };
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        // 重建后重发仍冲突：转为可见终止冲突并继续本轮 pull，不整轮失败。
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("push:snapshot:push:pull", string.Join(':', transport.Calls));
+        Assert.Equal(2, store.Quarantined.Count);
+        Assert.Contains(store.Quarantined, item => item.OperationId.StartsWith("sync-conflict:", StringComparison.Ordinal));
+        Assert.Contains("sync.conflict", store.QuarantineReasons.Last());
+        Assert.Contains("仍未解决", store.QuarantineReasons.Last());
+        Assert.Empty((await store.Pending()).Value);
+        Assert.Equal(0, result.Value.Pushed);
+        Assert.Equal(2, (await service.GetStatusAsync()).Value.ConflictCount);
+
+        // 第二轮同样不再重发原命令。
+        transport.Calls.Clear();
+        Assert.True((await service.SynchronizeAsync()).IsSuccess);
+        Assert.Equal("pull", string.Join(':', transport.Calls));
+    }
+
+    // ── WIN-SYNC P1-b：恢复与在途同步轮次串行，过期 pull 不得覆盖恢复的 epoch/cursor ──
+    [Fact]
+    public async Task Restore_waits_for_the_running_round_and_the_stale_pull_cannot_overwrite_the_restored_cursor()
+    {
+        var store = new Store();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new Transport
+        {
+            Snapshot = new("s2", 1, "epoch", "9", "2", [], []),
+            BeforePull = () => gate.Task,
+        };
+        var service = Create(store, transport);
+
+        var sync = service.SynchronizeAsync();
+        await WaitUntilAsync(() => transport.Pulls >= 1, "同步轮次应先进入 pull 请求");
+
+        var restore = service.DownloadAndReplaceAsync();
+        await Task.Delay(150);
+        // 恢复必须排队等本轮同步收手：在途 pull 期间不得提交快照坐标，也不得改写游标。
+        Assert.False(restore.IsCompleted);
+        Assert.Equal(0, store.ReplaceCalls);
+        Assert.Equal(0, store.Cursor);
+        Assert.Equal("pull", string.Join(':', transport.Calls));
+
+        gate.SetResult();
+        Assert.True((await sync).IsSuccess);
+        var restored = await restore;
+        Assert.True(restored.IsSuccess, restored.Error?.Message);
+        // 过期 pull 用旧游标 0 落盘只能发生在恢复之前；最终坐标必须是恢复的 9。
+        Assert.Equal(9, store.Cursor);
+        Assert.Equal("pull:snapshot", string.Join(':', transport.Calls));
+    }
+
+    // ── WIN-SYNC P1-c：换号后旧账号的冻结项不得整轮阻塞，按受控废弃落表且后续命令照常推送 ──
+    [Fact]
+    public async Task Cross_account_frozen_item_is_disposed_visibly_and_later_commands_still_push()
+    {
+        var otherId = Guid.Parse("cccccccc-0000-0000-0000-cccccccccccc");
+        var store = new Store();
+        await store.AddAsync(Id, "旧账号任务", 1);
+        await store.AddAsync(otherId, "新账号任务", 2);
+        // 冻结命令绑定的是换号前的账号；当前 Auth 的账号是另一台服务器上的随机账户。
+        await store.FreezePendingCommandAsync("op-1", "{\"protocol\":2}", "https://old.example/\n00000000-0000-0000-0000-000000000001");
+        var transport = new Transport();
+        var service = Create(store, transport);
+
+        var result = await service.SynchronizeAsync();
+
+        // 旧账号冻结项不再以上一账号上下文重发，也不阻塞同轮后续命令。
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var command = Assert.Single(transport.Commands);
+        Assert.Equal("task." + otherId, command.Key);
+        Assert.Equal(1, result.Value.Pushed);
+        Assert.Equal("push:pull", string.Join(':', transport.Calls));
+        // 受控废弃：可见冲突行指明账号归属，队列项移出，本地任务投影保留。
+        var disposed = Assert.Single(store.Quarantined);
+        Assert.Equal("task." + Id, disposed.Key);
+        Assert.Contains("其他账号", Assert.Single(store.QuarantineReasons));
+        Assert.DoesNotContain((await store.Pending()).Value, item => item.Key == "task." + Id);
+        Assert.Contains((await store.ListItemsAsync()).Value, record => record.Task.Id == Id && !record.Deleted);
+        Assert.Equal(1, (await service.GetStatusAsync()).Value.ConflictCount);
+    }
+
     // ── N12 契约2：不可重试的服务端拒绝转为终止冲突并继续后续队列项 ──────────────
     [Fact]
     public async Task Terminal_server_rejection_is_quarantined_and_later_commands_are_still_pushed()
@@ -1235,6 +1374,16 @@ public sealed class SyncV2ServiceTests
         var service = constructor.Invoke([auth, transport, store, TimeProvider.System, null, null, null, fakeTasks]);
         return new SyncService(service);
     }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, string because)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline) Assert.Fail("等待超时：" + because);
+            await Task.Delay(10);
+        }
+    }
     private sealed class FakeTaskTransfer : ITaskTransferApi
     {
         public List<TaskItemDto> Tasks { get; } = [];
@@ -1370,7 +1519,16 @@ public sealed class SyncV2ServiceTests
             File.Move(part, destinationPath, overwrite: true);
             return OperationResult.Success();
         }
-        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) { Pulls++; Calls.Add("pull"); LastPullAfter = after; return PullError is null ? Result(new SyncPage(PullItems, PullNextCursor ?? long.Parse(after), false, 0, epoch)) : Task.FromResult(OperationResult<SyncPage>.Failure(PullError)); }
+        public Task<OperationResult<SyncPage>> PullAsync(ServerEndpoint e, string t, string d, string after, string epoch, int limit, CancellationToken c = default) => PullCoreAsync(after, epoch, c);
+        /// <summary>进入 pull 请求时的挂起钩子：用于断言恢复与在途同步轮次的串行关系。</summary>
+        public Func<Task>? BeforePull { get; set; }
+        private async Task<OperationResult<SyncPage>> PullCoreAsync(string after, string epoch, CancellationToken c)
+        {
+            Pulls++; Calls.Add("pull"); LastPullAfter = after;
+            if (BeforePull is { } hook) await hook();
+            if (PullError is { } error) return OperationResult<SyncPage>.Failure(error);
+            return OperationResult<SyncPage>.Success(new SyncPage(PullItems, PullNextCursor ?? long.Parse(after), false, 0, epoch));
+        }
         /// <summary>非空时 CreateSnapshotAsync 返回该错误（模拟重建快照时网络/服务端不可用）。</summary>
         public OperationError? SnapshotError;
         public Task<OperationResult<SyncSnapshot>> CreateSnapshotAsync(ServerEndpoint e, string t, string d, CancellationToken c = default)

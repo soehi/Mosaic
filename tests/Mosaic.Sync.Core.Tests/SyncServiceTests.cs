@@ -365,6 +365,29 @@ public sealed class SyncServiceTests
         Assert.Equal(2, result.Value.AttachmentCount);
     }
 
+    // ── WIN-SYNC P1-d：增量拉取不得复活本地已删除（墓碑）的任务 ──
+    [Fact]
+    public async Task Pull_cannot_revive_a_locally_deleted_task_with_an_older_live_change()
+    {
+        var fixture = await new Fixture().StartAsync();
+        fixture.Store.Epoch = "epoch";
+        // 本地墓碑：任务已删除，服务端版本停在 5。
+        fixture.Store.Records.Add(new(MakeTask(TaskId, "已删除任务", 5), true, 5, null, []));
+        // 增量页带回同一任务的旧版本存活变更（revision 4 < 墓碑 5）。
+        fixture.Transport.PullPage = new([Item(MakeTask(TaskId, "旧版本任务", 4))], 6, false, 0, "epoch");
+
+        var result = await fixture.Api.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        // 变更被丢弃：任务仍为墓碑，未被复活。
+        var record = Assert.Single(fixture.Store.Records);
+        Assert.True(record.Deleted);
+        Assert.Equal(5, record.ServerRevision);
+        Assert.Equal(0, result.Value.Pulled);
+        // 丢弃不阻塞游标：整页游标照常落盘。
+        Assert.Equal(6, fixture.Store.Cursor);
+    }
+
     [Fact]
     public async Task Signing_out_is_reflected_in_sync_state_and_notifies_listeners()
     {

@@ -65,7 +65,7 @@ internal sealed class SyncSettingsSource(SyncOptions options, Action? onTimingCh
             SettingValueKind.Boolean, true, null, null, null, SettingsGroup.StorageSystem, SettingCategory.Normal,
             SettingApplyMode.Immediate, SettingPersistence.UserSettings,
             DisplayNameKey: "Settings.Setting.SyncIncludeAttachments", DescriptionKey: "Settings.Setting.SyncIncludeAttachments.Description"),
-        new(AutoSyncEnabled, "sync-core", "自动备份", "保持登录时按下面的间隔自动上传任务与用户设置；自动备份只上传、不下载，也不镜像附件。关闭后只能从账户页手动备份。",
+        new(AutoSyncEnabled, "sync-core", "自动备份", "保持登录时在任务变更后及每间隔自动上传本机任务并拉取远端变更，缺失的附件字节随之下载；用户设置不在自动上传范围内。关闭后自动上传与拉取都会停止，只能从账户页手动同步。",
             SettingValueKind.Boolean, true, null, null, null, SettingsGroup.StorageSystem, SettingCategory.Normal,
             SettingApplyMode.Immediate, SettingPersistence.UserSettings,
             DisplayNameKey: "Settings.Setting.SyncAutoEnabled", DescriptionKey: "Settings.Setting.SyncAutoEnabled.Description"),

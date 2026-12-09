@@ -25,6 +25,8 @@ internal sealed class SyncService(
     private const string OrphanPendingCode = "sync.orphan_pending";
     /// <summary>基准失效码（服务端 V2State/V2CommandExecutor 的 409）：本地 baseServerRevision 已不可用，必须重建快照后重试。</summary>
     private const string EpochFloorMismatchCode = "sync.epoch_floor_mismatch";
+    /// <summary>命令级同步冲突码（服务端 V2CommandExecutor 的 409 sync.conflict）：本地基准与服务端真实版本不一致，同样按重建快照收敛。</summary>
+    private const string SyncConflictCode = "sync.conflict";
     /// <summary>迁移冲突码（服务端 V2CommandExecutor 的 409）：该键仍是待确认的迁移候选，服务端拒绝一切命令。</summary>
     private const string MigrationConflictCode = "sync.migration_conflict";
     /// <summary>附件快照冲突码：可恢复，必须先按服务端当前附件重建基线再重试一次。</summary>
@@ -67,44 +69,54 @@ internal sealed class SyncService(
     public Task<OperationResult<SyncRunSummary>> UploadTasksAsync(CancellationToken token = default) => RunAsync(true, token);
     public async Task<OperationResult<RestoreSummary>> DownloadAndReplaceAsync(CancellationToken token = default)
     {
-        if (auth.State.Status != AuthStatus.SignedIn || auth.State.Server is null)
-            return OperationResult<RestoreSummary>.Failure(new(SyncErrorCodes.NotSignedIn, "请先登录账号。"));
-        var access = await auth.GetAccessTokenAsync(token).ConfigureAwait(false);
-        if (!access.IsSuccess) return OperationResult<RestoreSummary>.Failure(access.Error!);
-        var snapshot = await transport.CreateSnapshotAsync(new(auth.State.Server), access.Value, DeviceId, token).ConfigureAwait(false);
-        if (!snapshot.IsSuccess) return OperationResult<RestoreSummary>.Failure(snapshot.Error!);
-        // 写库前整包校验（snapshotId/epoch/每条 key·revision·payload）：不满足时本地数据一点都不动，
-        // “当前 epoch”取服务端 capabilities 的 epoch，而不是本地可能过期的 sync_meta。
-        var capabilities = await transport.CapabilitiesAsync(new(auth.State.Server), access.Value, token).ConfigureAwait(false);
-        if (!capabilities.IsSuccess) return OperationResult<RestoreSummary>.Failure(capabilities.Error!);
-        var validated = ValidateSnapshotForRestore(snapshot.Value, capabilities.Value.Epoch);
-        if (!validated.IsSuccess) return OperationResult<RestoreSummary>.Failure(validated.Error!);
-        var records = Records(snapshot.Value.Items);
-        if (!records.IsSuccess) return OperationResult<RestoreSummary>.Failure(records.Error!);
-        // 快照的 epoch 与 cursor 是同一对坐标：恢复后必须一起落库，否则下一次 pull 会从 0 开始并反复触发整包重建。
-        if (!TryParseCursor(snapshot.Value.Cursor, out var snapshotCursor))
-            return OperationResult<RestoreSummary>.Failure(new(SyncErrorCodes.SnapshotInvalid, "服务器快照游标无效。"));
-        var settingsOperation = snapshot.Value.Settings is null ? null
-            : new SettingsRestoreOperation(snapshot.Value.SnapshotId, snapshot.Value.Settings);
-        if (settingsOperation is not null)
+        // 恢复写 epoch/cursor 与同步循环共用同一把互斥锁：恢复期间到达的同步轮次排队等待，
+        // 不得与恢复交叉写坐标；否则在途 pull 用旧游标落盘会覆盖刚恢复的 epoch/cursor。
+        await _mutex.WaitAsync(token).ConfigureAwait(false);
+        try
         {
-            if (settings is null || settingsRestore is null || settingsValidator is null)
-                return OperationResult<RestoreSummary>.Failure(new(SyncErrorCodes.SettingsInvalid, "设置恢复事务不可用，旧数据未修改。"));
-            var prepared = await settingsRestore.PrepareAsync(settingsOperation, settings, settingsValidator, token).ConfigureAwait(false);
-            if (!prepared.IsSuccess) return OperationResult<RestoreSummary>.Failure(prepared.Error!);
-            settingsOperation = prepared.Value;
+            if (auth.State.Status != AuthStatus.SignedIn || auth.State.Server is null)
+                return OperationResult<RestoreSummary>.Failure(new(SyncErrorCodes.NotSignedIn, "请先登录账号。"));
+            var access = await auth.GetAccessTokenAsync(token).ConfigureAwait(false);
+            if (!access.IsSuccess) return OperationResult<RestoreSummary>.Failure(access.Error!);
+            var snapshot = await transport.CreateSnapshotAsync(new(auth.State.Server), access.Value, DeviceId, token).ConfigureAwait(false);
+            if (!snapshot.IsSuccess) return OperationResult<RestoreSummary>.Failure(snapshot.Error!);
+            // 写库前整包校验（snapshotId/epoch/每条 key·revision·payload）：不满足时本地数据一点都不动，
+            // “当前 epoch”取服务端 capabilities 的 epoch，而不是本地可能过期的 sync_meta。
+            var capabilities = await transport.CapabilitiesAsync(new(auth.State.Server), access.Value, token).ConfigureAwait(false);
+            if (!capabilities.IsSuccess) return OperationResult<RestoreSummary>.Failure(capabilities.Error!);
+            var validated = ValidateSnapshotForRestore(snapshot.Value, capabilities.Value.Epoch);
+            if (!validated.IsSuccess) return OperationResult<RestoreSummary>.Failure(validated.Error!);
+            var records = Records(snapshot.Value.Items);
+            if (!records.IsSuccess) return OperationResult<RestoreSummary>.Failure(records.Error!);
+            // 快照的 epoch 与 cursor 是同一对坐标：恢复后必须一起落库，否则下一次 pull 会从 0 开始并反复触发整包重建。
+            if (!TryParseCursor(snapshot.Value.Cursor, out var snapshotCursor))
+                return OperationResult<RestoreSummary>.Failure(new(SyncErrorCodes.SnapshotInvalid, "服务器快照游标无效。"));
+            var settingsOperation = snapshot.Value.Settings is null ? null
+                : new SettingsRestoreOperation(snapshot.Value.SnapshotId, snapshot.Value.Settings);
+            if (settingsOperation is not null)
+            {
+                if (settings is null || settingsRestore is null || settingsValidator is null)
+                    return OperationResult<RestoreSummary>.Failure(new(SyncErrorCodes.SettingsInvalid, "设置恢复事务不可用，旧数据未修改。"));
+                var prepared = await settingsRestore.PrepareAsync(settingsOperation, settings, settingsValidator, token).ConfigureAwait(false);
+                if (!prepared.IsSuccess) return OperationResult<RestoreSummary>.Failure(prepared.Error!);
+                settingsOperation = prepared.Value;
+            }
+            var staged = await store.PrepareRestoreAsync(records.Value, snapshot.Value.Epoch, snapshotCursor, token).ConfigureAwait(false);
+            if (!staged.IsSuccess)
+            {
+                if (settingsOperation is not null) await settingsRestore!.RollbackAsync(token).ConfigureAwait(false);
+                return OperationResult<RestoreSummary>.Failure(staged.Error!);
+            }
+            var committed = await store.CommitRestoreAsync(records.Value, snapshot.Value.Epoch, snapshotCursor, settingsOperation, settingsRestore, token).ConfigureAwait(false);
+            if (!committed.IsSuccess) return OperationResult<RestoreSummary>.Failure(committed.Error!);
+            var summary = new RestoreSummary(records.Value.Count, settingsOperation?.Values.Count ?? 0, snapshot.Value.Attachments.Count);
+            State = State with { LastRestore = summary }; StateChanged?.Invoke(this, EventArgs.Empty);
+            return OperationResult<RestoreSummary>.Success(summary);
         }
-        var staged = await store.PrepareRestoreAsync(records.Value, snapshot.Value.Epoch, snapshotCursor, token).ConfigureAwait(false);
-        if (!staged.IsSuccess)
+        finally
         {
-            if (settingsOperation is not null) await settingsRestore!.RollbackAsync(token).ConfigureAwait(false);
-            return OperationResult<RestoreSummary>.Failure(staged.Error!);
+            _mutex.Release();
         }
-        var committed = await store.CommitRestoreAsync(records.Value, snapshot.Value.Epoch, snapshotCursor, settingsOperation, settingsRestore, token).ConfigureAwait(false);
-        if (!committed.IsSuccess) return OperationResult<RestoreSummary>.Failure(committed.Error!);
-        var summary = new RestoreSummary(records.Value.Count, settingsOperation?.Values.Count ?? 0, snapshot.Value.Attachments.Count);
-        State = State with { LastRestore = summary }; StateChanged?.Invoke(this, EventArgs.Empty);
-        return OperationResult<RestoreSummary>.Success(summary);
     }
     public Task<OperationResult<SyncStatus>> GetStatusAsync(CancellationToken token = default) => Task.FromResult(OperationResult<SyncStatus>.Success(_status));
 
@@ -140,6 +152,18 @@ internal sealed class SyncService(
             foreach (var item in pending.Value.ToArray())
             {
                 if (conflicted.Contains(item.Key)) continue;
+                // 冻结命令绑定创建时的账号（换号前预渲染的命令体）。换号后它无法再以当前账号上下文
+                // 上传：按受控废弃落表——写可见冲突行并移出 outbox（本地任务投影保留，可在新账号下
+                // 重新编辑上传），不整轮 Failed 阻塞后续队列项。store 不支持隔离时维持整轮停止，避免无声滞留。
+                if (item.FrozenCommandJson is not null && item.FrozenAccount != account)
+                {
+                    var disposed = await StopConflictedKeyAsync(item,
+                        $"冻结命令属于其他账号（{item.FrozenAccount ?? "未知"}），当前账号 {account} 不再上传；队列项 {item.Key} 已移出，本地任务数据保留。", token).ConfigureAwait(false);
+                    if (!disposed.IsSuccess) return Failed<SyncRunSummary>(disposed.Error!);
+                    if (!disposed.Value) return Failed<SyncRunSummary>(AccountChanged);
+                    _retry.Remove(item.Key);
+                    continue;
+                }
                 // 退避窗口内跳过该项：保持重试、不删除本地数据；不同 key 的后续项仍可继续推进。
                 // 载荷已变化（用户再次编辑了同一任务）说明这是新命令而不是同一条命令的重试，不受退避限制。
                 if (_retry.TryGetValue(item.Key, out var retryState) && retryState.Payload == item.PayloadJson
@@ -250,12 +274,18 @@ internal sealed class SyncService(
                     }
                     result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
                 }
-                // 基准失效（409 sync.epoch_floor_mismatch）：服务端 floor/cursor 已推进（恢复、服务端重建 epoch
-                // 或本地基线落后）。按既有能力重建快照（store 负责保留 outbox），再按新基线重建同一条命令并
-                // 重试一次；不得整轮 Failed 并跳过 pull。重建成功但重试仍失效时转为可见终止冲突，避免每轮重复重建。
-                if (!result.IsSuccess && result.Error!.Code == EpochFloorMismatchCode)
+                // 基准失效（409 sync.epoch_floor_mismatch）与命令级同步冲突（409 sync.conflict）：前者是服务端
+                // floor/cursor 已推进（恢复或服务端重建 epoch），后者是本地 baseServerRevision 与服务端真实版本
+                // 不一致。同步冲突先按键落表（epoch/期望/实际可诊断），两者再走同一条收敛路径：重建快照 →
+                // 按新基线重建同一条命令 → 重发一次；不得整轮 Failed 并跳过 pull。重发仍失效时转为可见终止冲突。
+                if (!result.IsSuccess && IsRebasableConflict(result.Error!))
                 {
                     var operationId = command.Value.ClientOperationId;
+                    if (result.Error!.Code == SyncConflictCode)
+                    {
+                        var recorded = await RecordSyncConflictAsync(item, command.Value, endpoint, access.Value, token).ConfigureAwait(false);
+                        if (!recorded.IsSuccess) return Failed<SyncRunSummary>(recorded.Error!);
+                    }
                     var rebased = await RebuildFromSnapshotAsync(endpoint, access.Value,
                         snapshot => store.ReplaceSnapshotAsync(snapshot.Records, snapshot.Epoch, snapshot.Cursor, token), token).ConfigureAwait(false);
                     if (!rebased.IsSuccess)
@@ -274,7 +304,7 @@ internal sealed class SyncService(
                         if (rebuildError.Code == OrphanPendingCode || IsTerminalRejection(rebuildError))
                         {
                             var rebuildStopped = await StopConflictedKeyAsync(item with { OperationId = operationId },
-                                $"基准失效（{EpochFloorMismatchCode}）重建命令失败（{rebuildError.Code}）：{rebuildError.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                                $"推送被拒（{result.Error!.Code}）后重建命令失败（{rebuildError.Code}）：{rebuildError.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
                             if (!rebuildStopped.IsSuccess) return Failed<SyncRunSummary>(rebuildStopped.Error!);
                             if (rebuildStopped.Value) { _retry.Remove(item.Key); continue; }
                             // store 不支持隔离：保留队列项按可重试失败退避，本轮仍继续 pull。
@@ -287,12 +317,12 @@ internal sealed class SyncService(
                     command = rebuiltCommand;
                     if (!SameAccount(identity)) return Failed<SyncRunSummary>(AccountChanged);
                     result = await transport.SendCommandAsync(endpoint, access.Value, DeviceId, command.Value, token).ConfigureAwait(false);
-                    if (!result.IsSuccess && result.Error!.Code == EpochFloorMismatchCode)
+                    if (!result.IsSuccess && IsRebasableConflict(result.Error!))
                     {
                         // 重建快照并重试一次仍失效：本地基线无法由服务端快照收敛（例如待发任务在服务端已不存在）。
                         // 转为终止冲突（保留可诊断载荷）并继续本轮其余项与 pull，不整轮失败。
                         var unresolved = await StopConflictedKeyAsync(item with { OperationId = command.Value.ClientOperationId },
-                            $"基准失效（{EpochFloorMismatchCode}）在重建快照并重试一次后仍未解决：{result.Error!.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
+                            $"推送被拒（{result.Error!.Code}）在重建快照并重试一次后仍未解决：{result.Error!.Message}；队列项 {item.Key} 转为终止冲突。", token).ConfigureAwait(false);
                         if (!unresolved.IsSuccess) return Failed<SyncRunSummary>(unresolved.Error!);
                         if (unresolved.Value) { _retry.Remove(item.Key); continue; }
                         var unresolvedBumped = await RecordRetryableFailureAsync(item, command.Value.ClientOperationId, token).ConfigureAwait(false);
@@ -515,9 +545,14 @@ internal sealed class SyncService(
                         return Failed<SyncRunSummary>(new(SyncErrorCodes.CursorReset, "同步响应游标或 epoch 倒退，未应用。"));
                     var pageRecords = Records(page.Value.Items);
                     if (!pageRecords.IsSuccess) return Failed<SyncRunSummary>(pageRecords.Error!);
-                    var applied = await store.ApplyChangesAsync(pageRecords.Value, page.Value.NextCursor, page.Value.Epoch, page.Value.SnapshotId, token).ConfigureAwait(false);
+                    // 本地已删除（墓碑）的任务不得被增量里的存活版本变更复活：应用前按本地删除标记过滤，
+                    // 丢弃存活记录（游标照常推进，不阻塞后续页）；删除记录与仍有待发 outbox 的键交给
+                    // store 既有墓碑/冲突语义处理，不覆盖尚未送达的本地编辑。
+                    var guardedRecords = await FilterTombstoneRevivalsAsync(pageRecords.Value, pending.Value, token).ConfigureAwait(false);
+                    if (!guardedRecords.IsSuccess) return Failed<SyncRunSummary>(guardedRecords.Error!);
+                    var applied = await store.ApplyChangesAsync(guardedRecords.Value, page.Value.NextCursor, page.Value.Epoch, page.Value.SnapshotId, token).ConfigureAwait(false);
                     if (!applied.IsSuccess) return Failed<SyncRunSummary>(applied.Error!);
-                    pulled += pageRecords.Value.Count;
+                    pulled += guardedRecords.Value.Count;
                     if (!page.Value.HasMore || page.Value.Items.Count == 0) break;
                 }
             }
@@ -581,6 +616,13 @@ internal sealed class SyncService(
     }
 
     /// <summary>
+    /// 需要按服务端快照重建收敛的 409：基准失效与命令级同步冲突都说明本地 baseServerRevision
+    /// 不再可信，必须重建快照后按新基线重建同一条命令并重发一次，而不是只累计冲突计数。
+    /// </summary>
+    private static bool IsRebasableConflict(OperationError error) =>
+        error.Code is EpochFloorMismatchCode or SyncConflictCode;
+
+    /// <summary>
     /// 记录一次可重试失败：递增该项尝试次数并按既有指数退避策略（min(300s, 2^attempts)）计算下次可重试时间。
     /// store 实现可选能力 <see cref="ISyncOutboxRetry"/> 时把 attempts 写回 outbox；否则仅进程内记账。
     /// 无论哪种情况都不删除本地队列项。
@@ -638,6 +680,41 @@ internal sealed class SyncService(
     }
 
     /// <summary>
+    /// 409 sync.conflict 的可诊断落表。服务端 409 只公开错误码与消息，期望基准取本命令的
+    /// baseServerRevision，服务端当前版本与 epoch 按当前项读取（读不到时退回本地 epoch）。
+    /// 与迁移冲突同一手法用固定前缀构造冲突行主键：本行只是诊断记录，QuarantinePendingAsync
+    /// 不会删掉任何真实待发项——随后还要按重建后的快照重发同一条命令。
+    /// </summary>
+    private async Task<OperationResult> RecordSyncConflictAsync(TaskSyncPending item, SyncCommand command,
+        ServerEndpoint endpoint, string accessToken, CancellationToken token)
+    {
+        if (store is not ISyncOutboxQuarantine quarantine) return OperationResult.Success();
+        long? actual = null;
+        string? epoch = null;
+        if (TryTaskId(item.Key, out var taskId))
+        {
+            var current = await transport.GetTaskAsync(endpoint, accessToken, taskId, token).ConfigureAwait(false);
+            if (current.IsSuccess)
+            {
+                actual = current.Value.Item.ServerRevision;
+                epoch = current.Value.Epoch;
+            }
+        }
+        if (string.IsNullOrEmpty(epoch))
+        {
+            var stored = await store.GetEpochAsync(token).ConfigureAwait(false);
+            if (stored.IsSuccess) epoch = stored.Value;
+        }
+        var pending = new TaskSyncPending("sync-conflict:" + command.ClientOperationId, item.Kind, item.Key,
+            item.PayloadJson, item.BaseProofJson, item.Attempts, clock.GetUtcNow(), item.Deleted);
+        var reason = $"服务端同步冲突（{command.Key}）：期望基准 {command.BaseServerRevision}，" +
+            $"服务端当前 {actual?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "未知"}，epoch {epoch ?? "未知"}；" +
+            "已按服务端快照重建并按新基准重发。";
+        var recorded = await quarantine.QuarantinePendingAsync(pending, reason, token).ConfigureAwait(false);
+        return recorded.IsSuccess ? OperationResult.Success() : OperationResult.Failure(recorded.Error!);
+    }
+
+    /// <summary>
     /// 迁移接管冲突落本地冲突表。服务端 conflictId 不与 outbox 的 32 位十六进制 operationId 同域，
     /// 用固定前缀构造本地冲突行主键，QuarantinePendingAsync 因此不会删掉任何真实待发项；
     /// 同一 conflictId 反复写入是幂等的（INSERT OR REPLACE），冲突数不随轮次增长。
@@ -662,6 +739,35 @@ internal sealed class SyncService(
             if (!recorded.IsSuccess) return OperationResult.Failure(recorded.Error!);
         }
         return OperationResult.Success();
+    }
+
+    /// <summary>
+    /// 增量拉取应用前的墓碑守卫：本地投影已删除（墓碑）的任务收到存活版本时丢弃该记录，
+    /// 旧版本变更不得复活本地已删任务；墓碑自己的删除记录（同版本幂等或更新的删除）交给 store
+    /// 的墓碑处理。仍有待发 outbox 的键不在丢弃之列：由 store 的冲突表记录并保留尚未送达的本地编辑。
+    /// 丢弃不阻塞游标——调用方仍按 NextCursor 提交整页。
+    /// </summary>
+    private async Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> FilterTombstoneRevivalsAsync(
+        IReadOnlyList<TaskSyncRecord> records, IReadOnlyList<TaskSyncPending> pending, CancellationToken token)
+    {
+        if (records.Count == 0) return OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(records);
+        var pendingKeys = pending.Select(item => item.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var kept = new List<TaskSyncRecord>(records.Count);
+        foreach (var record in records)
+        {
+            if (!record.Deleted)
+            {
+                var key = "task." + record.Task.Id.ToString("D");
+                if (!pendingKeys.Contains(key))
+                {
+                    var local = await store.GetItemAsync(SyncItemKinds.Task, key, token).ConfigureAwait(false);
+                    if (!local.IsSuccess) return OperationResult<IReadOnlyList<TaskSyncRecord>>.Failure(local.Error!);
+                    if (local.Value is { Deleted: true }) continue;
+                }
+            }
+            kept.Add(record);
+        }
+        return OperationResult<IReadOnlyList<TaskSyncRecord>>.Success(kept);
     }
 
     /// <summary>
