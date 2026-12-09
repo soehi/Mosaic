@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Mosaic.Contracts;
 
 namespace Mosaic.Desktop.SmokeTests;
@@ -7,9 +7,16 @@ public sealed class StartupRegistrationTests
 {
     private sealed class FakeStartup : IWindowsStartupRegistration
     {
+        internal FakeStartup(bool enabled = false) => Enabled = enabled;
+
         internal List<(string Root, bool Enabled)> Calls { get; } = [];
-        public void SetEnabled(AppPaths paths, bool enabled) => Calls.Add((paths.Root, enabled));
-        public bool IsEnabled(AppPaths paths) => Calls.Count > 0 && Calls[^1].Enabled;
+        internal bool Enabled { get; private set; }
+        public void SetEnabled(AppPaths paths, bool enabled)
+        {
+            Enabled = enabled;
+            Calls.Add((paths.Root, enabled));
+        }
+        public bool IsEnabled(AppPaths paths) => Enabled;
     }
 
     private static AppPaths Paths()
@@ -20,11 +27,18 @@ public sealed class StartupRegistrationTests
         return new(root);
     }
 
-    private static AppConfiguration Configuration() => new(
-        1,
-        ["tasks-core"],
-        new Dictionary<string, string> { ["tasks.api@1"] = "tasks-core" },
-        new StorageConfiguration("sqlite", "local-app-data", "mosaic.sqlite"));
+    private static AppConfiguration Configuration(params (string Id, object? Value)[] settings)
+    {
+        var map = settings.ToDictionary(item => item.Id, item => ToJson(item.Value), StringComparer.Ordinal);
+        return new(
+            1,
+            ["tasks-core"],
+            new Dictionary<string, string> { ["tasks.api@1"] = "tasks-core" },
+            new StorageConfiguration("sqlite", "local-app-data", "mosaic.sqlite"))
+        {
+            Settings = map
+        };
+    }
 
     private static JsonElement ToJson<T>(T value) => JsonSerializer.SerializeToElement(value);
 
@@ -34,12 +48,8 @@ public sealed class StartupRegistrationTests
         var paths = Paths();
         try
         {
-            var configuration = Configuration() with
-            {
-                Settings = new Dictionary<string, JsonElement> { ["startup.runAtLogon"] = ToJson(false) }
-            };
             var startup = new FakeStartup();
-            var source = new HostSettingSource(paths, configuration, startup);
+            var source = new HostSettingSource(paths, Configuration(("startup.runAtLogon", false)), startup);
             var result = await source.PersistAsync(new Dictionary<string, object?> { ["startup.runAtLogon"] = true });
             Assert.True(result.IsSuccess);
             var call = Assert.Single(startup.Calls);
@@ -56,12 +66,8 @@ public sealed class StartupRegistrationTests
         var paths = Paths();
         try
         {
-            var configuration = Configuration() with
-            {
-                Settings = new Dictionary<string, JsonElement> { ["startup.runAtLogon"] = ToJson(false) }
-            };
             var startup = new FakeStartup();
-            var source = new HostSettingSource(paths, configuration, startup);
+            var source = new HostSettingSource(paths, Configuration(("startup.runAtLogon", false)), startup);
             await source.PersistAsync(new Dictionary<string, object?> { ["startup.runAtLogon"] = true });
             var rollback = await source.RollbackAsync();
             Assert.True(rollback.IsSuccess);
@@ -72,9 +78,94 @@ public sealed class StartupRegistrationTests
     }
 
     [Fact]
+    public void Reconcile_registers_missing_entry_when_persisted_true()
+    {
+        var paths = Paths();
+        try
+        {
+            var startup = new FakeStartup(enabled: false);
+            var source = new HostSettingSource(paths, Configuration(("startup.runAtLogon", true)), startup);
+            source.ReconcileStartupRegistration();
+            var call = Assert.Single(startup.Calls);
+            Assert.Equal(paths.Root, call.Root);
+            Assert.True(call.Enabled);
+        }
+        finally { Directory.Delete(paths.Root, true); }
+    }
+
+    [Fact]
+    public void Reconcile_leaves_matching_entry_untouched_when_persisted_true()
+    {
+        var paths = Paths();
+        try
+        {
+            var startup = new FakeStartup(enabled: true);
+            var source = new HostSettingSource(paths, Configuration(("startup.runAtLogon", true)), startup);
+            source.ReconcileStartupRegistration();
+            Assert.Empty(startup.Calls);
+        }
+        finally { Directory.Delete(paths.Root, true); }
+    }
+
+    [Fact]
+    public void Reconcile_removes_owned_entry_when_persisted_false()
+    {
+        var paths = Paths();
+        try
+        {
+            var startup = new FakeStartup(enabled: true);
+            var source = new HostSettingSource(paths, Configuration(("startup.runAtLogon", false)), startup);
+            source.ReconcileStartupRegistration();
+            var call = Assert.Single(startup.Calls);
+            Assert.False(call.Enabled);
+        }
+        finally { Directory.Delete(paths.Root, true); }
+    }
+
+    [Fact]
+    public void Reconcile_treats_absent_setting_as_disabled()
+    {
+        var paths = Paths();
+        try
+        {
+            var startup = new FakeStartup(enabled: true);
+            var source = new HostSettingSource(paths, Configuration(), startup);
+            source.ReconcileStartupRegistration();
+            var call = Assert.Single(startup.Calls);
+            Assert.False(call.Enabled);
+        }
+        finally { Directory.Delete(paths.Root, true); }
+    }
+
+    [Fact]
     public void Startup_command_quotes_paths_and_binds_nondefault_data_root()
     {
-        var registration = new WindowsStartupRegistration();
-        Assert.False(registration.IsEnabled(Paths()));
+        var paths = Paths();
+        try
+        {
+            var exe = Environment.ProcessPath ?? throw new InvalidOperationException("无法确定当前程序路径。");
+            Assert.Equal(
+                "\"" + exe + "\" --data-root \"" + Path.TrimEndingDirectorySeparator(Path.GetFullPath(paths.Root)) + "\"",
+                WindowsStartupRegistration.CommandFor(paths));
+            var defaultRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mosaic");
+            Assert.Equal("\"" + exe + "\"", WindowsStartupRegistration.CommandFor(new(defaultRoot)));
+        }
+        finally { Directory.Delete(paths.Root, true); }
+    }
+
+    [Fact]
+    public void Enabled_match_is_exact_against_command_for_this_workspace()
+    {
+        var paths = Paths();
+        try
+        {
+            var command = WindowsStartupRegistration.CommandFor(paths);
+            Assert.True(WindowsStartupRegistration.MatchesCommand(paths, command));
+            Assert.False(WindowsStartupRegistration.MatchesCommand(paths, command + " --extra"));
+            Assert.False(WindowsStartupRegistration.MatchesCommand(paths, null));
+            var defaultRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mosaic");
+            Assert.False(WindowsStartupRegistration.MatchesCommand(new(defaultRoot), command));
+        }
+        finally { Directory.Delete(paths.Root, true); }
     }
 }

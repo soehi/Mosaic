@@ -60,6 +60,13 @@ internal sealed class Bootstrapper : IAsyncDisposable
         builder.Services.AddSingleton<IDiagnosticSink, DiagnosticSink>();
         _host = builder.Build(); await _host.StartAsync();
         var diagnostics = _host.Services.GetRequiredService<IDiagnosticSink>();
+        try { hostSettings.ReconcileStartupRegistration(); }
+        catch (Exception exception)
+        {
+            // 登录项对账失败不应阻止应用启动；记录后继续，用户下次保存设置时会再次尝试。
+            var correlationId = Guid.NewGuid().ToString("N");
+            try { diagnostics.Report(correlationId, exception); } catch { }
+        }
         var context = new ModuleRuntimeContext(
             paths,
             storage,

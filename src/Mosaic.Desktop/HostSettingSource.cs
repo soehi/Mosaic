@@ -74,6 +74,20 @@ internal sealed class HostSettingSource : IHostSettingSource
         return Task.FromResult(HostConfigurationValidator.Validate(modules, providers));
     }
 
+    /// <summary>
+    /// 启动时按持久化的 startup.runAtLogon 对注册表登录项对账：开启时 Run 项缺失或命令不匹配则重建；
+    /// 关闭时交给 SetEnabled(false)，只删除本工作区写入的项。
+    /// </summary>
+    internal void ReconcileStartupRegistration()
+    {
+        if (GetValue("startup.runAtLogon") is true)
+        {
+            if (!_startup.IsEnabled(_paths)) _startup.SetEnabled(_paths, true);
+            return;
+        }
+        _startup.SetEnabled(_paths, false);
+    }
+
     public async Task<OperationResult> PersistAsync(
         IReadOnlyDictionary<string, object?> values,
         CancellationToken cancellationToken = default)
