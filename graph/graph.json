@@ -672,7 +672,7 @@
       "id": "WIN-SYNC",
       "title": "桌面同步 v2 与恢复",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "验证快照、增量、写入、恢复和旧账户迁移。",
       "contract": "同步保持 epoch、游标和操作幂等键一致。恢复使用经验证的回执。旧账户走受控迁移。",
       "files": [
@@ -695,14 +695,14 @@
         "SERVER-SYNC"
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；以隔离旧账户核对迁移、同步和恢复。",
-      "commit": "",
-      "note": "派复核·WIN-SYNC-r2（opus），基准 2644f0f，交付 e4e0c39+a21fe69。补做代理已裁决 P1-d 服务端半条：V2CommandExecutor:41-42/:45/:73-79 已天然拒绝复活，不需改服务端。两 xaml 键集各 295 键一致。"
+      "commit": "e4e0c39",
+      "note": "复核·WIN-SYNC-r2（opus，a3e59b7）判契约 1-10 全过可 done。四项变异全部复现失败（P1-a 2 条、P1-b/c/d 各 1 条）；服务端裁决独立读码确认成立、未找到绕过路径（legacy 例外在墓碑特判之后不可达）；113/113 与 Desktop 0/0 独立复现；键集 295/295 对称差 0；无 public API 变化、无新增 IVT、测试全内存隔离。备注两条不阻塞：①a21fe69 实改 3 键（292/296/298），提交说明的 290 行号冗余；②墓碑守卫不比较 revision，跨设备合法 undelete 待整包重建收敛——契约明文保守行为，留作后续节点评估 revision 感知收敛。"
     },
     {
       "id": "WIN-MAINTENANCE",
       "title": "维护、卸载与诊断",
       "type": "task",
-      "status": "todo",
+      "status": "doing",
       "goal": "验证维护模式、卸载的数据保留选项和诊断结果。",
       "contract": "维护入口可打开。卸载按选项保留数据。重定位结果可观察。",
       "files": [
@@ -724,7 +724,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Maintenance.Tests -c Release；在隔离 Windows 环境验收维护模式及保留数据。",
       "commit": "",
-      "note": "0.19.18 MSI 维护路线静态检查通过。待隔离环境实测安装维护流程。 2026-12-04 复核·WIN-MAINTENANCE（opus，基准 67e87be）判定代码与测试层三契约成立，实机验收缺项，保持 check：维护页由 MaintenanceUiModule.cs:38-49 注册并可打开（SettingsViewModel.cs:502-508）；卸载默认保留数据、删除需二次确认且非默认数据根直接拒绝（MaintenanceViewModel.cs:183-196、WindowsMaintenanceService.cs:34-49、WindowsProcessScheduler.cs:150-160、Package.wxs:24/28）；重定位结果写入并一次性读取 ConfigDirectory，迁移后仍可观察（StorageRelocation.cs:137-181、StartupStorageRelocation.cs:30-85、MaintenanceViewModel.cs:95-99）。Maintenance.Tests 16/16、Wpf 维护用例 14/14、脚本解析与试运行正常。缺项：未在隔离 Windows 环境完成 MSI 安装→维护页→卸载两分支→数据目录存在性→重定位重启查看；test-package-maintenance.ps1 只做静态校验；重定位到非默认盘后勾选删除会直接失败，与 UI 文案有预期差异。实现历史 b876995、077bfab、3f91fd3、cb892c5、5ef1003。证据 artifacts/graph-review/WIN-MAINTENANCE/。；返工：2026-12-08 独立复核：删数据确认文案错位、重定位后不删数据库、--data-root 阻断卸载、helper 静默失败、缺实机验收。；r2 返工简报 .graph/evidence/WIN-MAINTENANCE-dispatch.md（A 删除确认文案错位+重定位后失败无提示；B 重定位后不删数据库；C --data-root 阻断卸载，改由 HKCUSoftwareMosaicInstallerDataRoot 记录；D helper 静默失败）。实机验收脚本要求 msiexec 静默装/卸到临时目录并断言数据目录存在性。排在 N37 之后串行执行（本机串行 dotnet）。"
+      "note": "派执行·WIN-MAINTENANCE-r2（sonnet）：A 删除确认文案错位+重定位失败无提示、B 重定位后不删当前数据根数据库、C --data-root 阻断卸载（改由 HKCU Software\\Mosaic\\Installer\\DataRoot 记录）、D helper 静默失败可诊断。基准 b667995。"
     },
     {
       "id": "SERVER",
