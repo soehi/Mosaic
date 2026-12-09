@@ -1,8 +1,9 @@
-// Mosaic 安装器自定义动作（原生 Win32/MSI API + BCrypt）。
+﻿// Mosaic 安装器自定义动作（原生 Win32/MSI API + BCrypt）。
 //
-// 这里的动作全部立即执行（Type 1），只依赖 Windows Installer 会话、MSI Binary 表里
-// 内置的载荷清单和当前用户的文件系统，不依赖安装目录中的 .NET 运行时或应用文件，
-// 因此即使整个安装目录被删除也能独立完成状态检测、扫描与修复路由。
+// 除 RemoveStartupRegistration 为延迟动作（Type 1025，仅卸载时执行）外，其余动作立即执行
+// （Type 1），只依赖 Windows Installer 会话、MSI Binary 表里内置的载荷清单和当前用户的
+// 文件系统，不依赖安装目录中的 .NET 运行时或应用文件，因此即使整个安装目录被删除也能
+// 独立完成状态检测、扫描与修复路由。
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -1616,5 +1617,74 @@ extern "C" __declspec(dllexport) UINT __stdcall BrowseInstallFolder(MSIHANDLE hI
     }
     if (!selected)
         LogInfo(hInstall, L"Mosaic: 用户取消了文件夹选择。");
+    return ERROR_SUCCESS;
+}
+
+// 延迟动作（Impersonate=yes，Sequence 2599，条件 REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE）：
+// RemoveRegistry 表只在组件被安装时由 RemoveRegistryValues 处理，卸载时不会执行，
+// 因此登录启动项与工作区归属必须由卸载事务里的自定义动作清理。
+extern "C" __declspec(dllexport) UINT __stdcall RemoveStartupRegistration(MSIHANDLE hInstall)
+{
+    const wchar_t* runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    const wchar_t* ownershipKey = L"Software\\Mosaic\\Startup";
+    HKEY key = nullptr;
+
+    LSTATUS status = RegOpenKeyExW(HKEY_CURRENT_USER, runKey, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &key);
+    if (status == ERROR_SUCCESS)
+    {
+        LSTATUS deleted = RegDeleteValueW(key, L"Mosaic");
+        RegCloseKey(key);
+        key = nullptr;
+        if (deleted == ERROR_SUCCESS)
+            LogInfo(hInstall, L"Mosaic: 已删除登录启动项 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Mosaic。");
+        else if (deleted != ERROR_FILE_NOT_FOUND)
+        {
+            ReportError(hInstall, L"Mosaic: 删除登录启动项失败（错误 " + std::to_wstring(deleted) + L"）。");
+            return ERROR_INSTALL_FAILURE;
+        }
+    }
+    else if (status != ERROR_FILE_NOT_FOUND)
+    {
+        ReportError(hInstall, L"Mosaic: 打开登录启动项注册表键失败（错误 " + std::to_wstring(status) + L"）。");
+        return ERROR_INSTALL_FAILURE;
+    }
+
+    status = RegOpenKeyExW(HKEY_CURRENT_USER, ownershipKey, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &key);
+    if (status == ERROR_SUCCESS)
+    {
+        LSTATUS deleted = RegDeleteValueW(key, L"DataRoot");
+        if (deleted == ERROR_SUCCESS)
+            LogInfo(hInstall, L"Mosaic: 已删除启动项归属值 HKCU\\Software\\Mosaic\\Startup\\DataRoot。");
+        else if (deleted != ERROR_FILE_NOT_FOUND)
+        {
+            RegCloseKey(key);
+            ReportError(hInstall, L"Mosaic: 删除启动项归属值失败（错误 " + std::to_wstring(deleted) + L"）。");
+            return ERROR_INSTALL_FAILURE;
+        }
+
+        DWORD subkeys = 0;
+        DWORD values = 0;
+        LSTATUS info = RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &subkeys, nullptr, nullptr,
+                                        &values, nullptr, nullptr, nullptr, nullptr);
+        RegCloseKey(key);
+        key = nullptr;
+        if (info == ERROR_SUCCESS && subkeys == 0 && values == 0)
+        {
+            LSTATUS removed = RegDeleteKeyW(HKEY_CURRENT_USER, ownershipKey);
+            if (removed == ERROR_SUCCESS)
+                LogInfo(hInstall, L"Mosaic: 已删除空的启动项归属键 HKCU\\Software\\Mosaic\\Startup。");
+            else if (removed != ERROR_FILE_NOT_FOUND)
+            {
+                ReportError(hInstall, L"Mosaic: 删除空的启动项归属键失败（错误 " + std::to_wstring(removed) + L"）。");
+                return ERROR_INSTALL_FAILURE;
+            }
+        }
+    }
+    else if (status != ERROR_FILE_NOT_FOUND)
+    {
+        ReportError(hInstall, L"Mosaic: 打开启动项归属键失败（错误 " + std::to_wstring(status) + L"）。");
+        return ERROR_INSTALL_FAILURE;
+    }
+
     return ERROR_SUCCESS;
 }

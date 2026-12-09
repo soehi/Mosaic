@@ -39,14 +39,10 @@
     <Component Id="InstallPathMetadata" Guid="{3B8E5C41-6F2A-4D77-9C10-8A1B4E2D6F59}" Directory="INSTALLFOLDER">
       <RegistryValue Root="HKCU" Key="Software\Mosaic\Installer" Name="InstallLocation" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
     </Component>
-    <!-- 安装/修复/升级都不得触碰用户已开启的登录启动项：组件只在完整卸载（REMOVE="ALL"）且不是
-         大版本升级时启用，RemoveRegistryValue 因此不会在安装事务里执行。组件 KeyPath 与
-         启动项无关，避免安装路径再写 Software\Mosaic\Startup\DataRoot（旧包写空串抹掉归属）。 -->
-    <Component Id="StartupCleanup" Guid="{7F1A2B93-3A11-4E6C-9A2B-2D1F0C7A6E55}" Directory="INSTALLFOLDER"
-               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE">
+    <!-- 安装标记载体：安装时正常写入 HKCU\Software\Mosaic\Installer\StartupCleanup=1，卸载时随组件移除。
+         登录启动项与归属值不在安装事务里触碰，卸载清理交给延迟动作 RemoveStartupRegistration。 -->
+    <Component Id="StartupCleanup" Guid="{7F1A2B93-3A11-4E6C-9A2B-2D1F0C7A6E55}" Directory="INSTALLFOLDER">
       <RegistryValue Root="HKCU" Key="Software\Mosaic\Installer" Name="StartupCleanup" Type="integer" Value="1" KeyPath="yes" />
-      <RemoveRegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="Mosaic" Id="RemoveStartupRun" />
-      <RemoveRegistryValue Root="HKCU" Key="Software\Mosaic\Startup" Name="DataRoot" Id="RemoveStartupOwnership" />
     </Component>
     <Feature Id="Application" Title="Mosaic" Level="1"><ComponentGroupRef Id="Payload"/><ComponentRef Id="StartMenu"/><ComponentRef Id="DesktopShortcut"/><ComponentRef Id="InstallPathMetadata"/><ComponentRef Id="StartupCleanup"/></Feature>
     <!-- 原生自定义动作不依赖安装目录、.NET 或 VC 运行库，安装目录被删除后仍可扫描。 -->
@@ -63,6 +59,8 @@
     <CustomAction Id="PrefillInstallPath" BinaryRef="MosaicActions" DllEntry="PrefillInstallPath" Execute="immediate" Return="check" />
     <CustomAction Id="EnforceInstallFolder" BinaryRef="MosaicActions" DllEntry="EnforceInstallFolder" Execute="immediate" Return="check" />
     <CustomAction Id="RestoreInstallFolderForRemoval" BinaryRef="MosaicActions" DllEntry="RestoreInstallFolderForRemoval" Execute="immediate" Return="ignore" />
+    <!-- 卸载专用延迟动作：RemoveRegistry 表只在组件安装时执行，卸载清理必须走自定义动作。 -->
+    <CustomAction Id="RemoveStartupRegistration" BinaryRef="MosaicActions" DllEntry="RemoveStartupRegistration" Execute="deferred" Impersonate="yes" Return="check" />
     <CustomAction Id="RestoreDefaultInstallFolder" BinaryRef="MosaicActions" DllEntry="RestoreDefaultInstallFolder" Execute="immediate" Return="check" />
     <CustomAction Id="BrowseInstallFolder" BinaryRef="MosaicActions" DllEntry="BrowseInstallFolder" Execute="immediate" Return="check" />
     <CustomAction Id="VerifyRepairedPayload" BinaryRef="MosaicActions" DllEntry="VerifyRepairedPayload" Execute="immediate" Return="check" />
@@ -94,6 +92,9 @@
            本次操作的真实目标，关闭动作在 InstallValidate(1250) 之前完成，正常情况
            不再触发 FilesInUse。健康维护不改文件，不关闭应用。 -->
       <Custom Action="CloseRunningApp" Sequence="1050" Condition="NOT (MOSAICSTATE = &quot;Maintenance&quot; AND MOSAICSCANSTATUS = &quot;Healthy&quot; AND NOT REINSTALL)" />
+      <!-- 完整卸载时清理本工作区写入的登录启动项与归属值；放在 RemoveRegistryValues(2600)、
+           RemoveFiles(3500) 之前，安装/升级/修复不执行。 -->
+      <Custom Action="RemoveStartupRegistration" Sequence="2599" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <!-- 修复后复检在事务提交之后执行，只负责给出结论，不回滚已完成的修复；
            只有实际执行了修复（REINSTALL）才复检。 -->
       <Custom Action="VerifyRepairedPayload" Sequence="6700" Condition="NOT REMOVE AND REINSTALL" />

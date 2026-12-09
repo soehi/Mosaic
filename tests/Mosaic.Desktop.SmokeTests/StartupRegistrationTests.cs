@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using Microsoft.Win32;
 using Mosaic.Contracts;
 
 namespace Mosaic.Desktop.SmokeTests;
@@ -41,6 +42,8 @@ public sealed class StartupRegistrationTests
     }
 
     private static JsonElement ToJson<T>(T value) => JsonSerializer.SerializeToElement(value);
+
+    private static string TestKeyRoot() => @"Software\Mosaic.Test." + Guid.NewGuid().ToString("N");
 
     [Fact]
     public async Task Persist_writes_config_then_registers_startup_with_workspace_root()
@@ -167,5 +170,53 @@ public sealed class StartupRegistrationTests
             Assert.False(WindowsStartupRegistration.MatchesCommand(new(defaultRoot), command));
         }
         finally { Directory.Delete(paths.Root, true); }
+    }
+
+    [Fact]
+    public void Reconcile_disabled_with_clean_registry_creates_no_keys()
+    {
+        var paths = Paths();
+        var keyRoot = TestKeyRoot();
+        try
+        {
+            var registration = new WindowsStartupRegistration(
+                keyRoot + @"\Run", "Mosaic.Test", keyRoot + @"\Startup", "DataRoot");
+            var source = new HostSettingSource(paths, Configuration(("startup.runAtLogon", false)), registration);
+            source.ReconcileStartupRegistration();
+            Assert.Null(Registry.CurrentUser.OpenSubKey(keyRoot));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(keyRoot, throwOnMissingSubKey: false);
+            Directory.Delete(paths.Root, true);
+        }
+    }
+
+    [Fact]
+    public void SetEnabled_round_trip_uses_isolated_keys_and_clears_ownership()
+    {
+        var paths = Paths();
+        var keyRoot = TestKeyRoot();
+        try
+        {
+            var registration = new WindowsStartupRegistration(
+                keyRoot + @"\Run", "Mosaic.Test", keyRoot + @"\Startup", "DataRoot");
+            registration.SetEnabled(paths, true);
+            Assert.True(registration.IsEnabled(paths));
+            using (var run = Registry.CurrentUser.OpenSubKey(keyRoot + @"\Run"))
+                Assert.Equal(WindowsStartupRegistration.CommandFor(paths), run!.GetValue("Mosaic.Test") as string);
+            using (var ownership = Registry.CurrentUser.OpenSubKey(keyRoot + @"\Startup"))
+                Assert.Equal(Path.GetFullPath(paths.Root), ownership!.GetValue("DataRoot") as string);
+
+            registration.SetEnabled(paths, false);
+            Assert.False(registration.IsEnabled(paths));
+            using (var ownership = Registry.CurrentUser.OpenSubKey(keyRoot + @"\Startup"))
+                Assert.Null(ownership?.GetValue("DataRoot"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(keyRoot, throwOnMissingSubKey: false);
+            Directory.Delete(paths.Root, true);
+        }
     }
 }
