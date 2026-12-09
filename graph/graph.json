@@ -702,7 +702,7 @@
       "id": "WIN-MAINTENANCE",
       "title": "维护、卸载与诊断",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "验证维护模式、卸载的数据保留选项和诊断结果。",
       "contract": "维护入口可打开。卸载按选项保留数据。重定位结果可观察。",
       "files": [
@@ -724,7 +724,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Maintenance.Tests -c Release；在隔离 Windows 环境验收维护模式及保留数据。",
       "commit": "",
-      "note": "派执行·WIN-MAINTENANCE-r2（sonnet）：A 删除确认文案错位+重定位失败无提示、B 重定位后不删当前数据根数据库、C --data-root 阻断卸载（改由 HKCU Software\\Mosaic\\Installer\\DataRoot 记录）、D helper 静默失败可诊断。基准 b667995。"
+      "note": "派复核·WIN-MAINTENANCE-r2（opus），基准 ad9a646，交付 bbd9e23。证据 docs/evidence/win-maintenance/。"
     },
     {
       "id": "SERVER",
