@@ -79,7 +79,10 @@ $customActions = @(Read-Table "SELECT Action,Type,Source,Target FROM CustomActio
 })
 $cleanupAction = @($customActions | Where-Object { $_.Action -eq 'RemoveStartupRegistration' })
 if ($cleanupAction.Count -ne 1) { throw "RemoveStartupRegistration custom action is missing." }
-if ($cleanupAction[0].Type -ne 1025) { throw "RemoveStartupRegistration must be type 1025 (deferred DLL, impersonated, check), found $($cleanupAction[0].Type)." }
+if (($cleanupAction[0].Type -band 0x401) -ne 0x401) { throw "RemoveStartupRegistration must be a deferred in-script DLL action (type bits 0x401), found $($cleanupAction[0].Type)." }
+# Return="check" 会在动作返回 ERROR_INSTALL_FAILURE 时中断卸载（msiexec /x 1603、产品残留且无法再次卸载）。
+# msidbCustomActionTypeContinue (0x40) 表示 Return="ignore"；这里只接受不阻断卸载的返回语义。
+if (($cleanupAction[0].Type -band 0x40) -eq 0) { throw "RemoveStartupRegistration Type=$($cleanupAction[0].Type) blocks uninstall on failure; expected msidbCustomActionTypeContinue (Return=""ignore"")." }
 if ($cleanupAction[0].Source -ne 'MosaicActions') { throw "RemoveStartupRegistration must come from the MosaicActions binary, found '$($cleanupAction[0].Source)'." }
 if ($cleanupAction[0].Target -ne 'RemoveStartupRegistration') { throw "RemoveStartupRegistration must target the same DLL entry, found '$($cleanupAction[0].Target)'." }
 
@@ -119,4 +122,28 @@ $ownershipRemoval = @($removals | Where-Object { $_.Key -eq 'Software\Mosaic\Sta
 if ($runRemoval.Count -ne 0 -or $ownershipRemoval.Count -ne 0) {
     throw "RemoveRegistry must not carry login startup cleanup (found $($runRemoval.Count) run, $($ownershipRemoval.Count) ownership)."
 }
-Write-Output 'PASS: MSI contains the Application-owned DesktopFolder Mosaic shortcut, INSTALLFOLDER working directory, and an uninstall-only RemoveStartupRegistration custom action; RemoveRegistry carries no startup cleanup.'
+
+# 归属键 StartupCleanup 只能写安装标记 Software\Mosaic\Installer\StartupCleanup；
+# 安装事务不得触碰登录启动项或归属值（否则重装/升级会写回 DataRoot，覆盖自定义数据根）。
+$registryRows = @(Read-Table "SELECT ``Registry``,Root,``Key``,Name,Component_ FROM Registry" {
+    param($record)
+    [pscustomobject]@{
+        Registry = $record.StringData(1)
+        Root = $record.IntegerData(2)
+        Key = $record.StringData(3)
+        Name = $record.StringData(4)
+        Component = $record.StringData(5)
+    }
+})
+$cleanupRows = @($registryRows | Where-Object { $_.Component -eq 'StartupCleanup' })
+if ($cleanupRows.Count -ne 1) { throw "StartupCleanup component must own exactly one Registry row, found $($cleanupRows.Count)." }
+if ($cleanupRows[0].Key -ne 'Software\Mosaic\Installer' -or $cleanupRows[0].Name -ne 'StartupCleanup') {
+    throw "StartupCleanup Registry row must be Software\Mosaic\Installer\StartupCleanup, found '$($cleanupRows[0].Key)' / '$($cleanupRows[0].Name)'."
+}
+$startupWrites = @($registryRows | Where-Object {
+    $_.Key -like 'Software\Mosaic\Startup*' -or $_.Key -eq 'Software\Microsoft\Windows\CurrentVersion\Run'
+})
+if ($startupWrites.Count -ne 0) {
+    throw "Registry table must not write login startup or ownership values (found $($startupWrites.Count) rows: $(($startupWrites | ForEach-Object { $_.Key + '\' + $_.Name }) -join ', '))."
+}
+Write-Output "PASS: MSI contains the Application-owned DesktopFolder Mosaic shortcut, INSTALLFOLDER working directory, an uninstall-only non-blocking RemoveStartupRegistration custom action; startup ownership keys are not written by the installer ($($registryRows.Count) Registry rows checked)."

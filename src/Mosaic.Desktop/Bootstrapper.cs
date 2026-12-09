@@ -31,42 +31,9 @@ internal sealed class Bootstrapper : IAsyncDisposable
     {
         var configurationExisted = configurationExistedAtStartup ?? File.Exists(paths.ConfigPath);
         var configuration = AppConfiguration.Load(paths);
-        var hostSettings = new HostSettingSource(paths, configuration);
-        await StartupStorageRelocation.RunAsync(paths, configuration, hostSettings);
-        var storage = new StorageConfiguration(
-            "sqlite",
-            hostSettings.GetValue("storage.location") as string ?? configuration.Storage.Location,
-            hostSettings.GetValue("storage.filename") as string ?? configuration.Storage.Filename);
-        if (storage.Location != "local-app-data" && !Path.IsPathFullyQualified(storage.Location))
-            throw new ConfigurationException("存储位置必须是 local-app-data 或绝对路径。");
-        if (!AppConfiguration.IsValidDatabaseFilename(storage.Filename))
-            throw new ConfigurationException("存储配置无效，数据库名称必须是合法的单个文件名。");
-        var configuredModules = hostSettings.GetValue("host.modules") as string[] ?? configuration.Modules;
-        var configuredProviders = hostSettings.GetValue("host.providers") as IReadOnlyDictionary<string, string> ?? configuration.Providers;
-        var semantic = await hostSettings.ValidateAsync(new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["host.modules"] = configuredModules,
-            ["host.providers"] = configuredProviders
-        });
-        if (!semantic.IsSuccess) throw new ConfigurationException("模块或能力绑定配置无效：" + semantic.Error!.Message);
-        IReadOnlyList<ModuleManifest> ordered;
-        try { ordered = ModuleGraph.Resolve(configuredModules.Select(id => BuiltInModuleCatalog.Definitions[id]).ToArray(), configuredProviders); }
-        catch (InvalidOperationException ex) { throw new ConfigurationException("模块依赖校验失败：" + ex.Message); }
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true, ContentRootPath = AppContext.BaseDirectory });
-        builder.Logging.ClearProviders();
-        builder.Logging.AddProvider(new FileLoggerProvider(paths.Logs, ResolveLogLevel(hostSettings), ResolveLogRetention(hostSettings)));
-        builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
-        builder.Services.AddSingleton<IIdGenerator, IdGenerator>();
-        builder.Services.AddSingleton<IDiagnosticSink, DiagnosticSink>();
-        _host = builder.Build(); await _host.StartAsync();
-        var diagnostics = _host.Services.GetRequiredService<IDiagnosticSink>();
-        try { hostSettings.ReconcileStartupRegistration(); }
-        catch (Exception exception)
-        {
-            // 登录项对账失败不应阻止应用启动；记录后继续，用户下次保存设置时会再次尝试。
-            var correlationId = Guid.NewGuid().ToString("N");
-            try { diagnostics.Report(correlationId, exception); } catch { }
-        }
+        var (host, hostSettings, storage, ordered) = await StartCoreAsync(paths, configuration, new WindowsStartupRegistration());
+        _host = host;
+        var diagnostics = host.Services.GetRequiredService<IDiagnosticSink>();
         var context = new ModuleRuntimeContext(
             paths,
             storage,
@@ -104,6 +71,64 @@ internal sealed class Bootstrapper : IAsyncDisposable
             throw;
         }
     }
+    /// <summary>
+    /// StartAsync 的前半段：配置校验、宿主建立与启动、登录项对账。抽成静态入口是为了让测试
+    /// 能执行与 StartAsync 完全相同的对账代码，而不是复制一段只在测试里运行的调用。
+    /// </summary>
+    internal static async Task<(IHost Host, HostSettingSource Settings, StorageConfiguration Storage, IReadOnlyList<ModuleManifest> Ordered)> StartCoreAsync(
+        AppPaths paths, AppConfiguration configuration, IWindowsStartupRegistration startup)
+    {
+        var hostSettings = new HostSettingSource(paths, configuration, startup);
+        await StartupStorageRelocation.RunAsync(paths, configuration, hostSettings);
+        var storage = new StorageConfiguration(
+            "sqlite",
+            hostSettings.GetValue("storage.location") as string ?? configuration.Storage.Location,
+            hostSettings.GetValue("storage.filename") as string ?? configuration.Storage.Filename);
+        if (storage.Location != "local-app-data" && !Path.IsPathFullyQualified(storage.Location))
+            throw new ConfigurationException("存储位置必须是 local-app-data 或绝对路径。");
+        if (!AppConfiguration.IsValidDatabaseFilename(storage.Filename))
+            throw new ConfigurationException("存储配置无效，数据库名称必须是合法的单个文件名。");
+        var configuredModules = hostSettings.GetValue("host.modules") as string[] ?? configuration.Modules;
+        var configuredProviders = hostSettings.GetValue("host.providers") as IReadOnlyDictionary<string, string> ?? configuration.Providers;
+        var semantic = await hostSettings.ValidateAsync(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["host.modules"] = configuredModules,
+            ["host.providers"] = configuredProviders
+        });
+        if (!semantic.IsSuccess) throw new ConfigurationException("模块或能力绑定配置无效：" + semantic.Error!.Message);
+        IReadOnlyList<ModuleManifest> ordered;
+        try { ordered = ModuleGraph.Resolve(configuredModules.Select(id => BuiltInModuleCatalog.Definitions[id]).ToArray(), configuredProviders); }
+        catch (InvalidOperationException ex) { throw new ConfigurationException("模块依赖校验失败：" + ex.Message); }
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true, ContentRootPath = AppContext.BaseDirectory });
+        builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(new FileLoggerProvider(paths.Logs, ResolveLogLevel(hostSettings), ResolveLogRetention(hostSettings)));
+        builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
+        builder.Services.AddSingleton<IIdGenerator, IdGenerator>();
+        builder.Services.AddSingleton<IDiagnosticSink, DiagnosticSink>();
+        var host = builder.Build();
+        await host.StartAsync();
+        var diagnostics = host.Services.GetRequiredService<IDiagnosticSink>();
+        await ReconcileStartupAsync(paths, configuration, startup, diagnostics);
+        return (host, hostSettings, storage, ordered);
+    }
+
+    /// <summary>
+    /// 按持久化的 startup.runAtLogon 对账注册表登录项；失败只记诊断，不阻止应用启动。
+    /// StartCoreAsync 在启动路径上调用它，回归测试也调用同一实现。
+    /// </summary>
+    internal static Task ReconcileStartupAsync(
+        AppPaths paths, AppConfiguration configuration, IWindowsStartupRegistration startup, IDiagnosticSink diagnostics)
+    {
+        try { new HostSettingSource(paths, configuration, startup).ReconcileStartupRegistration(); }
+        catch (Exception exception)
+        {
+            // 登录项对账失败不应阻止应用启动；记录后继续，用户下次保存设置时会再次尝试。
+            var correlationId = Guid.NewGuid().ToString("N");
+            try { diagnostics.Report(correlationId, exception); } catch { }
+        }
+        return Task.CompletedTask;
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;

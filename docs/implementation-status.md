@@ -14,17 +14,17 @@
 
 - `src/Mosaic.Desktop/WindowsStartupRegistration.cs:37-62`：`SetEnabled` 改 `CreateSubKey` 建 Run 键与归属键；新增内部构造函数注入键路径/值名（`:29`），供测试用 `Software\Mosaic.Test.<guid>` 隔离；`IsEnabled`（`:99-103`）改 `MatchesCommand` 精确比对 `CommandFor`（`:64-76`）。
 - `src/Mosaic.Desktop/HostSettingSource.cs:81-89`：新增 `ReconcileStartupRegistration`，开启时缺失或命令不匹配则重建，关闭时交给 `SetEnabled(false)`（Run 项不存在直接返回，不创建任何键）。
-- `src/Mosaic.Desktop/Bootstrapper.cs:63`：`StartAsync` 启动时调用对账，异常只记诊断不阻断启动。
-- `build/installer/Package.wxs:44`：`StartupCleanup` 去掉组件 `Condition` 与两条 `RemoveRegistryValue`，只保留 `HKCU\Software\Mosaic\Installer\StartupCleanup=1` 标记；`:63` 新增 `RemoveStartupRegistration`（`Execute="deferred" Impersonate="yes" Return="check"`）；`:97` 在 `InstallExecuteSequence` 以 `Sequence="2599" Condition="REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE"` 调度（`RemoveRegistryValues=2600`、`RemoveFiles=3500`）。
-- `build/installer/actions/MosaicInstallerActions.cpp:1626-1687`：新增 `RemoveStartupRegistration`，删 `HKCU\...\Run\Mosaic` 与 `Software\Mosaic\Startup\DataRoot`，归属键空了用 `RegDeleteKeyW` 删除；值缺失视为成功，其他错误 `ERROR_INSTALL_FAILURE`。
-- `build/test-package-shortcuts.ps1:70-122`：断言 `CustomAction` 表有 `RemoveStartupRegistration`（`Type=1025`、`Source=MosaicActions`）、`InstallExecuteSequence` 条件与序号早于 `RemoveRegistryValues`/`RemoveFiles`、`RemoveRegistry` 表不再含启动项清理行。
-- `tests/Mosaic.Desktop.SmokeTests/StartupRegistrationTests.cs:176-215`：新增 `Reconcile_disabled_with_clean_registry_creates_no_keys` 与 `SetEnabled_round_trip_uses_isolated_keys_and_clears_ownership`，用隔离键往返并断言归属值清理，`finally` 删隔离键。
+- `src/Mosaic.Desktop/Bootstrapper.cs:74-119`：`StartAsync` 的前半段抽成 `internal static StartCoreAsync(paths, configuration, startup)`，宿主建立、启动与登录项对账都在其中，`StartAsync` 调用它并复用返回的 host；对账单独抽成 `ReconcileStartupAsync(paths, configuration, startup, diagnostics)`（`:124-138`），异常只记诊断不阻断启动。测试调用 `StartCoreAsync`，与启动路径共用同一段代码。
+- `build/installer/Package.wxs:44`：`StartupCleanup` 去掉组件 `Condition` 与两条 `RemoveRegistryValue`，只保留 `HKCU\Software\Mosaic\Installer\StartupCleanup=1` 标记；`:63-65` 新增 `RemoveStartupRegistration`（`Execute="deferred" Impersonate="yes" Return="ignore"`）；`:97` 在 `InstallExecuteSequence` 以 `Sequence="2599" Condition="REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE"` 调度（`RemoveRegistryValues=2600`、`RemoveFiles=3500`）。`Return="ignore"` 避免清理失败时卸载中断（`msiexec /x` 返回 1603、产品残留）。
+- `build/installer/actions/MosaicInstallerActions.cpp:1626-1687`：新增 `RemoveStartupRegistration`，删 `HKCU\...\Run\Mosaic` 与 `Software\Mosaic\Startup\DataRoot`，归属键空了用 `RegDeleteKeyW` 删除；值缺失视为成功，其他错误 `ReportError` + 日志后仍返回成功。
+- `build/test-package-shortcuts.ps1:79-125`：断言 `CustomAction` 表有 `RemoveStartupRegistration`（`Type` 含 `0x401` 且含 `0x40` = 不阻断卸载）、`InstallExecuteSequence` 条件与序号早于 `RemoveRegistryValues`/`RemoveFiles`、`RemoveRegistry` 表不再含启动项清理行；另断言 `StartupCleanup` 组件的唯一 `Registry` 行只能是 `Software\Mosaic\Installer` / `StartupCleanup`，`Registry` 表中任何 `Software\Mosaic\Startup*` 或 `...\Run` 行都让脚本失败。
+- `tests/Mosaic.Desktop.SmokeTests/StartupRegistrationTests.cs:176-235`：新增 `StartCore_reconciles_persisted_startup_setting_through_bootstrapper_path`（经 `Bootstrapper.StartCoreAsync` 注入假注册表）、`IsEnabled_matches_default_data_root_registration`（默认数据根下真实注册表往返）、`Reconcile_disabled_with_clean_registry_creates_no_keys`、`SetEnabled_round_trip_uses_isolated_keys_and_clears_ownership`。每条都做过变异检验：删掉 `StartCoreAsync` 里的对账调用、把 `IsEnabled` 退回 `command.Contains(Quote(root))`、在 MSI 副本补回 `Startup\DataRoot` 行，都会让对应测试或脚本失败。
 
 ### 验收命令与结果
 
-- `dotnet test tests/Mosaic.Desktop.SmokeTests -c Release` → 总计 62，成功 62，失败 0。
-- `build/test-package-shortcuts.ps1 -PackagePath artifacts/installer/0.19.28/Mosaic-0.19.28-win-x64.msi` → PASS；`build/test-package-maintenance.ps1 -SamePackagePath -ExpectedVersion 0.19.28` → PASS（470 个 cabinet 成员 SHA-256 校验通过）。
-- MSI 表实测：`RemoveStartupRegistration | REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE | 2599`、`RemoveRegistryValues | 2600`、`RemoveFiles | 3500`、`RemoveRegistry` 表不存在、`StartupCleanup` 的 Condition 为空。
+- `dotnet test tests/Mosaic.Desktop.SmokeTests -c Release` → 总计 64，成功 64，失败 0（一次 FlotingDrag 用例的偶发失败在重跑后消失，属既有 UI 测试不稳定，与本节点无关）。
+- `build/test-package-shortcuts.ps1 -PackagePath artifacts/installer/0.19.28/Mosaic-0.19.28-win-x64.msi` → PASS（477 行 Registry 检查）；`build/test-package-maintenance.ps1 -SamePackagePath -ExpectedVersion 0.19.28` → PASS（470 个 cabinet 成员 SHA-256 校验通过）。
+- MSI 表实测：`RemoveStartupRegistration | REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE | 2599`、`RemoveRegistryValues | 2600`、`RemoveFiles | 3500`、`RemoveRegistry` 表不存在、`StartupCleanup` 的 Condition 为空、`CustomAction.Type = 1089 (0x441)`（不再含 check 位）。
 - 真实安装/卸载实测：用同 `Package.wxs` 生成仅替换 `UpgradeCode`/`ProductName` 的变体包，`msiexec /i` → 退出码 0、exe 存在、`Installer\StartupCleanup=1`；手工写入 `Run\Mosaic` 与 `Startup\DataRoot` 后 `msiexec /x` → 退出码 0，卸载日志含 `Doing action: RemoveStartupRegistration`、`返回值 1`，两个值均消失。测试前备份并恢复了 `HKCU\Software\Mosaic\Installer`、`HKCU\...\Run`、`HKCU\Software\Mosaic\Startup` 与桌面/开始菜单快捷方式，测试后核对本机已装 0.19.28 未受影响。
 - 本机正式 0.19.28 MSI 在已装同版本机器上按 `MOSAICSTATE=BlockedSameVersion` 拒绝安装（`msiexec /i` 退出码 1603），该策略未改动，故卸载实测在变体包上完成。
 

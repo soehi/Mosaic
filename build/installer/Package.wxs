@@ -60,7 +60,9 @@
     <CustomAction Id="EnforceInstallFolder" BinaryRef="MosaicActions" DllEntry="EnforceInstallFolder" Execute="immediate" Return="check" />
     <CustomAction Id="RestoreInstallFolderForRemoval" BinaryRef="MosaicActions" DllEntry="RestoreInstallFolderForRemoval" Execute="immediate" Return="ignore" />
     <!-- 卸载专用延迟动作：RemoveRegistry 表只在组件安装时执行，卸载清理必须走自定义动作。 -->
-    <CustomAction Id="RemoveStartupRegistration" BinaryRef="MosaicActions" DllEntry="RemoveStartupRegistration" Execute="deferred" Impersonate="yes" Return="check" />
+    <!-- 卸载清理失败只报告并写日志：Return=check 会让 ERROR_INSTALL_FAILURE 中断卸载（msiexec /x 1603、
+         产品残留且无法再次卸载）；Return=ignore 保证卸载/重装始终能完成，动作内部保留 ReportError。 -->
+    <CustomAction Id="RemoveStartupRegistration" BinaryRef="MosaicActions" DllEntry="RemoveStartupRegistration" Execute="deferred" Impersonate="yes" Return="ignore" />
     <CustomAction Id="RestoreDefaultInstallFolder" BinaryRef="MosaicActions" DllEntry="RestoreDefaultInstallFolder" Execute="immediate" Return="check" />
     <CustomAction Id="BrowseInstallFolder" BinaryRef="MosaicActions" DllEntry="BrowseInstallFolder" Execute="immediate" Return="check" />
     <CustomAction Id="VerifyRepairedPayload" BinaryRef="MosaicActions" DllEntry="VerifyRepairedPayload" Execute="immediate" Return="check" />

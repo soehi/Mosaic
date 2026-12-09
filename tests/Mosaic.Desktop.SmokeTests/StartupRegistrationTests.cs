@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Win32;
 using Mosaic.Contracts;
 
@@ -170,6 +171,62 @@ public sealed class StartupRegistrationTests
             Assert.False(WindowsStartupRegistration.MatchesCommand(new(defaultRoot), command));
         }
         finally { Directory.Delete(paths.Root, true); }
+    }
+
+    [Fact]
+    public async Task StartCore_reconciles_persisted_startup_setting_through_bootstrapper_path()
+    {
+        // 走 Bootstrapper.StartCoreAsync（StartAsync 的前半段），而不是测试自己复制一段对账调用：
+        // 删掉 StartCoreAsync 里的 ReconcileStartupAsync 调用会让本用例失败。
+        var root = Path.Combine(Path.GetTempPath(), "Mosaic-startup-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var paths = new AppPaths(root);
+        var startup = new FakeStartup(enabled: false);
+        IHost? host = null;
+        try
+        {
+            var configuration = AppConfiguration.Load(paths) with
+            {
+                Settings = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                {
+                    ["startup.runAtLogon"] = ToJson(true)
+                }
+            };
+            (host, _, _, _) = await Bootstrapper.StartCoreAsync(paths, configuration, startup);
+            var call = Assert.Single(startup.Calls);
+            Assert.Equal(root, call.Root);
+            Assert.True(call.Enabled);
+        }
+        finally
+        {
+            if (host is not null)
+            {
+                try { await host.StopAsync(); } finally { host.Dispose(); }
+            }
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void IsEnabled_matches_default_data_root_registration()
+    {
+        // 默认数据根下 CommandFor 只返回引号包裹的 exe，不包含数据根路径；
+        // 若 IsEnabled 退回 command.Contains(Quote(root)) 会误判为未启用。
+        var defaultRoot = Path.TrimEndingDirectorySeparator(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mosaic"));
+        var paths = new AppPaths(defaultRoot);
+        var keyRoot = TestKeyRoot();
+        try
+        {
+            var registration = new WindowsStartupRegistration(
+                keyRoot + @"\Run", "Mosaic.Test", keyRoot + @"\Startup", "DataRoot");
+            registration.SetEnabled(paths, true);
+            Assert.True(registration.IsEnabled(paths));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(keyRoot, throwOnMissingSubKey: false);
+        }
     }
 
     [Fact]
