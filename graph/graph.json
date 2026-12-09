@@ -448,13 +448,21 @@
       "id": "WIN-SHELL",
       "title": "WPF Shell 与 Fluent 2",
       "type": "task",
-      "status": "todo",
+      "status": "check",
       "goal": "核对导航、主题、窗口和本地化。",
-      "contract": "导航入口由模块贡献。亮暗主题和语言切换按设置生效。",
+      "contract": "导航入口由模块贡献。亮暗主题和语言切换按设置生效。用户可见文案全部落在 src/Mosaic.Shell.Wpf/Localization/{zh,en}.xaml 且两字典键集一致，注册 owner 用稳定模块标识（ui-spec.md:220/224）。MosaicLocalizationManager 的 owner 注销必须同时清理字典工厂，重复创建 ShellWindow 不得累积泄漏。系统高对比度时不得请求 DWM 深色标题栏。",
       "files": [
         "src/Mosaic.Shell.Wpf/Mosaic.Shell.Wpf.csproj",
+        "src/Mosaic.Shell.Wpf/MosaicWindowChrome.cs",
+        "src/Mosaic.Shell.Wpf/NavigationService.cs",
+        "src/Mosaic.Shell.Wpf/Localization/zh.xaml",
+        "src/Mosaic.Shell.Wpf/Localization/en.xaml",
         "src/Mosaic.Presentation.Wpf/Themes/Theme.xaml",
-        "tests/Mosaic.Wpf.Tests/PresentationTests.cs"
+        "src/Mosaic.Presentation.Wpf/MosaicThemeManager.cs",
+        "src/Mosaic.Presentation.Wpf/MosaicLocalizationManager.cs",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
+        "scripts/qa/capture_shell_acceptance.py",
+        "scripts/qa/toggle_high_contrast.py"
       ],
       "readonly": [
         "docs/plugins/ui-spec.md",
@@ -464,9 +472,9 @@
       "deps": [
         "WIN-HOST"
       ],
-      "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；在交互式桌面核对主题、缩放及键盘导航。",
+      "accept": "dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release；在交互式桌面核对主题、缩放、键盘导航与高对比度标题栏。",
       "commit": "",
-      "note": "Fluent 2 实现见 5ef1003，随 0.19.16 发布。0.19.18 WPF 记录为 200 项通过，待多 DPI 实机复核。 2026-12-04 复核·WIN-SHELL（opus，基准 67e87be）判定不过：两条契约实现与自动化证据成立（导航由模块贡献、主题/语言按设置生效），Wpf.Tests 200/200、退出 0；未闭环项为交互式桌面视觉/缩放/键盘导航与多 DPI 实机复核，本环境无法执行。自动化缺口：无测试从设置值驱动 ShellSettingSource.ApplyAsync 并断言 MosaicThemeManager.Current/MosaicLocalizationManager.Current。实现历史 5ef1003、0c4d621、5dbd485。证据 artifacts/graph-review/WIN-SHELL/。；返工：2026-12-08 独立复核不过：MosaicWindowChrome.cs:97 高对比度主题标题栏不回退；NavigationService.cs:13 硬编码中文错误文案；无设置值→主题/语言驱动测试。"
+      "note": "第2轮返工交付 1b5ca1b：文案入 zh/en.xaml（16/16 键一致）+ NavigationService 去掉自增 owner + MosaicLocalizationManager 令牌化注销清 Factories + 测试改用 Attach 复原；新增键集一致与注销不重建两测。验收 Wpf.Tests 219/219、ArchitectureTests 5/5、公开 API 基线未变。实机证据 .graph/evidence/WIN-SHELL/desktop：Light dark=0、Dark dark=1、Dark→系统高对比度 dark 1→0。"
     },
     {
       "id": "WIN-STORAGE",
@@ -618,6 +626,7 @@
       "contract": "自动刷新不占用页面提示。签出或换账号后丢弃旧响应。手动刷新保留错误反馈。",
       "files": [
         "src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
         "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
         "tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs"
       ],
@@ -667,7 +676,12 @@
       "contract": "同步保持 epoch、游标和操作幂等键一致。恢复使用经验证的回执。旧账户走受控迁移。",
       "files": [
         "src/Modules/Sync/Mosaic.Sync.Core/Mosaic.Sync.Core.csproj",
-        "src/Modules/Sync/Mosaic.Sync.Http/Mosaic.Sync.Http.csproj"
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SqliteTaskSyncRepository.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/V2CommandExecutor.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncSettingsSource.cs",
+        "src/Modules/Sync/Mosaic.Sync.Http/Mosaic.Sync.Http.csproj",
+        "tests/Mosaic.Sync.Core.Tests"
       ],
       "readonly": [
         "docs/implementation-status.md"
@@ -691,8 +705,13 @@
       "contract": "维护入口可打开。卸载按选项保留数据。重定位结果可观察。",
       "files": [
         "src/Modules/Maintenance/Mosaic.Maintenance.Windows/Mosaic.Maintenance.Windows.csproj",
+        "src/Modules/Maintenance/Mosaic.Maintenance.Windows/WindowsProcessScheduler.cs",
+        "src/Modules/Maintenance/Mosaic.Maintenance.Windows/WindowsMaintenanceService.cs",
         "src/Modules/Maintenance/Mosaic.Maintenance.Wpf/Mosaic.Maintenance.Wpf.csproj",
-        "build/test-package-maintenance.ps1"
+        "src/Modules/Maintenance/Mosaic.Maintenance.Wpf/Internal/MaintenanceViewModel.cs",
+        "src/Mosaic.Shell.Wpf/UserDialogService.cs",
+        "build/test-package-maintenance.ps1",
+        "tests/Mosaic.Wpf.Tests/MaintenanceViewModelTests.cs"
       ],
       "readonly": [
         "docs/implementation-status.md"
