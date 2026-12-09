@@ -1105,6 +1105,32 @@ public sealed class AccountViewModelTests
             Assert.False(model.HasSnapshot);
         });
 
+    // C2 的另一半：陈旧的失败响应同样不能落到新账号页面。删掉 RefreshLatestAsync
+    // 里 await 之后的 IsStaleSessionResponse 判定，本用例必须失败（错误提示会显示出来）。
+    [Fact]
+    public async Task Manual_backup_refresh_does_not_show_errors_from_the_previous_account()
+        => await Sta.Run(async () =>
+        {
+            await using var fixture = await new Fixture().StartAsync(signedIn: true);
+            var snapshot = new TaskCompletionSource<OperationResult<BackupSnapshotDto?>>();
+            fixture.Sync.PendingSnapshot = snapshot.Task;
+            var model = fixture.ViewModel;
+            await model.InitializeAsync();
+            Assert.True(model.InitializeAsync().IsCompletedSuccessfully);
+
+            var refreshing = model.RefreshLatestCommand.ExecuteAsync(null);
+            Assert.True(model.IsBusy);
+            fixture.Auth.State = new AuthState(AuthStatus.SignedIn, OtherAccount, Server);
+            fixture.Auth.RaiseStateChanged();
+            snapshot.SetResult(OperationResult<BackupSnapshotDto?>.Failure(
+                new OperationError("INTERNAL_ERROR", "旧账号的刷新失败")));
+            await refreshing;
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            Assert.False(model.HasMessage);
+            Assert.False(model.IsError);
+        });
+
     [Fact]
     public async Task Switching_accounts_clears_the_previous_account_message()
         => await Sta.Run(async () =>

@@ -15,13 +15,13 @@
 - `AccountViewModel.cs:626-636`、`:709-724`：两处 `await` 后均加 `IsStaleSessionResponse(revision, accountId, server)` 判定，陈旧则直接返回、不写列表、不提示、不报错。
 - `AccountViewModel.cs:1216-1228`：账号/服务器变化分支补 `ClearMessage()`。
 - `AccountViewModel.cs:1185`：`RevokeSessionCommand.NotifyCanExecuteChanged()`。
-- `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`：新增 `Revoking_a_session_never_writes_an_old_account_response`、`Revoke_session_command_guards_busy_reports_exceptions_and_clears_message` 等 5 条用例。
+- `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`：新增 6 条用例（含 `Manual_backup_refresh_does_not_show_errors_from_the_previous_account`）。
 
 ### 验收命令与结果
 
 - `dotnet build tests/Mosaic.Wpf.Tests -c Release` → 0 警告 0 错误。
-- `Mosaic.Wpf.Tests.exe` → **227/227 通过**（新增 5 条）。
-- 变异检验：删 `RevokeSessionAsync` 的 `IsStaleSessionResponse` → 2 条用例失败；删 `ClearMessage()` → `Switching_accounts_clears_the_previous_account_message` 失败；`RevokeSessionCommand` 回退为裸 `AsyncRelayCommand` → 3 条用例失败。
+- `Mosaic.Wpf.Tests.exe` → **228/228 通过**（新增 6 条）。
+- 变异检验：删 `RevokeSessionAsync` 的 `IsStaleSessionResponse` → 2 条用例失败；删 `RefreshLatestAsync` 的 `IsStaleSessionResponse` → `Manual_backup_refresh_does_not_show_errors_from_the_previous_account` 失败（228 条中恰 1 条，复核探针同型验证）；删 `ClearMessage()` → `Switching_accounts_clears_the_previous_account_message` 失败；`RevokeSessionCommand` 回退为裸 `AsyncRelayCommand` → 3 条用例失败。
 - 回滚：`git revert <本次提交>`，无数据库/配置文件变更。
 
 ## 登录启动项自愈与卸载清理（N37，2026-12-09）
