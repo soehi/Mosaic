@@ -11,7 +11,7 @@
 
 ### 改动位置
 
-- `src/Mosaic.Desktop/WindowsStartupRegistration.cs:18-58`：`SetEnabled` 改 `CreateSubKey` 建 Run 键与归属键；新增内部构造函数注入键路径/值名（`:29`），供测试用 `Software\Mosaic.Test.<guid>` 隔离；`IsEnabled`（`:99-103`）改 `MatchesCommand` 精确比对 `CommandFor`。
+- `src/Mosaic.Desktop/WindowsStartupRegistration.cs:37-62`：`SetEnabled` 改 `CreateSubKey` 建 Run 键与归属键；新增内部构造函数注入键路径/值名（`:29`），供测试用 `Software\Mosaic.Test.<guid>` 隔离；`IsEnabled`（`:99-103`）改 `MatchesCommand` 精确比对 `CommandFor`（`:64-76`）。
 - `src/Mosaic.Desktop/HostSettingSource.cs:81-89`：新增 `ReconcileStartupRegistration`，开启时缺失或命令不匹配则重建，关闭时交给 `SetEnabled(false)`（Run 项不存在直接返回，不创建任何键）。
 - `src/Mosaic.Desktop/Bootstrapper.cs:63`：`StartAsync` 启动时调用对账，异常只记诊断不阻断启动。
 - `build/installer/Package.wxs:44`：`StartupCleanup` 去掉组件 `Condition` 与两条 `RemoveRegistryValue`，只保留 `HKCU\Software\Mosaic\Installer\StartupCleanup=1` 标记；`:63` 新增 `RemoveStartupRegistration`（`Execute="deferred" Impersonate="yes" Return="check"`）；`:97` 在 `InstallExecuteSequence` 以 `Sequence="2599" Condition="REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE"` 调度（`RemoveRegistryValues=2600`、`RemoveFiles=3500`）。
