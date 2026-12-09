@@ -2493,7 +2493,7 @@
       "id": "N37",
       "title": "登录启动项在升级/重装后自愈",
       "type": "task",
-      "status": "check",
+      "status": "review",
       "goal": "应用每次启动按持久化的 startup.runAtLogon 对注册表登录项对账；开启时 Run 项不存在则重建，关闭时只清理本工作区写入的项；卸载清理不再误删安装后的用户选择。",
       "contract": "启动时按 startup.runAtLogon 对账：true 且 Run\\Mosaic 缺失或命令不匹配则重建；false 且 Run 项归属本工作区则删除。SetEnabled 用 CreateSubKey 建 ownership 键。IsEnabled 按 CommandFor 精确比对（默认根无 --data-root 时也正确）。MSI StartupCleanup 的 RemoveRegistryValue 仅在卸载时执行，安装/升级不得删除用户已开启的登录项。",
       "files": [
@@ -2513,7 +2513,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Desktop.SmokeTests -c Release；实机：开启设置后 HKCU Run\\Mosaic 存在且指向当前 exe 与数据根；删除该值后重启应用自动重建；关闭设置后该值消失；升级安装后仍保留。",
       "commit": "",
-      "note": "复核发现卸载清理失效：Package.wxs:45-50 的 StartupCleanup 组件带 Condition=\"REMOVE=ALL AND NOT UPGRADINGPRODUCTCODE\"，但组件级 Condition 控制的是「是否安装该组件」。安装时 REMOVE 为空 → 组件不安装 → 卸载时 MSI 认为无事可做，RemoveRegistryValue 永不执行。探针 MSI 实测（C:\\Users\\ASUS\\AppData\\Local\\Temp\\n37\\probe\\uninstall.log）：Component: Cleanup; Installed: Local; Request: Absent; Action: Null，RemoveRegistryValues 动作无对应条目。后果：卸载后 HKCU\\Run\\Mosaic 与 Software\\Mosaic\\Startup\\DataRoot 残留，Windows 登录时尝试启动已删除的 exe。build/test-package-shortcuts.ps1:70-72 只校验 RemoveRegistry 表有这两行、组件是 StartupCleanup，不校验组件条件会让它们永不执行，所以静态校验通过但运行时无效。修法：改用延迟自定义动作（原生 DLL 已有 advapi32.lib），或在组件上不设 Condition 并接受安装时执行——需重新设计。",
+      "note": "派执行·N37（sonnet）两轮：b04b981 应用侧自愈（SetEnabled 改 CreateSubKey、CommandFor 精确比对、Bootstrapper:63 挂对账、Package.wxs KeyPath 不再写 DataRoot），2d5cbb4 卸载清理改延迟自定义动作（RemoveStartupRegistration，Type 1025，Sequence 2599，Condition REMOVE=ALL AND NOT UPGRADINGPRODUCTCODE）。docs a73c18d。验收：SmokeTests 62/62；test-package-shortcuts.ps1 PASS；test-package-maintenance.ps1 PASS（470 cabinet）；MSI 表实核 RemoveRegistry 表已无启动项行、StartupCleanup 组件条件为空；变体包真实装卸 exit 0/0，卸载日志出现 RemoveStartupRegistration 与 返回值 1。证据 .graph/evidence/N37/{diff.patch,accept.log,baseline.txt}。派复核·N37（opus，acfe8dc），基准 b9f0614。",
       "parent": "WIN-HOST"
     }
   ]
