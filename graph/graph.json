@@ -475,7 +475,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release；在交互式桌面核对主题、缩放、键盘导航与高对比度标题栏。",
       "commit": "",
-      "note": "派执行·WIN-SHELL-r3（sonnet），第 3 轮返工，基准 1b5ca1b。"
+      "note": "r2 复核（opus，afc31e0）判 1b5ca1b 不可 done，全文 .graph/evidence/WIN-SHELL/review-r2-full.md。四项缺项：①Factories.Remove 零覆盖（注释 :156 后 219/219 全过），且 docs:9 根因描述错误（SetLanguage 走 Owners 快照，不遍历 Factories）②令牌守卫 :151 零覆盖（换成 _ = token 后 219/219 全过）③PresentationTests:2141-2143 finally 复原无效（Attach 置 true 后 Apply 又置 false，实测 followSystem=False）④Apply 高对比度早退无调用链覆盖（插回早退后 219/219 全过），端到端证据在被 gitignore 的 .graph 下。r3 简报 .graph/evidence/WIN-SHELL/dispatch-r3.md，要求每条修复附变异检验。执行·WIN-SHELL-r3（sonnet）待派，本机串行 dotnet，先等 N37 跑完。"
     },
     {
       "id": "WIN-STORAGE",
