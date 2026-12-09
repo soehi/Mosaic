@@ -29,6 +29,7 @@
     <sys:String x:Key="Maintenance.Uninstall.Confirm">Mosaic will be uninstalled. Local data is kept so a reinstall can continue where you left off.</sys:String>
     <sys:String x:Key="Maintenance.Uninstall.ConfirmWithData">Mosaic will be uninstalled and the local data folder (database, credentials, logs and configuration) deleted. This cannot be undone.</sys:String>
     <sys:String x:Key="Maintenance.Uninstall.DeleteDataTitle">Delete local data too?</sys:String>
+    <sys:String x:Key="Maintenance.Uninstall.DeleteDataMessage">Tasks, settings and attachments on this PC will be permanently deleted and cannot be recovered.</sys:String>
     <sys:String x:Key="Maintenance.Uninstall.Started">Uninstall starts after the app exits.</sys:String>
     <sys:String x:Key="Maintenance.Repair.Title">Repair install</sys:String>
     <sys:String x:Key="Maintenance.Repair.Confirm">Windows Installer will repair Mosaic and restart the app when it finishes.</sys:String>
