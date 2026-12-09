@@ -1,6 +1,6 @@
 ﻿// Mosaic 安装器自定义动作（原生 Win32/MSI API + BCrypt）。
 //
-// 除 RemoveStartupRegistration 为延迟动作（Type 1025，仅卸载时执行）外，其余动作立即执行
+// 除 RemoveStartupRegistration 为延迟动作（Type 1089，仅卸载时执行且失败不阻断卸载）外，其余动作立即执行
 // （Type 1），只依赖 Windows Installer 会话、MSI Binary 表里内置的载荷清单和当前用户的
 // 文件系统，不依赖安装目录中的 .NET 运行时或应用文件，因此即使整个安装目录被删除也能
 // 独立完成状态检测、扫描与修复路由。

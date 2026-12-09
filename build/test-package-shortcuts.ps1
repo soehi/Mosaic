@@ -7,7 +7,7 @@ $database = $installer.OpenDatabase($resolvedPackage, 0)
 function Read-Shortcuts {
     $view = $database.OpenView("SELECT Shortcut,Directory_,Name,Component_,Target,WkDir FROM Shortcut")
     try {
-        $view.Execute()
+        $null = $view.Execute()
         while ($record = $view.Fetch()) {
             [pscustomobject]@{
                 Shortcut = $record.StringData(1)
@@ -20,20 +20,20 @@ function Read-Shortcuts {
         }
     }
     finally {
-        $view.Close()
+        $null = $view.Close()
     }
 }
 
 function Read-FeatureComponents {
     $view = $database.OpenView("SELECT Feature_,Component_ FROM FeatureComponents")
     try {
-        $view.Execute()
+        $null = $view.Execute()
         while ($record = $view.Fetch()) {
             [pscustomobject]@{ Feature = $record.StringData(1); Component = $record.StringData(2) }
         }
     }
     finally {
-        $view.Close()
+        $null = $view.Close()
     }
 }
 
@@ -47,12 +47,12 @@ function Read-Table([string]$sql, [scriptblock]$mapper) {
     }
     try {
         $rows = @()
-        $view.Execute()
+        $null = $view.Execute()
         while ($record = $view.Fetch()) { $rows += (& $mapper $record) }
         return $rows
     }
     finally {
-        $view.Close()
+        $null = $view.Close()
     }
 }
 
