@@ -7,7 +7,8 @@
 - **启动路径从不与注册表对账**：`src/Mosaic.Desktop/HostSettingSource.cs` 只在保存设置时调用 `_startup.SetEnabled`（`PersistAsync`、`ApplyAsync`），`src/Mosaic.Desktop/Bootstrapper.cs` 的 `StartAsync` 全程不读 `startup.runAtLogon`。只要 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Mosaic` 被任何一次安装清掉，设置页仍显示「已开启」，实际永不生效。
 - **`SetEnabled` 建不出归属键**：`src/Mosaic.Desktop/WindowsStartupRegistration.cs:34`（旧）用 `Registry.CurrentUser.OpenSubKey(OwnershipKeyPath, writable: true)`，键不存在时返回 `null`，`ownership?.SetValue(...)` 被静默跳过；开启时记不下归属，关闭时 `ownedByThisWorkspace` 恒为 false，Run 项删不掉。
 - **`IsEnabled` 判据错**：`:56-61`（旧）比对 `command.Contains(Quote(root))`，而默认数据根时 `CommandFor` 只返回 `Quote(exe)`，命令里没有 root 路径，恒为 false。
-- **安装器卸载清理永不执行**：`build/installer/Package.wxs:42-47`（旧）把两条 `RemoveRegistryValue` 放在 `Condition="NOT WIX_UPGRADE_DETECTED"` 的 `StartupCleanup` 组件上。组件级 `Condition` 控制的是「组件是否安装」——安装时条件为假，组件不装；卸载时 MSI 认为无事可做。探针实测：`Component: Cleanup; Installed: Local; Request: Absent; Action: Null`，`RemoveRegistryValues` 动作里没有它。同时 `:44`（旧）的 KeyPath 写 `Software\Mosaic\Startup\DataRoot=""`，每次安装/修复都把归属值抹成空串。
+- **安装器在安装/修复期主动删掉登录项，卸载期反而不清理**：`build/installer/Package.wxs:42-47`（旧）把两条 `RemoveRegistryValue` 放在 `Condition="NOT WIX_UPGRADE_DETECTED"` 的 `StartupCleanup` 组件上。探针实测（使用与旧包完全相同的条件）：**全新安装/修复时该条件为真，组件被安装，`RemoveRegistryValues` 在安装阶段就执行 `RegRemoveValue(Name=Run\Mosaic)` 与 `RegRemoveValue(Name=Startup\DataRoot)`**——用户已开启的登录项被安装事务删掉，这正是报障现象。反过来，**卸载时 `RemoveRegistryValues` 仍会运行，但只删除组件 KeyPath，不处理 `RemoveRegistry` 表行**，所以该组件既不实现「卸载时清理」，又确实造成了「安装时误删」。同时 `:44`（旧）的 KeyPath 写 `Software\Mosaic\Startup\DataRoot=""`，每次安装/修复都把归属值抹成空串。
+- **升级路径不删已开启项（探针否证）**：已装旧版组件的 `Condition` 在升级安装时为假、组件不重建；旧产品卸载时 `RemoveRegistryValues` 只删 KeyPath。探针 v1（旧写法）→ 装 → 写探针 Run/归属值 → v2 大版本升级，升级后两个值仍在，升级日志只有 `RegRemoveValue(Name=ProbeCleanup,Value=#1,)`。因此升级不会再次删除登录项；残余窗口仅是「旧包的安装/修复已删掉该项时，静默升级不启动应用，自愈要等用户下次启动 Mosaic」。
 
 ### 改动位置
 
