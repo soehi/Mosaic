@@ -1,5 +1,30 @@
 # Mosaic：实施与验证记录
 
+## 附件关闭守卫与待添加附件取消（N38，2026-12-09）
+
+### 根因位置
+
+- **待添加附件不计入未保存状态**：`TaskEditorViewModel.IsDirty`（旧 `TaskEditorViewModel.cs:77`）只比较 `Title`/`Notes`。新建任务时附件只暂存于 `PendingAttachments`（`AddAttachmentsAsync` 草稿分支 :220-234），`CanLeaveAsync`（`TasksViewModel.cs:773`）因此直接放行：点 X 静默关闭/驻留，附件丢失。
+- **驻留模式绕过页面守卫**：`ShutdownCoordinator.Closing`（`ShutdownCoordinator.cs:17-33`）在 `CloseBehavior=Reside` 时直接 `RequestParkAsync()`，从不调用 `shell.CanCloseAsync()`，三键对话框永不出现。这是实机复现的主路径。
+- **放弃分支不清理草稿**：`CanLeaveAsync` 的 `UnsavedChoice.Discard => true` 只放行，不重置编辑器，待添加附件在下次打开编辑器前一直残留。
+- **待添加附件无取消入口**：`TaskEditorView.xaml` 的 Pending 模板（:225-264）只有文件名与「待保存」提示，没有 ✕。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs:77-78`：`IsDirty` 纳入 `PendingAttachments.Count > 0`；`:235`、`:262`、`:278` 在暂存/移除/清空时补 `OnPropertyChanged(nameof(IsDirty))`；`:262-269` 新增 `RemovePendingAttachment`（纯内存移除）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:777-789`：`Discard` 分支改 `DiscardEditorChanges()` → `Editor.Load(Editor.Current)`，放弃时连带清空待添加附件。
+- `src/Mosaic.Desktop/ShutdownCoordinator.cs:26-36`：驻留分支先 `await shell.CanCloseAsync()`，取消则 return 不驻留；`_requesting` 置位/复位放在 `try/finally`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml:265-275`：Pending 行新增 ✕ 按钮（`AutomationProperties.AutomationId="RemovePendingAttachment"`，tooltip 复用 `Tasks.Attachments.Remove`）；`TaskEditorView.xaml.cs:111-117` 新增 `PendingAttachmentRemove_Click`。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：新增 3 条回归用例——三键全路径、编辑/暂存零写、待添加附件取消不落库。
+
+### 验收命令与结果
+
+- `dotnet build tests/Mosaic.Wpf.Tests -c Release` → 0 警告 0 错误。
+- `Mosaic.Wpf.Tests.exe -noColor` → **237/237 通过**（新增 3 条）。
+- 变异检验：回退 `IsDirty` 的 Pending 判定、删驻留分支 `CanCloseAsync`、`Discard` 改回 `true`、删 `RemovePendingAttachment`，四条各自让对应用例失败。
+- 实机 4 组（pywinauto 驱动真实 UI + WM_CLOSE，临时数据根）：Reside+取消 → 弹框且不驻留；Reside+放弃 → 弹框并驻留；Exit+仅暂存附件 → 弹框（修复前不弹）；Exit+保存 → 正常退出。每次断言无进程残留。证据 `docs/evidence/n38/`。
+- 回滚：`git revert bed1c7c`，无数据库/配置变更。
+
 ## Windows 桌面账户与备份（WIN-AUTH，2026-12-09）
 
 ### 根因位置
