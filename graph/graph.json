@@ -2516,6 +2516,33 @@
       "commit": "d29123a",
       "note": "复核通过：契约 1-6、8 全过；7 的根因段成立，改动位置/验收记录 5 处可复现性硬伤仅涉文档，已修于 aad0beb（-PackagePath、475 行、cpp 返回语义、行号区间）。复核独立跑三条变异全部生效；SmokeTests 64/64；未污染 HKCU。",
       "parent": "WIN-HOST"
+    },
+    {
+      "id": "N38",
+      "title": "附件不再卡死关闭、显式保存才同步、待添加附件可取消",
+      "type": "task",
+      "status": "align",
+      "goal": "修复加附件后主页面 X 关闭失效；改动任务后不自动同步，用户点保存才同步；新建任务中待添加附件加 ✕ 可取消。",
+      "contract": "①主页面可关闭：带未保存编辑或待添加附件时点 X，弹三键未保存对话框（保存/放弃/取消），三选一后窗口按所选路径走完（保存→保存并落附件后关闭；放弃→丢弃改动与待添加附件后关闭；取消→留在应用），不再无响应或永远取消。根因排查覆盖 ShutdownCoordinator.Closing → RequestExitAsync → ShellViewModel.CanCloseAsync → TasksViewModel.CanLeaveAsync 全链路，若卡点在 MessageBox owner/线程或 _idle 等待则一并修。②显式保存同步：保存成功仍走 TaskChange → SyncModule.ScheduleUpload 触发同步；未点保存期间不新增自动同步触发（现状核查确认即可，防止本节点引入）。③待添加附件可取消：PendingAttachments 每项加 ✕，点击从集合移除该项不落库，HasAttachments 刷新，保存后不再落库该项。④每条缺陷配回归测试：回退修复对应用例必须失败。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/en.xaml",
+        "src/Mosaic.Shell.Wpf/UserDialogService.cs",
+        "src/Mosaic.Desktop/ShutdownCoordinator.cs",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs"
+      ],
+      "readonly": [],
+      "deps": [
+        "WIN-MAINTENANCE"
+      ],
+      "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release（直接跑 Mosaic.Wpf.Tests.exe，MTP）；实机：新建任务加附件点 X → 三键对话框可选；改标题不保存 → 不产生同步上传；待添加附件点 ✕ → 移除且保存后不落库。",
+      "commit": "",
+      "note": "图外任务（操作者缺陷报告（主页面关闭卡死 + 显式保存同步 + 待添加附件取消））",
+      "parent": "WIN-MAINTENANCE"
     }
   ]
 }
