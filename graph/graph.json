@@ -2548,7 +2548,7 @@
       "id": "N39",
       "title": "维护删除确认英文文案键缺失",
       "type": "task",
-      "status": "doing",
+      "status": "review",
       "goal": "补 Maintenance.Uninstall.DeleteDataMessage 的 zh/en xaml 键，英文界面第二次删除确认不再回退中文。",
       "contract": "zh.xaml/en.xaml 各加 Settings 一致的 Maintenance.Uninstall.DeleteDataMessage 键，文案与 MaintenanceViewModel.DeleteDataMessage 硬编码中文一致；两 xaml 键集一致；英文界面第二次确认显示英文。",
       "files": [
@@ -2561,7 +2561,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release（Mosaic.Wpf.Tests.exe）；键集比对脚本两文件 x:Key 集合一致。",
       "commit": "",
-      "note": "派执行·N39（sonnet）：补 DeleteDataMessage 两语言 xaml 键。基准 5706f3a。",
+      "note": "小节点（两文件各 1 行）：规划代理已独立核验键集对称差 0、键名/文案/位置逐项对、ViewModel Localize 引用该键（英文界面即生效）、测试 20/20。派复核·N39（haiku，轻量确认）。",
       "parent": "WIN-MAINTENANCE"
     },
     {
