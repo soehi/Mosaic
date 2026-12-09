@@ -702,7 +702,7 @@
       "id": "WIN-MAINTENANCE",
       "title": "维护、卸载与诊断",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "验证维护模式、卸载的数据保留选项和诊断结果。",
       "contract": "维护入口可打开。卸载按选项保留数据。重定位结果可观察。",
       "files": [
@@ -723,8 +723,8 @@
         "WIN-STORAGE"
       ],
       "accept": "dotnet test tests/Mosaic.Maintenance.Tests -c Release；在隔离 Windows 环境验收维护模式及保留数据。",
-      "commit": "",
-      "note": "派复核·WIN-MAINTENANCE-r2（opus），基准 ad9a646，交付 bbd9e23。证据 docs/evidence/win-maintenance/。"
+      "commit": "bbd9e23",
+      "note": "复核·WIN-MAINTENANCE-r2（opus，a080f72）判契约 1-8 全过可 done。四处变异（A 二次确认回退、B 丢重定位文件、C 忽略登记根、D 诊断缺失）全部在隔离副本复现失败且与 acceptance.json 登记吻合；16/16、20/20、全量 234/234、MSI PASS；public API 零变化；HKCU 无污染；-Live 脚本 PARSE OK、Skipped 如实。三条附注不阻塞：①DeleteDataMessage 英文键缺失（zh/en xaml 未登记，英文界面回退中文）②两个 .log 被 *.log 忽略未入库（摘要已内嵌 acceptance.json）③秒退文案无日志路径（实质可诊断性成立）。"
     },
     {
       "id": "SERVER",
@@ -2521,7 +2521,7 @@
       "id": "N38",
       "title": "附件不再卡死关闭、显式保存才同步、待添加附件可取消",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "修复加附件后主页面 X 关闭失效；改动任务后不自动同步，用户点保存才同步；新建任务中待添加附件加 ✕ 可取消。",
       "contract": "①主页面可关闭：带未保存编辑或待添加附件时点 X，弹三键未保存对话框（保存/放弃/取消），三选一后窗口按所选路径走完（保存→保存并落附件后关闭；放弃→丢弃改动与待添加附件后关闭；取消→留在应用），不再无响应或永远取消。根因排查覆盖 ShutdownCoordinator.Closing → RequestExitAsync → ShellViewModel.CanCloseAsync → TasksViewModel.CanLeaveAsync 全链路，若卡点在 MessageBox owner/线程或 _idle 等待则一并修。②显式保存同步：保存成功仍走 TaskChange → SyncModule.ScheduleUpload 触发同步；未点保存期间不新增自动同步触发（现状核查确认即可，防止本节点引入）。③待添加附件可取消：PendingAttachments 每项加 ✕，点击从集合移除该项不落库，HasAttachments 刷新，保存后不再落库该项。④每条缺陷配回归测试：回退修复对应用例必须失败。",
       "files": [
@@ -2541,8 +2541,48 @@
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release（直接跑 Mosaic.Wpf.Tests.exe，MTP）；实机：新建任务加附件点 X → 三键对话框可选；改标题不保存 → 不产生同步上传；待添加附件点 ✕ → 移除且保存后不落库。",
       "commit": "",
-      "note": "图外任务（操作者缺陷报告（主页面关闭卡死 + 显式保存同步 + 待添加附件取消））",
+      "note": "派执行·N38（sonnet）：①关闭链路修复（X 弹三键对话框且三选一路径完整）②显式保存才同步锁现状 ③Pending 附件 ✕ 取消。基准 5706f3a。",
       "parent": "WIN-MAINTENANCE"
+    },
+    {
+      "id": "N39",
+      "title": "维护删除确认英文文案键缺失",
+      "type": "task",
+      "status": "doing",
+      "goal": "补 Maintenance.Uninstall.DeleteDataMessage 的 zh/en xaml 键，英文界面第二次删除确认不再回退中文。",
+      "contract": "zh.xaml/en.xaml 各加 Settings 一致的 Maintenance.Uninstall.DeleteDataMessage 键，文案与 MaintenanceViewModel.DeleteDataMessage 硬编码中文一致；两 xaml 键集一致；英文界面第二次确认显示英文。",
+      "files": [
+        "src/Modules/Maintenance/Mosaic.Maintenance.Wpf/Localization/zh.xaml",
+        "src/Modules/Maintenance/Mosaic.Maintenance.Wpf/Localization/en.xaml"
+      ],
+      "readonly": [],
+      "deps": [
+        "WIN-MAINTENANCE"
+      ],
+      "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release（Mosaic.Wpf.Tests.exe）；键集比对脚本两文件 x:Key 集合一致。",
+      "commit": "",
+      "note": "派执行·N39（sonnet）：补 DeleteDataMessage 两语言 xaml 键。基准 5706f3a。",
+      "parent": "WIN-MAINTENANCE"
+    },
+    {
+      "id": "N40",
+      "title": "墓碑守卫的 revision 感知 undelete 收敛",
+      "type": "task",
+      "status": "align",
+      "goal": "跨设备合法撤销删除（undelete）目前被拉取侧墓碑守卫丢弃，要等整包重建才收敛；评估按 revision 感知收敛，或维持保守行为并写明理由。",
+      "contract": "先对齐：拉取侧墓碑守卫（SyncService.cs:745-799 FilterTombstoneRevivalsAsync）是否需要比较变更 revision 与本地墓碑 revision——比墓碑新的存活变更放行（真 undelete）、旧的丢弃（防复活）。评估并发安全（多设备同时 undelete/delete 的 LWW 一致性）与服务端 sync_items 无物理删除的语义约束。结论可以是维持现状+文档说明，也可以是实现+回归测试（回退修复用例失败）。",
+      "files": [
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "tests/Mosaic.Sync.Core.Tests"
+      ],
+      "readonly": [],
+      "deps": [
+        "WIN-SYNC"
+      ],
+      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；结论写入 docs/implementation-status.md 或对应计划文档。",
+      "commit": "",
+      "note": "",
+      "parent": "WIN-SYNC"
     }
   ]
 }
