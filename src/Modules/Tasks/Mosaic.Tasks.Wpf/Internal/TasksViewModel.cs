@@ -776,10 +776,17 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         if (!Editor.IsDirty || !_confirmUnsaved) return true;
         return await _dialogs.AskUnsavedChangesAsync() switch
         {
-            UnsavedChoice.Discard => true,
+            // 放弃：把编辑器重置回已保存内容，草稿里的待添加附件一并丢弃后再离开。
+            UnsavedChoice.Discard => DiscardEditorChanges(),
             UnsavedChoice.Save => await SaveAsync(),
             _ => false
         };
+    }
+
+    private bool DiscardEditorChanges()
+    {
+        Editor.Load(Editor.Current);
+        return true;
     }
 
     private void OnEditorPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

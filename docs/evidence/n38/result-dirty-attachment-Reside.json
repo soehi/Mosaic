@@ -1,0 +1,122 @@
+{
+  "result": {
+    "scenario": "dirty-attachment",
+    "closeBehavior": "Reside",
+    "choice": "discard",
+    "dialogAppeared": true,
+    "dialog": {
+      "title": "未保存的更改",
+      "buttons": [
+        [
+          2,
+          "取消"
+        ],
+        [
+          6,
+          "是(&Y)"
+        ],
+        [
+          7,
+          "否(&N)"
+        ]
+      ],
+      "text": "是(&Y) | 否(&N) | 取消 | 当前编辑尚未保存。 是：保存并离开否：放弃更改取消：继续编辑"
+    },
+    "mainVisibleAfter": false,
+    "processAliveAfter": true,
+    "windowsAfter": [
+      {
+        "title": "",
+        "class": "HwndWrapper[Mosaic.Desktop;;887f5673-bcfd-4f1c-8ba2-ee31b4ca538"
+      },
+      {
+        "title": "Mosaic 边缘入口",
+        "class": "HwndWrapper[Mosaic.Desktop;;e2a60dda-2375-42de-b239-905fb85e574"
+      }
+    ],
+    "passedThrough": true
+  },
+  "timeline": [
+    {
+      "tag": "launch",
+      "closeBehavior": "Reside",
+      "pid": 6628,
+      "hwnd": 15141630,
+      "scenario": "dirty-attachment"
+    },
+    {
+      "tag": "before-close",
+      "t": 448692.952,
+      "mainVisible": true,
+      "alive": true,
+      "windows": [
+        {
+          "title": "Mosaic v0.19.28",
+          "class": "HwndWrapper[Mosaic.Desktop;;6f42f070-63c2-4892-9037-8c23d508c49"
+        }
+      ]
+    },
+    {
+      "tag": "dialog-visible",
+      "t": 448693.534,
+      "mainVisible": true,
+      "alive": true,
+      "windows": [
+        {
+          "title": "未保存的更改",
+          "class": "#32770"
+        },
+        {
+          "title": "Mosaic v0.19.28",
+          "class": "HwndWrapper[Mosaic.Desktop;;6f42f070-63c2-4892-9037-8c23d508c49"
+        }
+      ],
+      "dialog": {
+        "title": "未保存的更改",
+        "buttons": [
+          [
+            2,
+            "取消"
+          ],
+          [
+            6,
+            "是(&Y)"
+          ],
+          [
+            7,
+            "否(&N)"
+          ]
+        ],
+        "text": "是(&Y) | 否(&N) | 取消 | 当前编辑尚未保存。 是：保存并离开否：放弃更改取消：继续编辑"
+      }
+    },
+    {
+      "tag": "after-discard",
+      "t": 448694.604,
+      "mainVisible": false,
+      "alive": true,
+      "windows": [
+        {
+          "title": "Mosaic 边缘入口",
+          "class": "HwndWrapper[Mosaic.Desktop;;e2a60dda-2375-42de-b239-905fb85e574"
+        }
+      ]
+    },
+    {
+      "tag": "final",
+      "t": 448696.305,
+      "mainVisible": false,
+      "alive": true,
+      "windows": [
+        {
+          "title": "",
+          "class": "HwndWrapper[Mosaic.Desktop;;887f5673-bcfd-4f1c-8ba2-ee31b4ca538"
+        },
+        {
+          "title": "Mosaic 边缘入口",
+          "class": "HwndWrapper[Mosaic.Desktop;;e2a60dda-2375-42de-b239-905fb85e574"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+{
+  "result": {
+    "scenario": "dirty-only",
+    "closeBehavior": "Exit",
+    "choice": "save",
+    "dialogAppeared": true,
+    "dialog": {
+      "title": "未保存的更改",
+      "buttons": [
+        [
+          2,
+          "取消"
+        ],
+        [
+          6,
+          "是(&Y)"
+        ],
+        [
+          7,
+          "否(&N)"
+        ]
+      ],
+      "text": "是(&Y) | 否(&N) | 取消 | 当前编辑尚未保存。 是：保存并离开否：放弃更改取消：继续编辑"
+    },
+    "mainVisibleAfter": false,
+    "processAliveAfter": false,
+    "windowsAfter": [],
+    "passedThrough": true
+  },
+  "timeline": [
+    {
+      "tag": "launch",
+      "closeBehavior": "Exit",
+      "pid": 35336,
+      "hwnd": 17105788,
+      "scenario": "dirty-only"
+    },
+    {
+      "tag": "before-close",
+      "t": 448748.181,
+      "mainVisible": true,
+      "alive": true,
+      "windows": [
+        {
+          "title": "Mosaic v0.19.28",
+          "class": "HwndWrapper[Mosaic.Desktop;;8aeb7493-7d04-473c-aa35-ee95b5488fc"
+        }
+      ]
+    },
+    {
+      "tag": "dialog-visible",
+      "t": 448748.763,
+      "mainVisible": true,
+      "alive": true,
+      "windows": [
+        {
+          "title": "未保存的更改",
+          "class": "#32770"
+        },
+        {
+          "title": "Mosaic v0.19.28",
+          "class": "HwndWrapper[Mosaic.Desktop;;8aeb7493-7d04-473c-aa35-ee95b5488fc"
+        }
+      ],
+      "dialog": {
+        "title": "未保存的更改",
+        "buttons": [
+          [
+            2,
+            "取消"
+          ],
+          [
+            6,
+            "是(&Y)"
+          ],
+          [
+            7,
+            "否(&N)"
+          ]
+        ],
+        "text": "是(&Y) | 否(&N) | 取消 | 当前编辑尚未保存。 是：保存并离开否：放弃更改取消：继续编辑"
+      }
+    },
+    {
+      "tag": "after-save",
+      "t": 448749.837,
+      "mainVisible": false,
+      "alive": false,
+      "windows": []
+    },
+    {
+      "tag": "final",
+      "t": 448751.505,
+      "mainVisible": false,
+      "alive": false,
+      "windows": []
+    }
+  ]
+}

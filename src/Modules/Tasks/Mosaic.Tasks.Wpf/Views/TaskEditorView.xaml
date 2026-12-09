@@ -236,6 +236,7 @@
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <Border MinWidth="26" Height="18"
                                                     Padding="3,0"
@@ -261,6 +262,16 @@
                                                        FontSize="11"
                                                        VerticalAlignment="Center"
                                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+                                            <Button Grid.Column="3"
+                                                    Content="✕"
+                                                    Padding="4,0"
+                                                    FontSize="11"
+                                                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                                    ToolTip="{DynamicResource Tasks.Attachments.Remove}"
+                                                    IsEnabled="{Binding DataContext.Editor.CanManageAttachments, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    AutomationProperties.AutomationId="RemovePendingAttachment"
+                                                    Click="PendingAttachmentRemove_Click"
+                                                    Tag="{Binding}"/>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>

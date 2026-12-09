@@ -74,7 +74,8 @@ internal sealed class TaskEditorViewModel : ObservableObject
         private set { if (SetProperty(ref _attachmentStatus, value)) OnPropertyChanged(nameof(HasAttachmentStatus)); }
     }
     public bool HasAttachmentStatus => !string.IsNullOrEmpty(AttachmentStatus);
-    public bool IsDirty => Title != (_current?.Title ?? "") || Notes != (_current?.Notes ?? "");
+    // 待添加附件同样是未保存内容：新建任务时只暂存于内存，关闭/切换前必须按未保存处理。
+    public bool IsDirty => Title != (_current?.Title ?? "") || Notes != (_current?.Notes ?? "") || PendingAttachments.Count > 0;
     public bool HasTask => _current is not null;
     public bool IsArchived => _current?.IsArchived == true;
     public bool CanManageAttachments => !IsArchived && _attachmentApi is not null;
@@ -231,6 +232,7 @@ internal sealed class TaskEditorViewModel : ObservableObject
                 PendingAttachments.Add(new PendingTaskAttachment(path, Path.GetFileName(path), info.Length));
             }
             OnPropertyChanged(nameof(HasAttachments));
+            OnPropertyChanged(nameof(IsDirty));
             return null;
         }
         AttachmentStatus = "";
@@ -257,6 +259,15 @@ internal sealed class TaskEditorViewModel : ObservableObject
         return latest;
     }
 
+    // 待添加附件只是内存暂存：点 ✕ 直接取消该项，不触碰本地库、不产生同步触发。
+    internal bool RemovePendingAttachment(PendingTaskAttachment attachment)
+    {
+        if (attachment is null || !PendingAttachments.Remove(attachment)) return false;
+        OnPropertyChanged(nameof(HasAttachments));
+        OnPropertyChanged(nameof(IsDirty));
+        return true;
+    }
+
     // 草稿保存成功后由 TasksViewModel 调用：逐个落库暂存附件并清空清单。
     internal async Task FlushPendingAttachmentsAsync(TaskItemDto created, CancellationToken ct = default)
     {
@@ -264,6 +275,7 @@ internal sealed class TaskEditorViewModel : ObservableObject
         var pending = PendingAttachments.ToArray();
         PendingAttachments.Clear();
         OnPropertyChanged(nameof(HasAttachments));
+        OnPropertyChanged(nameof(IsDirty));
         if (_attachmentApi is null) return;
         AttachmentStatus = "";
         var current = created;

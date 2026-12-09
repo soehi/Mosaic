@@ -281,6 +281,135 @@ public sealed class PresentationTests
     });
 
     [Fact]
+    public Task Pending_attachment_counts_as_unsaved_and_leave_follows_the_three_way_choice() => Sta.Run(async () =>
+    {
+        // N38 缺陷①：只有待添加附件（标题/备注未改）也属于未保存内容，离开守卫必须弹三键并按其选择走完。
+        var api = new Api();
+        var dialogs = new Dialogs { Choice = UnsavedChoice.Cancel };
+        var attachments = new AttachmentApi();
+        var page = await Page(api, dialogs, attachments: attachments);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
+        var editor = (TaskEditorViewModel)Get<object>(model, "Editor");
+        var sample = Path.GetTempFileName();
+        try
+        {
+            await editor.AddAttachmentsAsync([sample]);
+            Assert.Single(editor.PendingAttachments);
+            // 待添加附件必须让编辑器呈未保存态（修复前 IsDirty 只看标题/备注，这里为 false）。
+            Assert.True(editor.IsDirty);
+            // 取消：弹一次三键对话框后留在应用，待添加附件保持不变。
+            Assert.False(await page.Controller.CanLeaveAsync());
+            Assert.Equal(1, dialogs.UnsavedPrompts);
+            Assert.Single(editor.PendingAttachments);
+            // 保存：显式保存后附件随任务落库，编辑器回到未修改态。
+            editor.Title = "N38 待添加附件";
+            dialogs.Choice = UnsavedChoice.Save;
+            Assert.True(await page.Controller.CanLeaveAsync());
+            Assert.Equal(1, api.Creates);
+            Assert.Equal(1, attachments.Adds);
+            Assert.Empty(editor.PendingAttachments);
+            // 附件落库会推进 Revision 并重载当前记录：输入与已保存内容一致，不再被守卫拦截。
+            Assert.Equal("N38 待添加附件", editor.Title);
+            Assert.Equal("", editor.Notes);
+            // 放弃：重置编辑器，待添加附件从草稿中丢弃。
+            await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
+            await editor.AddAttachmentsAsync([sample]);
+            editor.Title = "N38 将丢弃";
+            Assert.Single(editor.PendingAttachments);
+            dialogs.Choice = UnsavedChoice.Discard;
+            Assert.True(await page.Controller.CanLeaveAsync());
+            Assert.Empty(editor.PendingAttachments);
+            Assert.Equal("", editor.Title);
+            Assert.False(editor.IsDirty);
+        }
+        finally
+        {
+            File.Delete(sample);
+        }
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task Editing_and_staging_attachments_write_nothing_until_explicit_save() => Sta.Run(async () =>
+    {
+        // N38 缺陷②：显式保存才同步。编辑标题/备注、暂存或取消待添加附件都只在内存里发生，
+        // 不得触发任何写接口（也就不会经 TaskChange 触发自动同步）。
+        var api = new Api();
+        var attachments = new AttachmentApi();
+        var page = await Page(api, new(), attachments: attachments);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
+        var editor = (TaskEditorViewModel)Get<object>(model, "Editor");
+        var sample = Path.GetTempFileName();
+        try
+        {
+            editor.Title = "编辑中";
+            editor.Notes = "备注编辑中";
+            await editor.AddAttachmentsAsync([sample]);
+            Assert.Single(editor.PendingAttachments);
+            Assert.Equal(0, api.Creates);
+            Assert.Equal(0, api.Updates);
+            Assert.Equal(0, attachments.Adds);
+            Assert.True(editor.RemovePendingAttachment(editor.PendingAttachments[0]));
+            Assert.Equal(0, api.Creates);
+            Assert.Equal(0, api.Updates);
+            Assert.Equal(0, attachments.Adds);
+            // 点保存才产生写操作（同步由 TaskChange 驱动）。
+            await Get<IAsyncRelayCommand>(model, "SaveCommand").ExecuteAsync(null);
+            Assert.Equal(1, api.Creates);
+            // 已保存任务上继续编辑文本也不算写：同步仍只由显式保存触发。
+            await Get<IAsyncRelayCommand>(model, "SelectCommand").ExecuteAsync(api.Item);
+            editor.Title = "已保存任务的新改动";
+            Assert.Equal(0, api.Updates);
+        }
+        finally
+        {
+            File.Delete(sample);
+        }
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task Pending_attachment_can_be_cancelled_before_save_and_is_not_flushed() => Sta.Run(async () =>
+    {
+        // N38 缺陷③：待添加附件在保存前可逐项取消，取消的项不会在保存时落库。
+        var api = new Api();
+        var attachments = new AttachmentApi();
+        var page = await Page(api, new(), attachments: attachments);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
+        var editor = (TaskEditorViewModel)Get<object>(model, "Editor");
+        var first = Path.GetTempFileName();
+        var second = Path.GetTempFileName();
+        try
+        {
+            await editor.AddAttachmentsAsync([first, second]);
+            Assert.Equal(2, editor.PendingAttachments.Count);
+            var cancelled = editor.PendingAttachments[0];
+            Assert.True(editor.RemovePendingAttachment(cancelled));
+            Assert.Single(editor.PendingAttachments);
+            Assert.Equal(0, api.Creates);
+            Assert.Equal(0, attachments.Adds);
+            editor.Title = "只保留第二项";
+            await Get<IAsyncRelayCommand>(model, "SaveCommand").ExecuteAsync(null);
+            Assert.Equal(1, api.Creates);
+            Assert.Equal(1, attachments.Adds);
+            var saved = Assert.Single(editor.Attachments);
+            Assert.Equal(Path.GetFileName(second), saved.FileName);
+        }
+        finally
+        {
+            File.Delete(first);
+            File.Delete(second);
+        }
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
     public Task Unsynced_task_can_enter_edit() => Sta.Run(async () =>
     {
         // N21 起编辑前不再有版本核对，从未同步过的本地任务直接进入编辑。

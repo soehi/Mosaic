@@ -108,6 +108,13 @@ public partial class TaskEditorView : UserControl
         await vm.RemoveAttachmentAsync(id);
     }
 
+    // 待添加附件（草稿暂存）取消：只从内存清单移除，不产生任何落库或同步。
+    private void PendingAttachmentRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: PendingTaskAttachment attachment }) return;
+        EditorViewModel?.RemovePendingAttachment(attachment);
+    }
+
     private Point _attachmentDragStart;
     private TaskAttachmentDto? _dragAttachment;
 

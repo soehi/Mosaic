@@ -24,6 +24,13 @@ internal sealed class ShutdownCoordinator(ShellWindow shell, Bootstrapper bootst
             await Task.Yield();
             if (bootstrapper.Presence is { CloseBehavior: DesktopCloseBehavior.Reside } presence)
             {
+                // 驻留前先走页面级离开守卫：带未保存编辑/待添加附件时弹出三键对话框，
+                // 选择取消则留在应用（不驻留），选择保存或放弃后再驻留。
+                _requesting = true;
+                bool canLeave;
+                try { canLeave = await shell.CanCloseAsync(); }
+                finally { _requesting = false; }
+                if (!canLeave) return;
                 var parked = await presence.RequestParkAsync();
                 if (!parked.IsSuccess)
                     MessageBox.Show(shell, parked.Error!.Message, "Mosaic", MessageBoxButton.OK, MessageBoxImage.Warning);
