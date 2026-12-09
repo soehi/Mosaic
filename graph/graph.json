@@ -2493,7 +2493,7 @@
       "id": "N37",
       "title": "登录启动项在升级/重装后自愈",
       "type": "task",
-      "status": "doing",
+      "status": "check",
       "goal": "应用每次启动按持久化的 startup.runAtLogon 对注册表登录项对账；开启时 Run 项不存在则重建，关闭时只清理本工作区写入的项；卸载清理不再误删安装后的用户选择。",
       "contract": "启动时按 startup.runAtLogon 对账：true 且 Run\\Mosaic 缺失或命令不匹配则重建；false 且 Run 项归属本工作区则删除。SetEnabled 用 CreateSubKey 建 ownership 键。IsEnabled 按 CommandFor 精确比对（默认根无 --data-root 时也正确）。MSI StartupCleanup 的 RemoveRegistryValue 仅在卸载时执行，安装/升级不得删除用户已开启的登录项。",
       "files": [
@@ -2513,7 +2513,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Desktop.SmokeTests -c Release；实机：开启设置后 HKCU Run\\Mosaic 存在且指向当前 exe 与数据根；删除该值后重启应用自动重建；关闭设置后该值消失；升级安装后仍保留。",
       "commit": "",
-      "note": "派执行·N37-r4（sonnet），第 4 轮：补三处回归测试（启动对账经过 Bootstrapper、IsEnabled 默认根真实注册表、shortcuts 脚本断言归属键），RemoveStartupRegistration 改 Return=ignore。文档根因由规划代理修正。",
+      "note": "执行·N37-r4（sonnet）交付 d29123a。SmokeTests 64/64；Package.wxs Return=ignore、CustomAction Type=1089；test-package-shortcuts PASS（477 行）；三处变异检验均能让测试/脚本失败。",
       "parent": "WIN-HOST"
     }
   ]
