@@ -1,5 +1,43 @@
 # Mosaic：实施与验证记录
 
+## 登录启动项自愈与卸载清理（N37，2026-12-09）
+
+### 根因位置
+
+- **启动路径从不与注册表对账**：`src/Mosaic.Desktop/HostSettingSource.cs` 只在保存设置时调用 `_startup.SetEnabled`（`PersistAsync`、`ApplyAsync`），`src/Mosaic.Desktop/Bootstrapper.cs` 的 `StartAsync` 全程不读 `startup.runAtLogon`。只要 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Mosaic` 被任何一次安装清掉，设置页仍显示「已开启」，实际永不生效。
+- **`SetEnabled` 建不出归属键**：`src/Mosaic.Desktop/WindowsStartupRegistration.cs:34`（旧）用 `Registry.CurrentUser.OpenSubKey(OwnershipKeyPath, writable: true)`，键不存在时返回 `null`，`ownership?.SetValue(...)` 被静默跳过；开启时记不下归属，关闭时 `ownedByThisWorkspace` 恒为 false，Run 项删不掉。
+- **`IsEnabled` 判据错**：`:56-61`（旧）比对 `command.Contains(Quote(root))`，而默认数据根时 `CommandFor` 只返回 `Quote(exe)`，命令里没有 root 路径，恒为 false。
+- **安装器卸载清理永不执行**：`build/installer/Package.wxs:42-47`（旧）把两条 `RemoveRegistryValue` 放在 `Condition="NOT WIX_UPGRADE_DETECTED"` 的 `StartupCleanup` 组件上。组件级 `Condition` 控制的是「组件是否安装」——安装时条件为假，组件不装；卸载时 MSI 认为无事可做。探针实测：`Component: Cleanup; Installed: Local; Request: Absent; Action: Null`，`RemoveRegistryValues` 动作里没有它。同时 `:44`（旧）的 KeyPath 写 `Software\Mosaic\Startup\DataRoot=""`，每次安装/修复都把归属值抹成空串。
+
+### 改动位置
+
+- `src/Mosaic.Desktop/WindowsStartupRegistration.cs:18-58`：`SetEnabled` 改 `CreateSubKey` 建 Run 键与归属键；新增内部构造函数注入键路径/值名（`:29`），供测试用 `Software\Mosaic.Test.<guid>` 隔离；`IsEnabled`（`:99-103`）改 `MatchesCommand` 精确比对 `CommandFor`。
+- `src/Mosaic.Desktop/HostSettingSource.cs:81-89`：新增 `ReconcileStartupRegistration`，开启时缺失或命令不匹配则重建，关闭时交给 `SetEnabled(false)`（Run 项不存在直接返回，不创建任何键）。
+- `src/Mosaic.Desktop/Bootstrapper.cs:63`：`StartAsync` 启动时调用对账，异常只记诊断不阻断启动。
+- `build/installer/Package.wxs:44`：`StartupCleanup` 去掉组件 `Condition` 与两条 `RemoveRegistryValue`，只保留 `HKCU\Software\Mosaic\Installer\StartupCleanup=1` 标记；`:63` 新增 `RemoveStartupRegistration`（`Execute="deferred" Impersonate="yes" Return="check"`）；`:97` 在 `InstallExecuteSequence` 以 `Sequence="2599" Condition="REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE"` 调度（`RemoveRegistryValues=2600`、`RemoveFiles=3500`）。
+- `build/installer/actions/MosaicInstallerActions.cpp:1626-1687`：新增 `RemoveStartupRegistration`，删 `HKCU\...\Run\Mosaic` 与 `Software\Mosaic\Startup\DataRoot`，归属键空了用 `RegDeleteKeyW` 删除；值缺失视为成功，其他错误 `ERROR_INSTALL_FAILURE`。
+- `build/test-package-shortcuts.ps1:70-122`：断言 `CustomAction` 表有 `RemoveStartupRegistration`（`Type=1025`、`Source=MosaicActions`）、`InstallExecuteSequence` 条件与序号早于 `RemoveRegistryValues`/`RemoveFiles`、`RemoveRegistry` 表不再含启动项清理行。
+- `tests/Mosaic.Desktop.SmokeTests/StartupRegistrationTests.cs:176-215`：新增 `Reconcile_disabled_with_clean_registry_creates_no_keys` 与 `SetEnabled_round_trip_uses_isolated_keys_and_clears_ownership`，用隔离键往返并断言归属值清理，`finally` 删隔离键。
+
+### 验收命令与结果
+
+- `dotnet test tests/Mosaic.Desktop.SmokeTests -c Release` → 总计 62，成功 62，失败 0。
+- `build/test-package-shortcuts.ps1 -PackagePath artifacts/installer/0.19.28/Mosaic-0.19.28-win-x64.msi` → PASS；`build/test-package-maintenance.ps1 -SamePackagePath -ExpectedVersion 0.19.28` → PASS（470 个 cabinet 成员 SHA-256 校验通过）。
+- MSI 表实测：`RemoveStartupRegistration | REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE | 2599`、`RemoveRegistryValues | 2600`、`RemoveFiles | 3500`、`RemoveRegistry` 表不存在、`StartupCleanup` 的 Condition 为空。
+- 真实安装/卸载实测：用同 `Package.wxs` 生成仅替换 `UpgradeCode`/`ProductName` 的变体包，`msiexec /i` → 退出码 0、exe 存在、`Installer\StartupCleanup=1`；手工写入 `Run\Mosaic` 与 `Startup\DataRoot` 后 `msiexec /x` → 退出码 0，卸载日志含 `Doing action: RemoveStartupRegistration`、`返回值 1`，两个值均消失。测试前备份并恢复了 `HKCU\Software\Mosaic\Installer`、`HKCU\...\Run`、`HKCU\Software\Mosaic\Startup` 与桌面/开始菜单快捷方式，测试后核对本机已装 0.19.28 未受影响。
+- 本机正式 0.19.28 MSI 在已装同版本机器上按 `MOSAICSTATE=BlockedSameVersion` 拒绝安装（`msiexec /i` 退出码 1603），该策略未改动，故卸载实测在变体包上完成。
+
+### 迁移与影响
+
+- 安装/修复/升级不再触碰用户已开启的登录启动项；旧包写入的空归属值在下次关闭设置时按「命令与本工作区一致」的历史兼容分支清理。
+- 升级后首次启动自动对账：持久化值为 true 且 Run 项缺失或指向旧 exe 时重建；为 false 且归属键指向本工作区时删除。
+- 卸载由延迟自定义动作清理 `Run\Mosaic` 与 `Startup\DataRoot`，空归属键一并删除。
+- 无数据库 schema 变更、无配置文件格式变更。
+
+### 回滚
+
+`git revert 2d5cbb4 b04b981`。回滚后退回「安装时清空 Run 项、启动不对账」的旧行为，无需迁移。
+
 ## WPF Shell 高对比度标题栏、导航本地化与字典泄漏（WIN-SHELL，2026-12-09）
 
 ### 根因位置
