@@ -1,8 +1,10 @@
 using System.Collections;
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -2133,14 +2135,15 @@ public sealed class PresentationTests
         finally
         {
             MosaicLocalizationManager.SetLanguage(previousLanguage);
-            // Apply 会把 _followSystem 永久置 false，同进程后续用例就不再跟随系统明暗。
-            // Attach 是它的反向操作：重新挂上资源字典并把跟随系统置回 true，
-            // 因此复原走 Attach，再按改动前的变体校准一次（系统跟随下 Attach 已自行探测）。
             if (Application.Current?.Resources is { } resources)
             {
+                // Attach 是 Apply 的反向操作：重新挂上资源字典并把跟随系统置回 true。
+                // 不能再调用 Apply(previousTheme)：那会把 _followSystem 重新钉成 false。
                 MosaicThemeManager.Attach(resources);
-                if (MosaicThemeManager.Current != previousTheme)
-                    MosaicThemeManager.Apply(resources, previousTheme);
+                var followSystem = typeof(MosaicThemeManager).GetField(
+                    "_followSystem",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+                Assert.True((bool)followSystem.GetValue(null)!);
             }
             await shell.DisposeAsync();
             shell.Close();
@@ -2168,8 +2171,66 @@ public sealed class PresentationTests
         (ResourceDictionary)Application.LoadComponent(
             new Uri($"/Mosaic.Shell.Wpf;component/Localization/{language}.xaml", UriKind.Relative));
 
-    // 契约（WIN-SHELL）：注销 owner 必须同时清掉字典工厂。只删 Owners 会让工厂永久驻留，
-    // 后续 SetLanguage 仍会为已注销的 owner 重建字典（以及重复创建 ShellWindow 时累积）。
+    private static object? GetFieldValue(Type type, string field) =>
+        type.GetField(field, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(null);
+
+    // 契约（WIN-SHELL）：注销 owner 必须同时清掉字典工厂。只删 Owners 会让工厂闭包永久驻留，
+    // 每建一个 ShellWindow 累积一条。直接检查私有工厂表，避免「切语言后旧工厂不再被调用」
+    // 掩盖 Factories.Remove 缺失。
+    [Fact]
+    public Task Disposed_localization_owner_removes_its_dictionary_factory() => Sta.Run(() =>
+    {
+        var factories = Assert.IsAssignableFrom<System.Collections.IDictionary>(
+            GetFieldValue(typeof(MosaicLocalizationManager), "Factories"));
+        const string owner = "win-shell-factory-table-probe";
+        Assert.False(factories.Contains(owner));
+        var registration = MosaicLocalizationManager.Register(owner,
+            _ => new ResourceDictionary { ["Factory.Probe"] = "value" });
+        try
+        {
+            Assert.True(factories.Contains(owner));
+        }
+        finally
+        {
+            registration.Dispose();
+        }
+
+        Assert.False(factories.Contains(owner));
+        return Task.CompletedTask;
+    });
+
+    // 契约（WIN-SHELL）：同一 owner 重复注册时，旧句柄释放不得注销新注册。令牌守卫缺失会让
+    // 旧 Dispose 把新字典从 Owners / MergedDictionaries 一起摘掉。
+    [Fact]
+    public Task Stale_localization_registration_does_not_remove_the_new_one() => Sta.Run(() =>
+    {
+        UiTestApplication.EnsureTheme();
+        const string owner = "win-shell-token-probe";
+        var resources = Application.Current!.Resources;
+        var oldRegistration = MosaicLocalizationManager.Register(owner,
+            _ => new ResourceDictionary { ["Token.Probe"] = "old" });
+        var newRegistration = MosaicLocalizationManager.Register(owner,
+            _ => new ResourceDictionary { ["Token.Probe"] = "new" });
+        try
+        {
+            oldRegistration.Dispose();
+            var tokens = Assert.IsAssignableFrom<System.Collections.IDictionary>(
+                typeof(MosaicLocalizationManager)
+                    .GetField("Tokens", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+                    .GetValue(null));
+            Assert.True(tokens.Contains(owner));
+            Assert.Equal("new", MosaicLocalizationManager.TryFindResource("Token.Probe"));
+        }
+        finally
+        {
+            newRegistration.Dispose();
+            Assert.Null(MosaicLocalizationManager.TryFindResource("Token.Probe"));
+        }
+        return Task.CompletedTask;
+    });
+
+    // 契约（WIN-SHELL）：注销 owner 后切换语言不应重建该 owner 的字典。
     [Fact]
     public Task Disposed_localization_owner_is_not_rebuilt_on_language_change() => Sta.Run(() =>
     {
@@ -2197,6 +2258,63 @@ public sealed class PresentationTests
         finally
         {
             MosaicLocalizationManager.SetLanguage(previousLanguage);
+        }
+        return Task.CompletedTask;
+    });
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+
+    private static int ReadDarkTitleBar(IntPtr hwnd)
+    {
+        var status = DwmGetWindowAttribute(hwnd, 20, out var value, sizeof(int));
+        Assert.Equal(0, status);
+        return value;
+    }
+
+    private static void ApplyWindowChrome(Window window)
+    {
+        var method = typeof(MosaicWindowChrome).GetMethod(
+            "Apply",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        method.Invoke(null, [window]);
+    }
+
+    // 契约（WIN-SHELL）：高对比度时必须经由 MosaicWindowChrome.Apply 把 HWND 上的
+    // DWMWA_USE_IMMERSIVE_DARK_MODE 从 1 写回 0。只测 ResolveDarkTitleBar 纯函数无法发现
+    // Apply 开头的 early-return，所以这里建真实 Window 并读回 DWM 属性。
+    [Fact]
+    public Task High_contrast_apply_clears_the_real_window_dark_title_bar() => Sta.Run(() =>
+    {
+        UiTestApplication.EnsureTheme();
+        var resources = Application.Current!.Resources;
+        var window = new Window
+        {
+            Title = "WIN-SHELL high contrast DWM probe",
+            Width = 900,
+            Height = 600,
+            ShowInTaskbar = false,
+            ShowActivated = false
+        };
+        MosaicWindowChrome.Attach(window);
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).EnsureHandle();
+            Assert.NotEqual(IntPtr.Zero, hwnd);
+
+            MosaicThemeManager.Apply(resources, MosaicThemeVariant.Dark);
+            ApplyWindowChrome(window);
+            Assert.Equal(1, ReadDarkTitleBar(hwnd));
+
+            MosaicThemeManager.Apply(resources, MosaicThemeVariant.HighContrast);
+            ApplyWindowChrome(window);
+            Assert.Equal(0, ReadDarkTitleBar(hwnd));
+        }
+        finally
+        {
+            MosaicWindowChrome.Detach(window);
+            MosaicThemeManager.Attach(resources);
+            window.Close();
         }
         return Task.CompletedTask;
     });

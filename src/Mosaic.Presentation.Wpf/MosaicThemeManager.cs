@@ -26,10 +26,11 @@ public static class MosaicThemeManager
     public static void Attach(ResourceDictionary resources)
     {
         ArgumentNullException.ThrowIfNull(resources);
+        var systemVariant = DetectSystemVariant();
         lock (Gate)
         {
             _attachedResources = resources;
-            ApplyCore(resources, DetectSystemVariant());
+            ApplyCore(resources, systemVariant);
             _followSystem = true;
             if (_observing) return;
             SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;

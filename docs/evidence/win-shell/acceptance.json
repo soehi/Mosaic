@@ -1,0 +1,21 @@
+[
+  {
+    "scenario": "Dark:Chinese",
+    "systemHighContrast": false,
+    "switchInPlace": false,
+    "pid": 44912,
+    "hwnd": 25888312,
+    "immersiveDarkModeBefore": 1,
+    "immersiveDarkMode": 1,
+    "screenshot": "shell-Dark-Chinese.png"
+  },
+  {
+    "scenario": "Dark:Chinese",
+    "systemHighContrast": true,
+    "switchInPlace": true,
+    "immersiveDarkModeBefore": 1,
+    "immersiveDarkMode": 0,
+    "screenshot": "shell-Dark-Chinese-hc.png",
+    "note": "应用启动后原地开启系统高对比度；DWM 属性从 1 回落到 0"
+  }
+]

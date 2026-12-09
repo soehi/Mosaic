@@ -59,7 +59,6 @@ public static class MosaicLocalizationManager
         Dictionary<string, ResourceDictionary> previousOwners;
         lock (Gate)
         {
-            if (Current == resolved && Owners.Count == 0) return;
             if (Current == resolved) return;
             Current = resolved;
             previousOwners = new Dictionary<string, ResourceDictionary>(Owners, StringComparer.Ordinal);
@@ -94,8 +93,9 @@ public static class MosaicLocalizationManager
         {
             foreach (var (owner, dictionary) in replacements)
             {
-                // 工厂重建发生在锁外：期间 owner 可能已注销或重新注册。只有当前登记的
-                // 仍是这份重建字典时才挂回应用资源，避免把过期语言版本或已注销的 owner 带回来。
+                // 工厂已在锁内（本方法上文）重建；切到 UI 线程执行期间 owner 可能已注销或重新注册。
+                // 只有当前登记的仍是这份重建字典时才挂回应用资源，避免把过期语言版本或已注销的
+                // owner 带回来。
                 if (!Owners.TryGetValue(owner, out var current) || !ReferenceEquals(current, dictionary)) continue;
                 var previous = previousOwners.GetValueOrDefault(owner);
                 if (previous is not null) resources.MergedDictionaries.Remove(previous);
@@ -149,8 +149,8 @@ public static class MosaicLocalizationManager
                 _disposed = true;
                 // 同一 owner 可能已被重新注册：旧句柄不得注销新注册的工厂与字典。
                 if (!Tokens.TryGetValue(owner, out var current) || !ReferenceEquals(current, token)) return;
-                // 工厂、令牌与字典一起注销：只删 Owners 会让工厂永久驻留，后续 SetLanguage
-                // 仍会调用已注销 owner 的工厂重建字典。SetLanguage 会替换 Owners 里的字典，
+                // 工厂、令牌与字典一起注销：只删 Owners 会让工厂闭包永久驻留，每建一个
+                // ShellWindow 累积一条。SetLanguage 会替换 Owners 里的字典，
                 // 所以这里取当前登记的那份，而不是注册时创建的那份。
                 Tokens.Remove(owner);
                 Factories.Remove(owner);
