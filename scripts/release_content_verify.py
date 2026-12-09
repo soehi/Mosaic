@@ -4,7 +4,7 @@ PS 5.1 cannot parse the original script on a zh-CN host (no BOM => ANSI misdecod
 so this python script performs the same checks and writes the manifest + notes.
 Paths are derived from this script's location; the checked version comes from
 Directory.Build.props unless an explicit version is passed as argv[1]."""
-import json, io, hashlib, subprocess, re, sys, os
+import json, io, hashlib, subprocess, re, sys, os, runpy
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if len(sys.argv) > 1:
@@ -135,5 +135,10 @@ write_utf8(os.path.join(ROOT, 'build', 'release-manifest.json'),
            json.dumps(source, ensure_ascii=False, indent=2) + '\n')
 notes = '# Mosaic %s\n\n%s\n' % (current['version'], summary_text(current, [current], '首次使用'))
 write_utf8(os.path.join(ROOT, 'docs', 'releases', 'v%s.md' % VERSION), notes)
+
+# 每次发布都刷新 README 与第三方许可证声明，二者都从本仓库的版本与依赖推导。
+runpy.run_path(os.path.join(ROOT, 'scripts', 'update_readme_release.py'), run_name='__main__')
+runpy.run_path(os.path.join(ROOT, 'scripts', 'update_third_party_notices.py'), run_name='__main__')
+
 print('Release content verified: %s, %s, %d indexed releases.' % (
     current['version'], source['currentReleaseId'], len(by_id)))
