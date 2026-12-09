@@ -622,7 +622,7 @@
       "id": "WIN-AUTH",
       "title": "桌面账户与备份",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "先显示本地账户，再静默更新会话和备份。",
       "contract": "自动刷新不占用页面提示。签出或换账号后丢弃旧响应。手动刷新保留错误反馈。",
       "files": [
@@ -641,8 +641,8 @@
         "SERVER-BACKUP"
       ],
       "accept": "dotnet test tests/Mosaic.Wpf.Tests -c Release；限制网络速度，打开账户与备份并复测账号切换。",
-      "commit": "",
-      "note": "派复核·WIN-AUTH-r2（opus）基准 a5190fb 交付 a712bf9"
+      "commit": "a712bf9",
+      "note": "复核·WIN-AUTH-r2（opus，aaaddd4）判 C1/C3/C4 过、C2 实现过但缺可杀死变异的测试。已补 Manual_backup_refresh_does_not_show_errors_from_the_previous_account（7f6223d），M2 变异实测 228 条中恰该用例失败，还原后 228/228。其余契约全过、无 public API 变化、测试不污染 HKCU。"
     },
     {
       "id": "WIN-ACCOUNT-NAV",
@@ -672,7 +672,7 @@
       "id": "WIN-SYNC",
       "title": "桌面同步 v2 与恢复",
       "type": "task",
-      "status": "check",
+      "status": "doing",
       "goal": "验证快照、增量、写入、恢复和旧账户迁移。",
       "contract": "同步保持 epoch、游标和操作幂等键一致。恢复使用经验证的回执。旧账户走受控迁移。",
       "files": [
@@ -695,7 +695,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；以隔离旧账户核对迁移、同步和恢复。",
       "commit": "",
-      "note": "2026-12-05 下游返工已合入：WIN-SYNC-CURSOR（快照/恢复写 cursor、重建保留 outbox）与 WIN-SYNC-RECOVERY（回执恢复、快照校验与附件恢复、迁移冲突落表、ackCursor 不推 pull 游标）均已 done 合并；测试项目编译范围已恢复全量（Sync.Core 66 项全参与）。本节点原返工范围四项已全部落地，待重新复核。；2026-12-08 独立复核不过：P1-a SyncService.cs:434-441 409 conflict 只计数不落表无收敛；P1-b :68-73 恢复不串行可覆盖 epoch/cursor；P1-c :718-722 + SqliteTaskSyncRepository.cs:64-71 换号跨账号上传/冻结项永久阻塞；P1-d SqliteTaskSyncRepository.cs:347-366 + V2CommandExecutor.cs:62-70 墓碑复活任务；SyncSettingsSource.cs:68 文案与实现相反。转 todo 返工。；缺陷已登记，待上游 WIN-AUTH 返工 done 后再转 todo 派返工。"
+      "note": "派执行·WIN-SYNC-r2（sonnet）：P1-a..d 与 SyncSettingsSource.cs:68 文案。基准 11d12a4。"
     },
     {
       "id": "WIN-MAINTENANCE",
