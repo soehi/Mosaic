@@ -130,7 +130,9 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         ConnectCommand = new RelayCommand(Connect);
         ToggleServerPanelCommand = new RelayCommand(() => ShowServerPanel = !ShowServerPanel);
         RefreshSessionsCommand = Async(RefreshSessionsAsync, () => _auth.State.Status == AuthStatus.SignedIn && !SessionsBusy);
-        RevokeSessionCommand = new AsyncRelayCommand<string>(RevokeSessionAsync);
+        RevokeSessionCommand = new AsyncRelayCommand<string>(
+            id => GuardAsync(() => RevokeSessionAsync(id)),
+            id => !IsBusy && !string.IsNullOrWhiteSpace(id));
         RevokeAllSessionsCommand = Async(RevokeAllSessionsAsync, () => _auth.State.Status == AuthStatus.SignedIn);
         ToggleSessionsCommand = new RelayCommand(ToggleSessions);
         ShowDeleteDialogCommand = new RelayCommand(ShowDeleteDialog);
@@ -623,7 +625,13 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
 
     private async Task RefreshLatestAsync()
     {
+        // 手动刷新与自动刷新一样可能跨过账号切换：等待期间账号/服务器变化或签出时，
+        // 旧账号的摘要和错误都不能落到新页面上。
+        var revision = _sessionRevision;
+        var accountId = _auth.State.Account?.UserId;
+        var server = _auth.State.Server;
         var latest = await _sync.RefreshLatestAsync(_lifetime.Token).ConfigureAwait(true);
+        if (IsStaleSessionResponse(revision, accountId, server)) return;
         if (!latest.IsSuccess)
         {
             Fail(AuthLocalization.Error(latest.Error));
@@ -701,7 +709,11 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
     private async Task RevokeSessionAsync(string? sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId)) return;
+        var revision = _sessionRevision;
+        var accountId = _auth.State.Account?.UserId;
+        var server = _auth.State.Server;
         var result = await _auth.RevokeSessionAsync(sessionId, _lifetime.Token).ConfigureAwait(true);
+        if (IsStaleSessionResponse(revision, accountId, server)) return;
         if (!result.IsSuccess)
         {
             Fail(AuthLocalization.Error(result.Error));
@@ -1170,6 +1182,7 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         CopyDeviceCodeCommand.NotifyCanExecuteChanged();
         OpenDeviceUriCommand.NotifyCanExecuteChanged();
         RefreshSessionsCommand.NotifyCanExecuteChanged();
+        RevokeSessionCommand.NotifyCanExecuteChanged();
         RevokeAllSessionsCommand.NotifyCanExecuteChanged();
         SendDeleteCodeCommand.NotifyCanExecuteChanged();
         ConfirmDeleteCommand.NotifyCanExecuteChanged();
@@ -1207,9 +1220,10 @@ internal sealed class AccountViewModel : ObservableObject, IPageController
         if (_refreshState?.Account?.UserId != state.Account?.UserId || _refreshState?.Server != state.Server)
         {
             // 签出、换账号或换服务器都会终止旧的会话上下文：此前发出的会话列表请求即使
-            // 返回，也属于旧上下文，不能回填到页面上。
+            // 返回，也属于旧上下文，不能回填到页面上；旧账号残留的提示同样不能带到新页面。
             ++_sessionRevision;
             ReplaceSessions([]);
+            ClearMessage();
         }
         _refreshState = state;
         _contextRefresh?.Cancel();

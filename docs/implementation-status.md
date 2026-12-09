@@ -1,5 +1,29 @@
 # Mosaic：实施与验证记录
 
+## Windows 桌面账户与备份（WIN-AUTH，2026-12-09）
+
+### 根因位置
+
+- **撤销响应无 revision/账号护栏**：`src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs:709` 的 `RevokeSessionAsync` 在 `await _auth.RevokeSessionAsync(...)` 之后直接 `ReplaceSessions` + `SetMessage`，未校验 `_sessionRevision` / `_auth.State.Account?.UserId` / `_auth.State.Server`。等待期间签出或换账号，旧账号的撤销结果回填到新账号页面。
+- **手动刷新摘要无护栏**：`:626` 的 `RefreshLatestAsync` 调 `_sync.RefreshLatestAsync` 后直接 `RefreshSummaries` / `Fail`，未做 `IsStaleSessionResponse` 判定，旧账号摘要落到新账号。
+- **换号不清提示**：`:1216` 的 `RefreshAccountIfChanged` 在账号/服务器变化时只 `++_sessionRevision` + `ReplaceSessions([])`，不清 `_message` / `_isError`，上一账号提示带到新页面。
+- **`RevokeSessionCommand` 绕过 `GuardAsync`**：`:133` 直接 `AsyncRelayCommand<string>(RevokeSessionAsync)`，不受 `IsBusy` 保护、不 `ClearMessage`、不捕获异常。
+
+### 改动位置
+
+- `AccountViewModel.cs:133`：`RevokeSessionCommand` 改为 `GuardAsync` + `IsBusy`/`CommandParam` 掩护。
+- `AccountViewModel.cs:626-636`、`:709-724`：两处 `await` 后均加 `IsStaleSessionResponse(revision, accountId, server)` 判定，陈旧则直接返回、不写列表、不提示、不报错。
+- `AccountViewModel.cs:1216-1228`：账号/服务器变化分支补 `ClearMessage()`。
+- `AccountViewModel.cs:1185`：`RevokeSessionCommand.NotifyCanExecuteChanged()`。
+- `tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs`：新增 `Revoking_a_session_never_writes_an_old_account_response`、`Revoke_session_command_guards_busy_reports_exceptions_and_clears_message` 等 5 条用例。
+
+### 验收命令与结果
+
+- `dotnet build tests/Mosaic.Wpf.Tests -c Release` → 0 警告 0 错误。
+- `Mosaic.Wpf.Tests.exe` → **227/227 通过**（新增 5 条）。
+- 变异检验：删 `RevokeSessionAsync` 的 `IsStaleSessionResponse` → 2 条用例失败；删 `ClearMessage()` → `Switching_accounts_clears_the_previous_account_message` 失败；`RevokeSessionCommand` 回退为裸 `AsyncRelayCommand` → 3 条用例失败。
+- 回滚：`git revert <本次提交>`，无数据库/配置文件变更。
+
 ## 登录启动项自愈与卸载清理（N37，2026-12-09）
 
 ### 根因位置

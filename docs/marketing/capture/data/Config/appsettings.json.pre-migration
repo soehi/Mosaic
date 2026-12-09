@@ -1,0 +1,31 @@
+{
+  "configVersion": 1,
+  "appliedMigrations": [
+    "desktop-presence-v1"
+  ],
+  "modules": [
+    "storage-sqlite",
+    "settings-sqlite",
+    "settings-core",
+    "tasks-sqlite",
+    "tasks-core",
+    "tasks-ui",
+    "settings-ui",
+    "desktop-presence"
+  ],
+  "providers": {
+    "sqlite.session@1": "storage-sqlite",
+    "tasks.repository@1": "tasks-sqlite",
+    "tasks.api@1": "tasks-core",
+    "settings.repository@1": "settings-sqlite",
+    "settings.api@1": "settings-core",
+    "presence.tasks-view@1": "tasks-ui",
+    "desktop.presence@1": "desktop-presence"
+  },
+  "storage": {
+    "Engine": "sqlite",
+    "Location": "local-app-data",
+    "Filename": "mosaic.sqlite"
+  },
+  "settings": null
+}

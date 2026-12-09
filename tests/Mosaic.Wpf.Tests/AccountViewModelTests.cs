@@ -41,7 +41,8 @@ public sealed class AccountViewModelTests
         public event EventHandler? StateChanged { add => _stateChanged += value; remove => _stateChanged -= value; }
         public void RaiseStateChanged() => _stateChanged?.Invoke(this, EventArgs.Empty);
         public int LoginCalls, RegisterCalls, SendCodeCalls, StartDeviceCalls, CancelDeviceCalls, LogoutCalls;
-        public int ListSessionsCalls, DeleteAccountCalls;
+        public int ListSessionsCalls, DeleteAccountCalls, RevokeSessionCalls;
+        public string? LastRevokedSession;
         public string? LastEmail, LastCode, LastPassword, LastServerInput;
         public string? LastDeletePassword, LastDeleteCode;
         public OperationResult LoginResult = OperationResult.Success();
@@ -96,7 +97,16 @@ public sealed class AccountViewModelTests
             return PendingSessions ?? Task.FromResult(OperationResult<IReadOnlyList<AuthSessionInfoDto>>.Success(SessionsResult));
         }
         public Task<OperationResult> RevokeSessionAsync(string sessionId, CancellationToken cancellationToken = default)
-        { SessionsResult = SessionsResult.Where(session => session.Id != sessionId).ToList(); return Task.FromResult(OperationResult.Success()); }
+        {
+            RevokeSessionCalls++;
+            LastRevokedSession = sessionId;
+            if (PendingRevokes.Count > 0) return PendingRevokes.Dequeue();
+            if (RevokeException is { } exception) return Task.FromException<OperationResult>(exception);
+            SessionsResult = SessionsResult.Where(session => session.Id != sessionId).ToList();
+            return Task.FromResult(OperationResult.Success());
+        }
+        public Queue<Task<OperationResult>> PendingRevokes { get; } = [];
+        public Exception? RevokeException { get; set; }
         public Task<OperationResult> RevokeAllSessionsAsync(bool keepCurrent, CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult.Success());
         public Task<OperationResult> DeleteAccountAsync(string? password, string? code, CancellationToken cancellationToken = default)
@@ -1008,6 +1018,157 @@ public sealed class AccountViewModelTests
             }
         }
     });
+
+    [Fact]
+    public async Task Revoking_a_session_never_writes_an_old_account_response()
+        => await Sta.Run(() =>
+        {
+            var revoke = new TaskCompletionSource<OperationResult>();
+            var snapshot = new TaskCompletionSource<OperationResult<BackupSnapshotDto?>>();
+            return RunStaleSessionResponseAfterRevoke(revoke, snapshot,
+                signal: fixture => { fixture.Auth.State = AuthState.SignedOut(Server); fixture.Auth.RaiseStateChanged(); },
+                expectedSessionIds: []);
+        });
+
+    [Fact]
+    public async Task Revoking_a_session_never_writes_a_previous_account_response()
+        => await Sta.Run(() =>
+        {
+            var revoke = new TaskCompletionSource<OperationResult>();
+            var snapshot = new TaskCompletionSource<OperationResult<BackupSnapshotDto?>>();
+            return RunStaleSessionResponseAfterRevoke(revoke, snapshot,
+                signal: fixture =>
+                {
+                    fixture.Auth.State = new AuthState(AuthStatus.SignedIn, OtherAccount, Server);
+                    fixture.Auth.RaiseStateChanged();
+                },
+                expectedSessionIds: ["fresh-b-1"]);
+        });
+
+    private static async Task RunStaleSessionResponseAfterRevoke(
+        TaskCompletionSource<OperationResult> revoke,
+        TaskCompletionSource<OperationResult<BackupSnapshotDto?>> snapshot,
+        Action<Fixture> signal,
+        params string[] expectedSessionIds)
+    {
+        await using var fixture = await new Fixture().StartAsync(signedIn: true);
+        var now = DateTimeOffset.UtcNow;
+        fixture.Auth.SessionsResult = [new("s-1", "桌面", "windows", now, now, now.AddDays(1), true)];
+        fixture.Sync.PendingSnapshot = snapshot.Task;
+        var model = fixture.ViewModel;
+        await model.InitializeAsync();
+        Assert.True(model.InitializeAsync().IsCompletedSuccessfully);
+        fixture.Auth.PendingRevokes.Enqueue(revoke.Task);
+
+        var revoking = model.RevokeSessionCommand.ExecuteAsync("s-1");
+        Assert.True(model.IsBusy);
+        Assert.False(model.RevokeSessionCommand.CanExecute("s-1"));
+        Assert.Equal(1, fixture.Auth.RevokeSessionCalls);
+
+        signal(fixture);
+        revoke.SetResult(OperationResult.Success());
+        await revoking;
+        snapshot.SetResult(OperationResult<BackupSnapshotDto?>.Success(null));
+        fixture.Auth.SessionsResult = [new("fresh-b-1", "新账号设备", "windows", now, now, now.AddDays(1), true)];
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+        Assert.False(model.HasMessage);
+        Assert.False(model.IsError);
+        Assert.Equal(expectedSessionIds, model.Sessions.Select(session => session.Id));
+    }
+
+    [Fact]
+    public async Task Manual_backup_refresh_discards_the_previous_account_snapshot()
+        => await Sta.Run(async () =>
+        {
+            await using var fixture = await new Fixture().StartAsync(signedIn: true);
+            var snapshot = new TaskCompletionSource<OperationResult<BackupSnapshotDto?>>();
+            fixture.Sync.PendingSnapshot = snapshot.Task;
+            var model = fixture.ViewModel;
+            await model.InitializeAsync();
+            Assert.True(model.InitializeAsync().IsCompletedSuccessfully);
+
+            var refreshing = model.RefreshLatestCommand.ExecuteAsync(null);
+            Assert.True(model.IsBusy);
+            fixture.Auth.State = new AuthState(AuthStatus.SignedIn, OtherAccount, Server);
+            fixture.Auth.RaiseStateChanged();
+            snapshot.SetResult(OperationResult<BackupSnapshotDto?>.Success(
+                new BackupSnapshotDto("old-account-snapshot", DateTimeOffset.UtcNow, 1, 10, 2)));
+            await refreshing;
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            Assert.Empty(model.Sessions);
+            Assert.False(model.HasMessage);
+            Assert.False(model.IsError);
+            Assert.False(model.HasRestore);
+            Assert.False(model.HasSnapshot);
+        });
+
+    [Fact]
+    public async Task Switching_accounts_clears_the_previous_account_message()
+        => await Sta.Run(async () =>
+        {
+            await using var fixture = await new Fixture().StartAsync(signedIn: true);
+            var model = fixture.ViewModel;
+            fixture.Auth.SessionsResult =
+            [
+                new("s-1", "桌面", "windows", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1), true)
+            ];
+            await model.InitializeAsync();
+            await model.RevokeSessionCommand.ExecuteAsync("s-1");
+            Assert.Equal("会话已撤销。", model.Message);
+
+            fixture.Auth.State = new AuthState(AuthStatus.SignedIn, OtherAccount, Server);
+            fixture.Auth.RaiseStateChanged();
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            Assert.False(model.HasMessage);
+            Assert.Null(model.Message);
+            Assert.False(model.IsError);
+        });
+
+    [Fact]
+    public async Task Revoke_session_command_guards_busy_reports_exceptions_and_clears_the_message()
+        => await Sta.Run(async () =>
+        {
+            await using var fixture = await new Fixture().StartAsync(signedIn: true);
+            var model = fixture.ViewModel;
+            await model.InitializeAsync();
+            fixture.Auth.SessionsResult =
+            [
+                new("s-1", "桌面", "windows", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1), true)
+            ];
+            Assert.True(model.RevokeSessionCommand.CanExecute("s-1"));
+            Assert.False(model.RevokeSessionCommand.CanExecute(" "));
+
+            var pending = new TaskCompletionSource<OperationResult>();
+            fixture.Auth.PendingRevokes.Enqueue(pending.Task);
+            var revoking = model.RevokeSessionCommand.ExecuteAsync("s-1");
+            Assert.True(model.IsBusy);
+            Assert.False(model.RevokeSessionCommand.CanExecute("s-1"));
+            Assert.Equal(1, fixture.Auth.RevokeSessionCalls);
+
+            // 忙碌时重复的 ExecuteAsync 必须被 GuardAsync 挡下，不能再打后端。
+            await model.RevokeSessionCommand.ExecuteAsync("s-1");
+            Assert.Equal(1, fixture.Auth.RevokeSessionCalls);
+
+            pending.SetResult(OperationResult.Success());
+            await revoking;
+            Assert.False(model.IsBusy);
+            Assert.True(model.RevokeSessionCommand.CanExecute("s-1"));
+
+            fixture.Auth.PendingRevokes.Enqueue(Task.FromException<OperationResult>(new InvalidOperationException("revoke failed")));
+            await model.RevokeSessionCommand.ExecuteAsync("s-1");
+
+            Assert.False(model.IsBusy);
+            Assert.True(model.RevokeSessionCommand.CanExecute("s-1"));
+            Assert.Equal(2, fixture.Auth.RevokeSessionCalls);
+            Assert.Single(fixture.Diagnostics.Reports);
+            Assert.Equal("revoke failed", fixture.Diagnostics.Reports[0].Message);
+            Assert.True(model.IsError);
+            Assert.Equal(AuthLocalization.Error(null), model.Message);
+        });
 
     [Fact]
     public Task Sessions_show_three_by_default_with_the_current_device_first_and_expand_on_demand() => Run(async () =>
