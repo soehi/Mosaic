@@ -672,7 +672,7 @@
       "id": "WIN-SYNC",
       "title": "桌面同步 v2 与恢复",
       "type": "task",
-      "status": "check",
+      "status": "review",
       "goal": "验证快照、增量、写入、恢复和旧账户迁移。",
       "contract": "同步保持 epoch、游标和操作幂等键一致。恢复使用经验证的回执。旧账户走受控迁移。",
       "files": [
@@ -696,7 +696,7 @@
       ],
       "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；以隔离旧账户核对迁移、同步和恢复。",
       "commit": "",
-      "note": "执行·WIN-SYNC-r2（sonnet）交付 e4e0c39。P1-a sync.conflict 并入 N19 收敛路径+落表；P1-b 恢复取 _mutex；P1-c 换号冻结项受控废弃；P1-d 拉取前墓碑守卫（客户端半条）；文案重写。113/113。两个缺项待裁决：①简报里 SqliteTaskSyncRepository.cs/V2CommandExecutor.cs 路径写错（实际在 Mosaic.Tasks.Sqlite 与 server），P1-d 服务端半条与 xaml 文案超范围；②V2CommandExecutor 是服务端组件，本地写回拒绝语义需复核判定。"
+      "note": "派复核·WIN-SYNC-r2（opus），基准 2644f0f，交付 e4e0c39+a21fe69。补做代理已裁决 P1-d 服务端半条：V2CommandExecutor:41-42/:45/:73-79 已天然拒绝复活，不需改服务端。两 xaml 键集各 295 键一致。"
     },
     {
       "id": "WIN-MAINTENANCE",
