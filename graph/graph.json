@@ -2685,7 +2685,7 @@
       "id": "N45",
       "title": "桌面端启动更新提示",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "Windows 桌面端启动后异步检查服务端最新桌面版本，有新版本时提示一次并可前往下载；用户关闭仅本次进程不再提示，不阻断启动与本地功能。",
       "contract": "1. IAuthApi 新增 Task<OperationResult<ClientUpdateDto?>> CheckForUpdateAsync(CancellationToken)；ClientUpdateDto 含 Version 与 DownloadUrl；仅使用当前已配置服务器（auth.State.Server），未配置时回退 AuthValidation.DefaultServerUrl。\n2. Auth 传输 GET {server}/v1/updates/latest，超时 3 秒；解析 desktop.version，与当前应用版本按 major.minor.patch 数值比较（忽略 build 元数据）；仅当远端更高才返回非 null；任何网络/解析失败静默返回成功空值，不弹错误。\n3. 桌面宿主在 shell 显示后异步调用一次，不阻塞启动；有新版本时用 IUserDialogService.ConfirmAsync 提示「发现新版本 x.y.z」，是 → 用默认浏览器打开 {server}/download/，否/关闭 → 本次进程不再提示。\n4. 同一进程只检查一次，不写入设置、注册表或任何持久化状态；重启应用后可再次提示；不强制更新，不自动下载或安装。\n5. 本地模式、未配置服务器或离线时保持现有启动流程不变。测试覆盖版本比较（更高/相同/更低/非法）、传输失败降级为空、重复调用不重复提示。",
       "files": [
@@ -2712,14 +2712,14 @@
       ],
       "accept": "dotnet build tests/Mosaic.Auth.Core.Tests/Mosaic.Auth.Core.Tests.csproj -c Release 后 tests/Mosaic.Auth.Core.Tests/bin/Release/net10.0/Mosaic.Auth.Core.Tests.exe -noColor 退出码 0；dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release 0 错误。",
       "commit": "",
-      "note": "",
+      "note": "规划代理 dispatch：执行代理 sonnet（worktree .claude/worktrees/N45，分支 task/N45）。",
       "parent": "N44"
     },
     {
       "id": "N46",
       "title": "Android 启动更新提示",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "原生 Android 客户端启动后异步检查服务端最新 Android 版本，有新版本时弹一次可更新对话框；用户关闭仅本次进程不再提示，不阻断本地功能。",
       "contract": "1. 新增无认证 GET /v1/updates/latest 客户端：读取 android.version 与 android.versionCode；连接/解析失败静默跳过，不显示错误。\n2. 启动时选择服务器：已登录/已配对使用 SessionState.Active.identity.serverUrl，未登录使用 BuildConfig.DEFAULT_SERVER_URL；本机模式（SessionState.Local）不检查。\n3. 仅当远端 versionCode > BuildConfig.VERSION_CODE（缺失时回退 versionName 语义比较）才提示；每个进程最多提示一次；用户点「以后再说」或返回键关闭后本次启动不再提示，不写持久化标记。\n4. 对话框文案「发现新版本 vX」+ 当前版本说明，按钮「前往下载」打开浏览器到 {server}/device/mobile.apk，「以后再说」关闭；不自动下载、不强制更新。\n5. 不改现有登录、配对、同步、任务列表启动流程；网络检查在后台协程，超时 3 秒。测试覆盖版本比较、更高/相同/更低、失败静默、单进程只提示一次与下载地址拼接。",
       "files": [
@@ -2744,14 +2744,14 @@
       ],
       "accept": "cd mobile-android && ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest",
       "commit": "",
-      "note": "",
+      "note": "规划代理 dispatch：执行代理 sonnet（worktree .claude/worktrees/N46，分支 task/N46）。",
       "parent": "N44"
     },
     {
       "id": "N47",
       "title": "服务端每用户 1GB 总存储配额",
       "type": "task",
-      "status": "todo",
+      "status": "done",
       "goal": "服务端按用户统计附件、备份归档与同步快照的实际字节数，默认总量上限 1GiB；超限时拒绝新的附件提交、备份归档与快照写入并返回明确的 storage.quota_exceeded 错误。",
       "contract": "1. 新增 UserStorageQuotaBytes，默认 1073741824（1GiB），环境变量 MOSAIC_USER_STORAGE_QUOTA_BYTES；校验必须大于 0。保留 AttachmentQuotaBytes 与 BackupQuotaBytes 作为分类上限。\n2. 总用量 = 未删除附件 size_bytes + legacy_backup_archives 的 body_json 字节数 + sync_snapshots 的 body_json 字节数；sync_items、sync_changes、命令回执等协议数据不计入（由各自保留策略约束），在 server/README.md 写明。\n3. 附件提交：事务内按 used + 新附件字节 - 被替换的存活附件字节 计算，超过 UserStorageQuotaBytes 时抛 413 storage.quota_exceeded，消息包含已用与上限（MB）；已有附件不受影响。\n4. 旧备份归档 PUT：事务内按总用量校验，超过上限抛 413 storage.quota_exceeded；原有 backup.quota_exceeded 分类上限继续保留。\n5. V2 快照创建：先按现有保留策略清理超龄快照，再按总用量校验；仍超限则 413 storage.quota_exceeded，不写入半成品。\n6. GET /v1/attachments 的 quotaBytes 改为 min(AttachmentQuotaBytes, max(0, UserStorageQuotaBytes - 备份归档与快照字节))，usageBytes 仍为附件占用，使桌面与 Android 现有「usageBytes + 新文件 <= quotaBytes」预检直接获得正确剩余额度；不新增字段，不改客户端协议。\n7. 不新增数据库迁移，不删除任何既有数据；升级后已超 1GiB 的账号仍可读取与删除，写入按新上限拒绝直到用量下降。测试覆盖附件超限 413、备份归档超限 413、快照超限 413、清单 quotaBytes 抵扣备份与快照、既有超限数据可读、删除后恢复写入。",
       "files": [
@@ -2773,8 +2773,8 @@
         "SERVER"
       ],
       "accept": "dotnet build server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release 后 server/tests/Mosaic.Server.Tests/bin/Release/net10.0/Mosaic.Server.Tests.exe -noColor 退出码 0（全量，含 StorageQuotaTests）。",
-      "commit": "",
-      "note": "",
+      "commit": "db9fa72",
+      "note": "复核通过；commit db9fa72。",
       "parent": "SERVER"
     }
   ]
