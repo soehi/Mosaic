@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.29",
+  "currentReleaseId": "mosaic-0.19.30",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1382,6 +1382,19 @@
         "附件保存失败提示补齐中英文文案键，英文界面不再回退中文。"
       ],
       "contentSha256": "C94FBB7F4154E3BE8B95E000FA2A3B63C824C7C0FB37CF500D354BDD0461107C"
+    },
+    {
+      "releaseId": "mosaic-0.19.30",
+      "version": "0.19.30",
+      "releasedOn": "2026-12-10",
+      "previousReleaseId": "mosaic-0.19.29",
+      "added": [],
+      "improved": [],
+      "fixed": [
+        "任务速览设为「一直显示」后，软件首次打开就显示边缘入口，无需先关闭主窗口驻留一次。",
+        "设置里把显示时机切到「一直显示」立即出现入口，切回「主窗口关闭后/最小化后」立即消失；主窗口可见时点击入口与悬停打开速览均正常工作。"
+      ],
+      "contentSha256": "AB7A893FB0D06CDD3D84461030B2BE05330C6A7237D91D68CCF93C4B12AFED6C"
     }
   ]
 }
