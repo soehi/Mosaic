@@ -2762,7 +2762,8 @@
         "server/src/Mosaic.Server/Backups/BackupService.cs",
         "server/src/Mosaic.Server/Sync/V2SnapshotService.cs",
         "server/tests/Mosaic.Server.Tests/StorageQuotaTests.cs",
-        "server/README.md"
+        "server/README.md",
+        "server/src/Mosaic.Server/ServerApplication.cs"
       ],
       "readonly": [
         "server/src/Mosaic.Server/Data/Schema.cs",

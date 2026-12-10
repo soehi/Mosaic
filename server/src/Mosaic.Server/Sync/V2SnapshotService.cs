@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 using Mosaic.Server.Backups;
 using Mosaic.Server.Data;
 using Mosaic.Server.Http;
+using Mosaic.Server.Storage;
 
 namespace Mosaic.Server.Sync;
 
@@ -12,7 +13,7 @@ namespace Mosaic.Server.Sync;
 /// A v2 snapshot is one serializable materialization. Content, cursor, item rows
 /// and device read-proofs commit together; pruning the snapshot removes its proofs.
 /// </summary>
-public sealed class V2SnapshotService(Database database, ServerOptions options, TimeProvider clock)
+public sealed class V2SnapshotService(Database database, ServerOptions options, TimeProvider clock, UserStorageQuota storageQuota)
 {
     public async Task<SnapshotResult> CreateAsync(string userId, string deviceId, CancellationToken token)
     {
@@ -58,6 +59,16 @@ public sealed class V2SnapshotService(Database database, ServerOptions options, 
                 createdAt = TimeFormat.Iso(now), contentSha256 = hash,
                 items, pendingConflictCount = 0,
             }, V2Json.Options);
+            // Prune before enforcing the cross-category cap: the new snapshot is not inserted
+            // yet, so this leaves room for exactly SyncSnapshotRetention rows after the insert.
+            foreach (var old in await connection.QueryAsync(tx, "SELECT id FROM sync_snapshots WHERE user_id=$user ORDER BY sequence DESC LIMIT -1 OFFSET $keep", r => r.Str("id"), ct, ("$user", userId), ("$keep", Math.Max(0, options.SyncSnapshotRetention - 1))).ConfigureAwait(false))
+            {
+                await connection.ExecuteAsync(tx, "DELETE FROM sync_snapshot_items WHERE snapshot_id=$id", ct, ("$id", old)).ConfigureAwait(false);
+                await connection.ExecuteAsync(tx, "DELETE FROM sync_snapshots WHERE id=$id", ct, ("$id", old)).ConfigureAwait(false);
+            }
+            // 413 storage.quota_exceeded aborts the whole transaction, so no snapshot row,
+            // item row or epoch mutation from this attempt survives.
+            await storageQuota.EnsureCanAddAsync(connection, tx, userId, Encoding.UTF8.GetByteCount(body), 0, ct).ConfigureAwait(false);
             await connection.ExecuteAsync(tx, """
                 INSERT INTO sync_snapshots(id,user_id,sequence,epoch,floor,cursor,content_sha256,body_json,created_at)
                 VALUES($id,$user,$sequence,$epoch,$floor,$cursor,$hash,$body,$now)
@@ -69,11 +80,6 @@ public sealed class V2SnapshotService(Database database, ServerOptions options, 
                     ON CONFLICT(snapshot_id,kind,item_key) DO NOTHING
                     """, ct, ("$snapshot", snapshotId), ("$user", userId), ("$device", deviceId), ("$kind", row.Kind), ("$key", row.Key),
                     ("$revision", row.ServerRevision), ("$deleted", row.Deleted ? 1 : 0), ("$payload", row.PayloadJson)).ConfigureAwait(false);
-            foreach (var old in await connection.QueryAsync(tx, "SELECT id FROM sync_snapshots WHERE user_id=$user AND id<>$id ORDER BY sequence DESC LIMIT -1 OFFSET $keep", r => r.Str("id"), ct, ("$user", userId), ("$id", snapshotId), ("$keep", Math.Max(0, options.SyncSnapshotRetention - 1))).ConfigureAwait(false))
-            {
-                await connection.ExecuteAsync(tx, "DELETE FROM sync_snapshot_items WHERE snapshot_id=$id", ct, ("$id", old)).ConfigureAwait(false);
-                await connection.ExecuteAsync(tx, "DELETE FROM sync_snapshots WHERE id=$id", ct, ("$id", old)).ConfigureAwait(false);
-            }
             return new(snapshotId, sequence, state.Cursor, body);
         }, token).ConfigureAwait(false);
     }

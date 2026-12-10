@@ -21,6 +21,7 @@ public static class AttachmentEndpoints
         {
             var user = await AuthSupport.RequireUserAsync(http, sessions).ConfigureAwait(false);
             var manifest = await attachments.ListAsync(user.Id, cancellationToken).ConfigureAwait(false);
+            var quotaBytes = await attachments.EffectiveQuotaBytesAsync(user.Id, cancellationToken).ConfigureAwait(false);
             return Results.Json(new
             {
                 items = manifest.Items.Select(item => new
@@ -34,7 +35,7 @@ public static class AttachmentEndpoints
                     updatedAt = TimeFormat.Iso(item.UpdatedAt),
                 }).ToArray(),
                 usageBytes = manifest.UsageBytes,
-                quotaBytes = attachments.QuotaBytes,
+                quotaBytes,
                 maxBytes = attachments.MaxBytes,
             });
         });

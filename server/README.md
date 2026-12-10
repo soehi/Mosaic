@@ -49,7 +49,8 @@ dotnet test Mosaic.Server.sln
 | `MOSAIC_BACKUP_QUOTA_BYTES` | `52428800` | 每用户备份总配额（50 MiB） |
 | `MOSAIC_BACKUP_RETENTION` | `20` | 每用户保留快照数，超出删除最旧的 |
 | `MOSAIC_MAX_BODY_BYTES` | `16777216` | 请求体上限（Kestrel，JSON 接口）；附件上传按请求单独放宽到 `MOSAIC_ATTACHMENT_MAX_BYTES` |
-| `MOSAIC_ATTACHMENT_QUOTA_BYTES` | `1073741824` | 每用户任务附件总配额（1 GiB） |
+| `MOSAIC_ATTACHMENT_QUOTA_BYTES` | `1073741824` | 每用户任务附件总配额（1 GiB，分类上限） |
+| `MOSAIC_USER_STORAGE_QUOTA_BYTES` | `1073741824` | 每用户跨类别存储总上限（1 GiB）：存活附件 + legacy 备份归档 + v2 快照的字节数；超出拒绝新的写入 |
 | `MOSAIC_ATTACHMENT_MAX_BYTES` | `52428800` | 单个附件上限（50 MiB），必须 ≤ 配额 |
 | `MOSAIC_ACCESS_TOKEN_SECONDS` | `900` | 访问令牌有效期（15 分钟） |
 | `MOSAIC_REFRESH_TOKEN_SECONDS` | `1209600` | 刷新令牌有效期（14 天） |
@@ -286,6 +287,7 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 - `kind: "setting"` 的 `key` 必须属于下文《可移植设置白名单（14 键）》，否则整包归档校验失败并返回 `400 request.invalid`；备份与同步共用同一份 `Sync.PortableSettings`。
 - 上传、`latest`、下载与恢复的响应都带 `serverRevision` 与 `cursor`（字符串，与 `/v1/sync/changes` 的游标同一体系），表示该快照覆盖到的同步位置；恢复快照后客户端可据此决定继续增量还是重新对齐。去重命中时返回首次记录的这两个值。
 - `payload` 必须是 JSON 对象；单条 ≤ 1 MiB；每份 ≤ 20,000 条；单次请求体超过 `MOSAIC_BACKUP_QUOTA_BYTES` 返回 `413 backup.too_large`。
+- 归档写入同时受总存储上限约束：附件/快照占用导致“总用量 + 本次归档正文”超过 `MOSAIC_USER_STORAGE_QUOTA_BYTES` 时返回 `413 storage.quota_exceeded`；分类上限与总上限都检查。
 - 同一 `deviceId` 的相同内容重复 PUT 返回同一 `archiveId`，不重复归档；不同 `deviceId` 分别归档。
 - 快照不可变；恢复由客户端显式触发。
 - `contentSha256` 可选，仅作客户端自查，服务端按请求体自行计算归档哈希。迁移导入历史备份时，服务端按下方算法重算 `backups.content_sha256` 并比对：不一致或 `payload_json` 无法解析时跳过该备份、记录 warning，不生成 review 候选。按读取路径重新校验哈希并返回 `409 backup.corrupt` 属于后续节点，本分支未实现。
@@ -312,7 +314,10 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 - 上传先流式写入临时文件并同时计算 SHA-256：`Content-Length` 或实际字节超过 `MOSAIC_ATTACHMENT_MAX_BYTES` 返回 `413 attachment.too_large`；带了 `X-Mosaic-Sha256` 但与小写十六进制不符返回 `400 attachment.hash_mismatch`，临时文件随即删除。
 - 同一用户、同一 `attachmentId`、相同 `taskId`/`fileName`/大小/哈希且磁盘文件仍在 → `200 {duplicate:true}`，不重写。相同 ID 但内容不同 → 覆盖并删除旧扩展名文件（客户端 ID 只生成一次，正常不会发生）。
 - 不同用户使用相同 `attachmentId` → `409 attachment.conflict`，不泄露对方是否持有该附件。
-- 配额按用户累计（`SUM(size_bytes)`，覆盖前先扣除自身旧值），超出返回 `413 attachment.quota_exceeded`。
+- 附件分类配额按用户累计（`SUM(size_bytes)`，覆盖前先扣除自身旧值），超出返回 `413 attachment.quota_exceeded`。
+- 每用户总存储上限由 `MOSAIC_USER_STORAGE_QUOTA_BYTES`（默认 1 GiB）统一约束，口径为：`attachments` 中 `deleted=0` 的 `size_bytes` 之和 + `legacy_backup_archives.body_json` 的 UTF-8 字节数之和 + `sync_snapshots.body_json` 的 UTF-8 字节数之和（SQLite 用 `length(CAST(body_json AS BLOB))` 计算）。`sync_items`、`sync_changes` 与命令回执不计入，由各自的保留策略约束。
+- 附件 PUT、legacy 备份归档 PUT 与 v2 快照创建都在各自的写事务内按上述口径校验：预计用量超过总上限返回 `413 storage.quota_exceeded`（消息含已用与上限，单位 MB），事务回滚且不写入半成品；已经超过上限的账号仍可读取与删除既有数据，新写入在用量下降前持续被拒。
+- `GET /v1/attachments` 的 `quotaBytes` 为 `min(MOSAIC_ATTACHMENT_QUOTA_BYTES, max(0, MOSAIC_USER_STORAGE_QUOTA_BYTES - 备份归档字节 - 快照字节))`，`usageBytes` 仍只统计附件；字段集合不变。
 - 写入顺序：临时文件 → 数据库行提交 → 原子 `File.Move` 到最终路径。`File.Move` 失败返回 `500 attachment.storage_failed`，此时行在、文件不在；客户端按原内容重传即可修复（清单下载会因文件缺失返回 `404 attachment.not_found`）。
 - 全局 `MOSAIC_MAX_BODY_BYTES`（16 MiB）不适用于附件 PUT：该请求在执行时把 `IHttpMaxRequestBodySizeFeature` 提升到 `MOSAIC_ATTACHMENT_MAX_BYTES`，因此 50 MiB 附件可正常上传；反向代理（Nginx `client_max_body_size`、Caddy 默认无限制）仍需同步放宽。
 - 下载当前为整体响应，不支持 `Range`；客户端导入后自行校验 SHA-256。
@@ -438,6 +443,7 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 | 409 | `backup.conflict` | 备份归档写入遇到并发冲突，客户端可原样重试（同 `deviceId` 相同内容会去重） |
 | 409 | `backup.legacy_write_unsupported` | 旧协议整包 PUT 已隔离归档；`details` 带 `archiveId`、`requiresProtocol: 2` |
 | 413 | `backup.too_large` | 请求体超过 `MOSAIC_BACKUP_QUOTA_BYTES` 或项目数超过 20,000 |
+| 413 | `storage.quota_exceeded` | 附件 + legacy 备份归档 + v2 快照的总字节超过 `MOSAIC_USER_STORAGE_QUOTA_BYTES` |
 | 400 | `attachment.invalid` | 附件 ID/`taskId` 不是 Guid、`fileName` 非法或 `X-Mosaic-Sha256` 不是 64 位十六进制 |
 | 400 | `attachment.hash_mismatch` | 客户端声明的 `X-Mosaic-Sha256` 与实际内容不一致 |
 | 404 | `attachment.not_found` | 附件不存在、不属于当前用户，或清单中的行缺少磁盘文件 |

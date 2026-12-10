@@ -48,6 +48,12 @@ public sealed class ServerOptions
     /// <summary>Total attachment bytes stored per user (task attachment sync).</summary>
     public long AttachmentQuotaBytes { get; set; } = 1024L * 1024 * 1024;
 
+    /// <summary>
+    /// Aggregate bytes stored per user: live attachments plus the UTF-8 size of
+    /// legacy backup archives and v2 snapshots. Writes are rejected above this cap.
+    /// </summary>
+    public long UserStorageQuotaBytes { get; set; } = 1024L * 1024 * 1024;
+
     /// <summary>Largest single attachment body accepted by PUT /v1/attachments/{id}.</summary>
     public long AttachmentMaxBytes { get; set; } = 50L * 1024 * 1024;
 
@@ -120,6 +126,7 @@ public sealed class ServerOptions
             BackupRetention = (int)Number(configuration, "MOSAIC_BACKUP_RETENTION", 20),
             MaxRequestBodyBytes = Number(configuration, "MOSAIC_MAX_BODY_BYTES", 16L * 1024 * 1024),
             AttachmentQuotaBytes = Number(configuration, "MOSAIC_ATTACHMENT_QUOTA_BYTES", 1024L * 1024 * 1024),
+            UserStorageQuotaBytes = Number(configuration, "MOSAIC_USER_STORAGE_QUOTA_BYTES", 1024L * 1024 * 1024),
             AttachmentMaxBytes = Number(configuration, "MOSAIC_ATTACHMENT_MAX_BYTES", 50L * 1024 * 1024),
             AccessTokenSeconds = Number(configuration, "MOSAIC_ACCESS_TOKEN_SECONDS", 900),
             RefreshTokenSeconds = Number(configuration, "MOSAIC_REFRESH_TOKEN_SECONDS", 14L * 24 * 60 * 60),
@@ -224,6 +231,11 @@ public sealed class ServerOptions
         {
             throw new InvalidOperationException(
                 "MOSAIC_ATTACHMENT_MAX_BYTES 必须为正数且不超过 MOSAIC_ATTACHMENT_QUOTA_BYTES。");
+        }
+
+        if (UserStorageQuotaBytes <= 0)
+        {
+            throw new InvalidOperationException("MOSAIC_USER_STORAGE_QUOTA_BYTES 必须为正数。");
         }
 
         foreach (var proxy in TrustedProxies)

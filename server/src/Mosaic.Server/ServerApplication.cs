@@ -11,6 +11,7 @@ using Mosaic.Server.Http;
 using Mosaic.Server.RateLimiting;
 using Mosaic.Server.Security;
 using Mosaic.Server.Site;
+using Mosaic.Server.Storage;
 using Mosaic.Server.Sync;
 using Mosaic.Server.Updates;
 
@@ -90,13 +91,14 @@ public static class ServerApplication
         builder.Services.AddSingleton<MobilePairingService>();
         builder.Services.AddSingleton<IAuthSessionValidator, AuthSessionValidator>();
         builder.Services.AddSingleton<IAuthenticationHistoryCleanup, AuthenticationHistoryCleanup>();
+        builder.Services.AddSingleton<UserStorageQuota>();
         builder.Services.AddSingleton<BackupService>();
         builder.Services.AddSingleton<SyncStreamHub>();
         builder.Services.AddSingleton<SyncService>();
         builder.Services.AddSingleton<V2CommandExecutor>();
         builder.Services.AddSingleton<V2SnapshotService>();
         builder.Services.AddSingleton(services => new AttachmentService(database, options, timeProvider,
-            services.GetRequiredService<ILogger<AttachmentService>>()));
+            services.GetRequiredService<ILogger<AttachmentService>>(), services.GetRequiredService<UserStorageQuota>()));
         builder.Services.AddSingleton<IAttachmentStagingStore>(services => services.GetRequiredService<AttachmentService>());
         builder.Services.AddHostedService<AuthenticationMaintenanceService>();
         builder.Services.AddSingleton<IEmailSender>(services => options.EmailSenderOverride

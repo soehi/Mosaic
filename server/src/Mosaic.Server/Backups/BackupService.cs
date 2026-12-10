@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Mosaic.Server.Data;
 using Mosaic.Server.Http;
+using Mosaic.Server.Storage;
 
 namespace Mosaic.Server.Backups;
 
@@ -12,7 +13,7 @@ namespace Mosaic.Server.Backups;
 /// v2 snapshot reads. The only v1 write left is an evidence archive: legacy PUT
 /// never writes backups, backup_items or sync_items.
 /// </summary>
-public sealed class BackupService(Database database, ServerOptions options, TimeProvider timeProvider)
+public sealed class BackupService(Database database, ServerOptions options, TimeProvider timeProvider, UserStorageQuota storageQuota)
 {
     private static readonly JsonSerializerOptions ArchiveReadOptions = new(JsonSerializerDefaults.Web);
 
@@ -46,6 +47,10 @@ public sealed class BackupService(Database database, ServerOptions options, Time
                     "SELECT id FROM legacy_backup_archives WHERE user_id=$user AND device_id=$device AND content_sha256=$hash", ct,
                     ("$user", userId), ("$device", id), ("$hash", hash)).ConfigureAwait(false) as string;
                 if (existing is not null) return existing;
+                // The category cap above still governs backup-only growth; this check adds the
+                // cross-category cap so archives cannot consume space reserved for attachments
+                // and snapshots. Throws 413 storage.quota_exceeded inside the transaction.
+                await storageQuota.EnsureCanAddAsync(connection, tx, userId, bodyBytes, 0, ct).ConfigureAwait(false);
                 await connection.ExecuteAsync(tx, """
                     INSERT INTO legacy_backup_archives(id,user_id,device_id,content_sha256,body_json,received_at)
                     VALUES($id,$user,$device,$hash,$body,$now)

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Mosaic.Server.Data;
 using Mosaic.Server.Http;
+using Mosaic.Server.Storage;
 
 namespace Mosaic.Server.Attachments;
 
@@ -14,7 +15,7 @@ internal sealed record CommittedRow(string Id, string? TaskId, string FileName, 
 /// <summary>Two-phase blob store. Final paths are immutable by (id, sha256), preserving old versions.</summary>
 public sealed class AttachmentService(
     Database database, ServerOptions options, TimeProvider clock,
-    ILogger<AttachmentService> logger) : IAttachmentStagingStore
+    ILogger<AttachmentService> logger, UserStorageQuota storageQuota) : IAttachmentStagingStore
 {
     private const string MarkerVersion = "1";
     public long MaxBytes => options.AttachmentMaxBytes;
@@ -28,6 +29,17 @@ public sealed class AttachmentService(
             await connection.QueryAsync(null, "SELECT id, task_id, file_name, size_bytes, sha256, created_at, updated_at FROM attachments WHERE user_id=$user AND deleted=0 ORDER BY created_at,id",
                 reader => (reader.Str("id"), reader.Str("task_id"), reader.Str("file_name"), reader.Long("size_bytes"), reader.Str("sha256"), reader.Long("created_at"), reader.Long("updated_at")), token, ("$user", userId)).ConfigureAwait(false), ct).ConfigureAwait(false);
         return new(rows.Select(row => new AttachmentItem(row.Id, row.Task, row.Name, row.Size, row.Hash, row.Created, row.Updated)).ToArray(), rows.Sum(row => row.Size));
+    }
+
+    /// <summary>
+    /// Quota published on GET /v1/attachments: the attachment category cap reduced
+    /// by the bytes backup archives and snapshots already hold (never below zero).
+    /// </summary>
+    public async Task<long> EffectiveQuotaBytesAsync(string userId, CancellationToken ct)
+    {
+        var auxiliary = await database.ReadAsync(async (connection, token) =>
+            await storageQuota.GetAuxiliaryUsageAsync(connection, null, userId, token).ConfigureAwait(false), ct).ConfigureAwait(false);
+        return storageQuota.AttachmentAllowanceBytes(auxiliary);
     }
 
     public async Task<AttachmentWriteResult> SaveAsync(string userId, string id, string? taskId, string? fileName, Stream body, long? length, string? expectedHash, CancellationToken ct)
@@ -216,6 +228,8 @@ public sealed class AttachmentService(
                 if (existingHash is not null) return 1;
                 var used = await connection.ScalarInt64Async(transaction, "SELECT COALESCE(SUM(size_bytes),0) FROM attachments WHERE user_id=$user AND deleted=0", token, ("$user", staged.UserId)).ConfigureAwait(false);
                 if (used + staged.SizeBytes > QuotaBytes) throw new ApiException(413, "attachment.quota_exceeded", "账号附件配额不足。");
+                var replaced = await connection.ScalarInt64Async(transaction, "SELECT COALESCE(SUM(size_bytes),0) FROM attachments WHERE user_id=$user AND id=$id AND deleted=0", token, ("$user", staged.UserId), ("$id", staged.Id)).ConfigureAwait(false);
+                await storageQuota.EnsureCanAddAsync(connection, transaction, staged.UserId, staged.SizeBytes, replaced, token).ConfigureAwait(false);
                 await connection.ExecuteAsync(transaction, """
                     INSERT INTO attachments(id,user_id,task_id,file_name,size_bytes,sha256,created_at,updated_at,server_revision,deleted)
                     VALUES($id,$user,$task,$name,$size,$hash,$created,$updated,$revision,0)
@@ -256,6 +270,8 @@ public sealed class AttachmentService(
             throw new ApiException(409, "attachment.revision_conflict", "附件版本已变化，请重新读取后再提交。");
         if (existing is not null && (existing.Hash != staged.Sha256 || existing.Size != staged.SizeBytes || existing.Name != staged.FileName || existing.Task != taskId))
             throw new ApiException(409, "attachment.metadata_conflict", "附件元数据与已提交版本不一致，请通过同步命令创建新版本。");
+        var replaced = await connection.ScalarInt64Async(transaction, "SELECT COALESCE(SUM(size_bytes),0) FROM attachments WHERE user_id=$user AND id=$id AND deleted=0", ct, ("$user", staged.UserId), ("$id", staged.Id)).ConfigureAwait(false);
+        await storageQuota.EnsureCanAddAsync(connection, transaction, staged.UserId, staged.SizeBytes, replaced, ct).ConfigureAwait(false);
         var finalDirectory = Path.Combine(AttachmentPaths.UserDirectory(options, staged.UserId), "blobs");
         Directory.CreateDirectory(finalDirectory);
         var finalPath = Path.Combine(finalDirectory, staged.Id + "-" + staged.Sha256 + ".bin");
