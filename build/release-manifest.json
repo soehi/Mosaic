@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.31",
+  "currentReleaseId": "mosaic-0.19.32",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1407,6 +1407,18 @@
         "连续点击任务速览边缘按钮时，关闭与再次打开立即响应；关闭不再等待旧弹窗会话的收尾清理（原先最多约 2 秒），后台清理完成前也能正常重开，应用退出时会等待清理完成。"
       ],
       "contentSha256": "13601DD2F8398113B4BCEE41FCEFABF1CDDD3E8FBE0C0BE2791146736CC20CE8"
+    },
+    {
+      "releaseId": "mosaic-0.19.32",
+      "version": "0.19.32",
+      "releasedOn": "2026-12-10",
+      "previousReleaseId": "mosaic-0.19.31",
+      "added": [],
+      "improved": [],
+      "fixed": [
+        "跨设备撤销删除后，其他设备在下一次同步即可恢复该任务与附件，不再需要等待整包重建；比本地墓碑旧或同版本的存活记录仍会被拦截，避免已删任务被旧数据复活。"
+      ],
+      "contentSha256": "6C8585B59E807084F6BF709CEA4BC30C332B7DE3EB695B110CF20405F5195683"
     }
   ]
 }
