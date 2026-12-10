@@ -2630,7 +2630,7 @@
       "id": "N43",
       "title": "固化真实 Sqlite 的墓碑→存活 undelete 回归",
       "type": "task",
-      "status": "review",
+      "status": "done",
       "goal": "把 N40 的 undelete 行为固化到真实 Sqlite 存储测试，并修正依赖 FakeSyncStore 语义的误导用例。",
       "contract": "①真实 Sqlite undelete：新增用例——已同步任务 rev1+附件 → 应用墓碑 rev2（任务与附件删除）→ 应用存活 rev3+权威附件，断言 tasks 行重建、标题正确、SyncStore.GetItem 返回 Deleted=false/ServerRevision=3、附件投影恢复、cursor=3、conflicts=0。②真实 Sqlite pending 冲突：本地已同步 rev1 后有待发编辑，对端存活 rev3 到达，断言本地标题保留、conflicts=1、pending 保留、cursor=3。③修正 SyncServiceTests.Pull_skips_the_tombstone_guard_for_a_key_with_a_pending_outbox_item：不得再用 rev4<墓碑rev5 的不可达终态；改为删除该 Fake 用例并注明冲突语义由真实 Sqlite 用例覆盖，或改用 rev6 并只断言守卫不再过滤（注释说明 Fake 不建模冲突）。④只改测试：不动产品代码、server、Contracts、Storage schema、graph、版本号、docs。",
       "files": [
@@ -2642,8 +2642,8 @@
         "N40"
       ],
       "accept": "dotnet build tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Release；tests/Mosaic.Storage.Sqlite.Tests/bin/Release/net10.0/Mosaic.Storage.Sqlite.Tests.exe -noColor 全过且新增 2 条；dotnet build tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Release；tests/Mosaic.Sync.Core.Tests/bin/Release/net10.0/Mosaic.Sync.Core.Tests.exe -noColor 全过。",
-      "commit": "",
-      "note": "复核·N43（opus 独立实例）按证据复核；执行 4ced714，基准 bd443b2",
+      "commit": "4ced714",
+      "note": "复核·N43（opus 独立实例）通过；规划复跑 Sqlite 57/57、Sync 119/119；变异 M1/M2 均唯一红后还原；证据 .graph/evidence/N43",
       "parent": "N40"
     }
   ]
