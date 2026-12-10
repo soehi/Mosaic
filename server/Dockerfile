@@ -23,6 +23,7 @@ ENV ASPNETCORE_URLS=http://0.0.0.0:8080 \
     MOSAIC_DATA_DIR=/data \
     MOSAIC_PUBLIC_URL=http://localhost:8080 \
     MOSAIC_MOBILE_RELEASE_MANIFEST=/opt/mosaic-mobile/release.json \
+    MOSAIC_CLIENT_RELEASE_MANIFEST=/opt/mosaic-client/release.json \
     DOTNET_EnableDiagnostics=0
 
 RUN mkdir -p /data && chown -R $APP_UID:$APP_UID /data
@@ -32,6 +33,8 @@ COPY --from=build /app .
 # 服务端因此禁用手机组件（/device/mobile.apk 404、配对返回 503 mobile.unavailable）。
 COPY deploy/release.json deploy/assetlinks.json /opt/mosaic-mobile/
 COPY deploy/mosaic-mobile-*-release.apk /opt/mosaic-mobile/
+# 客户端更新提示清单：GET /v1/updates/latest 读取，独立于手机组件发布清单。
+COPY deploy/client-release.json /opt/mosaic-client/
 USER $APP_UID
 
 EXPOSE 8080

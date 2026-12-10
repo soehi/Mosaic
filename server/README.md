@@ -42,6 +42,7 @@ dotnet test Mosaic.Server.sln
 | `MOSAIC_MASTER_KEY` | 自动生成 `master.key` | 32 字节，base64 或 base64url；用于令牌哈希之外的所有密钥派生 |
 | `MOSAIC_PUBLIC_URL` | `http://localhost:5080` | 对外地址，用于设备授权页链接；反向代理后请填公网 HTTPS 地址 |
 | `MOSAIC_SERVER_NAME` | `Mosaic` | 邮件与页面显示名 |
+| `MOSAIC_CLIENT_RELEASE_MANIFEST` | `/opt/mosaic-client/release.json` | 桌面与 Android 最新版本清单；`GET /v1/updates/latest` 读取，缺失或非法时该端点返回 404 |
 | `MOSAIC_REGISTRATION_MODE` | `open` | `open` / `closed`；关闭后注册返回 `403`，注册验证码不再发送 |
 | `MOSAIC_ADMIN_TOKEN` | 未设置 | 设置后启用 `/v1/admin/mail`；未设置时该路径返回 404 |
 | `MOSAIC_TRUSTED_PROXIES` | 空 | 逗号分隔的反向代理 IP；设置后启用 `X-Forwarded-For/Proto` |
@@ -241,6 +242,25 @@ sudo ./upgrade-linux.sh Mosaic.Server-0.1.2-linux-x64.tar.gz SHA256SUMS
 | GET | `/device?code=XXXX-XXXX` | 服务端内置的浏览器授权页（无外部资源） |
 
 授权码为 8 位（`BCDFGHJKLMNPQRSTVWXZ23456789`），显示为 `XXXX-XXXX`，10 分钟有效。`interval` 固定为 2 秒；同一设备码两次 `pending` 轮询间隔小于 `interval` 时返回 `200 {status:"slow_down", interval:2}`，客户端应递增自己的轮询间隔而不是把它当作错误或重试风暴（设备码本身的限流仍由 `429 device.rate_limited` 兜底）。`approved` 后的会话只能领取一次，之后轮询返回 `consumed`。`verificationUri` 为 `{MOSAIC_PUBLIC_URL}/device`，`verificationUriComplete` 带上 `?code=...` 供二维码/链接直接打开。
+
+### 客户端更新提示
+
+客户端启动时用这个无需认证的端点判断是否需要提示更新；它只返回版本号，不返回下载地址、文件名、令牌或任何部署细节。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/v1/updates/latest` | 无认证，`Cache-Control: no-cache`；`200 {"desktop":{"version":"x.y.z"},"android":{"version":"x.y.z","versionCode":N}}`；清单缺失、JSON 无效或字段非法时 `404` |
+
+清单默认位于 `MOSAIC_CLIENT_RELEASE_MANIFEST` 指定的路径（镜像内为 `/opt/mosaic-client/release.json`），格式：
+
+```json
+{
+  "desktop": { "version": "0.19.32" },
+  "android": { "version": "0.5.0", "versionCode": 28 }
+}
+```
+
+版本必须是 `major.minor.patch`（正则 `^\d+\.\d+\.\d+$`），`versionCode` 为正整数。清单在服务端启动时读取一次；缺失或非法只会在启动日志写一条 warning 并让端点固定返回 404，不阻断服务启动。仓库里的 `deploy/client-release.json` 由 `scripts/verify_client_release.py` 在打包前校验，必须与 `Directory.Build.props` 的 `<Version>` 和 `mobile-android/app/build.gradle.kts` 的 `versionName`/`versionCode` 一致。
 
 ### 浏览器登录（`/device` 页面）
 

@@ -20,6 +20,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $mosaicPublish 'Mosaic.Desktop.exe')
     # the tracked python port already runs the identical checks and rewrites the manifest.
     & python -I (Join-Path $mosaicRoot 'scripts/release_content_verify.py')
     if ($LASTEXITCODE) { throw 'Release content verification failed.' }
+    # 服务端 /v1/updates/latest 读取的清单必须与本次打包的桌面/Android 版本一致。
+    & python -I (Join-Path $mosaicRoot 'scripts/verify_client_release.py')
+    if ($LASTEXITCODE) { throw 'Client release manifest verification failed.' }
 $mosaicRuntimeDataDirectories = @('Data', 'Config', 'Logs')
 function Test-MosaicPayloadItem([IO.FileSystemInfo]$Item) {
     if ($Item.Name -eq '.mosaic.instance.lock') { return $false }

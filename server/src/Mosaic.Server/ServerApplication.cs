@@ -12,6 +12,7 @@ using Mosaic.Server.RateLimiting;
 using Mosaic.Server.Security;
 using Mosaic.Server.Site;
 using Mosaic.Server.Sync;
+using Mosaic.Server.Updates;
 
 namespace Mosaic.Server;
 
@@ -143,6 +144,7 @@ public static class ServerApplication
         app.MapAuthEndpoints();
         app.MapDeviceEndpoints();
         app.MapMobilePairing(MobileRelease.Load(options, app.Logger));
+        app.MapUpdateEndpoints(ClientRelease.Load(options, app.Logger));
         app.MapBackupEndpoints();
         app.MapAttachmentEndpoints();
         app.MapSyncEndpoints();

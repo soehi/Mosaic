@@ -2664,7 +2664,8 @@
         "scripts/verify_client_release.py",
         "build/package.ps1",
         "server/tests/Mosaic.Server.Tests/UpdateTests.cs",
-        "server/README.md"
+        "server/README.md",
+        "server/src/Mosaic.Server/Updates/ClientRelease.cs"
       ],
       "readonly": [
         "deploy/release.json",

@@ -24,6 +24,7 @@ ENV ASPNETCORE_URLS=http://0.0.0.0:8080 \
     URLS=http://0.0.0.0:8080 \
     MOSAIC_DATA_DIR=/data \
     MOSAIC_MOBILE_RELEASE_MANIFEST=/opt/mosaic-mobile/release.json \
+    MOSAIC_CLIENT_RELEASE_MANIFEST=/opt/mosaic-client/release.json \
     DOTNET_RUNNING_IN_CONTAINER=true
 
 RUN useradd --uid 1654 --gid 0 --home-dir /app --no-create-home app && mkdir -p /data && chown -R 1654:0 /data
@@ -32,6 +33,7 @@ COPY --from=build /app .
 # 与 server/Dockerfile 保持一致：清单、APK、资产链接同批复制，避免清单指向的 APK 不在镜像内。
 COPY deploy/release.json deploy/assetlinks.json /opt/mosaic-mobile/
 COPY deploy/mosaic-mobile-*-release.apk /opt/mosaic-mobile/
+COPY deploy/client-release.json /opt/mosaic-client/
 USER 1654:0
 
 EXPOSE 8080
