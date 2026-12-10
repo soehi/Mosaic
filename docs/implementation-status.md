@@ -1,5 +1,58 @@
 # Mosaic：实施与验证记录
 
+## 客户端更新提示与每用户 1 GiB 总存储配额（N44/N45/N46/N47，2026-12-10）
+
+### 根因位置
+
+- 更新提示：发布链路只有面向旧 Android 的 `deploy/release.json`（APK 文件名与摘要，`deploy/release.json:1-6`）和桌面本地的 `build/release-content.json`，服务端没有给客户端查询最新版本的公开端点；`server/src/Mosaic.Server/ServerApplication.cs:140-151` 的端点注册中也没有更新检查路由。桌面启动 `src/Mosaic.Desktop/App.xaml.cs:55-73` 与 Android 启动 `mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt` 都没有版本检查入口，因此客户端无法得知服务端已发布更高版本。
+- 存储配额：原配额只在分类内生效——附件仅比较 `options.AttachmentQuotaBytes`（旧 `server/src/Mosaic.Server/Attachments/AttachmentService.cs:218-230`），旧备份归档仅比较 `options.BackupQuotaBytes`（`server/src/Mosaic.Server/Backups/BackupService.cs:36-39`），V2 快照完全不计数（`server/src/Mosaic.Server/Sync/V2SnapshotService.cs` 创建路径）。三类数据各自未超限时合计可以超过 1 GiB，缺少跨类别总用量统计与统一拒绝。
+
+### 改动位置
+
+- 服务端版本清单与端点（N44）：
+  - `server/src/Mosaic.Server/Updates/ClientRelease.cs:11-59`：新增部署清单模型与 `Load`，校验 `major.minor.patch` 与正整数 `versionCode`；缺失/非法返回 null 并记录告警。
+  - `server/src/Mosaic.Server/Updates/UpdateEndpoints.cs:3-26`：新增免认证 `GET /v1/updates/latest`，返回 desktop/android 版本号并设置 `Cache-Control: no-cache`；清单缺失返回 404。
+  - `server/src/Mosaic.Server/ServerApplication.cs:149`：注册 `MapUpdateEndpoints(ClientRelease.Load(...))`。
+  - `server/src/Mosaic.Server/ServerOptions.cs:30,122`：新增 `ClientReleaseManifest`，环境变量 `MOSAIC_CLIENT_RELEASE_MANIFEST`，默认 `/opt/mosaic-client/release.json`。
+  - `server/Dockerfile`、`Dockerfile`：复制 `deploy/client-release.json` 到 `/opt/mosaic-client/release.json` 并设置环境变量。
+  - `deploy/client-release.json:1-9`：桌面与 Android 最新版本清单；`scripts/verify_client_release.py` 校验其与 `Directory.Build.props`、`mobile-android/app/build.gradle.kts` 一致；`build/package.ps1:24` 打包前调用。
+  - `server/tests/Mosaic.Server.Tests/UpdateTests.cs`：覆盖 200、缺失清单 404、非法版本 404、无认证访问。
+- 桌面启动提示（N45）：
+  - `src/Modules/Auth/Mosaic.Auth.Contracts/UpdateContracts.cs:7,13`：新增 `ClientUpdateDto(Version, DownloadUrl)` 与进程内一次性 `UpdateCheckGate`。
+  - `src/Modules/Auth/Mosaic.Auth.Contracts/AuthContracts.cs:213`：`IAuthApi.CheckForUpdateAsync`。
+  - `src/Modules/Auth/Mosaic.Auth.Core/Internal/AppVersionRules.cs:7-33`：`major.minor.patch` 数值比较，忽略 `+build`/`-suffix`。
+  - `src/Modules/Auth/Mosaic.Auth.Core/Internal/AuthService.cs:339-351`：读取 `State.Server`（空则回退默认服务器），请求传输层，仅在远端更高时返回；`GuardedAuthApi` 透传。
+  - `src/Modules/Auth/Mosaic.Auth.Http/HttpAuthTransport.cs:33-97`：GET `v1/updates/latest`，3 秒超时；非 200、解析失败、网络失败静默返回成功空值，调用方取消重抛。
+  - `src/Mosaic.Desktop/Bootstrapper.cs:58` 暴露 `Auth`；`src/Mosaic.Desktop/App.xaml.cs:73,102-126` 在 `shell.Show()` 后异步检查一次，`ConfirmAsync` 为是时用默认浏览器打开 `{server}/download/`，否则本次进程不再提示；无持久化。
+  - `tests/Mosaic.Auth.Core.Tests/AuthServiceTests.cs:480-595`、`tests/Mosaic.Auth.Http.Tests/HttpAuthTransportTests.cs`（新增 5 条）：版本比较、失败降级、3 秒超时、取消重抛、单进程门闩。
+  - `build/public-api.txt:15,27`：登记新增公开类型。
+- Android 启动提示（N46）：
+  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/network/UpdateCheck.kt:7-100`：版本比较、下载地址拼接、`AtomicBoolean` 进程内只提示一次。
+  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/network/MosaicApi.kt:68-76,282`：`updateLatest()`，请求/连接/套接字超时均为 3 秒。
+  - `mobile-android/core/src/main/java/app/mosaic/tasks/core/wire/Dtos.kt`：新增 `UpdateLatestDto`/`AndroidReleaseDto`。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt:233-241`：`checkForUpdate()`，Active 用账号服务器、Local 跳过、未登录用默认服务器。
+  - `mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt:83-85,135-176`：`LaunchedEffect` 后台检查与 `AlertDialog`；前往下载打开 `{server}/device/mobile.apk`，以后再说仅关闭本次提示。
+  - `mobile-android/app/src/main/res/values/strings.xml:284-287`、`values-zh/strings.xml:284-287`：中英文案。
+  - `mobile-android/core/src/test/java/app/mosaic/tasks/core/network/UpdateCheckTest.kt`（7 条）、`mobile-android/app/src/test/java/app/mosaic/tasks/ui/UpdatePromptTest.kt`（5 条）。
+- 每用户 1 GiB 总配额（N47）：
+  - `server/src/Mosaic.Server/Storage/UserStorageQuota.cs:15-86`：统计未删除附件、旧备份归档与同步快照的 UTF-8 字节；`EnsureCanAddAsync` 在现有事务内校验并抛 `413 storage.quota_exceeded`（消息含已用/上限 MB）；`AttachmentAllowanceBytes` 计算附件剩余额度。
+  - `server/src/Mosaic.Server/ServerOptions.cs`：新增 `UserStorageQuotaBytes`，默认 1073741824，环境变量 `MOSAIC_USER_STORAGE_QUOTA_BYTES`，校验大于 0。
+  - `server/src/Mosaic.Server/Attachments/AttachmentService.cs:38-46,232,274`：附件提交与替换写入前调用总配额校验；`AttachmentEndpoints.cs:24` 的 `quotaBytes` 改为扣除备份归档与快照后的剩余附件额度。
+  - `server/src/Mosaic.Server/Backups/BackupService.cs:16,53`：旧备份归档在事务内按总用量校验，保留原有分类上限。
+  - `server/src/Mosaic.Server/Sync/V2SnapshotService.cs:16,69-71`：快照写入前按总用量校验，超限回滚事务。
+  - `server/tests/Mosaic.Server.Tests/StorageQuotaTests.cs`：附件/备份/快照超限 413、额度抵扣、既有超限数据可读、删除后恢复写入。
+- 发布与说明：`Directory.Build.props:12` → 0.19.33；`mobile-android/app/build.gradle.kts:46-47` → 0.5.1/29；`deploy/client-release.json`、`website/index.html`、`docs/releases/v0.19.33.md`、`build/release-content.json`、`build/published-release-index.json` 同步。
+
+### 验收命令与结果
+
+- 服务端：`dotnet build server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release` → 0 警告 0 错误；`Mosaic.Server.Tests.exe -noColor` → **160/160 通过**（含 N44 UpdateTests 与 N47 StorageQuotaTests）。
+- 桌面：`Mosaic.Auth.Core.Tests` → **44/44**；`Mosaic.Auth.Http.Tests` → **51/51**；`Mosaic.Architecture.Tests` → **5/5**；`dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release` → 0 警告 0 错误。
+- Android：`cd mobile-android && ./gradlew --no-daemon --rerun-tasks :core:testDebugUnitTest :app:testDebugUnitTest` → **123/123 通过**（UpdateCheckTest 7、UpdatePromptTest 5）。
+- 变异检验（已还原）：N44 无效清单返回 200 → UpdateTests 红；N47 去掉快照/备份总量校验 → StorageQuotaTests 红；N45 版本比较改 `>=` → 3 条红，去掉 `UpdateCheckGate` → 2 条红，超时改 30 分钟 → 新增超时用例红；N46 versionCode 比较改 `>=` → core 用例红，去掉 `promptShown` 门闩 → app 用例红。
+- 发布校验：`python scripts/verify_client_release.py` → “matches desktop 0.19.33 and android 0.5.1 (29)”；`python scripts/release_content_verify.py` → “Release content verified: 0.19.33, mosaic-0.19.33, 89 indexed releases”。
+- 复核：N44、N45、N47 由独立 opus 代理复核通过；N46 两次独立代理未产出有效报告（均未改文件、HEAD 未变），由规划代理按同一契约直接复核并完成上述变异检验，证据以本节与命令输出为准。
+- 发布：0.19.33（tag `v0.19.33`，桌面 MSI 与本机安装核验见发布记录）；Android 0.5.1（versionCode 29）配套 APK。
+
 ## 速览入口连续点击时关闭/打开即时响应（N42，2026-12-10）
 
 ### 根因位置
