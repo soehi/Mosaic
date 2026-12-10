@@ -2589,7 +2589,7 @@
       "id": "N41",
       "title": "Always 时机下速览入口随启动与设置即时显示",
       "type": "task",
-      "status": "align",
+      "status": "todo",
       "goal": "desktop.edge.showTiming=Always 时，主窗口可见（含首次启动）就显示速览边缘入口，设置改为 Always 后无需驻留立即显示；入口窗口构造不再依赖先驻留一次。",
       "contract": "①Always 语义：配置 Always 时 EvaluateEdgeAsync 对 State=MainVisible 且 CurrentPresentation=Visible 也返回 wanted=true（不再只在驻留态显示）。②入口窗口构造：SetEdgeVisibleAsync(true) 在 _edge 为 null 时也能构造并显示入口（首次启动/从未驻留场景），ShowEdgeAsync 与 SetEdgeVisibleAsync 的构造路径统一；State=MainVisible 时入口点击仍按现有 RequestPopupAsync 语义工作。③设置即时生效：ApplyAsync 把 showTiming 改为 Always 时，当前主窗口可见即立即出现入口；改回 Resident/Minimized 时入口立即隐藏。④既有行为不变：默认 Resident 下入口仍只在驻留后出现；Minimized 语义不变；Park/Park 后恢复的时机评估路径不变。",
       "files": [
