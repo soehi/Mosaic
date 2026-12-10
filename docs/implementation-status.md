@@ -51,7 +51,7 @@
 - 变异检验（已还原）：N44 无效清单返回 200 → UpdateTests 红；N47 去掉快照/备份总量校验 → StorageQuotaTests 红；N45 版本比较改 `>=` → 3 条红，去掉 `UpdateCheckGate` → 2 条红，超时改 30 分钟 → 新增超时用例红；N46 versionCode 比较改 `>=` → core 用例红，去掉 `promptShown` 门闩 → app 用例红。
 - 发布校验：`python scripts/verify_client_release.py` → “matches desktop 0.19.33 and android 0.5.1 (29)”；`python scripts/release_content_verify.py` → “Release content verified: 0.19.33, mosaic-0.19.33, 89 indexed releases”。
 - 复核：N44、N45、N47 由独立 opus 代理复核通过；N46 两次独立代理未产出有效报告（均未改文件、HEAD 未变），由规划代理按同一契约直接复核并完成上述变异检验，证据以本节与命令输出为准。
-- 发布：0.19.33（tag `v0.19.33`，桌面 MSI 与本机安装核验见发布记录）；Android 0.5.1（versionCode 29）配套 APK。
+- 发布：桌面 0.19.33（tag `v0.19.33`；MSI `Mosaic-0.19.33-win-x64.msi`，SHA-256 `d6bf6a2d…28c06`，静默安装后 `DisplayVersion=0.19.33`、`Mosaic.Desktop.exe ProductVersion=0.19.33+480b4e9`）；Android 0.5.1（versionCode 29，`deploy/mosaic-mobile-0.5.1-release.apk`，SHA-256 `d696aa12…0206a`，签名证书 `33486e…`）。
 
 ## 速览入口连续点击时关闭/打开即时响应（N42，2026-12-10）
 
