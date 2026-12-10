@@ -431,5 +431,11 @@
     "version": "0.19.30",
     "releasedOn": "2026-12-10",
     "contentSha256": "AB7A893FB0D06CDD3D84461030B2BE05330C6A7237D91D68CCF93C4B12AFED6C"
+  },
+  {
+    "releaseId": "mosaic-0.19.31",
+    "version": "0.19.31",
+    "releasedOn": "2026-12-10",
+    "contentSha256": "13601DD2F8398113B4BCEE41FCEFABF1CDDD3E8FBE0C0BE2791146736CC20CE8"
   }
 ]
