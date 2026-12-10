@@ -1,5 +1,46 @@
 # Mosaic：实施与验证记录
 
+## 速览入口连续点击时关闭/打开即时响应（N42，2026-12-10）
+
+### 根因位置
+
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs:308-343`（旧）：`ClosePopupAsync` 同步关闭窗口后仍 `await session.CloseAsync().WaitAsync(2s)` 与 `session.DisposeAsync().WaitAsync(2s)`。会话释放会等待在途查询：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekViewFactory.cs:564-573` 的 `_allQueries.WaitAsync(2s)`。
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Core/PresenceController.cs:9,78-112`：`SemaphoreSlim _requests = new(1,1)` 串行化 `RequestPopupAsync`/`RequestDismissAsync`；一次关闭未返回时，后续点击全部排队，表现为连续点击关闭/打开有延迟。DesktopPresence 无动画代码，延迟与动画无关。
+
+### 改动位置
+
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs:311-341`：`ClosePopupAsync` 改为同步关窗、摘除 `_popup/_session`、解绑事件、取消令牌后立即 `return Task.CompletedTask`；旧会话清理交给 `_sessionCleanup` 链（:339），不阻塞控制器信号量。
+- 同文件 `:344-370`：新增 `CleanupSessionAsync`，串行等待上一次清理后执行 `CloseAsync`/`DisposeAsync`，异常经 `IDiagnosticSink.Report`；只持局部会话引用，不触碰新弹窗/新会话。
+- 同文件 `:372-383`：`StopAsync` 在关闭弹窗后 `await _sessionCleanup`，再释放窗口与计时器，保证后台清理收敛。
+- `tests/Mosaic.Wpf.Tests/PresenceTests.cs:742,775,813`：新增三条门闩用例——关闭 500ms 内返回、旧清理未完成时重开且状态隔离、停止等待清理。
+
+### 验收命令与结果
+
+- `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` → 退出码 0；`bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor` → **243/243 通过**（基线 240 + 新增 3）。
+- `Mosaic.DesktopPresence.Core.Tests` → **20/20**；`build/publish.ps1` 后 `Mosaic.Desktop.SmokeTests` → **64/64**。
+- 变异（已还原）：`ClosePopupAsync` 改回 `return _sessionCleanup` → 3 条新用例红；删除 `StopAsync` 对 `_sessionCleanup` 的等待 → 停止收敛用例红。还原后复跑全绿。
+- 发布：0.19.31（tag `v0.19.31`，提交 `48feebc`）。
+
+## 跨设备撤销删除的同步收敛（N40/N43，2026-12-10）
+
+### 根因位置
+
+- `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:760-768`（旧）：`FilterTombstoneRevivalsAsync` 对本地墓碑收到存活记录时无条件 `continue`，不看 revision。跨设备 undelete 在服务端已把 `deleted` 写回 0 并生成更高 revision（`server/src/Mosaic.Server/Sync/V2CommandExecutor.cs:43-47,86-101`），客户端却永久丢弃，只能等整包重建。
+- 旧判定同时导致 `tests/Mosaic.Sync.Core.Tests/SyncServiceTests.cs` 中 pending outbox 用例依赖 FakeSyncStore 的非真实终态。
+
+### 改动位置
+
+- `src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs:769-773`：仅当 `tombstone.ServerRevision > 0 && record.ServerRevision > tombstone.ServerRevision` 才保留存活记录；相等、更旧、本地墓碑 revision 未知一律丢弃。放行后仍走 `ApplyChangesAsync`，更高 revision 的删除继续落墓碑。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs`：无需改动；`ApplyCoreAsync`/`WriteRecord` 已能在更高 revision 存活记录上重建 `tasks` 行、把 `task_sync_state.deleted` 写回 0、按权威清单重投影附件。
+- `tests/Mosaic.Sync.Core.Tests/SyncServiceTests.cs`：新增 6 条守卫用例（新旧 revision、同版本、未知基线、同页重复 key、pending outbox 跳过守卫），并修正 pending 用例为 rev6>墓碑 rev5。
+- `tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs:296,355`：新增真实 Sqlite 用例——墓碑 rev2 → 存活 rev3 重建任务与附件；本地待发编辑 + 对端 rev3 记冲突并保留本地。
+
+### 验收命令与结果
+
+- `Mosaic.Sync.Core.Tests` → **119/119**；`Mosaic.Storage.Sqlite.Tests` → **57/57**；发布后 `Mosaic.Desktop.SmokeTests` → **64/64**。
+- 变异（已还原）：守卫改回无条件丢弃 → 新 rev6 用例红；改为存活即放行 → 同版本/旧版本/未知基线用例红；Sqlite 侧阻止 `deleted=0` → undelete 用例红；跳过待发编辑冲突分支 → 冲突用例红。还原后全绿。
+- 发布：0.19.32（tag `v0.19.32`，提交 `3c419d3`）。
+
 ## Always 时机下速览入口随启动与设置即时显示（N41，2026-12-10）
 
 ### 根因位置
