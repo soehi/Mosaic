@@ -1,29 +1,30 @@
 # Mosaic：实施与验证记录
 
-## 附件关闭守卫与待添加附件取消（N38，2026-12-09）
+## 附件关闭守卫与待添加附件取消（N38 r2，2026-12-10）
 
 ### 根因位置
 
-- **待添加附件不计入未保存状态**：`TaskEditorViewModel.IsDirty`（旧 `TaskEditorViewModel.cs:77`）只比较 `Title`/`Notes`。新建任务时附件只暂存于 `PendingAttachments`（`AddAttachmentsAsync` 草稿分支 :220-234），`CanLeaveAsync`（`TasksViewModel.cs:773`）因此直接放行：点 X 静默关闭/驻留，附件丢失。
-- **驻留模式绕过页面守卫**：`ShutdownCoordinator.Closing`（`ShutdownCoordinator.cs:17-33`）在 `CloseBehavior=Reside` 时直接 `RequestParkAsync()`，从不调用 `shell.CanCloseAsync()`，三键对话框永不出现。这是实机复现的主路径。
-- **放弃分支不清理草稿**：`CanLeaveAsync` 的 `UnsavedChoice.Discard => true` 只放行，不重置编辑器，待添加附件在下次打开编辑器前一直残留。
-- **待添加附件无取消入口**：`TaskEditorView.xaml` 的 Pending 模板（:225-264）只有文件名与「待保存」提示，没有 ✕。
+- **R2-1 smoke 用例被驻留守卫打破**（`Presence_parks_...` 首次驻留前点 X）：根因在用例假设而非实现——`TaskTitle` 绑定 `UpdateSourceTrigger=PropertyChanged`（`TaskEditorView.xaml:114`），`ValuePattern.SetValue("未保存的驻留草稿")` 立即写入 `Editor.Title`，`IsDirty`（`TaskEditorViewModel.cs:78`）为 true；`ShutdownCoordinator.Closing` 驻留分支（r1 版 `ShutdownCoordinator.cs:25-40`）先 `CanCloseAsync()`，`TasksViewModel.CanLeaveAsync`（`TasksViewModel.cs:773`）弹三键框，UIA 等不到 PresenceEdge 超时（复现为 `Missing edge entry`，`DesktopTests.cs:129` 33s 处）。另证：Win32 MessageBox（#32770）不出现在 UIA 桌面树，需 Win32 API 应答。
+- **R2-2 驻留守卫无自动化回归**：守卫逻辑内联在 `ShutdownCoordinator.Closing`，无独立入口可测；上一轮文档断言「删驻留分支 `CanCloseAsync` 可让用例失败」不成立（PresentationTests 无宿主级用例，SmokeTests 只能整用例超时）。
+- **R2-3 附件落库失败被吞**：`FlushPendingAttachmentsAsync`（旧 `TaskEditorViewModel.cs:272-298`）上传前先 `PendingAttachments.Clear()`，失败只写 `AttachmentStatus`；`SaveAsync`（旧 `TasksViewModel.cs:538-575`）不检查 flush 结果，照常 `ShowMessage(SaveSuccess)` 返回 true——Exit 模式「保存并离开」直接关窗，未落库附件静默丢失。
+- R1 已修四项（待添加附件不计入 IsDirty、驻留绕过页面守卫、放弃分支不清理草稿、待添加附件无取消入口）保持不变，本轮在其上补缺。
 
 ### 改动位置
 
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs:77-78`：`IsDirty` 纳入 `PendingAttachments.Count > 0`；`:235`、`:262`、`:278` 在暂存/移除/清空时补 `OnPropertyChanged(nameof(IsDirty))`；`:262-269` 新增 `RemovePendingAttachment`（纯内存移除）。
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:777-789`：`Discard` 分支改 `DiscardEditorChanges()` → `Editor.Load(Editor.Current)`，放弃时连带清空待添加附件。
-- `src/Mosaic.Desktop/ShutdownCoordinator.cs:26-36`：驻留分支先 `await shell.CanCloseAsync()`，取消则 return 不驻留；`_requesting` 置位/复位放在 `try/finally`。
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml:265-275`：Pending 行新增 ✕ 按钮（`AutomationProperties.AutomationId="RemovePendingAttachment"`，tooltip 复用 `Tasks.Attachments.Remove`）；`TaskEditorView.xaml.cs:111-117` 新增 `PendingAttachmentRemove_Click`。
-- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：新增 3 条回归用例——三键全路径、编辑/暂存零写、待添加附件取消不落库。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs:274-320`：`FlushPendingAttachmentsAsync` 改为返回 `string?`（null=全成功，非 null=失败明细「有 {0} 个附件未保存：原因（本次失败 N 项）」）；先取快照、只在成功项上 `PendingAttachments.Remove(item)`，失败项保留在暂存清单；新增 `DescribeFlushFailure`（:310-320）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:558-566`：`SaveAsync` 在任务落库成功后接 flush 返回值——失败时 `ShowMessage(attachmentFailure)`（Message 显示未落库数量与原因）、`return false`；任务本体不回滚，`CanLeaveAsync` 保存分支因此不离开窗口。
+- `src/Mosaic.Desktop/ShutdownCoordinator.cs:17-21`：驻留守卫抽成 `internal async Task<bool> ShouldParkAsync()`（直接委托 `shell.CanCloseAsync()`，驻留路径唯一判定入口）；`Closing` 驻留分支（:37）改调它。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：新增 2 条用例——`Park_guard_follows_the_current_page_leave_decision`（真实 ShellWindow + StubPageController：页面拒绝→`CanCloseAsync()` false、放行→true）、`Attachment_flush_failure_after_save_keeps_pending_items_and_blocks_leaving`（AttachmentApi 注入 `AddError`：保存后 Message 含「附件」「未保存」、PendingAttachments 仍 1 项、`CanLeaveAsync()` false；接口恢复后重试成功）；`StubPageController` 加可切换 `Leave`、`AttachmentApi` 加 `AddError`/`TaskTitle`。
+- `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:11-24,100-136`：`AnswerUnsavedDialog` 改走 Win32（EnumWindows 找 #32770 + GetDlgItem + BM_CLICK；UIA 桌面树拿不到 Win32 MessageBox）；Presence 用例两次点 X 后先应答三键框（首次选「是」保存草稿后驻留，第二次清空标题选「否」放弃后驻留）。
+- `docs/evidence/n38/repro_close.py`：输出文件名加 `--name` 参数；对话框出现时截图 `shot-dialog-<name>.png`（截 MessageBox 本身）。
 
-### 验收命令与结果
+### 验收命令与结果（r2，提交 cae884e）
 
-- `dotnet build tests/Mosaic.Wpf.Tests -c Release` → 0 警告 0 错误。
-- `Mosaic.Wpf.Tests.exe -noColor` → **237/237 通过**（新增 3 条）。
-- 变异检验：回退 `IsDirty` 的 Pending 判定、删驻留分支 `CanCloseAsync`、`Discard` 改回 `true`、删 `RemovePendingAttachment`，四条各自让对应用例失败。
-- 实机 4 组（pywinauto 驱动真实 UI + WM_CLOSE，临时数据根）：Reside+取消 → 弹框且不驻留；Reside+放弃 → 弹框并驻留；Exit+仅暂存附件 → 弹框（修复前不弹）；Exit+保存 → 正常退出。每次断言无进程残留。证据 `docs/evidence/n38/`。
-- 回滚：`git revert bed1c7c`，无数据库/配置变更。
+- `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` → 0 警告 0 错误；`Mosaic.Wpf.Tests.exe -noColor` → **239/239 通过**（新增 2 条）。
+- `dotnet build tests/Mosaic.Desktop.SmokeTests/...csproj -c Release` → 0 警告 0 错误；`Mosaic.Desktop.SmokeTests.exe -noColor` → **64/64 通过**，Presence 用例不再超时。
+- 变异检验（r2 实际做到、实测后已还原）：① 删 `ShellViewModel.CanCloseAsync` 的页面守卫调用（`_navigation.Current.Controller.CanLeaveAsync()`）改恒 `true`——即驻留分支所依赖的守卫被删 → `Park_guard_follows_the_current_page_leave_decision` 失败（`Assert.False() Failure`：页面拒绝离开时仍返回 true）；② `SaveAsync` 忽略 flush 返回值（回退失败处理）→ `Attachment_flush_failure_after_save_keeps_pending_items_and_blocks_leaving` 失败（Message 无失败文案、`CanLeaveAsync` 返回 true）。
+- 实机 4 组重跑（pywinauto + WM_CLOSE，`--data-root` 临时目录）：`result-reside-cancel.json` / `result-reside-discard.json` / `result-exit-pending.json` / `result-exit-save.json`，UTF-8（ensure_ascii=False）；`shot-dialog-reside-cancel.png` 截到三键对话框本身。证据未被 git 忽略（`git check-ignore -v` 非 0）。
+- 回滚：`git revert <r2 提交>`，无数据库/配置变更。
 
 ## Windows 桌面账户与备份（WIN-AUTH，2026-12-09）
 
