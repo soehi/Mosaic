@@ -291,6 +291,101 @@ public sealed class SyncV2PersistenceTests
         finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
     }
 
+    // ── N43：真实 Sqlite 固化墓碑→更高存活 revision（跨设备撤销删除）的 undelete 回归 ──
+    [Fact]
+    public async Task Incremental_live_change_after_tombstone_rebuilds_task_and_attachments()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var id = Guid.NewGuid();
+        var attachmentId = Guid.NewGuid();
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            Assert.True((await tasks.Repository.InsertAsync(new(id, "原始任务", "原始备注", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1))).IsSuccess);
+            var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 1)).IsSuccess);
+            Assert.Empty((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.True((await tasks.AttachmentRepository.InsertAsync(new(attachmentId, id, "photo.bin", 3, DateTimeOffset.UnixEpoch), "/attachments/photo.bin")).IsSuccess);
+
+            // 服务端墓碑 rev2：任务行与附件投影删除，同步状态保留墓碑（deleted=1、server_revision=2）。
+            var tombstone = new TaskSyncRecord(new(id, "原始任务", "原始备注", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 2), true, 2, null, []);
+            var deleted = await tasks.SyncStore.ApplyChangesAsync([tombstone], 2, "epoch", null);
+            Assert.True(deleted.IsSuccess, deleted.Error?.Message);
+            Assert.Empty((await tasks.Repository.QueryAsync(new())).Value);
+            Assert.Empty((await tasks.AttachmentRepository.ListByTaskAsync(id)).Value);
+            var tombstoned = await tasks.SyncStore.GetItemAsync("task", "task." + id);
+            Assert.True(tombstoned.IsSuccess, tombstoned.Error?.Message);
+            Assert.NotNull(tombstoned.Value);
+            Assert.True(tombstoned.Value.Deleted);
+            Assert.Equal(2, tombstoned.Value.ServerRevision);
+
+            // 跨设备撤销删除产生存活 rev3 + 权威附件清单：任务行重建、字段取 rev3、附件重新投影。
+            var revived = new TaskSyncRecord(
+                new(id, "撤销删除后的任务", "撤销后的备注", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(3), 3),
+                false, 3, null,
+                [new TaskSyncAttachment(attachmentId.ToString("D"), "photo.bin", "", 3, DateTimeOffset.UnixEpoch, null, false, 3)])
+            { AttachmentsAuthoritative = true };
+            var applied = await tasks.SyncStore.ApplyChangesAsync([revived], 3, "epoch", null);
+            Assert.True(applied.IsSuccess, applied.Error?.Message);
+
+            var rebuilt = Assert.Single((await tasks.Repository.QueryAsync(new())).Value);
+            Assert.Equal(id, rebuilt.Id);
+            Assert.Equal("撤销删除后的任务", rebuilt.Title);
+            Assert.Equal("撤销后的备注", rebuilt.Notes);
+            Assert.Equal(3, rebuilt.Revision);
+            var current = await tasks.SyncStore.GetItemAsync("task", "task." + id);
+            Assert.True(current.IsSuccess, current.Error?.Message);
+            Assert.NotNull(current.Value);
+            Assert.False(current.Value.Deleted);
+            Assert.Equal(3, current.Value.ServerRevision);
+            var attachment = Assert.Single((await tasks.AttachmentRepository.ListByTaskAsync(id)).Value);
+            Assert.Equal(attachmentId, attachment.Id);
+            Assert.Equal(3, (await tasks.SyncStore.GetCursorAsync()).Value);
+            Assert.Equal(0, (await tasks.SyncStore.ConflictsAsync()).Value);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    // ── N43：真实 Sqlite 固化“本地待发编辑 + 对端更高存活版本”的冲突语义 ──
+    [Fact]
+    public async Task Incremental_live_change_with_pending_edit_records_conflict_and_keeps_local()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var id = Guid.NewGuid();
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            Assert.True((await tasks.Repository.InsertAsync(new(id, "原始任务", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1))).IsSuccess);
+            var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 1)).IsSuccess);
+            Assert.Empty((await tasks.SyncStore.ListPendingAsync()).Value);
+
+            // 本地已同步 rev1 后产生待发编辑 rev2：tasks 投影与 outbox 前进，服务端基线仍为 1。
+            Assert.True((await tasks.Repository.ReplaceAsync(new(id, "本地编辑", "本地备注", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(2), 2), 1)).IsSuccess);
+            Assert.Equal("task." + id, Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value).Key);
+
+            // 对端存活 rev3（服务端已有更高版本）：不得覆盖本地待发编辑，只记一条冲突并保留投影与 outbox。
+            var remote = new TaskSyncRecord(new(id, "服务端新标题", "", false, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(3), 3), false, 3, null, [])
+            { AttachmentsAuthoritative = true };
+            var applied = await tasks.SyncStore.ApplyChangesAsync([remote], 3, "epoch", null);
+            Assert.True(applied.IsSuccess, applied.Error?.Message);
+
+            Assert.Equal("本地编辑", Assert.Single((await tasks.Repository.QueryAsync(new())).Value).Title);
+            Assert.Equal(1, (await tasks.SyncStore.ConflictsAsync()).Value);
+            Assert.Equal("task." + id, Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value).Key);
+            Assert.Equal(3, (await tasks.SyncStore.GetCursorAsync()).Value);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
     [Fact]
     public async Task Snapshot_tombstone_keeps_pending_task_and_deletes_pushed_task()
     {

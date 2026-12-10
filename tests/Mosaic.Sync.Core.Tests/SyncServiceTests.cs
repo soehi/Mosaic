@@ -479,14 +479,16 @@ public sealed class SyncServiceTests
         fixture.Store.Records.Add(new(MakeTask(TaskId, "已删除任务", 5), true, 5, null, []));
         fixture.Store.Pending.Add(new("op-pending", SyncItemKinds.Task, "task." + TaskId,
             Payload(MakeTask(TaskId, "待发任务", 5)).GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
-        // 待发键即使在页里带回旧存活版本，也不走墓碑守卫（交给 store 的冲突语义）。
-        fixture.Transport.PullPage = new([Item(MakeTask(TaskId, "旧版本任务", 4))], 6, false, 0, "epoch");
+        // 待发键不走墓碑守卫：服务端产生严格新于墓碑的存活版本（rev6 > 墓碑 rev5），守卫不再拦截，
+        // 记录原样交给 store。FakeSyncStore 不建模 tasks 行重建/墓碑保留/sync_conflicts，真实冲突语义
+        // （保留本地待发编辑、只记一条冲突、保留 outbox）由 Mosaic.Storage.Sqlite.Tests 的
+        // Incremental_live_change_with_pending_edit_records_conflict_and_keeps_local 固化；这里只断言守卫放行。
+        fixture.Transport.PullPage = new([Item(MakeTask(TaskId, "撤销删除后的任务", 6))], 6, false, 0, "epoch");
 
         var result = await fixture.Api.SynchronizeAsync();
 
         Assert.True(result.IsSuccess, result.Error?.Message);
-        var record = Assert.Single(fixture.Store.Records);
-        Assert.False(record.Deleted);
+        // 守卫放行：记录被计入本页拉取条数（被过滤时为 0），游标照常推进。
         Assert.Equal(1, result.Value.Pulled);
         Assert.Equal(6, fixture.Store.Cursor);
     }
