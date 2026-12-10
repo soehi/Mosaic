@@ -2645,6 +2645,136 @@
       "commit": "4ced714",
       "note": "复核·N43（opus 独立实例）通过；规划复跑 Sqlite 57/57、Sync 119/119；变异 M1/M2 均唯一红后还原；证据 .graph/evidence/N43",
       "parent": "N40"
+    },
+    {
+      "id": "N44",
+      "title": "服务端客户端版本清单与更新检查端点",
+      "type": "task",
+      "status": "done",
+      "goal": "服务端提供无需认证的 GET /v1/updates/latest，读取部署清单返回桌面与 Android 最新版本，供客户端启动时判断是否提示更新。",
+      "contract": "1. 新增部署清单 deploy/client-release.json，结构 {desktop:{version},android:{version,versionCode}}；版本号由发布流程维护。\n2. 服务端新增 GET /v1/updates/latest，无需认证，Cache-Control: no-cache；200 返回 {\"desktop\":{\"version\":\"x.y.z\"},\"android\":{\"version\":\"x.y.z\",\"versionCode\":N}}；清单缺失、JSON 无效或字段非法时返回 404 并写启动告警，不阻断服务启动。\n3. 清单路径由 MOSAIC_CLIENT_RELEASE_MANIFEST 指定，默认 /opt/mosaic-client/release.json；server/Dockerfile 与根 Dockerfile 复制 deploy/client-release.json 到该路径并设置环境变量。\n4. 版本必须匹配 major.minor.patch，versionCode 为正整数；端点不得返回下载 URL、文件路径、令牌或其他部署细节。\n5. 新增 scripts/verify_client_release.py：校验清单 desktop.version 等于 Directory.Build.props 的 Version，android.version/versionCode 等于 mobile-android/app/build.gradle.kts 的 versionName/versionCode；build/package.ps1 打包前调用，失败退出非 0。\n6. 不改现有 /device/release.json、APK 下载、设备配对与同步行为。测试 UpdateTests 覆盖 200 响应、缺失清单 404、非法版本 404 与无认证访问。",
+      "files": [
+        "server/src/Mosaic.Server/Updates/ClientReleaseManifest.cs",
+        "server/src/Mosaic.Server/Updates/UpdateEndpoints.cs",
+        "server/src/Mosaic.Server/ServerApplication.cs",
+        "server/src/Mosaic.Server/ServerOptions.cs",
+        "server/Dockerfile",
+        "Dockerfile",
+        "deploy/client-release.json",
+        "scripts/verify_client_release.py",
+        "build/package.ps1",
+        "server/tests/Mosaic.Server.Tests/UpdateTests.cs",
+        "server/README.md"
+      ],
+      "readonly": [
+        "deploy/release.json",
+        "website/index.html",
+        "mobile-android/app/build.gradle.kts",
+        "Directory.Build.props"
+      ],
+      "deps": [
+        "SERVER"
+      ],
+      "accept": "python scripts/verify_client_release.py 退出码 0；dotnet build server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release 后 server/tests/Mosaic.Server.Tests/bin/Release/net10.0/Mosaic.Server.Tests.exe -noColor 退出码 0（全量，含 UpdateTests）。",
+      "commit": "19b50f4",
+      "note": "复核通过；commit 19b50f4。",
+      "parent": "SERVER"
+    },
+    {
+      "id": "N45",
+      "title": "桌面端启动更新提示",
+      "type": "task",
+      "status": "align",
+      "goal": "Windows 桌面端启动后异步检查服务端最新桌面版本，有新版本时提示一次并可前往下载；用户关闭仅本次进程不再提示，不阻断启动与本地功能。",
+      "contract": "1. IAuthApi 新增 Task<OperationResult<ClientUpdateDto?>> CheckForUpdateAsync(CancellationToken)；ClientUpdateDto 含 Version 与 DownloadUrl；仅使用当前已配置服务器（auth.State.Server），未配置时回退 AuthValidation.DefaultServerUrl。\n2. Auth 传输 GET {server}/v1/updates/latest，超时 3 秒；解析 desktop.version，与当前应用版本按 major.minor.patch 数值比较（忽略 build 元数据）；仅当远端更高才返回非 null；任何网络/解析失败静默返回成功空值，不弹错误。\n3. 桌面宿主在 shell 显示后异步调用一次，不阻塞启动；有新版本时用 IUserDialogService.ConfirmAsync 提示「发现新版本 x.y.z」，是 → 用默认浏览器打开 {server}/download/，否/关闭 → 本次进程不再提示。\n4. 同一进程只检查一次，不写入设置、注册表或任何持久化状态；重启应用后可再次提示；不强制更新，不自动下载或安装。\n5. 本地模式、未配置服务器或离线时保持现有启动流程不变。测试覆盖版本比较（更高/相同/更低/非法）、传输失败降级为空、重复调用不重复提示。",
+      "files": [
+        "src/Modules/Auth/Mosaic.Auth.Contracts/AuthContracts.cs",
+        "src/Modules/Auth/Mosaic.Auth.Core/Internal/AuthService.cs",
+        "src/Modules/Auth/Mosaic.Auth.Http/HttpAuthTransport.cs",
+        "src/Mosaic.Desktop/Bootstrapper.cs",
+        "src/Mosaic.Desktop/App.xaml.cs",
+        "src/Mosaic.Desktop/UpdatePrompt.cs",
+        "src/Mosaic.Desktop/Localization/zh.xaml",
+        "src/Mosaic.Desktop/Localization/en.xaml",
+        "src/Mosaic.Desktop/DesktopLocalization.cs",
+        "tests/Mosaic.Auth.Core.Tests/Fakes.cs",
+        "tests/Mosaic.Auth.Core.Tests/AuthServiceTests.cs",
+        "build/public-api.txt"
+      ],
+      "readonly": [
+        "src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs",
+        "src/Mosaic.Shell.Wpf/UserDialogService.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs"
+      ],
+      "deps": [
+        "N44"
+      ],
+      "accept": "dotnet build tests/Mosaic.Auth.Core.Tests/Mosaic.Auth.Core.Tests.csproj -c Release 后 tests/Mosaic.Auth.Core.Tests/bin/Release/net10.0/Mosaic.Auth.Core.Tests.exe -noColor 退出码 0；dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release 0 错误。",
+      "commit": "",
+      "note": "",
+      "parent": "N44"
+    },
+    {
+      "id": "N46",
+      "title": "Android 启动更新提示",
+      "type": "task",
+      "status": "align",
+      "goal": "原生 Android 客户端启动后异步检查服务端最新 Android 版本，有新版本时弹一次可更新对话框；用户关闭仅本次进程不再提示，不阻断本地功能。",
+      "contract": "1. 新增无认证 GET /v1/updates/latest 客户端：读取 android.version 与 android.versionCode；连接/解析失败静默跳过，不显示错误。\n2. 启动时选择服务器：已登录/已配对使用 SessionState.Active.identity.serverUrl，未登录使用 BuildConfig.DEFAULT_SERVER_URL；本机模式（SessionState.Local）不检查。\n3. 仅当远端 versionCode > BuildConfig.VERSION_CODE（缺失时回退 versionName 语义比较）才提示；每个进程最多提示一次；用户点「以后再说」或返回键关闭后本次启动不再提示，不写持久化标记。\n4. 对话框文案「发现新版本 vX」+ 当前版本说明，按钮「前往下载」打开浏览器到 {server}/device/mobile.apk，「以后再说」关闭；不自动下载、不强制更新。\n5. 不改现有登录、配对、同步、任务列表启动流程；网络检查在后台协程，超时 3 秒。测试覆盖版本比较、更高/相同/更低、失败静默、单进程只提示一次与下载地址拼接。",
+      "files": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/network/MosaicApi.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/network/MosaicApiFactory.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/network/UpdateCheck.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/wire/Dtos.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/AppContainer.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/MosaicApp.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/core/src/test/java/app/mosaic/tasks/core/network/UpdateCheckTest.kt",
+        "mobile-android/app/src/test/java/app/mosaic/tasks/ui/UpdatePromptTest.kt"
+      ],
+      "readonly": [
+        "mobile-android/app/build.gradle.kts",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/MainActivity.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/auth/SessionManager.kt"
+      ],
+      "deps": [
+        "N44"
+      ],
+      "accept": "cd mobile-android && ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest",
+      "commit": "",
+      "note": "",
+      "parent": "N44"
+    },
+    {
+      "id": "N47",
+      "title": "服务端每用户 1GB 总存储配额",
+      "type": "task",
+      "status": "todo",
+      "goal": "服务端按用户统计附件、备份归档与同步快照的实际字节数，默认总量上限 1GiB；超限时拒绝新的附件提交、备份归档与快照写入并返回明确的 storage.quota_exceeded 错误。",
+      "contract": "1. 新增 UserStorageQuotaBytes，默认 1073741824（1GiB），环境变量 MOSAIC_USER_STORAGE_QUOTA_BYTES；校验必须大于 0。保留 AttachmentQuotaBytes 与 BackupQuotaBytes 作为分类上限。\n2. 总用量 = 未删除附件 size_bytes + legacy_backup_archives 的 body_json 字节数 + sync_snapshots 的 body_json 字节数；sync_items、sync_changes、命令回执等协议数据不计入（由各自保留策略约束），在 server/README.md 写明。\n3. 附件提交：事务内按 used + 新附件字节 - 被替换的存活附件字节 计算，超过 UserStorageQuotaBytes 时抛 413 storage.quota_exceeded，消息包含已用与上限（MB）；已有附件不受影响。\n4. 旧备份归档 PUT：事务内按总用量校验，超过上限抛 413 storage.quota_exceeded；原有 backup.quota_exceeded 分类上限继续保留。\n5. V2 快照创建：先按现有保留策略清理超龄快照，再按总用量校验；仍超限则 413 storage.quota_exceeded，不写入半成品。\n6. GET /v1/attachments 的 quotaBytes 改为 min(AttachmentQuotaBytes, max(0, UserStorageQuotaBytes - 备份归档与快照字节))，usageBytes 仍为附件占用，使桌面与 Android 现有「usageBytes + 新文件 <= quotaBytes」预检直接获得正确剩余额度；不新增字段，不改客户端协议。\n7. 不新增数据库迁移，不删除任何既有数据；升级后已超 1GiB 的账号仍可读取与删除，写入按新上限拒绝直到用量下降。测试覆盖附件超限 413、备份归档超限 413、快照超限 413、清单 quotaBytes 抵扣备份与快照、既有超限数据可读、删除后恢复写入。",
+      "files": [
+        "server/src/Mosaic.Server/Storage/UserStorageQuota.cs",
+        "server/src/Mosaic.Server/ServerOptions.cs",
+        "server/src/Mosaic.Server/Attachments/AttachmentService.cs",
+        "server/src/Mosaic.Server/Attachments/AttachmentEndpoints.cs",
+        "server/src/Mosaic.Server/Backups/BackupService.cs",
+        "server/src/Mosaic.Server/Sync/V2SnapshotService.cs",
+        "server/tests/Mosaic.Server.Tests/StorageQuotaTests.cs",
+        "server/README.md"
+      ],
+      "readonly": [
+        "server/src/Mosaic.Server/Data/Schema.cs",
+        "server/src/Mosaic.Server/Sync/V2CommandExecutor.cs",
+        "server/src/Mosaic.Server/Auth/AuthEndpoints.cs"
+      ],
+      "deps": [
+        "SERVER"
+      ],
+      "accept": "dotnet build server/tests/Mosaic.Server.Tests/Mosaic.Server.Tests.csproj -c Release 后 server/tests/Mosaic.Server.Tests/bin/Release/net10.0/Mosaic.Server.Tests.exe -noColor 退出码 0（全量，含 StorageQuotaTests）。",
+      "commit": "",
+      "note": "",
+      "parent": "SERVER"
     }
   ]
 }
