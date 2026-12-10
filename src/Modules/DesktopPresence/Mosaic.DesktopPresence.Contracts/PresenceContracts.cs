@@ -37,7 +37,8 @@ public interface IDesktopPresenceSurface
 {
     Task ShowEdgeAsync(CancellationToken cancellationToken);
     Task HideEdgeAsync();
-    // Idempotent visibility switch for show-timing transitions; never constructs the edge window.
+    // Idempotent visibility switch for show-timing transitions; visible requests may construct the
+    // edge window so showTiming=Always can surface it before the first parking.
     Task SetEdgeVisibleAsync(bool visible);
     Task ShowPopupAsync(CancellationToken cancellationToken);
     Task ClosePopupAsync();

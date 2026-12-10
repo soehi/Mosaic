@@ -1,5 +1,28 @@
 # Mosaic：实施与验证记录
 
+## Always 时机下速览入口随启动与设置即时显示（N41，2026-12-10）
+
+### 根因位置
+
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs:349-352`（旧）：`SetEdgeVisibleAsync(true)` 只在 `_edge is not null` 时调用 `ShowEdgeAsync`；入口窗口此前只由 `ShowEdgeAsync` 构造，而 `ShowEdgeAsync` 仅被驻留路径 `PresenceController.RequestParkAsync`（`PresenceController.cs:56`）调用。进程从未驻留时 `_edge` 为 null，`showTiming=Always` 启动时控制器虽已请求可见（`PresenceController.cs:40-43` 的 `_showTiming.Contains(CurrentPresentation)` 对 Always 返回 true），入口仍不会出现。
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs:197-205`（旧）：`HoverElapsed` 仅在 `Api?.State == ResidentIdle` 时打开速览；Always 且主窗口可见时 `State=MainVisible`，悬停不生效。
+
+### 改动位置
+
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs:350-355`：`SetEdgeVisibleAsync` 的 visible 分支直接委托 `ShowEdgeAsync(CancellationToken.None)`，与驻留路径共用同一构造路径；false 分支委托 `HideEdgeAsync`。`ShowEdgeAsync` 对已存在窗口只重复 `Show()`，重复调用幂等。
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs:197-205`：`HoverElapsed` 允许 `MainVisible` 与 `ResidentIdle` 两种控制器可见态；`PopupOpen`/`PopupError` 仍排除，避免悬停关闭已打开面板。
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Contracts/PresenceContracts.cs:40-41`：同步 `SetEdgeVisibleAsync` 的接口注释（visible 请求可构造入口）。
+- `tests/Mosaic.DesktopPresence.Core.Tests/PresenceTests.cs`：新增 3 条——`Always_timing_requests_entry_while_main_window_is_visible`、`Resident_timing_keeps_entry_hidden_while_main_window_is_visible`、`Switching_show_timing_to_always_shows_entry_and_switching_back_hides_it`；并修正驻留用例中过时的注释。
+- `tests/Mosaic.Wpf.Tests/PresenceTests.cs`：新增 `Always_timing_shows_edge_at_activation_and_toggles_with_the_setting_without_parking`，覆盖首启即构造入口、运行中切 Resident 立即隐藏（窗口保留）、切回 Always 立即显示。
+- `PresenceController.cs` 无需改动：`ConfigureShowTiming`（`:19-28`）每次应用设置后触发 `EvaluateEdgeAsync`，Always 的可见判定（`:40-43`）已存在，本次只在 Surface 侧补齐构造与悬停许可。
+
+### 验收命令与结果
+
+- `dotnet build tests/Mosaic.DesktopPresence.Core.Tests/Mosaic.DesktopPresence.Core.Tests.csproj -c Release` → 退出码 0；`bin/Release/net10.0/Mosaic.DesktopPresence.Core.Tests.exe -noColor` → **20/20 通过**（新增 3 条）。
+- `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` → 退出码 0；`bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor` → **240/240 通过**（新增 1 条）。
+- 变异检验（实测后已还原）：① `SetEdgeVisibleAsync` 回退为 `visible && _edge is not null` → `Always_timing_shows_edge_at_activation_and_toggles_with_the_setting_without_parking` 失败（`Assert.IsType()`：值为 null）；② `EvaluateEdgeAsync` 的 `_showTiming.Contains(host.CurrentPresentation)` 改为 `false` → `Always_timing_requests_entry_while_main_window_is_visible`、`Switching_show_timing_to_always_shows_entry_and_switching_back_hides_it`、`Resident_timing_hides_entry_when_main_window_becomes_visible` 失败。
+- 驻留 smoke 用例 `Presence_parks_...` 走默认 Resident 时机；本次未改变未驻留时的窗口构造顺序（Resident 下 `SetEdgeVisibleAsync(false)` 仍是 no-op）。已 `build/publish.ps1` 重发布 `artifacts/local-run`，UIA 实机核验：`--data-root D:\Code\Mosaic\artifacts\n41-check\always` 库预置 `desktop.edge.showTiming="Always"` → `EDGE_SEEN=True`；预置 `"Resident"` → `EDGE_SEEN=False`。设置页即时切换由 WPF 用例覆盖（未用 UIA 点击设置项）。
+
 ## 附件关闭守卫与待添加附件取消（N38 r2，2026-12-10）
 
 ### 根因位置

@@ -147,8 +147,8 @@ public sealed class PresenceTests
         await DrainAsync();
         host.Appear(MainWindowPresentation.Hidden);
         await DrainAsync();
-        // Parked later: only RequestParkAsync creates the edge window; timing evaluation before
-        // that may ask for visibility but must not construct it.
+        // Parked later: the controller requests visibility through SetEdgeVisibleAsync (recorded as
+        // show-edge-if-created by this fake); only RequestParkAsync shows the edge via ShowEdgeAsync.
         Assert.DoesNotContain("edge", calls);
         await controller.RequestParkAsync();
         calls.Clear();
@@ -165,6 +165,49 @@ public sealed class PresenceTests
         host.Appear(MainWindowPresentation.Hidden);
         await DrainAsync();
         Assert.Contains("show-edge-if-created", calls);
+    }
+
+    [Fact]
+    public async Task Always_timing_requests_entry_while_main_window_is_visible()
+    {
+        var calls = new List<string>();
+        var controller = new PresenceController(new Host(calls), new Surface(calls), new Diagnostics());
+        controller.ConfigureShowTiming(
+            [MainWindowPresentation.Visible, MainWindowPresentation.Minimized, MainWindowPresentation.Hidden]);
+        await DrainAsync();
+        Assert.Contains("show-edge-if-created", calls);
+        Assert.DoesNotContain("hide-edge-if-shown", calls);
+    }
+
+    [Fact]
+    public async Task Resident_timing_keeps_entry_hidden_while_main_window_is_visible()
+    {
+        var calls = new List<string>();
+        var controller = new PresenceController(new Host(calls), new Surface(calls), new Diagnostics());
+        controller.ConfigureShowTiming([MainWindowPresentation.Hidden]);
+        await DrainAsync();
+        Assert.Contains("hide-edge-if-shown", calls);
+        Assert.DoesNotContain("show-edge-if-created", calls);
+    }
+
+    [Fact]
+    public async Task Switching_show_timing_to_always_shows_entry_and_switching_back_hides_it()
+    {
+        var calls = new List<string>();
+        var controller = new PresenceController(new Host(calls), new Surface(calls), new Diagnostics());
+        controller.ConfigureShowTiming([MainWindowPresentation.Hidden]);
+        await DrainAsync();
+        calls.Clear();
+        controller.ConfigureShowTiming(
+            [MainWindowPresentation.Visible, MainWindowPresentation.Minimized, MainWindowPresentation.Hidden]);
+        await DrainAsync();
+        Assert.Contains("show-edge-if-created", calls);
+        Assert.DoesNotContain("hide-edge-if-shown", calls);
+        calls.Clear();
+        controller.ConfigureShowTiming([MainWindowPresentation.Hidden]);
+        await DrainAsync();
+        Assert.Contains("hide-edge-if-shown", calls);
+        Assert.DoesNotContain("show-edge-if-created", calls);
     }
 
     [Fact]

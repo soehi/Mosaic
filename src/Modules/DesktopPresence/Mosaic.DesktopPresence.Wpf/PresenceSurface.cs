@@ -197,8 +197,11 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
     private async void HoverElapsed(object? sender, EventArgs e)
     {
         _hover.Stop();
+        // The controller already gates popup opening by showTiming (MainVisible is allowed while
+        // the timing keeps the entry visible, e.g. Always/Minimized); resident-parked idling keeps
+        // its previous behavior. PopupOpen/PopupError are excluded so hovering never closes it.
         if (_edge?.IsMouseOver == true && PresenceActivationRules.Matches(Activation, 0, true) &&
-            Api?.State == DesktopPresenceState.ResidentIdle) await PopupAsync();
+            Api?.State is DesktopPresenceState.MainVisible or DesktopPresenceState.ResidentIdle) await PopupAsync();
     }
     private async void DismissElapsed(object? sender, EventArgs e)
     {
@@ -344,12 +347,12 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
         return Task.CompletedTask;
     }
 
-    // Idempotent edge visibility used by show-timing transitions; does not create the window when it
-    // has never been shown (only ShowEdgeAsync constructs it, so first use still comes from parking).
+    // Idempotent edge visibility used by show-timing transitions. Unlike the parking path this must
+    // also be able to create the window: showTiming=Always asks for the entry on first launch and
+    // right after the setting changes, before the main window has ever been parked. Visibility
+    // requests therefore share ShowEdgeAsync's construction path, and repeated calls stay idempotent.
     public Task SetEdgeVisibleAsync(bool visible) =>
-        visible && _edge is not null ? ShowEdgeAsync(CancellationToken.None)
-        : !visible ? HideEdgeAsync()
-        : Task.CompletedTask;
+        visible ? ShowEdgeAsync(CancellationToken.None) : HideEdgeAsync();
 
     public async Task StopAsync()
     {

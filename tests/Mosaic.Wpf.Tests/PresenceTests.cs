@@ -728,6 +728,36 @@ public sealed class PresenceTests
     });
 
     [Fact]
+    public Task Always_timing_shows_edge_at_activation_and_toggles_with_the_setting_without_parking() => Sta.Run(async () =>
+    {
+        var repository = new Repository();
+        await repository.SaveAsync(new Dictionary<string, object?> { ["desktop.edge.showTiming"] = "Always" });
+        await using var settings = new SettingsModule(new(repository)); await settings.ActivateAsync();
+        await using var module = new DesktopPresenceModule(new(new Host(), new EmptyFactory(), settings.Api,
+            new UiDispatcher(Dispatcher.CurrentDispatcher), new Diagnostics()));
+        await module.ActivateAsync();
+        var surface = typeof(DesktopPresenceModule).GetField("_surface", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(module)!;
+        Window? WindowField(string name) => surface.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(surface) as Window;
+        // 首次启动未驻留即出现入口。
+        var edge = Assert.IsType<Window>(WindowField("_edge"));
+        Assert.True(edge.IsVisible);
+        // 运行中改回 Resident：入口立即隐藏，窗口保留不销毁。
+        Assert.Empty((await settings.Api.ProposeChangesAsync(
+            new Dictionary<string, object?> { ["desktop.edge.showTiming"] = "Resident" })).Value);
+        await Drain();
+        Assert.Same(edge, WindowField("_edge"));
+        Assert.False(edge.IsVisible);
+        // 再切回 Always：同一窗口立即重新显示，无需驻留。
+        Assert.Empty((await settings.Api.ProposeChangesAsync(
+            new Dictionary<string, object?> { ["desktop.edge.showTiming"] = "Always" })).Value);
+        await Drain();
+        Assert.Same(edge, WindowField("_edge"));
+        Assert.True(edge.IsVisible);
+        await module.StopAsync();
+        Assert.Null(WindowField("_edge"));
+    });
+
+    [Fact]
     public Task Peek_remembers_user_filter_across_reopen_restart_and_legacy_migration() => Sta.Run(async () =>
     {
         var directory = Directory.CreateTempSubdirectory("mosaic-peek-filter-");
