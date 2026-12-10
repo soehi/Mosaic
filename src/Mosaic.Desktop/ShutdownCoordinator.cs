@@ -14,6 +14,12 @@ internal sealed class ShutdownCoordinator(ShellWindow shell, Bootstrapper bootst
     private Task? _cleanup;
     internal void Attach() => shell.Closing += Closing;
 
+    // R2-2：驻留分支的守卫入口。驻留（隐藏主窗口）前必须先过当前页面的离开守卫——
+    // shell.CanCloseAsync → ShellViewModel.CanCloseAsync → 当前页面 Controller.CanLeaveAsync。
+    // 页面拒绝离开（未保存编辑/待添加附件）时返回 false，调用方必须中止驻留。
+    // 抽成独立入口，保证驻留路径只有这一处判定，便于回归用例锁定顺序。
+    internal async Task<bool> ShouldParkAsync() => await shell.CanCloseAsync();
+
     private async void Closing(object? sender, CancelEventArgs e)
     {
         if (_final) return;
@@ -28,7 +34,7 @@ internal sealed class ShutdownCoordinator(ShellWindow shell, Bootstrapper bootst
                 // 选择取消则留在应用（不驻留），选择保存或放弃后再驻留。
                 _requesting = true;
                 bool canLeave;
-                try { canLeave = await shell.CanCloseAsync(); }
+                try { canLeave = await ShouldParkAsync(); }
                 finally { _requesting = false; }
                 if (!canLeave) return;
                 var parked = await presence.RequestParkAsync();

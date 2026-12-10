@@ -553,8 +553,16 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 return false;
             }
             Editor.Load(result.Value, preservePendingAttachments: true);
-            await Editor.FlushPendingAttachmentsAsync(result.Value, _lifetime.Token);
+            // 附件落库失败不回滚任务本体，但必须返回 false：CanLeaveAsync 的保存分支
+            // 因此不离开窗口，失败附件留在暂存清单里并在 Message 显示明细。
+            var attachmentFailure = await Editor.FlushPendingAttachmentsAsync(result.Value, _lifetime.Token);
             EnsureTaskVisible(Editor.Current ?? result.Value);
+            if (attachmentFailure is not null)
+            {
+                ShowMessage(attachmentFailure);
+                await LoadAsync();
+                return false;
+            }
             ShowMessage(_text.SaveSuccess);
             await LoadAsync();
             return true;

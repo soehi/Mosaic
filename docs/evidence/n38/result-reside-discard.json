@@ -1,8 +1,8 @@
 {
   "result": {
-    "scenario": "dirty-only",
-    "closeBehavior": "Exit",
-    "choice": "save",
+    "scenario": "dirty-attachment",
+    "closeBehavior": "Reside",
+    "choice": "discard",
     "dialogAppeared": true,
     "dialog": {
       "title": "未保存的更改",
@@ -23,33 +23,42 @@
       "text": "是(&Y) | 否(&N) | 取消 | 当前编辑尚未保存。 是：保存并离开否：放弃更改取消：继续编辑"
     },
     "mainVisibleAfter": false,
-    "processAliveAfter": false,
-    "windowsAfter": [],
+    "processAliveAfter": true,
+    "windowsAfter": [
+      {
+        "title": "",
+        "class": "HwndWrapper[Mosaic.Desktop;;ec95148d-7fa4-4e97-9691-67ba7f90ead"
+      },
+      {
+        "title": "Mosaic 边缘入口",
+        "class": "HwndWrapper[Mosaic.Desktop;;1df01916-a712-46ce-b40e-4198db84d94"
+      }
+    ],
     "passedThrough": true
   },
   "timeline": [
     {
       "tag": "launch",
-      "closeBehavior": "Exit",
-      "pid": 35336,
-      "hwnd": 17105788,
-      "scenario": "dirty-only"
+      "closeBehavior": "Reside",
+      "pid": 32696,
+      "hwnd": 656598,
+      "scenario": "dirty-attachment"
     },
     {
       "tag": "before-close",
-      "t": 448748.181,
+      "t": 496852.45,
       "mainVisible": true,
       "alive": true,
       "windows": [
         {
           "title": "Mosaic v0.19.28",
-          "class": "HwndWrapper[Mosaic.Desktop;;8aeb7493-7d04-473c-aa35-ee95b5488fc"
+          "class": "HwndWrapper[Mosaic.Desktop;;6fb9c90a-b876-4aff-b8f3-3e948be8128"
         }
       ]
     },
     {
       "tag": "dialog-visible",
-      "t": 448748.763,
+      "t": 496853.033,
       "mainVisible": true,
       "alive": true,
       "windows": [
@@ -59,7 +68,7 @@
         },
         {
           "title": "Mosaic v0.19.28",
-          "class": "HwndWrapper[Mosaic.Desktop;;8aeb7493-7d04-473c-aa35-ee95b5488fc"
+          "class": "HwndWrapper[Mosaic.Desktop;;6fb9c90a-b876-4aff-b8f3-3e948be8128"
         }
       ],
       "dialog": {
@@ -82,18 +91,32 @@
       }
     },
     {
-      "tag": "after-save",
-      "t": 448749.837,
+      "tag": "after-discard",
+      "t": 496854.119,
       "mainVisible": false,
-      "alive": false,
-      "windows": []
+      "alive": true,
+      "windows": [
+        {
+          "title": "Mosaic 边缘入口",
+          "class": "HwndWrapper[Mosaic.Desktop;;1df01916-a712-46ce-b40e-4198db84d94"
+        }
+      ]
     },
     {
       "tag": "final",
-      "t": 448751.505,
+      "t": 496855.81,
       "mainVisible": false,
-      "alive": false,
-      "windows": []
+      "alive": true,
+      "windows": [
+        {
+          "title": "",
+          "class": "HwndWrapper[Mosaic.Desktop;;ec95148d-7fa4-4e97-9691-67ba7f90ead"
+        },
+        {
+          "title": "Mosaic 边缘入口",
+          "class": "HwndWrapper[Mosaic.Desktop;;1df01916-a712-46ce-b40e-4198db84d94"
+        }
+      ]
     }
   ]
 }

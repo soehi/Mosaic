@@ -2,7 +2,7 @@
   "result": {
     "scenario": "dirty-attachment",
     "closeBehavior": "Exit",
-    "choice": "none",
+    "choice": "save",
     "dialogAppeared": true,
     "dialog": {
       "title": "未保存的更改",
@@ -22,43 +22,34 @@
       ],
       "text": "是(&Y) | 否(&N) | 取消 | 当前编辑尚未保存。 是：保存并离开否：放弃更改取消：继续编辑"
     },
-    "mainVisibleAfter": true,
-    "processAliveAfter": true,
-    "windowsAfter": [
-      {
-        "title": "未保存的更改",
-        "class": "#32770"
-      },
-      {
-        "title": "Mosaic v0.19.28",
-        "class": "HwndWrapper[Mosaic.Desktop;;5523108c-c835-42dd-a0de-f55a0debc13"
-      }
-    ],
-    "passedThrough": false
+    "mainVisibleAfter": false,
+    "processAliveAfter": false,
+    "windowsAfter": [],
+    "passedThrough": true
   },
   "timeline": [
     {
       "tag": "launch",
       "closeBehavior": "Exit",
-      "pid": 40264,
-      "hwnd": 4589956,
+      "pid": 12796,
+      "hwnd": 3803480,
       "scenario": "dirty-attachment"
     },
     {
       "tag": "before-close",
-      "t": 447902.226,
+      "t": 496910.68,
       "mainVisible": true,
       "alive": true,
       "windows": [
         {
           "title": "Mosaic v0.19.28",
-          "class": "HwndWrapper[Mosaic.Desktop;;5523108c-c835-42dd-a0de-f55a0debc13"
+          "class": "HwndWrapper[Mosaic.Desktop;;a248251e-ed28-47f3-af15-d9b98dd87fa"
         }
       ]
     },
     {
       "tag": "dialog-visible",
-      "t": 447902.805,
+      "t": 496911.256,
       "mainVisible": true,
       "alive": true,
       "windows": [
@@ -68,7 +59,7 @@
         },
         {
           "title": "Mosaic v0.19.28",
-          "class": "HwndWrapper[Mosaic.Desktop;;5523108c-c835-42dd-a0de-f55a0debc13"
+          "class": "HwndWrapper[Mosaic.Desktop;;a248251e-ed28-47f3-af15-d9b98dd87fa"
         }
       ],
       "dialog": {
@@ -91,38 +82,18 @@
       }
     },
     {
+      "tag": "after-save",
+      "t": 496912.345,
+      "mainVisible": false,
+      "alive": false,
+      "windows": []
+    },
+    {
       "tag": "final",
-      "t": 447923.416,
-      "mainVisible": true,
-      "alive": true,
-      "windows": [
-        {
-          "title": "未保存的更改",
-          "class": "#32770"
-        },
-        {
-          "title": "Mosaic v0.19.28",
-          "class": "HwndWrapper[Mosaic.Desktop;;5523108c-c835-42dd-a0de-f55a0debc13"
-        }
-      ],
-      "dialog": {
-        "title": "未保存的更改",
-        "buttons": [
-          [
-            2,
-            "取消"
-          ],
-          [
-            6,
-            "是(&Y)"
-          ],
-          [
-            7,
-            "否(&N)"
-          ]
-        ],
-        "text": "是(&Y) | 否(&N) | 取消 | 当前编辑尚未保存。 是：保存并离开否：放弃更改取消：继续编辑"
-      }
+      "t": 496914.013,
+      "mainVisible": false,
+      "alive": false,
+      "windows": []
     }
   ]
 }

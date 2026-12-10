@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Windows.Automation;
 
@@ -6,6 +8,20 @@ namespace Mosaic.Desktop.SmokeTests;
 
 public sealed partial class DesktopTests
 {
+    // Win32：三键 MessageBox（#32770）不在 UIA 桌面树里，只能用 Win32 API 找窗口和点按钮。
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    private delegate bool EnumWindowsProc(IntPtr handle, IntPtr lParam);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+    private static extern int GetClassName(IntPtr handle, [Out] StringBuilder buffer, int maxCount);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDlgItem(IntPtr dialog, int controlId);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     private static string Root
     {
         get { var p = new DirectoryInfo(AppContext.BaseDirectory); while (p is not null && !File.Exists(Path.Combine(p.FullName, "Mosaic.sln"))) p = p.Parent; return p!.FullName; }
@@ -82,6 +98,43 @@ public sealed partial class DesktopTests
     private static void Text(AutomationElement element, string value) => ((ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern)).SetValue(value);
     private static Task<AutomationElement> Control(Process process, string id) => Until(() => Window(process) is { } w ? Id(w, id) : null, "Missing control: " + id);
     private static Task<AutomationElement> Message(Process process, string text) => Until(() => Window(process) is { } w && Id(w, "TaskMessage") is { } m && m.Current.Name.Contains(text, StringComparison.Ordinal) ? m : null, "Missing message: " + text);
+    // N38 驻留守卫：驻留（隐藏主窗口）前若有未保存内容会先弹三键 MessageBox（#32770）。
+    // 注意：Win32 MessageBox 不出现在 UIA 桌面树（RootElement.FindFirst 拿不到 #32770），
+    // 必须走 Win32 EnumWindows/GetDlgItem；按钮控件 ID：是(IDYES)=6、否(IDNO)=7、取消(IDCANCEL)=2。
+    private static bool IsProcessDialogWindow(IntPtr handle, int processId)
+    {
+        _ = GetWindowThreadProcessId(handle, out uint owner);
+        if (owner != (uint)processId) return false;
+        var className = new StringBuilder(64);
+        _ = GetClassName(handle, className, 64);
+        return className.ToString().StartsWith("#32770", StringComparison.Ordinal);
+    }
+    private static IntPtr FindUnsavedDialog(int processId)
+    {
+        var found = IntPtr.Zero;
+        EnumWindows((handle, _) =>
+        {
+            if (IsProcessDialogWindow(handle, processId) && IsWindowVisible(handle)) { found = handle; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+    private static bool DialogStillOpen(int processId) => FindUnsavedDialog(processId) != IntPtr.Zero;
+    // 给三键框发 BM_CLICK（Win32 消息点击，等价用户点击；UIA InvokePattern 对该对话框不可用）。
+    private sealed record DialogHandle(IntPtr Value);
+    private static async Task AnswerUnsavedDialog(Process process, int buttonId, string description)
+    {
+        // MessageBox 窗口先于子按钮出现，刚捕获 #32770 时 GetDlgItem 仍可能为 0，需轮询到按钮就绪。
+        var button = await Until(() =>
+        {
+            var dialog = FindUnsavedDialog(process.Id);
+            if (dialog == IntPtr.Zero) return null;
+            var handle = GetDlgItem(dialog, buttonId);
+            return handle != IntPtr.Zero ? new DialogHandle(handle) : null;
+        }, "Missing unsaved dialog button: " + description);
+        _ = SendMessage(button.Value, 0x00F5 /*BM_CLICK*/, IntPtr.Zero, IntPtr.Zero);
+        await UntilCondition(() => !DialogStillOpen(process.Id), "Unsaved dialog did not close: " + description);
+    }
     private static async Task Close(Process process)
     {
         process.Refresh(); Assert.True(process.CloseMainWindow());
@@ -126,6 +179,9 @@ public sealed partial class DesktopTests
         {
             Text(await Control(process, "TaskTitle"), "未保存的驻留草稿");
             process.Refresh(); Assert.True(process.CloseMainWindow());
+            // N38 驻留守卫：驻留前必须先过页面守卫。草稿未保存时点 X 会先弹三键框，
+            // 选「是（保存并离开）」落库后再驻留；草稿标题随任务保留，恢复后仍可断言。
+            await AnswerUnsavedDialog(process, 6, "before first park");
             var edge = await Until(() => AutomationElement.RootElement.FindFirst(TreeScope.Children,
                 new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, process.Id),
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "PresenceEdge"))), "Missing edge entry");
@@ -137,9 +193,11 @@ public sealed partial class DesktopTests
             Click(await Until(() => Id(popup, "PresenceRestore"), "Missing restore control"));
             Assert.Equal("未保存的驻留草稿", ((ValuePattern)(await Control(process, "TaskTitle")).GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
             using (var secondary = Start(root, presence: true)) await secondary.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-            // Clear only the unsaved test input so explicit exit can proceed without a prompt.
+            // 清空已保存任务的标题同样属于未保存修改：点 X 先弹三键框，选「否（放弃）」
+            // 把编辑器重置回已保存内容后再驻留。
             Text(await Control(process, "TaskTitle"), "");
             process.Refresh(); Assert.True(process.CloseMainWindow());
+            await AnswerUnsavedDialog(process, 7, "before second park");
             edge = await Until(() => AutomationElement.RootElement.FindFirst(TreeScope.Children,
                 new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, process.Id),
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "PresenceEdge"))), "Missing second edge entry");

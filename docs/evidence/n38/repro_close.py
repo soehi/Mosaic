@@ -139,7 +139,8 @@ def click_dialog_button(hwnd: int, choice: str) -> bool:
     return True
 
 
-def snapshot(tag: str, pid: int, main_hwnd: int, out: Path, record: list, extra: dict | None = None):
+def snapshot(tag: str, pid: int, main_hwnd: int, out: Path, record: list,
+             prefix: str, extra: dict | None = None):
     state = {
         "tag": tag,
         "t": round(time.monotonic(), 3),
@@ -147,19 +148,33 @@ def snapshot(tag: str, pid: int, main_hwnd: int, out: Path, record: list, extra:
         "alive": pid_alive(pid),
         "windows": [{"title": title, "class": cls} for _, title, cls in process_windows(pid)],
     }
+    shots: list[str] = []
     dlg = dialog_state(pid)
     if dlg is not None:
         state["dialog"] = {"title": dlg[1], "buttons": dlg[2], "text": messagebox_text(dlg[0])}
+        # 三键对话框必须是截到 MessageBox 本身（shot-dialog-<name>.png），不能只截主窗口。
+        try:
+            dialog_shot = out / f"shot-dialog-{prefix}.png"
+            screenshot(dlg[0], str(dialog_shot))
+            shots.append(dialog_shot.name)
+        except Exception as exc:  # noqa: BLE001
+            state["dialogScreenshotError"] = str(exc)
     if extra:
         state.update(extra)
-    record.append(state)
     if state["mainVisible"]:
         try:
-            screenshot(main_hwnd, str(out / f"shot-{tag}.png"))
+            main_shot = out / f"shot-{tag}-{prefix}.png"
+            screenshot(main_hwnd, str(main_shot))
+            shots.append(main_shot.name)
         except Exception as exc:  # noqa: BLE001
             state["screenshotError"] = str(exc)
     else:
-        ImageGrab.grab(all_screens=True).save(out / f"shot-{tag}-desktop.png")
+        desktop_shot = out / f"shot-{tag}-{prefix}-desktop.png"
+        ImageGrab.grab(all_screens=True).save(desktop_shot)
+        shots.append(desktop_shot.name)
+    if shots:
+        state["screenshots"] = shots
+    record.append(state)
     return state
 
 
@@ -177,7 +192,7 @@ def run(args) -> int:
     sample.write_text("N38 attachment sample\n", encoding="utf-8")
 
     record: list = []
-    prefix = f"{args.scenario}-{args.close_behavior}"
+    prefix = args.name or f"{args.scenario}-{args.close_behavior}"
 
     def launch() -> subprocess.Popen:
         proc = subprocess.Popen([str(exe), "--data-root", str(data_root)])
@@ -224,7 +239,7 @@ def run(args) -> int:
             SendKeys("{ENTER}")
             time.sleep(2.0)
 
-        snapshot("before-close", pid, hwnd, out, record)
+        snapshot("before-close", pid, hwnd, out, record, prefix)
 
         # 点 X：对主窗口发 WM_CLOSE（与标题栏关闭按钮同一入口）。
         user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
@@ -236,11 +251,11 @@ def run(args) -> int:
             time.sleep(0.5)
             dlg = dialog_state(pid)
             if dlg is not None and dialog_seen is None:
-                dialog_seen = snapshot("dialog-visible", pid, hwnd, out, record)
+                dialog_seen = snapshot("dialog-visible", pid, hwnd, out, record, prefix)
                 if args.choice != "none" and click_dialog_button(dlg[0], args.choice):
                     clicked = True
                     time.sleep(1.0)
-                    snapshot(f"after-{args.choice}", pid, hwnd, out, record)
+                    snapshot(f"after-{args.choice}", pid, hwnd, out, record, prefix)
                 continue
             if dlg is not None:
                 continue
@@ -251,7 +266,7 @@ def run(args) -> int:
                 break
 
         time.sleep(1.0)
-        final = snapshot("final", pid, hwnd, out, record)
+        final = snapshot("final", pid, hwnd, out, record, prefix)
         result = {
             "scenario": args.scenario,
             "closeBehavior": args.close_behavior,
@@ -289,6 +304,8 @@ def main() -> int:
                         default="dirty-attachment")
     parser.add_argument("--close-behavior", choices=["Reside", "Exit"], default="Reside")
     parser.add_argument("--choice", choices=["save", "discard", "cancel", "none"], default="none")
+    parser.add_argument("--name", default=None,
+                        help="结果文件名与截图前缀（默认 <scenario>-<closeBehavior>），如 reside-cancel")
     parser.add_argument("--out", default="docs/evidence/n38")
     args = parser.parse_args()
     return run(args)

@@ -268,25 +268,33 @@ internal sealed class TaskEditorViewModel : ObservableObject
         return true;
     }
 
-    // 草稿保存成功后由 TasksViewModel 调用：逐个落库暂存附件并清空清单。
-    internal async Task FlushPendingAttachmentsAsync(TaskItemDto created, CancellationToken ct = default)
+    // 草稿保存成功后由 TasksViewModel 调用：逐个落库暂存附件。
+    // 返回 null 表示全部成功；非 null 是失败明细（未落库数量与原因），由调用方
+    // 显示并阻止离开。只把成功项移出清单，失败项保留在暂存里，不再静默丢文件。
+    internal async Task<string?> FlushPendingAttachmentsAsync(TaskItemDto created, CancellationToken ct = default)
     {
-        if (PendingAttachments.Count == 0) return;
-        var pending = PendingAttachments.ToArray();
-        PendingAttachments.Clear();
-        OnPropertyChanged(nameof(HasAttachments));
-        OnPropertyChanged(nameof(IsDirty));
-        if (_attachmentApi is null) return;
+        if (PendingAttachments.Count == 0) return null;
+        if (_attachmentApi is null)
+        {
+            // 无附件能力时不会有暂存项（AddAttachmentsAsync 草稿分支同样提前返回）；
+            // 防御性清空并视为成功。
+            PendingAttachments.Clear();
+            OnPropertyChanged(nameof(HasAttachments));
+            OnPropertyChanged(nameof(IsDirty));
+            return null;
+        }
         AttachmentStatus = "";
         var current = created;
         var failed = 0;
-        OperationError? lastError = null;
         var succeeded = 0;
-        foreach (var item in pending)
+        OperationError? lastError = null;
+        foreach (var item in PendingAttachments.ToArray())
         {
             if (ct.IsCancellationRequested) { lastError ??= new(ErrorCodes.Canceled, "操作已取消。"); failed++; break; }
             var result = await _attachmentApi.AddAsync(new(created.Id, item.SourcePath, current.Revision), ct);
             if (!result.IsSuccess) { failed++; lastError = result.Error; continue; }
+            // 只有真正落库的附件才离开暂存清单；失败项留着让用户重试或手动移除。
+            PendingAttachments.Remove(item);
             current = result.Value;
             succeeded++;
         }
@@ -295,6 +303,17 @@ internal sealed class TaskEditorViewModel : ObservableObject
         OnCurrentChanged();
         await LoadAttachmentsAsync();
         OnPropertyChanged(nameof(HasAttachments));
+        OnPropertyChanged(nameof(IsDirty));
+        return failed > 0 && lastError is not null ? DescribeFlushFailure(failed, lastError) : null;
+    }
+
+    private string DescribeFlushFailure(int failed, OperationError lastError)
+    {
+        var detail = TaskErrorLocalizer.Localize(lastError, _constraints);
+        var count = failed > 1
+            ? " " + TaskLocalization.Format("Tasks.Attachments.Error.WithCount", "（本次失败 {0} 项）", failed)
+            : "";
+        return $"{TaskLocalization.Format("Tasks.Attachments.SaveFailed", "有 {0} 个附件未保存", failed)}：{detail}{count}";
     }
 
     private void ReportAddFailure(int failed, bool partiallySucceeded, OperationError lastError)

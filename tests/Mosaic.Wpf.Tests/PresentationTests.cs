@@ -84,6 +84,10 @@ public sealed class PresentationTests
     private sealed class AttachmentApi : ITaskAttachmentApi
     {
         internal int Adds;
+        // R2-3：注入附件落库失败，验证保存时失败明细不被吞、暂存项不丢。
+        internal OperationError? AddError;
+        // 附件服务返回的是任务本体快照；用真实标题回显，避免刷新后误判为脏。
+        internal string TaskTitle = "Attachment task";
         internal List<TaskAttachmentDto> Items { get; } = [];
         public Task<OperationResult<IReadOnlyList<TaskAttachmentDto>>> ListAsync(Guid taskId, CancellationToken cancellationToken = default) =>
             Task.FromResult<OperationResult<IReadOnlyList<TaskAttachmentDto>>>(OperationResult<IReadOnlyList<TaskAttachmentDto>>.Success(Items.ToArray()));
@@ -91,11 +95,12 @@ public sealed class PresentationTests
             throw new NotSupportedException();
         public Task<OperationResult<TaskItemDto>> AddAsync(AddTaskAttachmentRequest request, CancellationToken cancellationToken = default)
         {
+            if (AddError is { } error) return Task.FromResult(OperationResult<TaskItemDto>.Failure(error));
             Adds++;
             Items.Add(new TaskAttachmentDto(Guid.NewGuid(), request.TaskId, Path.GetFileName(request.SourcePath), 4, DateTimeOffset.UtcNow));
             var now = DateTimeOffset.UtcNow;
             return Task.FromResult(OperationResult<TaskItemDto>.Success(
-                new TaskItemDto(request.TaskId, "Attachment task", "", false, now, now, request.ExpectedRevision + 1)));
+                new TaskItemDto(request.TaskId, TaskTitle, "", false, now, now, request.ExpectedRevision + 1)));
         }
         public Task<OperationResult<TaskItemDto>> ExportAsync(ExportTaskAttachmentRequest request, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
@@ -323,6 +328,50 @@ public sealed class PresentationTests
             Assert.Empty(editor.PendingAttachments);
             Assert.Equal("", editor.Title);
             Assert.False(editor.IsDirty);
+        }
+        finally
+        {
+            File.Delete(sample);
+        }
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task Attachment_flush_failure_after_save_keeps_pending_items_and_blocks_leaving() => Sta.Run(async () =>
+    {
+        // R2-3：任务本体落库成功、附件落库失败时不得报「已保存」或静默丢文件：
+        // SaveAsync 返回 false（守卫不离开），失败附件留在暂存清单，Message 给出未落库数量与原因。
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api();
+        var dialogs = new Dialogs { Choice = UnsavedChoice.Save };
+        var attachments = new AttachmentApi { AddError = new(ErrorCodes.StorageUnavailable, "附件服务不可用") };
+        var page = await Page(api, dialogs, attachments: attachments);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
+        var editor = (TaskEditorViewModel)Get<object>(model, "Editor");
+        var sample = Path.GetTempFileName();
+        try
+        {
+            await editor.AddAttachmentsAsync([sample]);
+            editor.Title = "N38 附件保存失败";
+            attachments.TaskTitle = editor.Title;
+            await Get<IAsyncRelayCommand>(model, "SaveCommand").ExecuteAsync(null);
+            // 任务本体已落库，附件失败项保留在暂存清单，编辑器仍是未保存态。
+            Assert.Equal(1, api.Creates);
+            Assert.Single(editor.PendingAttachments);
+            Assert.True(editor.IsDirty);
+            Assert.Contains("附件", Get<string>(model, "Message"));
+            Assert.Contains("未保存", Get<string>(model, "Message"));
+            // 走离开守卫的保存分支同样返回 false，窗口不离开。
+            Assert.False(await page.Controller.CanLeaveAsync());
+            Assert.Single(editor.PendingAttachments);
+            // 附件接口恢复后再次保存：失败项落库、暂存清空、编辑器回到干净态。
+            attachments.AddError = null;
+            Assert.True(await page.Controller.CanLeaveAsync());
+            Assert.Empty(editor.PendingAttachments);
+            Assert.False(editor.IsDirty);
+            Assert.Equal(1, attachments.Adds);
         }
         finally
         {
@@ -2495,6 +2544,34 @@ public sealed class PresentationTests
         }
     });
 
+    // R2-2：驻留守卫的回归。ShutdownCoordinator.ShouldParkAsync 直接委托
+    // ShellWindow.CanCloseAsync（驻留分支只经这一个入口判定），这里用假页面控制器
+    // 断言守卫的判定：页面拒绝离开 → false（不得驻留）；页面放行 → true。
+    [Fact]
+    public Task Park_guard_follows_the_current_page_leave_decision() => Sta.Run(async () =>
+    {
+        UiTestApplication.EnsureTheme();
+        var registry = new ContributionRegistry();
+        var controller = new StubPageController();
+        using var registration = registry.Register(
+            [new NavigationItem("guard.page", "Guard", "guard", "guard.view", 0, IsDefault: true)],
+            [new ViewContribution("guard.view", new InlinePageFactory(() => new ViewPage(new Border(), controller)))]);
+        var shell = new ShellWindow(registry, new Dialogs());
+        try
+        {
+            await shell.InitializeAsync();
+            controller.Leave = false;
+            Assert.False(await shell.CanCloseAsync());
+            controller.Leave = true;
+            Assert.True(await shell.CanCloseAsync());
+        }
+        finally
+        {
+            await shell.DisposeAsync();
+            shell.Close();
+        }
+    });
+
     private sealed class InlinePageFactory(Func<ViewPage> create) : IViewFactory
     {
         public ViewPage Create() => create();
@@ -2503,8 +2580,10 @@ public sealed class PresentationTests
     private sealed class StubPageController : IPageController
     {
         internal int Initialized;
+        // R2-2：模拟页面存在未保存内容时拒绝离开。
+        internal bool Leave = true;
         public Task InitializeAsync() { Initialized++; return Task.CompletedTask; }
-        public Task<bool> CanLeaveAsync() => Task.FromResult(true);
+        public Task<bool> CanLeaveAsync() => Task.FromResult(Leave);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
