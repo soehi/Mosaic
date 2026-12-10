@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.28",
+  "currentReleaseId": "mosaic-0.19.29",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1367,6 +1367,21 @@
         "附件按逐附件真实 `server_revision` 投影；删除较早同步的附件不再因版本基准错误陷入 409 终止冲突；畸形载荷退化为非权威、不删本地。"
       ],
       "contentSha256": "71B671F22BD4E8D3B6D2011550BE99119047D52969EE546E438C6F34560FCE8E"
+    },
+    {
+      "releaseId": "mosaic-0.19.29",
+      "version": "0.19.29",
+      "releasedOn": "2026-12-10",
+      "previousReleaseId": "mosaic-0.19.28",
+      "added": [],
+      "improved": [],
+      "fixed": [
+        "给任务添加附件后主页面点 X 关闭不再失效：未保存编辑与待添加附件触发三键确认（保存/放弃/取消），按所选路径走完；驻留与退出路径共用同一页面守卫。",
+        "改动任务后仍需点击保存才与服务器同步；编辑期间不触发自动上传。",
+        "新建任务中待添加附件可点 ✕ 取消，不落库；保存时附件落库失败不再静默丢文件——失败项保留在清单并给出未保存数量与原因提示。",
+        "附件保存失败提示补齐中英文文案键，英文界面不再回退中文。"
+      ],
+      "contentSha256": "C94FBB7F4154E3BE8B95E000FA2A3B63C824C7C0FB37CF500D354BDD0461107C"
     }
   ]
 }
