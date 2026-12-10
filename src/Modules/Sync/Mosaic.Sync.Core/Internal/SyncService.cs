@@ -742,9 +742,11 @@ internal sealed class SyncService(
     }
 
     /// <summary>
-    /// 增量拉取应用前的墓碑守卫：本地投影已删除（墓碑）的任务收到存活版本时丢弃该记录，
-    /// 旧版本变更不得复活本地已删任务；墓碑自己的删除记录（同版本幂等或更新的删除）交给 store
-    /// 的墓碑处理。仍有待发 outbox 的键不在丢弃之列：由 store 的冲突表记录并保留尚未送达的本地编辑。
+    /// 增量拉取应用前的墓碑守卫：本地投影已删除（墓碑）的任务收到存活版本时，仅当该存活记录的
+    /// 服务端 revision 严格高于本地墓碑记录的 revision 才放行（跨设备合法撤销删除产生的更新），
+    /// 相等、更旧或本地墓碑 revision 未知一律丢弃，旧版本变更不得复活本地已删任务；墓碑自己的
+    /// 删除记录（同版本幂等或更新的删除）交给 store 的墓碑处理。仍有待发 outbox 的键不在丢弃之列：
+    /// 由 store 的冲突表记录并保留尚未送达的本地编辑。
     /// 丢弃不阻塞游标——调用方仍按 NextCursor 提交整页。
     /// </summary>
     private async Task<OperationResult<IReadOnlyList<TaskSyncRecord>>> FilterTombstoneRevivalsAsync(
@@ -762,7 +764,12 @@ internal sealed class SyncService(
                 {
                     var local = await store.GetItemAsync(SyncItemKinds.Task, key, token).ConfigureAwait(false);
                     if (!local.IsSuccess) return OperationResult<IReadOnlyList<TaskSyncRecord>>.Failure(local.Error!);
-                    if (local.Value is { Deleted: true }) continue;
+                    // 只有服务端版本严格高于本地墓碑的存活变更才放行——跨设备撤销删除会产生
+                    // 这样的新 revision；旧版本（<= 墓碑）或本地墓碑版本未知（<=0）一律丢弃，
+                    // 继续保守拦截，避免旧变更复活已删任务。
+                    if (local.Value is { Deleted: true } tombstone
+                        && !(tombstone.ServerRevision > 0 && record.ServerRevision > tombstone.ServerRevision))
+                        continue;
                 }
             }
             kept.Add(record);

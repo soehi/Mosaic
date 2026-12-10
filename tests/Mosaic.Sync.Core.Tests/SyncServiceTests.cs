@@ -388,6 +388,133 @@ public sealed class SyncServiceTests
         Assert.Equal(6, fixture.Store.Cursor);
     }
 
+    // ── N40：跨设备撤销删除（undelete）按服务端 revision 收敛 ──
+    [Fact]
+    public async Task Pull_applies_a_newer_live_change_over_a_local_tombstone()
+    {
+        var fixture = await new Fixture().StartAsync();
+        fixture.Store.Epoch = "epoch";
+        // 本地墓碑：任务已删除，服务端版本停在 5。
+        fixture.Store.Records.Add(new(MakeTask(TaskId, "已删除任务", 5), true, 5, null, []));
+        // 另一台设备撤销删除产生存活变更 revision 6 > 墓碑 5。
+        fixture.Transport.PullPage = new([Item(MakeTask(TaskId, "撤销删除后的任务", 6))], 6, false, 0, "epoch");
+
+        var result = await fixture.Api.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        // 新版本存活记录放行：本地由墓碑变回存活，字段取新记录。
+        var record = Assert.Single(fixture.Store.Records);
+        Assert.False(record.Deleted);
+        Assert.Equal(6, record.ServerRevision);
+        Assert.Equal("撤销删除后的任务", record.Task.Title);
+        Assert.Equal(1, result.Value.Pulled);
+        // 游标照常推进。
+        Assert.Equal(6, fixture.Store.Cursor);
+    }
+
+    [Fact]
+    public async Task Pull_applies_a_later_higher_revision_delete_after_an_undelete()
+    {
+        var fixture = await new Fixture().StartAsync();
+        fixture.Store.Epoch = "epoch";
+        fixture.Store.Records.Add(new(MakeTask(TaskId, "已删除任务", 5), true, 5, null, []));
+        fixture.Transport.PullPage = new([Item(MakeTask(TaskId, "撤销删除后的任务", 6))], 6, false, 0, "epoch");
+        Assert.True((await fixture.Api.SynchronizeAsync()).IsSuccess);
+        Assert.False(Assert.Single(fixture.Store.Records).Deleted);
+
+        // 撤销删除之后又出现更高 revision 的删除：仍然落回墓碑，不因上一轮放行而免疫。
+        fixture.Transport.PullPage = new(
+            [new SyncAuthoritative("task", TaskId.ToString("D"), 7, true, null, [], 7)], 7, false, 0, "epoch");
+        var result = await fixture.Api.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Empty(fixture.Store.Records);
+        Assert.Equal(1, result.Value.Pulled);
+        Assert.Equal(7, fixture.Store.Cursor);
+    }
+
+    [Fact]
+    public async Task Pull_keeps_the_tombstone_when_the_live_change_has_the_same_revision()
+    {
+        var fixture = await new Fixture().StartAsync();
+        fixture.Store.Epoch = "epoch";
+        fixture.Store.Records.Add(new(MakeTask(TaskId, "已删除任务", 5), true, 5, null, []));
+        // 同 revision 的存活记录不是跨设备撤销删除，保守丢弃。
+        fixture.Transport.PullPage = new([Item(MakeTask(TaskId, "同版本任务", 5))], 6, false, 0, "epoch");
+
+        var result = await fixture.Api.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var record = Assert.Single(fixture.Store.Records);
+        Assert.True(record.Deleted);
+        Assert.Equal(5, record.ServerRevision);
+        Assert.Equal(0, result.Value.Pulled);
+        Assert.Equal(6, fixture.Store.Cursor);
+    }
+
+    [Fact]
+    public async Task Pull_keeps_the_tombstone_when_the_local_tombstone_revision_is_unknown()
+    {
+        var fixture = await new Fixture().StartAsync();
+        fixture.Store.Epoch = "epoch";
+        // 墓碑 revision 未知（0）：无法判定新旧，保守丢弃任何存活记录。
+        fixture.Store.Records.Add(new(MakeTask(TaskId, "已删除任务", 1), true, 0, null, []));
+        fixture.Transport.PullPage = new([Item(MakeTask(TaskId, "存活任务", 1))], 6, false, 0, "epoch");
+
+        var result = await fixture.Api.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var record = Assert.Single(fixture.Store.Records);
+        Assert.True(record.Deleted);
+        Assert.Equal(0, record.ServerRevision);
+        Assert.Equal(0, result.Value.Pulled);
+        Assert.Equal(6, fixture.Store.Cursor);
+    }
+
+    [Fact]
+    public async Task Pull_skips_the_tombstone_guard_for_a_key_with_a_pending_outbox_item()
+    {
+        var fixture = await new Fixture().StartAsync();
+        fixture.Store.Epoch = "epoch";
+        fixture.Store.Records.Add(new(MakeTask(TaskId, "已删除任务", 5), true, 5, null, []));
+        fixture.Store.Pending.Add(new("op-pending", SyncItemKinds.Task, "task." + TaskId,
+            Payload(MakeTask(TaskId, "待发任务", 5)).GetRawText(), null, 0, DateTimeOffset.UnixEpoch));
+        // 待发键即使在页里带回旧存活版本，也不走墓碑守卫（交给 store 的冲突语义）。
+        fixture.Transport.PullPage = new([Item(MakeTask(TaskId, "旧版本任务", 4))], 6, false, 0, "epoch");
+
+        var result = await fixture.Api.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var record = Assert.Single(fixture.Store.Records);
+        Assert.False(record.Deleted);
+        Assert.Equal(1, result.Value.Pulled);
+        Assert.Equal(6, fixture.Store.Cursor);
+    }
+
+    [Fact]
+    public async Task Pull_uses_the_highest_server_revision_when_a_page_repeats_a_key()
+    {
+        var fixture = await new Fixture().StartAsync();
+        fixture.Store.Epoch = "epoch";
+        fixture.Store.Records.Add(new(MakeTask(TaskId, "已删除任务", 5), true, 5, null, []));
+        // 同页同 key 两条：删除 rev=6 与更晚的存活 rev=7。按 revision 升序/最高者收敛，
+        // 最终结果取服务端最高 revision，不因页内顺序回退。
+        fixture.Transport.PullPage = new(
+            [new SyncAuthoritative("task", TaskId.ToString("D"), 7, false, Payload(MakeTask(TaskId, "撤销删除后的任务", 7)), [], 7),
+             new SyncAuthoritative("task", TaskId.ToString("D"), 6, true, null, [], 6)],
+            7, false, 0, "epoch");
+
+        var result = await fixture.Api.SynchronizeAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var record = Assert.Single(fixture.Store.Records);
+        Assert.False(record.Deleted);
+        Assert.Equal(7, record.ServerRevision);
+        Assert.Equal("撤销删除后的任务", record.Task.Title);
+        Assert.Equal(1, result.Value.Pulled);
+        Assert.Equal(7, fixture.Store.Cursor);
+    }
+
     [Fact]
     public async Task Signing_out_is_reflected_in_sync_state_and_notifies_listeners()
     {
