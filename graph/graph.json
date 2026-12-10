@@ -2610,7 +2610,7 @@
       "id": "N42",
       "title": "速览入口连续点击时关闭/打开不排队等待会话清理",
       "type": "task",
-      "status": "doing",
+      "status": "check",
       "goal": "连续点击任务速览边缘按钮时，关闭与再次打开立即响应，不再因弹窗会话的 CloseAsync/DisposeAsync 等待最多 2 秒而排队。",
       "contract": "①关闭即时：PresenceSurface.ClosePopupAsync 在同步关闭弹窗窗口并摘除会话后立即返回，不等待 ICompanionViewSession.CloseAsync/DisposeAsync；旧会话清理放到可跟踪的后台任务，异常经 IDiagnosticSink 上报。②再次打开不被旧会话阻塞：连续点击（关闭后立刻打开）时第二次 RequestPopupAsync 能立即创建新会话并进入 PopupOpen；旧会话清理不得关闭/修改新弹窗。③停止时收敛：StopAsync 等待所有在途会话清理任务结束，再释放窗口，避免泄漏或后台任务操作已释放对象。④单次物理点击只切换一次：SingleClick/DoubleClick/Hover 与键盘 Enter/Space 的入口激活语义保持现状，不因本次改动出现一次点击开又立刻关。⑤回归：默认 Resident/Minimized 与 Always 的显示时机、驻留/恢复、筛选与刷新行为不变。",
       "files": [
@@ -2623,7 +2623,7 @@
       ],
       "accept": "tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor 全过，且新增用例证明：会话 DisposeAsync 被人为阻塞时 ClosePopupAsync 在 500ms 内返回、紧接着的 RequestPopupAsync 仍能打开新弹窗，释放阻塞后 StopAsync 收敛；tests/Mosaic.DesktopPresence.Core.Tests.exe -noColor 全过。",
       "commit": "",
-      "note": "派执行·N42（sonnet），简报 .graph/evidence/N42-brief.md",
+      "note": "执行代理 67aafa0 交付；规划复跑 WPF 243/243、Core 20/20；变异 A 自做 3 红后还原；证据 .graph/evidence/N42",
       "parent": "N41"
     }
   ]
