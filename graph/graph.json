@@ -2700,7 +2700,14 @@
         "src/Mosaic.Desktop/DesktopLocalization.cs",
         "tests/Mosaic.Auth.Core.Tests/Fakes.cs",
         "tests/Mosaic.Auth.Core.Tests/AuthServiceTests.cs",
-        "build/public-api.txt"
+        "build/public-api.txt",
+        "src/Modules/Auth/Mosaic.Auth.Contracts/UpdateContracts.cs",
+        "src/Modules/Auth/Mosaic.Auth.Core/Internal/AppVersionRules.cs",
+        "src/Modules/Auth/Mosaic.Auth.Core/Internal/GuardedAuthApi.cs",
+        "tests/Mosaic.Auth.Http.Tests/HttpAuthTransportTests.cs",
+        "tests/Mosaic.Sync.Core.Tests/Fakes.cs",
+        "tests/Mosaic.Sync.Core.Tests/SyncV2ServiceTests.cs",
+        "tests/Mosaic.Wpf.Tests/AccountViewModelTests.cs"
       ],
       "readonly": [
         "src/Modules/Auth/Mosaic.Auth.Wpf/Internal/AccountViewModel.cs",

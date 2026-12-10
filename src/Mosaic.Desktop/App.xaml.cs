@@ -1,7 +1,9 @@
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
+using Mosaic.Auth.Contracts;
 using Mosaic.Presentation.Wpf;
 using Mosaic.Shell.Wpf;
 
@@ -17,6 +19,8 @@ public partial class App : Application
     private int _shutdownRequested;
     private IDisposable? _desktopLocalization;
     private readonly DesktopWindowHost _windowHost = new();
+    private readonly UserDialogService _dialogs = new();
+    private readonly UpdateCheckGate _updateCheck = new();
     private ShutdownCoordinator? _coordinator;
     private DesktopApplicationLifecycle? _lifecycle;
     protected override async void OnStartup(StartupEventArgs e)
@@ -56,7 +60,7 @@ public partial class App : Application
                 else MainWindow?.Activate();
             })));
             _lifecycle = DesktopApplicationLifecycle.Create();
-            shell = await _bootstrapper.StartAsync(_paths, new UiDispatcher(Dispatcher), new UserDialogService(), _windowHost, configurationExisted, _lifecycle);
+            shell = await _bootstrapper.StartAsync(_paths, new UiDispatcher(Dispatcher), _dialogs, _windowHost, configurationExisted, _lifecycle);
             _shell = shell;
             _windowHost.Window = shell;
             await shell.InitializeAsync();
@@ -66,6 +70,7 @@ public partial class App : Application
             _coordinator.Attach();
             MainWindow = shell;
             shell.Show(); _fatal = true; diagnostic.Close(); _fatal = false;
+            _ = CheckForUpdatesAsync();
         }
         catch (Exception ex)
         {
@@ -93,6 +98,44 @@ public partial class App : Application
             diagnostic.Closed += async (_, _) => await FinishAsync();
         }
     }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        // One check per process: the gate also covers a second window or a repeated startup path,
+        // and no result (update, no update, failure) is ever persisted.
+        if (!_updateCheck.TryEnter()) return;
+        try
+        {
+            if (_bootstrapper.Auth is not { } auth) return;
+            var update = await auth.CheckForUpdateAsync();
+            if (!update.IsSuccess || update.Value is not { } client) return;
+            var proceed = await _dialogs.ConfirmAsync(
+                DesktopLocalization.Localize("Desktop.Update.Title", "发现新版本"),
+                string.Format(
+                    DesktopLocalization.Localize("Desktop.Update.Message", "发现新版本 {0}（当前版本 {1}）。是否前往下载页面？"),
+                    client.Version,
+                    CurrentVersion()));
+            if (!proceed) return;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(client.DownloadUrl) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            // The optional update check must never disturb startup or local work.
+            ReportFailure(ex);
+        }
+    }
+
+    private static string CurrentVersion()
+    {
+        var assembly = Assembly.GetEntryAssembly() ?? typeof(App).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var text = string.IsNullOrWhiteSpace(informational)
+            ? assembly.GetName().Version?.ToString(3) ?? "0.0.0"
+            : informational;
+        var plus = text.IndexOf('+', StringComparison.Ordinal);
+        return plus >= 0 ? text[..plus] : text;
+    }
+
     private void ReportFailure(Exception exception)
     {
         if (_paths is null) return;

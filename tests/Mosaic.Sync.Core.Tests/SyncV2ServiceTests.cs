@@ -1714,6 +1714,7 @@ public sealed class SyncV2ServiceTests
         public Task<OperationResult> RevokeSessionAsync(string s, CancellationToken t = default) => throw new NotSupportedException();
         public Task<OperationResult> RevokeAllSessionsAsync(bool k, CancellationToken t = default) => throw new NotSupportedException();
         public Task<OperationResult> DeleteAccountAsync(string? p, string? c, CancellationToken t = default) => throw new NotSupportedException();
+        public Task<OperationResult<ClientUpdateDto?>> CheckForUpdateAsync(CancellationToken t = default) => throw new NotSupportedException();
     }
 }
 

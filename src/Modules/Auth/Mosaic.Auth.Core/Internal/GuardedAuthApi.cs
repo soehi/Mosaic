@@ -93,4 +93,7 @@ internal sealed class GuardedAuthApi(AuthService service, IModuleExecutionGate g
 
     public Task<OperationResult> DeleteAccountAsync(string? password, string? code, CancellationToken cancellationToken = default) =>
         Invoke(token => service.DeleteAccountAsync(password, code, token), cancellationToken);
+
+    public Task<OperationResult<ClientUpdateDto?>> CheckForUpdateAsync(CancellationToken cancellationToken = default) =>
+        Invoke(service.CheckForUpdateAsync, cancellationToken);
 }

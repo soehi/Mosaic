@@ -111,6 +111,8 @@ public sealed class AccountViewModelTests
             Task.FromResult(OperationResult.Success());
         public Task<OperationResult> DeleteAccountAsync(string? password, string? code, CancellationToken cancellationToken = default)
         { DeleteAccountCalls++; LastDeletePassword = password; LastDeleteCode = code; return Task.FromResult(DeleteResult); }
+        public Task<OperationResult<ClientUpdateDto?>> CheckForUpdateAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(OperationResult<ClientUpdateDto?>.Success(null));
     }
 
     private sealed class FakeSync : ISyncApi

@@ -12,6 +12,7 @@ Mosaic.Auth.Contracts.AuthSessionInfoDto
 Mosaic.Auth.Contracts.AuthState
 Mosaic.Auth.Contracts.AuthStatus
 Mosaic.Auth.Contracts.AuthValidation
+Mosaic.Auth.Contracts.ClientUpdateDto
 Mosaic.Auth.Contracts.DeviceAuthorizationDto
 Mosaic.Auth.Contracts.DeviceAuthorizationStatus
 Mosaic.Auth.Contracts.DevicePollDto
@@ -23,6 +24,7 @@ Mosaic.Auth.Contracts.IMobilePairingTransport
 Mosaic.Auth.Contracts.MobilePairingStart
 Mosaic.Auth.Contracts.MobilePairingState
 Mosaic.Auth.Contracts.MobilePairingStatusDto
+Mosaic.Auth.Contracts.UpdateCheckGate
 Mosaic.Auth.Core.AuthDependencies
 Mosaic.Auth.Core.AuthModule
 Mosaic.Auth.Http.HttpAuthModule

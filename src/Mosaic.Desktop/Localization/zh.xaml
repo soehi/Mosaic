@@ -9,4 +9,6 @@
     <sys:String x:Key="Desktop.Fatal.Message">Mosaic 遇到未预期的错误，将受控关闭。请重新启动并确认最近的保存结果。</sys:String>
     <sys:String x:Key="Desktop.Shutdown.Pending">仍在等待已接受的操作完成。选择“是”继续等待；选择“否”强制退出（保存结果可能未知，重启后请确认）。</sys:String>
     <sys:String x:Key="Desktop.Shutdown.Title">正在关闭 Mosaic</sys:String>
+    <sys:String x:Key="Desktop.Update.Title">发现新版本</sys:String>
+    <sys:String x:Key="Desktop.Update.Message">发现新版本 {0}（当前版本 {1}）。是否前往下载页面？</sys:String>
 </ResourceDictionary>

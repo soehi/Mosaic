@@ -475,4 +475,121 @@ public sealed class AuthServiceTests
         Assert.NotNull(fixture.Secrets.Stored);
         Assert.Equal(ErrorCodes.CapabilityUnavailable, (await fixture.Api.GetAccessTokenAsync()).Error!.Code);
     }
+
+    [Fact]
+    public async Task Update_check_returns_a_newer_release_with_the_configured_server_download_url()
+    {
+        var fixture = await new Fixture().StartAsync();
+        Assert.True((await fixture.Api.SetServerAsync(ServerUrl)).IsSuccess);
+        fixture.Transport.LatestDesktopVersion = OperationResult<string?>.Success("1.2.4");
+
+        var update = await fixture.Api.CheckForUpdateAsync();
+
+        Assert.True(update.IsSuccess);
+        Assert.NotNull(update.Value);
+        Assert.Equal("1.2.4", update.Value!.Version);
+        Assert.Equal("https://sync.example.com/download/", update.Value.DownloadUrl);
+        Assert.Contains((nameof(FakeTransport.GetLatestDesktopVersionAsync), Server), fixture.Transport.Invoked);
+        Assert.Equal(1, fixture.Transport.UpdateCalls);
+    }
+
+    [Theory]
+    [InlineData("1.2.3")]
+    [InlineData("1.2.2")]
+    [InlineData("1.2.3+build.42")]
+    [InlineData("1.2.3-rc.1")]
+    public async Task Update_check_stays_silent_when_the_remote_version_is_not_higher(string remote)
+    {
+        var fixture = await new Fixture().StartAsync();
+        Assert.True((await fixture.Api.SetServerAsync(ServerUrl)).IsSuccess);
+        fixture.Transport.LatestDesktopVersion = OperationResult<string?>.Success(remote);
+
+        var update = await fixture.Api.CheckForUpdateAsync();
+
+        Assert.True(update.IsSuccess);
+        Assert.Null(update.Value);
+    }
+
+    [Fact]
+    public async Task Update_check_ignores_suffixes_but_still_compares_the_numeric_core()
+    {
+        var fixture = await new Fixture().StartAsync();
+        Assert.True((await fixture.Api.SetServerAsync(ServerUrl)).IsSuccess);
+        fixture.Transport.LatestDesktopVersion = OperationResult<string?>.Success("1.2.4-rc.1+build.9");
+
+        var update = await fixture.Api.CheckForUpdateAsync();
+
+        Assert.True(update.IsSuccess);
+        Assert.NotNull(update.Value);
+        Assert.Equal("https://sync.example.com/download/", update.Value!.DownloadUrl);
+    }
+
+    [Theory]
+    [InlineData("not-a-version")]
+    [InlineData("1.2")]
+    [InlineData("")]
+    [InlineData("1.2.x")]
+    public async Task Update_check_returns_no_update_for_an_invalid_remote_version(string remote)
+    {
+        var fixture = await new Fixture().StartAsync();
+        Assert.True((await fixture.Api.SetServerAsync(ServerUrl)).IsSuccess);
+        fixture.Transport.LatestDesktopVersion = OperationResult<string?>.Success(remote);
+
+        var update = await fixture.Api.CheckForUpdateAsync();
+
+        Assert.True(update.IsSuccess);
+        Assert.Null(update.Value);
+    }
+
+    [Fact]
+    public async Task Update_check_downgrades_transport_failure_to_an_empty_success()
+    {
+        var fixture = await new Fixture().StartAsync();
+        Assert.True((await fixture.Api.SetServerAsync(ServerUrl)).IsSuccess);
+        fixture.Transport.LatestDesktopVersion =
+            OperationResult<string?>.Failure(new(ErrorCodes.InternalError, "离线"));
+
+        var update = await fixture.Api.CheckForUpdateAsync();
+
+        Assert.True(update.IsSuccess);
+        Assert.Null(update.Value);
+    }
+
+    [Fact]
+    public async Task Update_check_falls_back_to_the_default_server_when_none_is_configured()
+    {
+        var fixture = await new Fixture().StartAsync();
+        Assert.Null(fixture.Api.State.Server);
+        fixture.Transport.LatestDesktopVersion = OperationResult<string?>.Success("9.9.9");
+
+        var update = await fixture.Api.CheckForUpdateAsync();
+
+        Assert.True(update.IsSuccess);
+        Assert.NotNull(update.Value);
+        Assert.Equal("https://mosaic.bansonic.top/download/", update.Value!.DownloadUrl);
+        Assert.Contains(
+            (nameof(FakeTransport.GetLatestDesktopVersionAsync), new Uri("https://mosaic.bansonic.top/")),
+            fixture.Transport.Invoked);
+    }
+
+    [Fact]
+    public void Update_check_gate_allows_only_the_first_caller_per_process()
+    {
+        var gate = new UpdateCheckGate();
+
+        Assert.True(gate.TryEnter());
+        Assert.False(gate.TryEnter());
+        Assert.False(gate.TryEnter());
+    }
+
+    [Fact]
+    public void Update_check_gate_is_safe_under_concurrent_repeated_calls()
+    {
+        var gate = new UpdateCheckGate();
+        var entered = 0;
+
+        Parallel.For(0, 64, _ => { if (gate.TryEnter()) Interlocked.Increment(ref entered); });
+
+        Assert.Equal(1, entered);
+    }
 }

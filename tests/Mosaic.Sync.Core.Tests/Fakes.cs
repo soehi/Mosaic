@@ -131,6 +131,9 @@ internal sealed class FakeAuthApi : IAuthApi
 
     public Task<OperationResult> DeleteAccountAsync(string? password, string? code, CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult.Success());
+
+    public Task<OperationResult<ClientUpdateDto?>> CheckForUpdateAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<ClientUpdateDto?>.Success(null));
 }
 
 /// <summary>v2 传输假实现：记录命令与调用顺序，可预置能力/命令/拉取/快照结果；同时提供实时通道。</summary>

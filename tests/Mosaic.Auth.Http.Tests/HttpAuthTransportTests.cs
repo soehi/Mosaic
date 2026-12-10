@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Mosaic.Auth.Contracts;
@@ -459,5 +460,83 @@ public sealed class HttpAuthTransportTests
 
         Assert.False(result.IsSuccess);
         Assert.Equal(ErrorCodes.InternalError, result.Error!.Code);
+    }
+
+    [Fact]
+    public async Task Update_probe_reads_the_desktop_version_from_the_public_endpoint()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (200, """{"desktop":{"version":" 0.19.33 "},"android":{"version":"0.5.1","versionCode":29}}""");
+
+        var result = await Transport().GetLatestDesktopVersionAsync(server.BaseUri);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("0.19.33", result.Value);
+        Assert.Equal("/v1/updates/latest", server.Requests.Single().Path);
+        Assert.Null(server.Requests.Single().Authorization);
+    }
+
+    [Fact]
+    public async Task Update_probe_returns_an_empty_success_when_the_endpoint_is_unavailable()
+    {
+        await using var server = new LoopbackServer();
+        server.Handler = (_, _) => (404, """{"code":"updates.unavailable"}""");
+
+        var result = await Transport().GetLatestDesktopVersionAsync(server.BaseUri);
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Value);
+    }
+
+    [Fact]
+    public async Task Update_probe_returns_an_empty_success_for_malformed_or_unrelated_bodies()
+    {
+        await using var malformed = new LoopbackServer();
+        malformed.Handler = (_, _) => (200, "<html>proxy</html>");
+        var malformedResult = await Transport().GetLatestDesktopVersionAsync(malformed.BaseUri);
+        Assert.True(malformedResult.IsSuccess);
+        Assert.Null(malformedResult.Value);
+
+        await using var unrelated = new LoopbackServer();
+        unrelated.Handler = (_, _) => (200, """{"android":{"version":"0.5.1","versionCode":29}}""");
+        var unrelatedResult = await Transport().GetLatestDesktopVersionAsync(unrelated.BaseUri);
+        Assert.True(unrelatedResult.IsSuccess);
+        Assert.Null(unrelatedResult.Value);
+    }
+
+    [Fact]
+    public async Task Update_probe_gives_up_after_three_seconds()
+    {
+        using var client = new HttpClient(new StallingHandler());
+        var transport = new HttpAuthTransport(client, allowInsecureLoopback: true);
+        var elapsed = Stopwatch.StartNew();
+
+        var result = await transport.GetLatestDesktopVersionAsync(new Uri("http://127.0.0.1:9/"));
+
+        elapsed.Stop();
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Value);
+        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(5), $"waited {elapsed.Elapsed}");
+    }
+
+    [Fact]
+    public async Task Update_probe_rethrows_caller_cancellation()
+    {
+        using var client = new HttpClient(new StallingHandler());
+        var transport = new HttpAuthTransport(client, allowInsecureLoopback: true);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            transport.GetLatestDesktopVersionAsync(new Uri("http://127.0.0.1:9/"), cancellation.Token));
+    }
+
+    private sealed class StallingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("unreachable");
+        }
     }
 }

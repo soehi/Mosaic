@@ -266,4 +266,14 @@ internal sealed class FakeTransport : IAuthTransport
         Record(nameof(DeleteAccountAsync), server);
         return Task.FromResult(DeleteResult);
     }
+
+    public OperationResult<string?> LatestDesktopVersion { get; set; } = OperationResult<string?>.Success(null);
+    public int UpdateCalls { get; private set; }
+
+    public Task<OperationResult<string?>> GetLatestDesktopVersionAsync(Uri server, CancellationToken cancellationToken = default)
+    {
+        UpdateCalls++;
+        Record(nameof(GetLatestDesktopVersionAsync), server);
+        return Task.FromResult(LatestDesktopVersion);
+    }
 }

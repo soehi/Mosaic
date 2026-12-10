@@ -30,6 +30,8 @@ public sealed class HttpAuthTransport : IAuthTransport
     private const string DeviceStartPath = "v1/device/start";
     private const string DevicePollPath = "v1/device/poll";
     private const string DeviceLabel = "Mosaic 桌面客户端";
+    private const string UpdateLatestPath = "v1/updates/latest";
+    private static readonly TimeSpan UpdateTimeout = TimeSpan.FromSeconds(3);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -54,6 +56,44 @@ public sealed class HttpAuthTransport : IAuthTransport
                 root.TryGetProperty("requireEmailVerification", out var verification) && verification.ValueKind == JsonValueKind.True,
                 serverName));
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<OperationResult<string?>> GetLatestDesktopVersionAsync(Uri server, CancellationToken cancellationToken = default)
+    {
+        // Update probes are best effort: throttle to three seconds and turn every failure into an
+        // empty success so startup never surfaces an update error to the user.
+        if (!IsAllowedServer(server)) return OperationResult<string?>.Success(null);
+        if (!Uri.TryCreate(server, UpdateLatestPath, out var endpoint)) return OperationResult<string?>.Success(null);
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(UpdateTimeout);
+        try
+        {
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return OperationResult<string?>.Success(null);
+            var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            try
+            {
+                using var document = JsonDocument.Parse(text);
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("desktop", out var desktop))
+                    return OperationResult<string?>.Success(null);
+                var version = Text(desktop, "version");
+                return OperationResult<string?>.Success(string.IsNullOrWhiteSpace(version) ? null : version.Trim());
+            }
+            catch (JsonException)
+            {
+                return OperationResult<string?>.Success(null);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+        {
+            return OperationResult<string?>.Success(null);
+        }
     }
 
     public async Task<OperationResult> SendEmailCodeAsync(Uri server, string email, AuthEmailCodePurpose purpose, CancellationToken cancellationToken = default)

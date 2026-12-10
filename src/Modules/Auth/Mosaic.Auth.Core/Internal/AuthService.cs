@@ -336,6 +336,20 @@ internal sealed class AuthService(
         finally { _operations.Release(); }
     }
 
+    public async Task<OperationResult<ClientUpdateDto?>> CheckForUpdateAsync(CancellationToken cancellationToken = default)
+    {
+        // Update checks are best effort: no configured server still probes the default deployment,
+        // and every transport or parsing problem resolves to an empty success so startup is silent.
+        var server = State.Server;
+        if (server is null && !AuthValidation.TryParseServer(AuthValidation.DefaultServerUrl, out server))
+            return OperationResult<ClientUpdateDto?>.Success(null);
+        var latest = await transport.GetLatestDesktopVersionAsync(server!, cancellationToken).ConfigureAwait(false);
+        if (!latest.IsSuccess || latest.Value is not { } version || !AppVersionRules.IsNewer(version, appVersion))
+            return OperationResult<ClientUpdateDto?>.Success(null);
+        var downloadUrl = new Uri(server!, "download/").AbsoluteUri;
+        return OperationResult<ClientUpdateDto?>.Success(new ClientUpdateDto(version.Trim(), downloadUrl));
+    }
+
     public async Task<OperationResult<string>> GetAccessTokenAsync(CancellationToken cancellationToken = default)
     {
         // Restart recovery: ActivateAsync only restores AuthStatus.SignedIn from the stored refresh token and

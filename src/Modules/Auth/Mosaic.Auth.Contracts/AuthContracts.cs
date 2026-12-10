@@ -175,6 +175,9 @@ public interface IAuthTransport
     Task<OperationResult> RevokeSessionAsync(Uri server, string accessToken, string sessionId, CancellationToken cancellationToken = default);
     Task<OperationResult> RevokeAllSessionsAsync(Uri server, string accessToken, bool keepCurrent, CancellationToken cancellationToken = default);
     Task<OperationResult> DeleteAccountAsync(Uri server, string accessToken, string? password, string? code, CancellationToken cancellationToken = default);
+    // Best effort and unauthenticated: the caller only needs the advertised desktop version, and
+    // every network or parse failure is reported as a successful null instead of an error.
+    Task<OperationResult<string?>> GetLatestDesktopVersionAsync(Uri server, CancellationToken cancellationToken = default);
 }
 
 public interface IAuthApi
@@ -204,4 +207,8 @@ public interface IAuthApi
     Task<OperationResult> RevokeSessionAsync(string sessionId, CancellationToken cancellationToken = default);
     Task<OperationResult> RevokeAllSessionsAsync(bool keepCurrent, CancellationToken cancellationToken = default);
     Task<OperationResult> DeleteAccountAsync(string? password, string? code, CancellationToken cancellationToken = default);
+
+    // Returns a descriptor only when the server advertises a strictly newer desktop version;
+    // offline, unconfigured and parse failures all resolve to a successful null.
+    Task<OperationResult<ClientUpdateDto?>> CheckForUpdateAsync(CancellationToken cancellationToken = default);
 }

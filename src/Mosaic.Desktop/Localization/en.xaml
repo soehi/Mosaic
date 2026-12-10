@@ -9,4 +9,6 @@
     <sys:String x:Key="Desktop.Fatal.Message">Mosaic encountered an unexpected error and will close safely. Restart and confirm the latest save result.</sys:String>
     <sys:String x:Key="Desktop.Shutdown.Pending">Still waiting for accepted operations to finish. Choose Yes to keep waiting, or No to force exit (save results may be unknown; verify after restart).</sys:String>
     <sys:String x:Key="Desktop.Shutdown.Title">Closing Mosaic</sys:String>
+    <sys:String x:Key="Desktop.Update.Title">New version available</sys:String>
+    <sys:String x:Key="Desktop.Update.Message">Version {0} is available (current version {1}). Open the download page?</sys:String>
 </ResourceDictionary>

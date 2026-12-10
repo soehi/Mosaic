@@ -8,6 +8,7 @@ using Mosaic.Settings.Contracts;
 using Mosaic.Shell.Wpf;
 using Mosaic.DesktopPresence.Contracts;
 using Mosaic.Maintenance.Contracts;
+using Mosaic.Auth.Contracts;
 
 namespace Mosaic.Desktop;
 
@@ -22,6 +23,7 @@ internal sealed class Bootstrapper : IAsyncDisposable
     private bool _disposed;
     internal Mosaic.FloatingWindows.Wpf.FloatingWindowsModule? Floating {get;private set;}
     internal IDesktopPresenceApi? Presence { get; private set; }
+    internal IAuthApi? Auth { get; private set; }
     internal Bootstrapper()
     {
         _runtime.ModuleStarted += OnModuleStarted;
@@ -53,6 +55,7 @@ internal sealed class Bootstrapper : IAsyncDisposable
             await _runtime.StartAsync(ordered, manifest => BuiltInModuleCatalog.Create(context, manifest), CancellationToken.None);
             Presence = context.Presence;
             Floating=context.Floating;
+            Auth = context.Auth?.Api;
             if (context.ReleaseSummary is { } summary) await summary.RequestStartupReadyAsync();
             if (Floating is {} floating) await floating.RestoreAsync();
             var settingsApi = context.Settings?.Api;
