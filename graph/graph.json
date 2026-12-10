@@ -2726,7 +2726,7 @@
       "id": "N46",
       "title": "Android 启动更新提示",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "原生 Android 客户端启动后异步检查服务端最新 Android 版本，有新版本时弹一次可更新对话框；用户关闭仅本次进程不再提示，不阻断本地功能。",
       "contract": "1. 新增无认证 GET /v1/updates/latest 客户端：读取 android.version 与 android.versionCode；连接/解析失败静默跳过，不显示错误。\n2. 启动时选择服务器：已登录/已配对使用 SessionState.Active.identity.serverUrl，未登录使用 BuildConfig.DEFAULT_SERVER_URL；本机模式（SessionState.Local）不检查。\n3. 仅当远端 versionCode > BuildConfig.VERSION_CODE（缺失时回退 versionName 语义比较）才提示；每个进程最多提示一次；用户点「以后再说」或返回键关闭后本次启动不再提示，不写持久化标记。\n4. 对话框文案「发现新版本 vX」+ 当前版本说明，按钮「前往下载」打开浏览器到 {server}/device/mobile.apk，「以后再说」关闭；不自动下载、不强制更新。\n5. 不改现有登录、配对、同步、任务列表启动流程；网络检查在后台协程，超时 3 秒。测试覆盖版本比较、更高/相同/更低、失败静默、单进程只提示一次与下载地址拼接。",
       "files": [
@@ -2750,8 +2750,8 @@
         "N44"
       ],
       "accept": "cd mobile-android && ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest",
-      "commit": "",
-      "note": "执行完成 commit 43e55b8；core 7/7、app 5/5。转独立复核。",
+      "commit": "43e55b8",
+      "note": "复核通过；commit 43e55b8。",
       "parent": "N44"
     },
     {
