@@ -279,4 +279,10 @@
     <string name="error_generic_detail">Something went wrong: %1$s</string>
     <string name="error_sync_failed">Sync failed: %1$s</string>
     <string name="error_invalid_session">The server returned an incomplete session.</string>
+
+    <!-- Update -->
+    <string name="update_available_title">New version v%1$s available</string>
+    <string name="update_available_message">You are using v%1$s. Open the download page to get the latest version.</string>
+    <string name="update_download">Go to download</string>
+    <string name="update_later">Later</string>
 </resources>

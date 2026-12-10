@@ -11,6 +11,7 @@ import app.mosaic.tasks.core.auth.SessionAccount
 import app.mosaic.tasks.core.auth.SessionManager
 import app.mosaic.tasks.core.auth.SessionState
 import app.mosaic.tasks.core.auth.isLocal
+import app.mosaic.tasks.core.config.ServerAddress
 import app.mosaic.tasks.core.config.ServerConfiguration
 import app.mosaic.tasks.core.data.AttachmentService
 import app.mosaic.tasks.core.data.RoomOutboxStore
@@ -22,6 +23,8 @@ import app.mosaic.tasks.core.data.db.MosaicDatabase
 import app.mosaic.tasks.core.data.db.OutboxDao
 import app.mosaic.tasks.core.network.MosaicApi
 import app.mosaic.tasks.core.network.MosaicApiFactory
+import app.mosaic.tasks.core.network.UpdateChecker
+import app.mosaic.tasks.core.network.UpdatePrompt
 import app.mosaic.tasks.core.sync.OkHttpSyncStreamTransport
 import app.mosaic.tasks.core.sync.SessionSyncGateway
 import app.mosaic.tasks.core.sync.SyncCoordinator
@@ -44,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -123,6 +127,18 @@ class AppContainer(context: Context) {
     val tokenStore = KeystoreTokenStore(appContext)
 
     fun apiFor(config: ServerConfiguration): MosaicApi = apiFactory.create(config)
+
+    /**
+     * 进程级更新检查器：以当前安装包的 versionCode/versionName 比较服务端
+     * `GET /v1/updates/latest`。检查器自身记录“本进程已提示”，不需要持久化标记。
+     * 连接/超时/非 200/解析失败都在检查器内静默忽略。
+     */
+    private val updateChecker = UpdateChecker(
+        currentVersionCode = BuildConfig.VERSION_CODE,
+        currentVersionName = BuildConfig.VERSION_NAME,
+    ) { serverUrl ->
+        ServerAddress.normalize(serverUrl)?.let { config -> apiFor(config).updateLatest() }
+    }
 
     val session = SessionManager(
         tokenStore = tokenStore,
@@ -207,6 +223,21 @@ class AppContainer(context: Context) {
                     }
                 }
         }
+    }
+
+    /**
+     * 启动时的更新检查，供界面在后台协程（首帧之后）调用。
+     * 等待会话状态离开 Initializing 再选服务器：Active 用当前账号的服务端地址，
+     * Local 不检查，未登录/过期用内置默认服务器。返回值只在确有新版本时非 null。
+     */
+    suspend fun checkForUpdate(): UpdatePrompt? {
+        val state = session.state.first { it !is SessionState.Initializing }
+        val serverUrl = when (state) {
+            is SessionState.Active -> state.identity.serverUrl
+            is SessionState.Local -> return null
+            else -> BuildConfig.DEFAULT_SERVER_URL
+        }
+        return updateChecker.check(serverUrl)
     }
 
     /**

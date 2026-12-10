@@ -1,5 +1,7 @@
 package app.mosaic.tasks.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +27,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -36,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
@@ -44,11 +49,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import app.mosaic.tasks.AccountCache
 import app.mosaic.tasks.AppContainer
+import app.mosaic.tasks.BuildConfig
 import app.mosaic.tasks.R
 import app.mosaic.tasks.core.auth.SessionAccount
 import app.mosaic.tasks.core.auth.SessionState
 import app.mosaic.tasks.core.auth.isLocal
 import app.mosaic.tasks.core.config.PairingLink
+import app.mosaic.tasks.core.network.UpdatePrompt
 import app.mosaic.tasks.ui.account.AccountScreen
 import app.mosaic.tasks.ui.auth.AuthFlow
 import app.mosaic.tasks.ui.settings.SettingsScreen
@@ -70,6 +77,12 @@ fun MosaicApp(
 
     LaunchedEffect(sessionState) {
         container.refreshTaskWidget()
+    }
+
+    // 更新检查在首帧之后的后台协程里执行；网络/解析失败静默返回 null，不影响启动。
+    var updatePrompt by remember { mutableStateOf<UpdatePrompt?>(null) }
+    LaunchedEffect(Unit) {
+        updatePrompt = container.checkForUpdate()
     }
 
     MosaicTheme(preferences) {
@@ -117,7 +130,49 @@ fun MosaicApp(
                 }
             }
         }
+
+        // 每个进程最多一次；关闭（按钮、返回键或点外部）后只清空本次状态，不写持久化标记。
+        updatePrompt?.let { prompt ->
+            UpdateAvailableDialog(
+                prompt = prompt,
+                onDismiss = { updatePrompt = null },
+            )
+        }
     }
+}
+
+/**
+ * 「发现新版本 vX」对话框：只提供下载页与稍后再说，不自动下载、不强制、不安装 APK。
+ * 「前往下载」用 ACTION_VIEW 打开 `{server}/device/mobile.apk`，交给系统浏览器/下载器。
+ */
+@Composable
+private fun UpdateAvailableDialog(
+    prompt: UpdatePrompt,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.update_available_title, prompt.versionName)) },
+        text = { Text(stringResource(R.string.update_available_message, BuildConfig.VERSION_NAME)) },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(prompt.downloadUrl)))
+                    }
+                    onDismiss()
+                },
+            ) {
+                Text(stringResource(R.string.update_download))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.update_later))
+            }
+        },
+    )
 }
 
 @Composable

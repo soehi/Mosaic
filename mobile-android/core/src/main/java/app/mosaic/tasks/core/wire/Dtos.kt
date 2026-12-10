@@ -273,6 +273,29 @@ data class ItemLookupDto(
 )
 
 // ---------------------------------------------------------------------------
+// 客户端更新（对齐 server/src/Mosaic.Server/Updates/UpdateEndpoints.cs）
+// ---------------------------------------------------------------------------
+
+/**
+ * `GET /v1/updates/latest`（无认证）：`{ desktop: { version }, android: { version, versionCode } }`。
+ * `android.versionCode` 缺失时保持为 null，由客户端回退到 versionName 语义比较。
+ */
+@Serializable
+data class UpdateLatestDto(
+    val desktop: DesktopReleaseDto? = null,
+    val android: AndroidReleaseDto? = null,
+)
+
+@Serializable
+data class DesktopReleaseDto(val version: String = "")
+
+@Serializable
+data class AndroidReleaseDto(
+    val version: String = "",
+    val versionCode: Int? = null,
+)
+
+// ---------------------------------------------------------------------------
 // 错误包裹（对齐 Http/ApiPipeline.WriteErrorAsync）
 // ---------------------------------------------------------------------------
 

@@ -26,8 +26,10 @@ import app.mosaic.tasks.core.wire.StatusResponse
 import app.mosaic.tasks.core.wire.SyncCapabilitiesDto
 import app.mosaic.tasks.core.wire.SyncPageDto
 import app.mosaic.tasks.core.wire.SyncReceiptDto
+import app.mosaic.tasks.core.wire.UpdateLatestDto
 import app.mosaic.tasks.core.wire.WireJson
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -56,6 +58,23 @@ class MosaicApi(
     val config: ServerConfiguration,
 ) {
     suspend fun policy(): AuthPolicyDto = getJson("v1/auth/policy")
+
+    /**
+     * `GET /v1/updates/latest`：无认证的客户端版本探测，读取 `android.version` 与
+     * `android.versionCode`。请求、连接与套接字超时都收紧到 3 秒：该调用只出现在启动路径，
+     * 服务器慢或不可达时不应拖住界面。非 200 或 JSON 解析失败由 [read] 抛出，
+     * 由 [UpdateChecker] 静默忽略。
+     */
+    suspend fun updateLatest(): UpdateLatestDto {
+        val response = client.get(urlFor("v1/updates/latest")) {
+            timeout {
+                requestTimeoutMillis = UPDATE_TIMEOUT_MS
+                connectTimeoutMillis = UPDATE_TIMEOUT_MS
+                socketTimeoutMillis = UPDATE_TIMEOUT_MS
+            }
+        }
+        return read(response)
+    }
 
     suspend fun login(request: LoginRequest): SessionDto = postJson("v1/auth/login", request)
 
@@ -256,5 +275,10 @@ class MosaicApi(
             traceId = parsed?.traceId,
             details = parsed?.details,
         )
+    }
+
+    private companion object {
+        /** 启动路径上的更新探测超时上限。 */
+        const val UPDATE_TIMEOUT_MS = 3_000L
     }
 }
