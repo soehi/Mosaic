@@ -15,14 +15,15 @@
 - `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:558-566`：`SaveAsync` 在任务落库成功后接 flush 返回值——失败时 `ShowMessage(attachmentFailure)`（Message 显示未落库数量与原因）、`return false`；任务本体不回滚，`CanLeaveAsync` 保存分支因此不离开窗口。
 - `src/Mosaic.Desktop/ShutdownCoordinator.cs:17-21`：驻留守卫抽成 `internal async Task<bool> ShouldParkAsync()`（直接委托 `shell.CanCloseAsync()`，驻留路径唯一判定入口）；`Closing` 驻留分支（:37）改调它。
 - `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：新增 2 条用例——`Park_guard_follows_the_current_page_leave_decision`（真实 ShellWindow + StubPageController：页面拒绝→`CanCloseAsync()` false、放行→true）、`Attachment_flush_failure_after_save_keeps_pending_items_and_blocks_leaving`（AttachmentApi 注入 `AddError`：保存后 Message 含「附件」「未保存」、PendingAttachments 仍 1 项、`CanLeaveAsync()` false；接口恢复后重试成功）；`StubPageController` 加可切换 `Leave`、`AttachmentApi` 加 `AddError`/`TaskTitle`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml:171` / `en.xaml:171`：补 `Tasks.Attachments.SaveFailed` 键（失败提示原先回退硬编码中文，英文界面会显示中文）；两文件键集一致（各 170 键）。
 - `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:11-24,100-136`：`AnswerUnsavedDialog` 改走 Win32（EnumWindows 找 #32770 + GetDlgItem + BM_CLICK；UIA 桌面树拿不到 Win32 MessageBox）；Presence 用例两次点 X 后先应答三键框（首次选「是」保存草稿后驻留，第二次清空标题选「否」放弃后驻留）。
 - `docs/evidence/n38/repro_close.py`：输出文件名加 `--name` 参数；对话框出现时截图 `shot-dialog-<name>.png`（截 MessageBox 本身）。
 
 ### 验收命令与结果（r2，提交 cae884e）
 
 - `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` → 0 警告 0 错误；`Mosaic.Wpf.Tests.exe -noColor` → **239/239 通过**（新增 2 条）。
-- `dotnet build tests/Mosaic.Desktop.SmokeTests/...csproj -c Release` → 0 警告 0 错误；`Mosaic.Desktop.SmokeTests.exe -noColor` → **64/64 通过**，Presence 用例不再超时。
-- 变异检验（r2 实际做到、实测后已还原）：① 删 `ShellViewModel.CanCloseAsync` 的页面守卫调用（`_navigation.Current.Controller.CanLeaveAsync()`）改恒 `true`——即驻留分支所依赖的守卫被删 → `Park_guard_follows_the_current_page_leave_decision` 失败（`Assert.False() Failure`：页面拒绝离开时仍返回 true）；② `SaveAsync` 忽略 flush 返回值（回退失败处理）→ `Attachment_flush_failure_after_save_keeps_pending_items_and_blocks_leaving` 失败（Message 无失败文案、`CanLeaveAsync` 返回 true）。
+- `dotnet build tests/Mosaic.Desktop.SmokeTests/...csproj -c Release` → 0 警告 0 错误；`Mosaic.Desktop.SmokeTests.exe -noColor` → **64/64 通过**，Presence 用例不再超时。注意：smoke 用例运行的是 `artifacts/local-run/Mosaic.Desktop.exe`（`Root` 定位到仓库根），**必须先 `build/publish.ps1`** 才能测到当前源码；只构建测试项目不会更新该产物。r2 提交后由规划代理重发布并复跑 64/64。
+- 变异检验（r2 实际做到、实测后已还原）：① 删 `ShellViewModel.CanCloseAsync` 的页面守卫调用（`_navigation.Current.Controller.CanLeaveAsync()`）改恒 `true`——即驻留分支所依赖的守卫被删 → `Park_guard_follows_the_current_page_leave_decision` 失败（`Assert.False() Failure`：页面拒绝离开时仍返回 true）；② `SaveAsync` 忽略 flush 返回值（回退失败处理）→ `Attachment_flush_failure_after_save_keeps_pending_items_and_blocks_leaving` 失败（Message 无失败文案、`CanLeaveAsync` 返回 true）；③ 删 `ShutdownCoordinator.Closing` 驻留分支的 `ShouldParkAsync()` 调用并重发布 → `Presence_parks_...` 失败（`Missing unsaved dialog button: before first park`）。即驻留分支的接线由 smoke 级用例锁定，`Park_guard_...` 锁定其委托目标。
 - 实机 4 组重跑（pywinauto + WM_CLOSE，`--data-root` 临时目录）：`result-reside-cancel.json` / `result-reside-discard.json` / `result-exit-pending.json` / `result-exit-save.json`，UTF-8（ensure_ascii=False）；`shot-dialog-reside-cancel.png` 截到三键对话框本身。证据未被 git 忽略（`git check-ignore -v` 非 0）。
 - 回滚：`git revert <r2 提交>`，无数据库/配置变更。
 
