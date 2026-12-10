@@ -88,12 +88,21 @@ public sealed class PresenceTests
         internal CompanionViewOptions Options => options;
         internal bool Closed;
         internal bool Disposed;
+        internal int CloseCalls;
+        internal int DisposeCalls;
+        // 释放门闩模拟真实会话在 DisposeAsync 里等待在途查询；未设置时行为与之前一致。
+        internal TaskCompletionSource? DisposeGate;
         public FrameworkElement View { get; } = new TextBlock { Text = "只读任务摘要 · 未完成 / 已完成", TextWrapping = TextWrapping.Wrap };
         public event EventHandler? LayoutInvalidated;
         internal void UpdateText(string text) { ((TextBlock)View).Text = text; LayoutInvalidated?.Invoke(this, EventArgs.Empty); }
         public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task CloseAsync() { Closed = true; return Task.CompletedTask; }
-        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+        public Task CloseAsync() { CloseCalls++; Closed = true; return Task.CompletedTask; }
+        public async ValueTask DisposeAsync()
+        {
+            DisposeCalls++;
+            if (DisposeGate is { } gate) await gate.Task;
+            Disposed = true;
+        }
     }
     private sealed class Api : ITasksApi
     {
@@ -725,6 +734,118 @@ public sealed class PresenceTests
         Assert.All(factory.Sessions, session => Assert.True(session.Disposed));
         await module.StopAsync();
         Assert.Null(WindowField("_edge"));
+    });
+
+    // 连续点击速览入口时，关闭请求必须在旧会话清理完成前就返回；否则下一次点击会在
+    // PresenceController 的请求信号量后面排队等待，表现为关闭/再打开有明显延迟。
+    [Fact]
+    public Task Popup_close_returns_immediately_while_old_session_disposal_is_blocked() => Sta.Run(async () =>
+    {
+        await using var settings = new SettingsModule(new(new Repository())); await settings.ActivateAsync();
+        var factory = new Factory();
+        await using var module = new DesktopPresenceModule(new(new Host(), factory, settings.Api,
+            new UiDispatcher(Dispatcher.CurrentDispatcher), new Diagnostics()));
+        await module.ActivateAsync();
+        var surface = typeof(DesktopPresenceModule).GetField("_surface", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(module)!;
+        Window? WindowField(string name) => surface.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(surface) as Window;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.True((await module.Api.RequestParkAsync()).IsSuccess);
+        Assert.True((await module.Api.RequestPopupAsync()).IsSuccess);
+        Assert.Equal(DesktopPresenceState.PopupOpen, module.Api.State);
+        var popup = Assert.IsType<Window>(WindowField("_popup"));
+        var session = Assert.Single(factory.Sessions);
+        session.DisposeGate = gate;
+
+        var close = module.Api.RequestDismissAsync();
+        Assert.True(close.Wait(TimeSpan.FromMilliseconds(500)), "关闭被旧会话清理阻塞超过 500ms");
+        Assert.True(close.Result.IsSuccess);
+        // 窗口同步关闭、会话从字段摘除、事件解绑后立即返回，而释放仍被门闩挡住。
+        Assert.False(popup.IsVisible);
+        Assert.Null(WindowField("_popup"));
+        Assert.True(session.Closed);
+        Assert.Equal(1, session.DisposeCalls);
+        Assert.False(session.Disposed);
+
+        gate.SetResult();
+        await module.StopAsync();
+        Assert.True(session.Disposed);
+    });
+
+    [Fact]
+    public Task Popup_reopens_before_blocked_old_session_cleanup_finishes_without_sharing_state() => Sta.Run(async () =>
+    {
+        await using var settings = new SettingsModule(new(new Repository())); await settings.ActivateAsync();
+        var factory = new Factory();
+        await using var module = new DesktopPresenceModule(new(new Host(), factory, settings.Api,
+            new UiDispatcher(Dispatcher.CurrentDispatcher), new Diagnostics()));
+        await module.ActivateAsync();
+        var surface = typeof(DesktopPresenceModule).GetField("_surface", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(module)!;
+        Window? WindowField(string name) => surface.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(surface) as Window;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.True((await module.Api.RequestParkAsync()).IsSuccess);
+        Assert.True((await module.Api.RequestPopupAsync()).IsSuccess);
+        var first = Assert.Single(factory.Sessions);
+        first.DisposeGate = gate;
+        Assert.True((await module.Api.RequestDismissAsync()).IsSuccess);
+        Assert.False(first.Disposed);
+        Assert.Null(WindowField("_popup"));
+
+        // 旧清理仍被挡住，重新打开必须立即成功并建立完全独立的窗口与会话。
+        Assert.True((await module.Api.RequestPopupAsync()).IsSuccess);
+        Assert.Equal(DesktopPresenceState.PopupOpen, module.Api.State);
+        var popup = Assert.IsType<Window>(WindowField("_popup"));
+        Assert.True(popup.IsVisible);
+        Assert.Equal(2, factory.Sessions.Count);
+        var second = factory.Sessions[1];
+        Assert.NotSame(first, second);
+        Assert.False(first.Disposed);
+        Assert.False(second.Disposed);
+        // 新弹窗承载的是新会话视图，不是仍在清理的旧视图。
+        Assert.Same(popup, WindowField("_popup"));
+        Assert.NotSame(first.View, second.View);
+
+        gate.SetResult();
+        await module.StopAsync();
+        Assert.All(factory.Sessions, session => Assert.True(session.Disposed));
+    });
+
+    [Fact]
+    public Task Popup_stop_waits_for_background_session_cleanup_before_releasing_windows() => Sta.Run(async () =>
+    {
+        await using var settings = new SettingsModule(new(new Repository())); await settings.ActivateAsync();
+        var factory = new Factory();
+        await using var module = new DesktopPresenceModule(new(new Host(), factory, settings.Api,
+            new UiDispatcher(Dispatcher.CurrentDispatcher), new Diagnostics()));
+        await module.ActivateAsync();
+        var surface = typeof(DesktopPresenceModule).GetField("_surface", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(module)!;
+        Window? WindowField(string name) => surface.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(surface) as Window;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.True((await module.Api.RequestParkAsync()).IsSuccess);
+        Assert.True((await module.Api.RequestPopupAsync()).IsSuccess);
+        var first = Assert.Single(factory.Sessions);
+        first.DisposeGate = gate;
+        Assert.True((await module.Api.RequestDismissAsync()).IsSuccess);
+        Assert.True((await module.Api.RequestPopupAsync()).IsSuccess);
+        var second = factory.Sessions[1];
+
+        var stopping = module.StopAsync();
+        await Task.Delay(300);
+        // 停止必须等旧会话释放完成后才返回，而不是把后台任务留给已释放的窗口。
+        Assert.False(stopping.IsCompleted);
+        Assert.False(first.Disposed);
+        Assert.False(second.Disposed);
+        gate.SetResult();
+        await stopping;
+        Assert.True(first.Disposed);
+        Assert.True(second.Disposed);
+        Assert.Null(WindowField("_popup"));
+        Assert.Null(WindowField("_edge"));
+        Assert.Equal(1, first.DisposeCalls);
+        Assert.Equal(1, second.DisposeCalls);
+        // 停止返回后不允许再有后台清理触碰会话。
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert.Equal(1, first.DisposeCalls);
+        Assert.Equal(1, second.DisposeCalls);
     });
 
     [Fact]

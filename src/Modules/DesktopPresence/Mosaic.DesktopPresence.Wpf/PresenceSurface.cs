@@ -40,6 +40,9 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
     private ContextMenu? _edgeMenu;
     private EventHandler? _sessionLayoutHandler;
     private bool _toolTipActive,_contentMenuActive;
+    // 旧会话的关闭与释放可能要等待在途查询，不能挡住下一次点击；所有清理串成一条可跟踪的链，
+    // 停止时统一等待，避免后台任务在窗口释放之后继续访问旧会话。
+    private Task _sessionCleanup = Task.CompletedTask;
     private IReadOnlyDictionary<string, object?> _values = new Dictionary<string, object?>();
     internal IDesktopPresenceApi? Api { get; set; }
     private string Text(string key) => MosaicLocalizationManager.TryFindResource(key) ?? key;
@@ -305,7 +308,7 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
         }));
     }
 
-    public async Task ClosePopupAsync()
+    public Task ClosePopupAsync()
     {
         _hover.Stop(); _dismiss.Stop(); _pointer.Stop();
         ++_sessionGeneration;
@@ -321,6 +324,8 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
         }
         _sessionLayoutHandler = null;
         var cancellation = _sessionCancellation; _sessionCancellation = null;
+        // 取消令牌必须同步生效，才能让在途查询立刻结束；之后的关闭与释放只等待这一次会话。
+        cancellation?.Cancel();
         if (popup is not null)
         {
             if (popup.Content is PresencePopupView popupView) popupView.CloseFloatingContent();
@@ -328,15 +333,25 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
             try { popup.Close(); } finally { _closingWindows = false; }
             popup.Content = null;
         }
+        // 会话清理可能最多等待两个 2 秒窗口（在途查询与归档写回），绝不能留在请求串行化内部
+        // 同步等待，否则下一次点击会被排队。清理只持有本次摘除的局部引用，不触碰新的弹窗或会话字段。
+        if (session is not null)
+            _sessionCleanup = CleanupSessionAsync(_sessionCleanup, session, cancellation);
+        else cancellation?.Dispose();
+        return Task.CompletedTask;
+    }
+
+    private async Task CleanupSessionAsync(Task previous, ICompanionViewSession session, CancellationTokenSource? cancellation)
+    {
+        try { await previous; }
+        catch (Exception exception) { Report(exception); }
         try
         {
-            cancellation?.Cancel();
-            if (session is not null)
-            {
-                try { await session.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2)); }
-                finally { await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)); }
-            }
+            try { await session.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (Exception exception) { Report(exception); }
+            finally { await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)); }
         }
+        catch (Exception exception) { Report(exception); }
         finally { cancellation?.Dispose(); }
     }
 
@@ -360,6 +375,11 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
         _stopped = true;
         Exception? closeFailure = null;
         try { await ClosePopupAsync(); } catch (Exception exception) { closeFailure = exception; }
+        // 后台清理必须在释放窗口与计时器之前收敛：每个清理任务最多等待两个 2 秒窗口，
+        // 停止阶段没有新的点击，等待是安全的；异常已在清理链内部上报，这里只兜底。
+        try { await _sessionCleanup; }
+        catch (Exception exception) { Report(exception); }
+        _sessionCleanup = Task.CompletedTask;
         // 在途偏好写入只能在这里等待：关闭弹窗发生在控制器请求串行化内部，
         // 若在那里等待设置写入，而设置写入又同步回调本模块的 ApplyAsync，
         // 就会与 Settings 的操作锁互等。停止阶段没有新的设置回调，等待是安全的。
