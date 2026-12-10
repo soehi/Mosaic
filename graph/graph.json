@@ -2569,9 +2569,9 @@
       "id": "N40",
       "title": "墓碑守卫的 revision 感知 undelete 收敛",
       "type": "task",
-      "status": "align",
+      "status": "todo",
       "goal": "跨设备合法撤销删除（undelete）目前被拉取侧墓碑守卫丢弃，要等整包重建才收敛；评估按 revision 感知收敛，或维持保守行为并写明理由。",
-      "contract": "先对齐：拉取侧墓碑守卫（SyncService.cs:745-799 FilterTombstoneRevivalsAsync）是否需要比较变更 revision 与本地墓碑 revision——比墓碑新的存活变更放行（真 undelete）、旧的丢弃（防复活）。评估并发安全（多设备同时 undelete/delete 的 LWW 一致性）与服务端 sync_items 无物理删除的语义约束。结论可以是维持现状+文档说明，也可以是实现+回归测试（回退修复用例失败）。",
+      "contract": "①拉取侧墓碑守卫增加 revision 感知：本地 task 为墓碑且该 key 无待发 outbox 时，仅当 local.ServerRevision > 0 且 record.ServerRevision > local.ServerRevision 才放行存活记录；相等、更旧或本地墓碑 revision 未知均丢弃。②放行必须收敛：ApplyChangesAsync 后本地记录变为存活，字段取新记录，Pulled 计入，游标照常推进；之后更高 revision 的删除仍落墓碑。③顺序与并发：同页同 key 记录按服务端 revision 升序处理，不因处理顺序回退；多设备 delete/undelete 以服务端最高 revision 为准。④不改服务端、不改协议：仅使用已有 ServerRevision/BaseServerRevision，不做物理删除或数据迁移。⑤回归：旧存活变更（rev <= 墓碑）仍丢弃且不阻塞游标；有待发 outbox 的 key 仍跳过守卫；快照恢复路径不变；其它 sync 测试全过。",
       "files": [
         "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
         "tests/Mosaic.Sync.Core.Tests"
@@ -2580,7 +2580,7 @@
       "deps": [
         "WIN-SYNC"
       ],
-      "accept": "dotnet test tests/Mosaic.Sync.Core.Tests -c Release；结论写入 docs/implementation-status.md 或对应计划文档。",
+      "accept": "dotnet build tests/Mosaic.Sync.Core.Tests/Mosaic.Sync.Core.Tests.csproj -c Release；tests/Mosaic.Sync.Core.Tests/bin/Release/net10.0/Mosaic.Sync.Core.Tests.exe -noColor 全过。新增用例：墓碑 rev=5 收到存活 rev=6 时应用并变存活；收到 rev=5 与 rev=4 时保持墓碑；墓碑 rev=0 收到存活 rev=1 时保持墓碑。变异：恢复无条件丢弃 -> 新 rev=6 用例红；始终放行 -> 旧/相等用例红。",
       "commit": "",
       "note": "",
       "parent": "WIN-SYNC"
