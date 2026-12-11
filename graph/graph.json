@@ -2825,7 +2825,7 @@
       "id": "N49",
       "title": "桌面首屏服务器未连接提示",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "Windows 桌面已登录且服务器连接失败时，在默认任务首屏顶部显示未连接横幅与具体原因；连接恢复后自动消失，可手动重试。",
       "contract": "1. 在 Mosaic.Tasks.Contracts 新增中立接口 ITasksConnectionStatus（事件 + 当前状态），Tasks.Wpf 只依赖该接口，不引用 Mosaic.Sync.*，保持 build/project-boundaries.json 不变。\n2. Desktop 新增 SyncConnectionStatusSource 实现：包装 IAuthApi 与 ISyncApi；仅当 AuthState 为 SignedIn 时启用；订阅 ISyncApi.StateChanged 并调用 GetStatusAsync；把 SyncStatus.LastError 映射为 {IsDisconnected, Reason, LastSuccessAtUtc}。网络不可用/请求超时/服务器不可用映射为未连接原因；冲突、配额、令牌失效等其他错误不显示为未连接。\n3. TasksViewModel 注入可选 ITasksConnectionStatus（默认 null，兼容浮窗/测试装配）；首屏加载后拉取一次并订阅事件，更新 ConnectionBannerVisible/ConnectionBannerTitle/ConnectionBannerDetail；连接成功（LastError 为空且有 LastSuccessAtUtc）或未登录时隐藏。\n4. TasksView 顶部（标题与列表之间）新增横幅：标题「服务器未连接」，详情显示原因与最近成功时间；提供「重试」按钮调用现有同步刷新；横幅不遮挡新建/筛选，窄窗口换行不溢出；AutomationProperties 可访问。\n5. 文案进 Mosaic.Tasks.Wpf Localization zh/en；不新增设置项、不写数据库、不改变同步重试策略；本机/未登录状态不显示横幅；连接恢复后自动消失。\n6. 测试覆盖：错误码映射（network/timeout/server unavailable 显示；conflict/token 不显示）；未登录隐藏；成功状态隐藏；StateChanged 后更新；横幅可见性与重试命令。",
       "files": [
@@ -2850,8 +2850,8 @@
         "WINDOWS"
       ],
       "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release 后 tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor 退出码 0；dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release 0 错误。",
-      "commit": "",
-      "note": "执行完成 commit d663dc5；WPF 266/266、Desktop/Architecture 构建通过。转独立复核。",
+      "commit": "45ff9c0",
+      "note": "复核通过；commit 45ff9c0。",
       "parent": "WINDOWS"
     }
   ]
