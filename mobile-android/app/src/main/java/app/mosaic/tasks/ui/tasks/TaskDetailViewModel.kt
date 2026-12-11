@@ -17,15 +17,61 @@ import app.mosaic.tasks.core.sync.TaskCommands
 import app.mosaic.tasks.ui.ErrorMessages
 import app.mosaic.tasks.ui.UiMessage
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** 完成状态写入的最小依赖；测试可注入 fake，生产实现落到 [app.mosaic.tasks.core.data.TaskWriter]。 */
+internal fun interface TaskCompletionWriter {
+    suspend fun setCompleted(taskKey: String, completed: Boolean): Boolean
+}
+
+/**
+ * 详情与列表共用的完成写入流水线：登记乐观意图 → 串行落库 → 失败回滚/提示。
+ *
+ * 锁内先检查意图是否仍是最新，已被后续点击取代的旧写入整笔跳过；
+ * 已开始的旧写入若失败，[OptimisticCompletions.fail] 也会因序号过期而不回滚、不提示。
+ * 成功时不立即清除乐观值，由 Room Flow 的权威值经 `confirm` 清除，避免闪回。
+ */
+internal class TaskCompletionQueue(
+    private val tracker: OptimisticCompletions,
+    private val writer: TaskCompletionWriter,
+    private val onApplied: suspend () -> Unit,
+    private val onFailure: (Throwable) -> Unit,
+    private val scope: CoroutineScope,
+) {
+    private val gate = Mutex()
+
+    fun submit(taskKey: String, completed: Boolean) {
+        val token = tracker.begin(taskKey, completed)
+        scope.launch {
+            var applied = false
+            gate.withLock {
+                if (!tracker.isLatest(token)) return@withLock
+                applied = try {
+                    writer.setCompleted(taskKey, completed)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    if (tracker.fail(token)) onFailure(error)
+                    return@withLock
+                }
+                if (!applied) tracker.fail(token)
+            }
+            if (applied) onApplied()
+        }
+    }
+}
 
 /** 附件上传/下载的内存态（上传为全局单次，下载按附件 id 记录）。 */
 data class AttachmentBusy(
@@ -44,20 +90,63 @@ class TaskDetailViewModel(
     /** 本机（离线）账户：不显示附件上传入口，附件区只读；变更只落本地库。 */
     val isLocal: Boolean = cache.account.isLocal
 
-    val task: StateFlow<TaskEntity?> = cache.repository.observeTask(taskKey)
+    /** 完成状态的乐观层；Room Flow 到达相同值后自动移除，成功时不闪回旧实体。 */
+    private val optimisticCompleted = OptimisticCompletions()
+
+    private val completionWrites = TaskCompletionQueue(
+        tracker = optimisticCompleted,
+        writer = TaskCompletionWriter { key, completed -> cache.writer.setCompleted(key, completed) },
+        onApplied = { afterLocalWrite() },
+        onFailure = { _message.value = ErrorMessages.of(it) },
+        scope = viewModelScope,
+    )
+
+    val task: StateFlow<TaskEntity?> = combine(
+        cache.repository.observeTask(taskKey),
+        optimisticCompleted.values,
+    ) { entity, overlay ->
+        entity?.withOptimisticCompletion(overlay[taskKey])
+    }
         .onEach { _loaded.value = true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    init {
+        // Room 是完成状态的权威来源：旧值不清乐观层，写入落库后的相同值才清除。
+        // 任务消失、删除或归档时立即清理，避免乐观条目残留。
+        viewModelScope.launch {
+            cache.repository.observeTask(taskKey).collect { entity ->
+                when {
+                    entity == null || entity.deleted || entity.archivedAtUtc != null ->
+                        optimisticCompleted.clear(taskKey)
+
+                    else -> optimisticCompleted.confirm(taskKey, entity.isCompleted)
+                }
+            }
+        }
+    }
 
     val attachments: StateFlow<List<AttachmentEntity>> = cache.repository.observeAttachments(taskKey)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun edit(title: String, notes: String) = mutate { cache.writer.edit(taskKey, title, notes) }
 
-    fun setCompleted(completed: Boolean) = mutate { cache.writer.setCompleted(taskKey, completed) }
+    /**
+     * 详情完成按钮：先翻转界面，再后台写入；失败回滚并提示。
+     * 旧意图若已被新点击取代，其成功/失败都不再影响当前界面。
+     */
+    fun setCompleted(completed: Boolean) {
+        completionWrites.submit(taskKey, completed)
+    }
 
-    fun setArchived(archived: Boolean) = mutate { cache.writer.setArchived(taskKey, archived) }
+    fun setArchived(archived: Boolean) {
+        optimisticCompleted.clear(taskKey)
+        mutate { cache.writer.setArchived(taskKey, archived) }
+    }
 
-    fun delete() = mutate { cache.writer.delete(taskKey) }
+    fun delete() {
+        optimisticCompleted.clear(taskKey)
+        mutate { cache.writer.delete(taskKey) }
+    }
 
     // ---------------------------------------------------------------------
     // 附件：进度放内存态，错误/提示走一次性 UiMessage。
@@ -161,19 +250,24 @@ class TaskDetailViewModel(
                 return@launch
             }
             if (!applied) return@launch
-            container.refreshTaskWidget()
-            if (container.session.state.value !is SessionState.Active) return@launch
-            val outcome = try {
-                cache.syncRunner.run()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                _message.value = ErrorMessages.of(error)
-                return@launch
-            }
-            container.refreshTaskWidget()
-            syncFeedback(outcome)?.let { _message.value = it }
+            afterLocalWrite()
         }
+    }
+
+    /** 本地写入成功后的固定收尾：刷新小组件，在线时立即同步并如实提示结果。 */
+    private suspend fun afterLocalWrite() {
+        container.refreshTaskWidget()
+        if (container.session.state.value !is SessionState.Active) return
+        val outcome = try {
+            cache.syncRunner.run()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            _message.value = ErrorMessages.of(error)
+            return
+        }
+        container.refreshTaskWidget()
+        syncFeedback(outcome)?.let { _message.value = it }
     }
 
     /** 保存后的同步结果：成功静默；暂时不可达提示已存本机；失败/冲突给出原因。 */

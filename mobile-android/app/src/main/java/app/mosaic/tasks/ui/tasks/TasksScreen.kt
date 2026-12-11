@@ -50,6 +50,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -106,12 +108,23 @@ fun TasksScreen(
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val outbox by viewModel.outbox.collectAsStateWithLifecycle()
     val conflict by viewModel.conflict.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
     val scrollToTop by viewModel.scrollToTop.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
     var creating by rememberSaveable { mutableStateOf(false) }
     var showingOutbox by remember { mutableStateOf(false) }
     val canShowOutbox = viewModel.isCurrentAccount(session)
     val visibleOutbox = if (canShowOutbox) outbox else emptyList()
+
+    // 完成状态乐观写入失败时回滚并提示；本机模式没有同步栏，Snackbar 是唯一反馈。
+    message?.let { current ->
+        val text = current.asString()
+        LaunchedEffect(current) {
+            snackbarHostState.showSnackbar(text)
+            viewModel.consumeMessage()
+        }
+    }
 
     LaunchedEffect(canShowOutbox) {
         if (!canShowOutbox) showingOutbox = false
@@ -302,6 +315,13 @@ fun TasksScreen(
                 contentDescription = stringResource(R.string.tasks_new_task),
             )
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 16.dp, end = 16.dp, bottom = 88.dp),
+        )
     }
 }
 

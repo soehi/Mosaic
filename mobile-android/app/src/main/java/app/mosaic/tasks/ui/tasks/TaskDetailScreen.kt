@@ -20,11 +20,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AttachFile
@@ -44,6 +48,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,14 +61,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -90,7 +99,11 @@ fun TaskDetailScreen(
     val attachments by viewModel.attachments.collectAsStateWithLifecycle()
     val busy by viewModel.attachmentBusy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
-    var editing by rememberSaveable { mutableStateOf(false) }
+    // 编辑态与草稿都以 taskKey 为输入键：旋转/进程重建保留草稿，切换任务时重置。
+    var editing by rememberSaveable(taskKey) { mutableStateOf(false) }
+    var draft by rememberSaveable(taskKey, stateSaver = InlineTaskDraftSaver) {
+        mutableStateOf(InlineTaskDraft(taskKey = taskKey, title = "", notes = ""))
+    }
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -110,25 +123,6 @@ fun TaskDetailScreen(
     }
 
     val current = task
-    if (editing && current != null) {
-        TaskEditorDialog(
-            heading = stringResource(R.string.task_edit_title),
-            initialTitle = current.title,
-            initialNotes = current.notes,
-            onDismiss = { editing = false },
-            onConfirm = { title, notes ->
-                editing = false
-                viewModel.edit(title, notes)
-            },
-            supportingText = stringResource(
-                if (viewModel.isLocal) {
-                    R.string.task_editor_supporting_local
-                } else {
-                    R.string.task_editor_supporting
-                },
-            ),
-        )
-    }
     if (confirmingDelete) {
         DeleteTaskDialog(
             onDismiss = { confirmingDelete = false },
@@ -138,6 +132,23 @@ fun TaskDetailScreen(
                 onBack()
             },
         )
+    }
+    val startEditing = {
+        val entity = current
+        if (entity != null && !editing) {
+            draft = InlineTaskDraft.forTask(entity)
+            editing = true
+        }
+    }
+    val cancelEditing = {
+        current?.let { draft = InlineTaskDraft.forTask(it) }
+        editing = false
+    }
+    val saveEditing = {
+        if (editing && draft.canSave) {
+            editing = false
+            viewModel.edit(draft.title, draft.notes)
+        }
     }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -153,6 +164,41 @@ fun TaskDetailScreen(
                     }
                 },
             )
+        },
+        bottomBar = {
+            if (editing && current != null) {
+                Surface(tonalElevation = 3.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = cancelEditing,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("task_inline_cancel"),
+                        ) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                        Button(
+                            onClick = saveEditing,
+                            enabled = draft.canSave,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("task_inline_save"),
+                        ) {
+                            Text(stringResource(R.string.action_save))
+                        }
+                    }
+                }
+            }
         },
     ) { padding ->
         when {
@@ -176,7 +222,11 @@ fun TaskDetailScreen(
                 busy = busy,
                 localMode = viewModel.isLocal,
                 contentPadding = padding,
-                onEdit = { editing = true },
+                editing = editing,
+                draft = draft,
+                onDraftTitleChange = { draft = draft.copy(title = it) },
+                onDraftNotesChange = { draft = draft.copy(notes = it) },
+                onEdit = startEditing,
                 onToggleCompleted = { viewModel.setCompleted(!current.isCompleted) },
                 onToggleArchived = { viewModel.setArchived(current.archivedAtUtc == null) },
                 onDelete = { confirmingDelete = true },
@@ -201,6 +251,55 @@ fun TaskDetailScreen(
     }
 }
 
+/** rememberSaveable 的草稿编码；纯逻辑部分见 InlineTaskDraft.toSaved/fromSaved。 */
+private val InlineTaskDraftSaver = listSaver<InlineTaskDraft, String>(
+    save = { it.toSaved() },
+    restore = { InlineTaskDraft.fromSaved(it) },
+)
+
+/**
+ * 详情内容顶部的内联编辑器：标题进入编辑态后自动聚焦，备注共用同一草稿。
+ * 保存/取消在底部操作条，不弹出对话框。
+ */
+@Composable
+private fun InlineTaskEditor(
+    draft: InlineTaskDraft,
+    onTitleChange: (String) -> Unit,
+    onNotesChange: (String) -> Unit,
+) {
+    val titleFocus = remember { FocusRequester() }
+    val notesFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { titleFocus.requestFocus() }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = draft.title,
+            onValueChange = onTitleChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(titleFocus)
+                .testTag("task_inline_title"),
+            label = { Text(stringResource(R.string.task_field_title)) },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { notesFocus.requestFocus() }),
+        )
+        OutlinedTextField(
+            value = draft.notes,
+            onValueChange = onNotesChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(notesFocus)
+                .testTag("task_inline_notes"),
+            label = { Text(stringResource(R.string.task_field_notes)) },
+            minLines = 4,
+            maxLines = 8,
+            shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        )
+    }
+}
+
 @Composable
 private fun TaskDetailContent(
     task: TaskEntity,
@@ -208,6 +307,10 @@ private fun TaskDetailContent(
     busy: AttachmentBusy,
     localMode: Boolean,
     contentPadding: PaddingValues,
+    editing: Boolean,
+    draft: InlineTaskDraft,
+    onDraftTitleChange: (String) -> Unit,
+    onDraftNotesChange: (String) -> Unit,
     onEdit: () -> Unit,
     onToggleCompleted: () -> Unit,
     onToggleArchived: () -> Unit,
@@ -229,10 +332,18 @@ private fun TaskDetailContent(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = task.title.ifBlank { stringResource(R.string.label_unknown) },
-                    style = MaterialTheme.typography.headlineSmall,
-                )
+                if (editing) {
+                    InlineTaskEditor(
+                        draft = draft,
+                        onTitleChange = onDraftTitleChange,
+                        onNotesChange = onDraftNotesChange,
+                    )
+                } else {
+                    Text(
+                        text = task.title.ifBlank { stringResource(R.string.label_unknown) },
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                }
                 StatusChip(task)
                 Row {
                     Text(
@@ -295,22 +406,24 @@ private fun TaskDetailContent(
             }
         }
 
-        item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.task_notes),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    androidx.compose.foundation.text.selection.SelectionContainer {
+        if (!editing) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = task.notes.ifBlank { stringResource(R.string.task_notes_empty) },
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = stringResource(R.string.task_notes),
+                            style = MaterialTheme.typography.titleSmall,
                         )
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(
+                                text = task.notes.ifBlank { stringResource(R.string.task_notes_empty) },
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                     }
                 }
             }

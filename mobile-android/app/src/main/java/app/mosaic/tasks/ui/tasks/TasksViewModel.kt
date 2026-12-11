@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -38,10 +39,42 @@ class TasksViewModel(
     /** 本机（离线）账户：界面隐藏同步入口/失败提示，CRUD 只写本地库。 */
     val isLocal: Boolean = cache.account.isLocal
 
-    val tasks: StateFlow<List<TaskEntity>> = combine(scope, query, _sortOrder) { selected, search, order ->
-        Triple(selected, search, order)
-    }.flatMapLatest { (selected, search, order) ->
-        cache.repository.observeTasks(selected, search, order)
+    /** 列表圈圈的乐观完成层（taskKey → completed），只参与投影，不写设置/数据库。 */
+    private val optimisticCompleted = OptimisticCompletions()
+
+    private val completionWrites = TaskCompletionQueue(
+        tracker = optimisticCompleted,
+        writer = TaskCompletionWriter { key, completed -> cache.writer.setCompleted(key, completed) },
+        onApplied = {
+            container.refreshTaskWidget()
+            refresh()
+        },
+        onFailure = { _message.value = ErrorMessages.of(it) },
+        scope = viewModelScope,
+    )
+
+    private data class TaskListRequest(
+        val scope: TaskScope,
+        val query: String,
+        val sortOrder: TaskSortOrder,
+        val optimistic: Map<String, Boolean>,
+    )
+
+    val tasks: StateFlow<List<TaskEntity>> = combine(
+        scope,
+        query,
+        _sortOrder,
+        optimisticCompleted.values,
+    ) { selected, search, order, overlay ->
+        TaskListRequest(selected, search, order, overlay)
+    }.flatMapLatest { request ->
+        cache.repository.observeTasks(request.scope, request.query, request.sortOrder)
+            .map { raw ->
+                // 任务删除/归档或被写入移出当前分区后，清理对应乐观条目；
+                // 投影仍使用本次快照，下一次 combine 会带上裁剪后的 map。
+                optimisticCompleted.retain(raw.mapTo(mutableSetOf()) { it.key })
+                projectTasks(raw, request.scope, request.optimistic)
+            }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val syncState: StateFlow<SyncStateEntity?> = cache.repository.observeSyncState()
@@ -59,6 +92,14 @@ class TasksViewModel(
 
     private val _syncError = MutableStateFlow<UiMessage?>(null)
     val syncError: StateFlow<UiMessage?> = _syncError
+
+    /** 乐观完成写入失败时的一次性提示，本机模式也走 Snackbar。 */
+    private val _message = MutableStateFlow<UiMessage?>(null)
+    val message: StateFlow<UiMessage?> = _message
+
+    fun consumeMessage() {
+        _message.value = null
+    }
 
     /** 新建成功后自增，界面据此把列表滚回顶部，避免新行被列表锚点顶到视口外。 */
     private val _scrollToTop = MutableStateFlow(0)
@@ -81,6 +122,9 @@ class TasksViewModel(
     }
 
     fun selectScope(value: TaskScope) {
+        if (scope.value == value) return
+        // scope 切换后分区内容不同，旧分区的乐观意图不再适用。
+        optimisticCompleted.clearAll()
         scope.value = value
     }
 
@@ -124,15 +168,11 @@ class TasksViewModel(
     }
 
     /**
-     * 列表行圆圈：只翻转完成状态，不进入详情。本地先落库（列表立即按 scope 移入已完成/待办），
-     * 命令进 outbox 后按既有顺序同步，离线时留待恢复网络补发。
+     * 列表行圆圈：先翻转该行并按 scope 移出/移入，再后台写入 Room 与 outbox。
+     * 本机模式与离线同样即时；失败时移除乐观值让该行恢复并 Snackbar 提示。
      */
     fun setCompleted(taskKey: String, completed: Boolean) {
-        viewModelScope.launch {
-            if (!cache.writer.setCompleted(taskKey, completed)) return@launch
-            container.refreshTaskWidget()
-            refresh()
-        }
+        completionWrites.submit(taskKey, completed)
     }
 
     fun resolveConflict(operationId: String, useServer: Boolean) {

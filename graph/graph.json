@@ -2801,7 +2801,11 @@
         "mobile-android/app/src/main/res/values/strings.xml",
         "mobile-android/app/src/main/res/values-zh/strings.xml",
         "mobile-android/app/src/test/java/app/mosaic/tasks/ui/TaskInlineEditTest.kt",
-        "mobile-android/app/src/test/java/app/mosaic/tasks/ui/TaskOptimisticStateTest.kt"
+        "mobile-android/app/src/test/java/app/mosaic/tasks/ui/TaskOptimisticStateTest.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/OptimisticTaskState.kt",
+        "mobile-android/app/src/test/java/app/mosaic/tasks/ui/tasks/InlineTaskDraftTest.kt",
+        "mobile-android/app/src/test/java/app/mosaic/tasks/ui/tasks/OptimisticTaskStateTest.kt",
+        "mobile-android/app/src/test/java/app/mosaic/tasks/ui/tasks/TaskDetailCompletionTest.kt"
       ],
       "readonly": [
         "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt",
