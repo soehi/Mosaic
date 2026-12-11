@@ -1,5 +1,40 @@
 # Mosaic：实施与验证记录
 
+## Android 内联编辑/乐观状态与桌面未连接提示（N48/N49，2026-12-11）
+
+### 根因位置
+
+- Android 内联编辑：基准 `e0014de` 的 `mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt:105-133` 编辑动作打开 `TaskEditorDialog`，详情页本身只读；键盘弹出时底部操作区无 `imePadding()`，保存/取消会被 IME 遮挡。
+- Android 乐观状态：`TaskDetailViewModel.kt:57` 与 `TasksViewModel.kt:126` 都是先 `TaskWriter.setCompleted` 再等 Room Flow 反射，点击到视觉变化之间没有本地覆盖层；失败时也没有统一回滚路径。
+- 桌面未连接提示：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs` 只读任务与变更，没有同步连接状态输入；`src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml` 首屏没有连接横幅；`Mosaic.Tasks.Wpf` 又不能引用 `Mosaic.Sync.*`，缺少中立状态契约。
+
+### 改动位置
+
+- Android 内联编辑：
+  - `TaskDetailScreen.kt:23,103-107,138-149,169-176`：编辑态/草稿用 `rememberSaveable(taskKey, InlineTaskDraftSaver)`；保存/取消在页内完成并校验空标题；`bottomBar` 增加 `imePadding()`，内容底部 padding 随 IME 变化。
+  - `OptimisticTaskState.kt:15-43`：`InlineTaskDraft`、`InlineTaskDraftSaver` 与保存条件。
+- Android 乐观状态：
+  - `OptimisticTaskState.kt:46-124`：`OptimisticCompletions`（值 + 序号 + 清理）、`withOptimisticCompletion` 投影。
+  - `TaskDetailViewModel.kt:36,51-66,92-112,137-160`：`ITaskCompletionWriter`、详情乐观层、`setCompleted` 当前意图门闩与失败回滚消息。
+  - `TasksViewModel.kt:45-72,127,174-205`：列表乐观 map、scope 投影、失败恢复与 `message`。
+  - `TasksScreen.kt:113-127,319`：完成失败 Snackbar。
+- 桌面未连接提示：
+  - `src/Modules/Tasks/Mosaic.Tasks.Contracts/TasksConnectionStatus.cs:7-83`：`TasksConnectionFailureReason`、`TasksConnectionStatus`、`ITasksConnectionStatus`、`TasksConnectionStatusMapper.Evaluate`（未登录/成功/冲突/令牌错误不算断连）。
+  - `src/Mosaic.Desktop/SyncConnectionStatusSource.cs:11-110`：包装 `IAuthApi` + `ISyncApi`，订阅 `StateChanged`，仅在登录态读取并发布状态。
+  - `src/Mosaic.Desktop/Bootstrapper.cs`、`BuiltInModuleCatalog.cs`：装配并注入 `ITasksConnectionStatus`。
+  - `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:23,72,123-145,1119-1177`：可选注入、横幅属性、重试去重、语言切换刷新。
+  - `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:60-90`：首屏横幅（标题、原因、最近成功时间、重试）与可访问性。
+  - `src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml`、`en.xaml`：中英文案。
+- 测试：`tests/Mosaic.Wpf.Tests/TasksConnectionBannerTests.cs`（映射、未登录/成功隐藏、事件、语言切换、重试、视图可见性）；WPF 测试类统一加入 `UiLocalizationCollection`（`AssemblyInfo.cs` 与 15 个测试类），消除并行 `CollectionView` 冲突。Android 新增 `InlineTaskDraftTest.kt`、`OptimisticTaskStateTest.kt`、`TaskDetailCompletionTest.kt`。
+
+### 验收命令与结果
+
+- Android：`cd mobile-android && ./gradlew --no-daemon --rerun-tasks :core:testDebugUnitTest :app:testDebugUnitTest` → **141/141 通过**（新增 18 项：内联草稿 4、乐观/回滚 8、详情 ViewModel 6）。
+- 桌面：`Mosaic.Wpf.Tests.exe -noColor` → **271/271 通过**，连续两次默认并行均 0 失败；`Mosaic.Desktop` Release 构建 0 警告 0 错误；`Mosaic.Architecture.Tests` 5/5。
+- 变异检验（已还原）：Android 删除详情 VM `isLatest` 门 → 旧写入覆盖新意图用例红；删除 catch 回滚/消息 → 失败回滚用例红；`clearAll` 清序号 → 切 scope 吞写用例红。桌面删除 `Evaluate` 的 `!signedIn` 门 → 3 条红。
+- 发布校验：`python scripts/verify_client_release.py` → 桌面 0.19.34 / Android 0.5.2 (30)；`python scripts/release_content_verify.py` → 0.19.34、90 条索引。
+- 发布：桌面 0.19.34（tag `v0.19.34`）；Android 0.5.2（versionCode 30）配套 APK；服务端更新端点线上 200。
+
 ## 客户端更新提示与每用户 1 GiB 总存储配额（N44/N45/N46/N47，2026-12-10）
 
 ### 根因位置
