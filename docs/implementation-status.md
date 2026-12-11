@@ -33,7 +33,7 @@
 - 桌面：`Mosaic.Wpf.Tests.exe -noColor` → **271/271 通过**，连续两次默认并行均 0 失败；`Mosaic.Desktop` Release 构建 0 警告 0 错误；`Mosaic.Architecture.Tests` 5/5。
 - 变异检验（已还原）：Android 删除详情 VM `isLatest` 门 → 旧写入覆盖新意图用例红；删除 catch 回滚/消息 → 失败回滚用例红；`clearAll` 清序号 → 切 scope 吞写用例红。桌面删除 `Evaluate` 的 `!signedIn` 门 → 3 条红。
 - 发布校验：`python scripts/verify_client_release.py` → 桌面 0.19.34 / Android 0.5.2 (30)；`python scripts/release_content_verify.py` → 0.19.34、90 条索引。
-- 发布：桌面 0.19.34（tag `v0.19.34`）；Android 0.5.2（versionCode 30）配套 APK；服务端更新端点线上 200。
+- 发布：桌面 0.19.34（tag `v0.19.34`；MSI `Mosaic-0.19.34-win-x64.msi`，SHA-256 `c94dbf73…0257c`，静默安装后 `DisplayVersion=0.19.34`、`ProductVersion=0.19.34+55aacc5`，启动 8 秒存活）；Android 0.5.2（versionCode 30，`deploy/mosaic-mobile-0.5.2-release.apk`，SHA-256 `a60393bb…04edc`，签名证书 `33486e…`）；服务端更新端点线上 200。
 
 ## 客户端更新提示与每用户 1 GiB 总存储配额（N44/N45/N46/N47，2026-12-10）
 
