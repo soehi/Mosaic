@@ -51,6 +51,7 @@
 - 变异检验（已还原）：N44 无效清单返回 200 → UpdateTests 红；N47 去掉快照/备份总量校验 → StorageQuotaTests 红；N45 版本比较改 `>=` → 3 条红，去掉 `UpdateCheckGate` → 2 条红，超时改 30 分钟 → 新增超时用例红；N46 versionCode 比较改 `>=` → core 用例红，去掉 `promptShown` 门闩 → app 用例红。
 - 发布校验：`python scripts/verify_client_release.py` → “matches desktop 0.19.33 and android 0.5.1 (29)”；`python scripts/release_content_verify.py` → “Release content verified: 0.19.33, mosaic-0.19.33, 89 indexed releases”。
 - 复核：N44、N45、N47 由独立 opus 代理复核通过；N46 两次独立代理未产出有效报告（均未改文件、HEAD 未变），由规划代理按同一契约直接复核并完成上述变异检验，证据以本节与命令输出为准。
+- 线上部署：Gitea/GitHub 的 `main` 已更新到 `bf97c9d`；两个仓库均未配置 Gitea/GitHub webhook，Coolify 不会自动构建。需在 Coolify 面板手动 Deploy，或执行 `curl -X POST "https://coolify.bansonic.top/api/v1/deploy?uuid=gykt2qbykphjomgnffily3ng&force=true" -H "Authorization: Bearer [COOLIFY_TOKEN]"`。截至 2026-12-11 01:07，线上 `GET /v1/updates/latest` 仍返回 404，说明旧容器尚未替换；本机同路由已实测返回 `{"desktop":{"version":"0.19.33"},"android":{"version":"0.5.1","versionCode":29}}`。
 - 发布：桌面 0.19.33（tag `v0.19.33`；MSI `Mosaic-0.19.33-win-x64.msi`，SHA-256 `d6bf6a2d…28c06`，静默安装后 `DisplayVersion=0.19.33`、`Mosaic.Desktop.exe ProductVersion=0.19.33+480b4e9`）；Android 0.5.1（versionCode 29，`deploy/mosaic-mobile-0.5.1-release.apk`，SHA-256 `d696aa12…0206a`，签名证书 `33486e…`）。
 
 ## 速览入口连续点击时关闭/打开即时响应（N42，2026-12-10）
