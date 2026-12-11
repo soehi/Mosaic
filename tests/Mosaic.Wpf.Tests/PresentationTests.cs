@@ -23,6 +23,7 @@ using Mosaic.Tasks.Wpf.Views;
 
 namespace Mosaic.Wpf.Tests;
 
+[Collection(UiLocalizationCollection.Name)]
 public sealed class PresentationTests
 {
     private sealed class Dialogs : IUserDialogService

@@ -1,4 +1,4 @@
-using Mosaic.Contracts;
+﻿using Mosaic.Contracts;
 using Mosaic.Maintenance.Contracts;
 using Mosaic.Maintenance.Wpf.Internal;
 using Mosaic.Presentation.Wpf;
@@ -9,6 +9,7 @@ using System.Reflection;
 
 namespace Mosaic.Wpf.Tests;
 
+[Collection(UiLocalizationCollection.Name)]
 public sealed class MaintenanceViewModelTests
 {
     private static readonly StorageRelocationPlan Plan = new(

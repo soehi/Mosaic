@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -23,6 +23,7 @@ using Mosaic.Tasks.Wpf;
 
 namespace Mosaic.Wpf.Tests;
 
+[Collection(UiLocalizationCollection.Name)]
 public sealed class PresenceTests
 {
     private sealed class Diagnostics : IDiagnosticSink

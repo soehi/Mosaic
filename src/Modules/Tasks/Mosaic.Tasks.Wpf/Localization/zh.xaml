@@ -3,6 +3,14 @@
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <sys:String x:Key="Tasks.Header">今天，先完成一件事</sys:String>
     <sys:String x:Key="Tasks.Subheader">收好杂念，把下一步放在眼前。</sys:String>
+    <sys:String x:Key="Tasks.Connection.Title">服务器未连接</sys:String>
+    <sys:String x:Key="Tasks.Connection.Reason.Network">网络不可用</sys:String>
+    <sys:String x:Key="Tasks.Connection.Reason.Timeout">请求超时</sys:String>
+    <sys:String x:Key="Tasks.Connection.Reason.Server">服务器不可用</sys:String>
+    <sys:String x:Key="Tasks.Connection.Reason.Unknown">无法连接服务器</sys:String>
+    <sys:String x:Key="Tasks.Connection.Detail">{0} · 最近成功同步：{1}</sys:String>
+    <sys:String x:Key="Tasks.Connection.Detail.NoSuccess">{0} · 尚未成功同步</sys:String>
+    <sys:String x:Key="Tasks.Connection.Retry">重试</sys:String>
     <sys:String x:Key="Tasks.NewTask">＋  新建任务</sys:String>
     <sys:String x:Key="Tasks.ListTitle">任务清单</sys:String>
     <sys:String x:Key="Tasks.FilterAll">全部任务</sys:String>

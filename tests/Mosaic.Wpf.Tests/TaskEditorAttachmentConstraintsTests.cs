@@ -1,8 +1,9 @@
-using Mosaic.Tasks.Contracts;
+﻿using Mosaic.Tasks.Contracts;
 using Mosaic.Tasks.Wpf.Internal;
 
 namespace Mosaic.Wpf.Tests;
 
+[Collection(UiLocalizationCollection.Name)]
 public sealed class TaskEditorAttachmentConstraintsTests
 {
     [Fact]

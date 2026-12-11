@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -10,6 +10,7 @@ using Mosaic.Tasks.Wpf.Internal;
 
 namespace Mosaic.Wpf.Tests;
 
+[Collection(UiLocalizationCollection.Name)]
 public sealed class PeekDetailsTests
 {
     private static readonly TaskItemDto Sample = new(

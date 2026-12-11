@@ -67,6 +67,7 @@ internal sealed class ModuleRuntimeContext(
     internal AuthModule? Auth { get; set; }
     internal HttpSyncModule? SyncTransport { get; set; }
     internal SyncModule? Sync { get; set; }
+    internal SyncConnectionStatusSource? ConnectionStatus { get; set; }
     internal WindowsMaintenanceService? Maintenance { get; set; }
     internal IApplicationLifecycle? Lifecycle { get; init; }
 }
@@ -114,12 +115,18 @@ internal static class BuiltInModuleCatalog
         }),
         [TasksUiModule.Definition.Id] = new(TasksUiModule.Definition, context =>
         {
+            // 账户与同步模块在任务 UI 之后装配，访问器在首次读取时才解析。
+            var connectionStatus = new SyncConnectionStatusSource(
+                () => context.Auth?.Api,
+                () => context.Sync?.Api);
+            context.ConnectionStatus = connectionStatus;
             var module = new TasksUiModule(new(
                 context.Tasks?.Api ?? throw new InvalidOperationException("Task API was not assembled before task UI."),
                 context.Dispatcher,
                 context.Dialogs,
                 context.Diagnostics,
-                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments));
+                context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments,
+                ConnectionStatus: connectionStatus));
             context.FloatingFactory=module.FloatingFactory;
             context.DetachSource=module.DetachSource;
             context.CompanionFactory = module.CompanionFactory;

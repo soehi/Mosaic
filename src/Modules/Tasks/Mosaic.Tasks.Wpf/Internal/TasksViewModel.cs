@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Mosaic.Contracts;
@@ -19,7 +20,13 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private readonly IDiagnosticSink _diagnostics;
     private readonly Mosaic.Settings.Contracts.ISettingsApi? _settings;
     private readonly TaskUiSettingsTarget? _settingsTarget;
+    private readonly ITasksConnectionStatus? _connectionStatus;
     private readonly CancellationTokenSource _lifetime = new();
+    private TasksConnectionStatus? _connectionState;
+    private bool _connectionSubscribed;
+    private bool _connectionBannerVisible;
+    private string _connectionBannerTitle = "";
+    private string _connectionBannerDetail = "";
     private CancellationTokenSource? _query;
     private long _queryVersion;
     private bool _busy;
@@ -62,11 +69,12 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         IDiagnosticSink diagnostics,
         Mosaic.Settings.Contracts.ISettingsApi? settings = null,
         TaskUiSettingsTarget? settingsTarget = null, ITaskChangeSource? changes = null, bool archivedOnly = false,
-        ITaskAttachmentApi? attachments = null)
+        ITaskAttachmentApi? attachments = null, ITasksConnectionStatus? connectionStatus = null)
     {
         _archivedOnly = archivedOnly;
         if (archivedOnly) _filter = 3;
         _api = api;
+        _connectionStatus = connectionStatus;
         _changeSubscription=changes?.Subscribe(change=>_ = dispatcher.InvokeAsync(()=>
         {
             if(_disposed)return;_changePending=true;if(_changeRefresh)return;
@@ -87,6 +95,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         ArchiveCommand = new AsyncRelayCommand(ArchiveAsync, () => !IsBusy && Editor.HasTask);
         DeleteCommand = new AsyncRelayCommand(DeleteAsync, () => !IsBusy && Editor.HasTask);
         ReloadCommand = new AsyncRelayCommand(ReloadAsync, () => !IsBusy && Editor.HasTask);
+        RetryConnectionCommand = new AsyncRelayCommand(RetryConnectionAsync);
         ArchiveSelectionCommand = new AsyncRelayCommand(ArchiveSelectionAsync, () => !IsBusy && HasMultiSelection);
         DeleteSelectionCommand = new AsyncRelayCommand(DeleteSelectionAsync, () => !IsBusy && HasMultiSelection);
         Editor.PropertyChanged += OnEditorPropertyChanged;
@@ -110,6 +119,23 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     public string ArchiveLabel => IsArchived ? TaskLocalization.Localize("Tasks.Unarchive", "恢复任务") : TaskLocalization.Localize("Tasks.Archive", "归档");
     public IAsyncRelayCommand DeleteCommand { get; }
     public IAsyncRelayCommand ReloadCommand { get; }
+    public IAsyncRelayCommand RetryConnectionCommand { get; }
+    public bool ConnectionBannerVisible
+    {
+        get => _connectionBannerVisible;
+        private set => SetProperty(ref _connectionBannerVisible, value);
+    }
+    public string ConnectionBannerTitle
+    {
+        get => _connectionBannerTitle;
+        private set => SetProperty(ref _connectionBannerTitle, value);
+    }
+    public string ConnectionBannerDetail
+    {
+        get => _connectionBannerDetail;
+        private set => SetProperty(ref _connectionBannerDetail, value);
+    }
+    public string ConnectionRetryLabel => TaskLocalization.Localize("Tasks.Connection.Retry", "重试");
     public IAsyncRelayCommand ArchiveSelectionCommand { get; }
     public IAsyncRelayCommand DeleteSelectionCommand { get; }
     // SelectedTasks 只承载 Ctrl 多选：普通点击单选不会进入该集合，
@@ -268,6 +294,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         var constraints = await _api.GetConstraintsAsync(_lifetime.Token);
         if (constraints.IsSuccess) await _dispatcher.InvokeAsync(() => Editor.ApplyConstraints(constraints.Value));
         await LoadAsync();
+        SubscribeConnectionStatus();
+        await RefreshConnectionStatusAsync();
     }
 
     private async Task LoadAsync()
@@ -1053,6 +1081,79 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         return correlationId;
     }
 
+    private void SubscribeConnectionStatus()
+    {
+        if (_connectionStatus is null || _connectionSubscribed) return;
+        _connectionSubscribed = true;
+        _connectionStatus.Changed += OnConnectionStatusChanged;
+        ApplyConnectionStatus(_connectionStatus.Current);
+    }
+
+    private void OnConnectionStatusChanged(object? sender, EventArgs e)
+    {
+        if (_disposed || _connectionStatus is null) return;
+        if (_dispatcher.CheckAccess())
+        {
+            ApplyConnectionStatus(_connectionStatus.Current);
+            return;
+        }
+        _ = _dispatcher.InvokeAsync(() =>
+        {
+            if (!_disposed && _connectionStatus is not null) ApplyConnectionStatus(_connectionStatus.Current);
+        });
+    }
+
+    private async Task RefreshConnectionStatusAsync()
+    {
+        if (_connectionStatus is null || _disposed) return;
+        try
+        {
+            await _connectionStatus.RefreshAsync(_lifetime.Token);
+            var current = _connectionStatus.Current;
+            await _dispatcher.InvokeAsync(() => ApplyConnectionStatus(current));
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { Report(ex); }
+    }
+
+    private async Task RetryConnectionAsync()
+    {
+        if (_connectionStatus is null || _disposed) return;
+        try
+        {
+            // RetryAsync 内部完成同步并刷新一次状态，Changed 事件会更新横幅，这里不再重复读取。
+            await _connectionStatus.RetryAsync(_lifetime.Token);
+            await LoadAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { Report(ex); }
+    }
+
+    private void ApplyConnectionStatus(TasksConnectionStatus status)
+    {
+        _connectionState = status;
+        ConnectionBannerVisible = status.IsDisconnected;
+        ConnectionBannerTitle = status.IsDisconnected
+            ? TaskLocalization.Localize("Tasks.Connection.Title", "服务器未连接")
+            : "";
+        ConnectionBannerDetail = status.IsDisconnected ? BuildConnectionBannerDetail(status) : "";
+    }
+
+    private static string BuildConnectionBannerDetail(TasksConnectionStatus status)
+    {
+        var reason = status.Reason switch
+        {
+            TasksConnectionFailureReason.NetworkUnavailable => TaskLocalization.Localize("Tasks.Connection.Reason.Network", "网络不可用"),
+            TasksConnectionFailureReason.RequestTimeout => TaskLocalization.Localize("Tasks.Connection.Reason.Timeout", "请求超时"),
+            TasksConnectionFailureReason.ServerUnavailable => TaskLocalization.Localize("Tasks.Connection.Reason.Server", "服务器不可用"),
+            _ => TaskLocalization.Localize("Tasks.Connection.Reason.Unknown", "无法连接服务器")
+        };
+        return status.LastSuccessAtUtc is { } last
+            ? TaskLocalization.Format("Tasks.Connection.Detail", "{0} · 最近成功同步：{1}", reason,
+                last.ToLocalTime().ToString("g", CultureInfo.CurrentCulture))
+            : TaskLocalization.Format("Tasks.Connection.Detail.NoSuccess", "{0} · 尚未成功同步", reason);
+    }
+
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         if (!_dispatcher.CheckAccess())
@@ -1073,6 +1174,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             Error = RenderError(_errorKind, _errorApiMessage, _errorCorrelationId);
         if (_messageKind != TasksFeedbackKind.None)
             Message = RenderMessage();
+        if (_connectionState is { IsDisconnected: true } connection) ApplyConnectionStatus(connection);
+        OnPropertyChanged(nameof(ConnectionRetryLabel));
         Editor.RefreshLocalizedText();
         RebuildListTitles();
         NotifyListState();
@@ -1300,6 +1403,11 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     {
         _disposed = true;
         _changeSubscription?.Dispose();
+        if (_connectionSubscribed && _connectionStatus is not null)
+        {
+            _connectionStatus.Changed -= OnConnectionStatusChanged;
+            _connectionSubscribed = false;
+        }
         MosaicLocalizationManager.LanguageChanged -= OnLanguageChanged;
         _settingsTarget?.Detach();
         _lifetime.Cancel();

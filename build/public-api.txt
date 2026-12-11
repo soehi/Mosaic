@@ -243,6 +243,7 @@ Mosaic.Tasks.Contracts.ITaskCreateOnceApi
 Mosaic.Tasks.Contracts.ITaskSyncApi
 Mosaic.Tasks.Contracts.ITaskTransferApi
 Mosaic.Tasks.Contracts.ITasksApi
+Mosaic.Tasks.Contracts.ITasksConnectionStatus
 Mosaic.Tasks.Contracts.RemoveTaskAttachmentRequest
 Mosaic.Tasks.Contracts.SetTaskArchivedRequest
 Mosaic.Tasks.Contracts.SetTaskCompletedRequest
@@ -253,6 +254,9 @@ Mosaic.Tasks.Contracts.TaskAttachmentExportDto
 Mosaic.Tasks.Contracts.TaskAttachmentTransferMode
 Mosaic.Tasks.Contracts.TaskChange
 Mosaic.Tasks.Contracts.TaskChangeKind
+Mosaic.Tasks.Contracts.TasksConnectionFailureReason
+Mosaic.Tasks.Contracts.TasksConnectionStatus
+Mosaic.Tasks.Contracts.TasksConnectionStatusMapper
 Mosaic.Tasks.Contracts.TaskConstraints
 Mosaic.Tasks.Contracts.TaskConstraintsDto
 Mosaic.Tasks.Contracts.TaskCountsDto

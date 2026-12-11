@@ -3,6 +3,14 @@
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <sys:String x:Key="Tasks.Header">Today, finish one thing</sys:String>
     <sys:String x:Key="Tasks.Subheader">Clear your mind and focus on the next step.</sys:String>
+    <sys:String x:Key="Tasks.Connection.Title">Server not connected</sys:String>
+    <sys:String x:Key="Tasks.Connection.Reason.Network">Network unavailable</sys:String>
+    <sys:String x:Key="Tasks.Connection.Reason.Timeout">Request timed out</sys:String>
+    <sys:String x:Key="Tasks.Connection.Reason.Server">Server unavailable</sys:String>
+    <sys:String x:Key="Tasks.Connection.Reason.Unknown">Could not reach the server</sys:String>
+    <sys:String x:Key="Tasks.Connection.Detail">{0} · Last synced: {1}</sys:String>
+    <sys:String x:Key="Tasks.Connection.Detail.NoSuccess">{0} · No successful sync yet</sys:String>
+    <sys:String x:Key="Tasks.Connection.Retry">Retry</sys:String>
     <sys:String x:Key="Tasks.NewTask">＋  New task</sys:String>
     <sys:String x:Key="Tasks.ListTitle">Task list</sys:String>
     <sys:String x:Key="Tasks.FilterAll">All tasks</sys:String>

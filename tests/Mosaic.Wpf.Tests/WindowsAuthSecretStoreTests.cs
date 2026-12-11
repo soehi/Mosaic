@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using Mosaic.Auth.Contracts;
 using Mosaic.Auth.Windows;
 
@@ -6,6 +6,7 @@ namespace Mosaic.Wpf.Tests;
 
 // Tokens must never exist as plain text on disk: the store is the only place they are persisted,
 // and a file copied from another account or damaged by an interrupted write reads as "no session".
+[Collection(UiLocalizationCollection.Name)]
 public sealed class WindowsAuthSecretStoreTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "mosaic-auth-tests", Guid.NewGuid().ToString("N"));

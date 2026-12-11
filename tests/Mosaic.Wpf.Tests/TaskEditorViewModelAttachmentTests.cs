@@ -1,4 +1,4 @@
-using System.Windows.Threading;
+﻿using System.Windows.Threading;
 using Mosaic.Contracts;
 using Mosaic.Shell.Wpf;
 using Mosaic.Tasks.Contracts;
@@ -10,6 +10,7 @@ namespace Mosaic.Wpf.Tests;
 /// 附件列表加载的并发契约：连续加载（保存后任务变更重载、逐次添加附件后的重载）时，
 /// 旧请求回来得晚不得把旧清单混入/覆盖新清单；列表最终必须与库里的权威清单一致。
 /// </summary>
+[Collection(UiLocalizationCollection.Name)]
 public sealed class TaskEditorViewModelAttachmentTests
 {
     private sealed class Attachments : ITaskAttachmentApi

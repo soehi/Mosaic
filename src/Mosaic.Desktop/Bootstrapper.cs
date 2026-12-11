@@ -19,6 +19,7 @@ internal sealed class Bootstrapper : IAsyncDisposable
     private readonly Dictionary<IModuleActivation, IDisposable> _uiRegistrations = [];
     private IDisposable? _shellSettingsRegistration;
     private ISettingsCore? _settingsCore;
+    private SyncConnectionStatusSource? _connectionStatus;
     private IHost? _host;
     private bool _disposed;
     internal Mosaic.FloatingWindows.Wpf.FloatingWindowsModule? Floating {get;private set;}
@@ -56,6 +57,7 @@ internal sealed class Bootstrapper : IAsyncDisposable
             Presence = context.Presence;
             Floating=context.Floating;
             Auth = context.Auth?.Api;
+            _connectionStatus = context.ConnectionStatus;
             if (context.ReleaseSummary is { } summary) await summary.RequestStartupReadyAsync();
             if (Floating is {} floating) await floating.RestoreAsync();
             var settingsApi = context.Settings?.Api;
@@ -146,6 +148,8 @@ internal sealed class Bootstrapper : IAsyncDisposable
         foreach (var registration in _uiRegistrations.Values) registration.Dispose();
         _uiRegistrations.Clear();
         _contributions.Clear();
+        _connectionStatus?.Dispose();
+        _connectionStatus = null;
         try { await _runtime.DisposeAsync(); }
         finally
         {

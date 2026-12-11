@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -10,6 +10,7 @@ using Mosaic.Tasks.Wpf.Internal;
 namespace Mosaic.Wpf.Tests;
 
 // 附件徽标与拖出数据的回归测试：类型识别、无表情符号、拖出只提供 Copy。
+[Collection(UiLocalizationCollection.Name)]
 public sealed class TaskAttachmentVisualsTests
 {
     [Theory]

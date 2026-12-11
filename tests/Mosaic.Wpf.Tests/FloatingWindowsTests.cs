@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -18,6 +18,7 @@ using Mosaic.Shell.Wpf;
 using Mosaic.Tasks.Contracts;
 using Mosaic.Tasks.Wpf;
 namespace Mosaic.Wpf.Tests;
+[Collection(UiLocalizationCollection.Name)]
 public sealed class FloatingWindowsTests
 {
     private sealed class Diagnostics:IDiagnosticSink{public void Report(string id,Exception exception){}}

@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Reflection;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.Input;
@@ -11,6 +11,7 @@ using Mosaic.Shell.Wpf;
 
 namespace Mosaic.Wpf.Tests;
 
+[Collection(UiLocalizationCollection.Name)]
 public sealed class EditingPresentationTests
 {
     private sealed class Repository : ISettingRepository

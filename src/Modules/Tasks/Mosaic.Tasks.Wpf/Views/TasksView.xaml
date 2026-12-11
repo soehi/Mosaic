@@ -26,6 +26,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition x:Name="HeaderContentGapRow" Height="16"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -56,7 +57,47 @@
                     AutomationProperties.AutomationId="NewTask"/>
         </Grid>
 
-        <Grid x:Name="ContentGrid" Grid.Row="2">
+        <Border x:Name="ConnectionBanner"
+                Grid.Row="2"
+                Margin="0,0,0,16"
+                Padding="14,10"
+                CornerRadius="8"
+                BorderThickness="1"
+                Background="{DynamicResource {x:Static theme:MosaicTheme.DangerSoftBrushKey}}"
+                BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.DangerBorderBrushKey}}"
+                Visibility="{Binding ConnectionBannerVisible, Converter={StaticResource BoolVisibility}}"
+                AutomationProperties.Name="{Binding ConnectionBannerTitle}"
+                AutomationProperties.AutomationId="ConnectionBanner">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel MinWidth="0">
+                    <TextBlock x:Name="ConnectionBannerTitle"
+                               Text="{Binding ConnectionBannerTitle}"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"/>
+                    <TextBlock x:Name="ConnectionBannerDetail"
+                               Text="{Binding ConnectionBannerDetail}"
+                               TextWrapping="Wrap"
+                               Margin="0,4,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                </StackPanel>
+                <Button x:Name="ConnectionRetryButton"
+                        Grid.Column="1"
+                        Content="{Binding ConnectionRetryLabel}"
+                        Command="{Binding RetryConnectionCommand}"
+                        Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                        VerticalAlignment="Center"
+                        Margin="12,0,0,0"
+                        AutomationProperties.Name="{Binding ConnectionRetryLabel}"
+                        AutomationProperties.AutomationId="ConnectionRetry"/>
+            </Grid>
+        </Border>
+
+        <Grid x:Name="ContentGrid" Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="TaskListColumn" Width="5*" MinWidth="300"/>
                 <ColumnDefinition x:Name="ContentGapColumn" Width="24"/>
