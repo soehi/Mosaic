@@ -2784,6 +2784,71 @@
       "commit": "db9fa72",
       "note": "复核通过；commit db9fa72。",
       "parent": "SERVER"
+    },
+    {
+      "id": "N48",
+      "title": "Android 详情页内联编辑与乐观状态",
+      "type": "task",
+      "status": "doing",
+      "goal": "原生 Android 详情页把编辑对话框改为页内内联编辑；完成状态在详情与列表采用乐观 UI，先即时反馈，后台写入失败时回滚并提示。",
+      "contract": "1. 详情页「编辑」不再打开 TaskEditorDialog：标题与备注在详情内容顶部切换为内联输入框，自动聚焦标题；底部提供「保存」「取消」，IME Done/Next 与鼠标键盘行为与现有编辑器一致；标题空白时保存禁用；保存调用现有 TaskDetailViewModel.edit 后退出编辑态；取消丢弃草稿并恢复原值。草稿用 rememberSaveable 保留旋转/重组，任务 key 变化时重置。\n2. 详情页完成状态乐观：点击「标记完成/标记未完成」立即翻转按钮文案与状态 chip，不等待 Room/同步；随后调用 setCompleted；写入或同步失败时回滚到点击前状态并 Snackbar 显示错误码对应文案；成功后以 Room Flow 为权威，不重复闪回。已完成/已完成时间展示随乐观状态同步。\n3. 列表行圆圈乐观：点击后立即翻转该行完成视觉并按当前 scope 移出/移入（未完成列表点击完成应立即消失），后台调用 TaskWriter.setCompleted；失败时恢复该行并提示；本机模式与离线同样即时，不因无网络而延迟。\n4. 乐观状态只存在于 ViewModel 内存（map taskKey→completed），不写设置/数据库；同一任务并发点击以最后一次意图为准，旧写入结果不得覆盖新意图；任务被删除/归档或 scope 切换时清理对应条目。\n5. 不改 TaskWriter 命令顺序、payload 协议、outbox、同步与数据库 schema；不改新建任务对话框与附件逻辑；不改归档/删除交互。\n6. 测试覆盖：内联编辑保存/取消/空标题禁用/旋转草稿；详情乐观翻转与失败回滚；列表乐观移出与失败恢复；并发点击取最后意图。",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksViewModel.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TasksScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDialogs.kt",
+        "mobile-android/app/src/main/res/values/strings.xml",
+        "mobile-android/app/src/main/res/values-zh/strings.xml",
+        "mobile-android/app/src/test/java/app/mosaic/tasks/ui/TaskInlineEditTest.kt",
+        "mobile-android/app/src/test/java/app/mosaic/tasks/ui/TaskOptimisticStateTest.kt"
+      ],
+      "readonly": [
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/TaskWriter.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/data/db/TaskDao.kt",
+        "mobile-android/core/src/main/java/app/mosaic/tasks/core/sync/TaskCommands.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskEditorViewModel.kt"
+      ],
+      "deps": [
+        "ANDROID"
+      ],
+      "accept": "cd mobile-android && ./gradlew --no-daemon --rerun-tasks :core:testDebugUnitTest :app:testDebugUnitTest 退出码 0，且新增测试类全部通过。",
+      "commit": "",
+      "note": "规划代理 dispatch：执行代理 sonnet（worktree .claude/worktrees/N48，分支 task/N48）。",
+      "parent": "ANDROID"
+    },
+    {
+      "id": "N49",
+      "title": "桌面首屏服务器未连接提示",
+      "type": "task",
+      "status": "doing",
+      "goal": "Windows 桌面已登录且服务器连接失败时，在默认任务首屏顶部显示未连接横幅与具体原因；连接恢复后自动消失，可手动重试。",
+      "contract": "1. 在 Mosaic.Tasks.Contracts 新增中立接口 ITasksConnectionStatus（事件 + 当前状态），Tasks.Wpf 只依赖该接口，不引用 Mosaic.Sync.*，保持 build/project-boundaries.json 不变。\n2. Desktop 新增 SyncConnectionStatusSource 实现：包装 IAuthApi 与 ISyncApi；仅当 AuthState 为 SignedIn 时启用；订阅 ISyncApi.StateChanged 并调用 GetStatusAsync；把 SyncStatus.LastError 映射为 {IsDisconnected, Reason, LastSuccessAtUtc}。网络不可用/请求超时/服务器不可用映射为未连接原因；冲突、配额、令牌失效等其他错误不显示为未连接。\n3. TasksViewModel 注入可选 ITasksConnectionStatus（默认 null，兼容浮窗/测试装配）；首屏加载后拉取一次并订阅事件，更新 ConnectionBannerVisible/ConnectionBannerTitle/ConnectionBannerDetail；连接成功（LastError 为空且有 LastSuccessAtUtc）或未登录时隐藏。\n4. TasksView 顶部（标题与列表之间）新增横幅：标题「服务器未连接」，详情显示原因与最近成功时间；提供「重试」按钮调用现有同步刷新；横幅不遮挡新建/筛选，窄窗口换行不溢出；AutomationProperties 可访问。\n5. 文案进 Mosaic.Tasks.Wpf Localization zh/en；不新增设置项、不写数据库、不改变同步重试策略；本机/未登录状态不显示横幅；连接恢复后自动消失。\n6. 测试覆盖：错误码映射（network/timeout/server unavailable 显示；conflict/token 不显示）；未登录隐藏；成功状态隐藏；StateChanged 后更新；横幅可见性与重试命令。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts/ITasksConnectionStatus.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/TasksUiModule.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/en.xaml",
+        "src/Mosaic.Desktop/SyncConnectionStatusSource.cs",
+        "src/Mosaic.Desktop/BuiltInModuleCatalog.cs",
+        "build/public-api.txt",
+        "tests/Mosaic.Wpf.Tests/TasksConnectionStatusTests.cs"
+      ],
+      "readonly": [
+        "src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "src/Modules/Auth/Mosaic.Auth.Contracts/AuthContracts.cs",
+        "src/Mosaic.Shell.Wpf/ShellWindow.xaml"
+      ],
+      "deps": [
+        "WINDOWS"
+      ],
+      "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release 后 tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor 退出码 0；dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj -c Release 0 错误。",
+      "commit": "",
+      "note": "规划代理 dispatch：执行代理 sonnet（worktree .claude/worktrees/N49，分支 task/N49）。",
+      "parent": "WINDOWS"
     }
   ]
 }
