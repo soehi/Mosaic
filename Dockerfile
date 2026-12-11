@@ -33,7 +33,7 @@ COPY --from=build /app .
 # 与 server/Dockerfile 保持一致：清单、APK、资产链接同批复制，避免清单指向的 APK 不在镜像内。
 COPY deploy/release.json deploy/assetlinks.json /opt/mosaic-mobile/
 COPY deploy/mosaic-mobile-*-release.apk /opt/mosaic-mobile/
-COPY deploy/client-release.json /opt/mosaic-client/
+COPY deploy/client-release.json /opt/mosaic-client/release.json
 USER 1654:0
 
 EXPOSE 8080

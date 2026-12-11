@@ -34,7 +34,7 @@ COPY --from=build /app .
 COPY deploy/release.json deploy/assetlinks.json /opt/mosaic-mobile/
 COPY deploy/mosaic-mobile-*-release.apk /opt/mosaic-mobile/
 # 客户端更新提示清单：GET /v1/updates/latest 读取，独立于手机组件发布清单。
-COPY deploy/client-release.json /opt/mosaic-client/
+COPY deploy/client-release.json /opt/mosaic-client/release.json
 USER $APP_UID
 
 EXPOSE 8080
