@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -11,6 +12,66 @@ internal partial class TaskPeekView : UserControl
     internal event Action<TaskPeekRow>? OpenRequested;
     internal Func<TaskPeekRow, Task>? CompleteRequested;
     internal Func<Mosaic.Tasks.Contracts.TaskFilter, Task>? FilterRequested;
+    /// <summary>Raised with the raw title text; the view model trims, submits and owns the busy state.</summary>
+    internal Func<string, Task>? AddRequested;
+    private bool _addBusy;
+    private TaskPeekAddRow? _addRow;
+    private void OpenAdd(object sender, RoutedEventArgs e)
+    {
+        if (_addBusy) return;
+        CancelDrag();
+        if (_addRow is null)
+        {
+            _addRow = new TaskPeekAddRow
+            {
+                SubmitRequested = text => AddRequested?.Invoke(text) ?? Task.CompletedTask,
+                Cancelled = () => CancelAdd()
+            };
+            _addRow.SetBusy(_addBusy);
+            _addRow.ApplyLabels();
+            AddHost.Content = _addRow;
+        }
+        AddHost.Visibility = Visibility.Visible;
+        AddHost.UpdateLayout();
+        // 内容刚挂到视觉树时输入框尚未完成 Loaded，延后一个输入周期再聚焦。
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input,
+            () => { if (AddHost.Visibility == Visibility.Visible && _addRow is { } row) row.FocusInput(); });
+    }
+    /// <summary>Collapses the inline row and clears its text without touching the API.</summary>
+    internal void CloseAddRow()
+    {
+        if (_addRow is { } row)
+        {
+            row.Reset();
+            row.Visibility = Visibility.Collapsed;
+            _addRow = null;
+        }
+        AddHost.Content = null;
+        AddHost.Visibility = Visibility.Collapsed;
+    }
+    /// <summary>Cancels an open inline row; returns false when it was already collapsed.</summary>
+    internal bool CancelAdd()
+    {
+        if (AddHost.Visibility != Visibility.Visible) return false;
+        CancelDrag();
+        CloseAddRow();
+        AddOpen.Focus();
+        return true;
+    }
+    internal void SetAddBusy(bool busy)
+    {
+        _addBusy = busy;
+        _addRow?.SetBusy(busy);
+        ApplyAddLabels();
+    }
+    /// <summary>Re-applies composed labels after a language change or a busy-state transition.</summary>
+    internal void ApplyAddLabels()
+    {
+        var add = TaskLocalization.Localize("Tasks.Peek.Add", "添加任务");
+        AddOpen.ToolTip = add;
+        AutomationProperties.SetName(AddOpen, add);
+        _addRow?.ApplyLabels();
+    }
     private async void CompleteTask(object sender, RoutedEventArgs e)
     {
         e.Handled = true;

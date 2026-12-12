@@ -112,6 +112,13 @@
     <sys:String x:Key="Tasks.Peek.Processing">Processing…</sys:String>
     <sys:String x:Key="Tasks.Peek.CompletionFailed">Could not change task status. Try again.</sys:String>
     <sys:String x:Key="Tasks.Peek.DismissFeedback">Dismiss message</sys:String>
+    <sys:String x:Key="Tasks.Peek.Add">Add task</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddPlaceholder">New task title</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddSubmit">Add</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddCancel">Cancel</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddBusy">Adding task…</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddSuccess">Task added</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddFailed">Could not add the task. Try again.</sys:String>
     <sys:String x:Key="Settings.Setting.FloatingNotesEditing">Allow editing floating window details</sys:String>
     <sys:String x:Key="Settings.Setting.FloatingNotesEditing.Description">Edit task notes in a floating window and sync them to the task list when saved.</sys:String>
     <sys:String x:Key="Tasks.Floating.Notes.Label">Task notes</sys:String>

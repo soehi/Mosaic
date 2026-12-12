@@ -123,7 +123,50 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
     public event EventHandler? InteractionChanged;
     public event EventHandler? DismissRequested;
     public event EventHandler<string>? FilterChanged;
-    public bool CancelInteraction() => _view.CancelDrag();
+    public bool CancelInteraction() => _view.CancelDrag() || _view.CancelAdd();
+    private bool _addBusy;
+    private Guid? _newTaskId;
+    private async Task AddTaskAsync(string text)
+    {
+        var title = text.Trim();
+        if (_closed || _addBusy || title.Length == 0) return;
+        _addBusy = true;
+        _view.SetAddBusy(true);
+        _view.OperationFeedback.Visibility = Visibility.Collapsed;
+        try
+        {
+            var result = await _dependencies.Api.CreateAsync(new CreateTaskRequest(title, "", false), _lifetime.Token);
+            if (_closed) return;
+            if (!result.IsSuccess)
+            {
+                // 失败时保留输入与展开状态，用户可修正后直接重试。
+                ShowOperationMessage(TaskErrorLocalizer.Localize(result.Error!));
+                return;
+            }
+            _view.CloseAddRow();
+            // 已完成筛选下新建的任务不可见，切到全部；其余筛选保持不变。
+            if (_selectedFilter == TaskFilter.Completed)
+            {
+                _selectedFilter = TaskFilter.All;
+                FilterChanged?.Invoke(this, TaskFilter.All.ToString());
+            }
+            _newTaskId = result.Value.Id;
+            ShowOperationMessage(TaskLocalization.Localize("Tasks.Peek.AddSuccess", "已添加任务"));
+            await InitializeAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            _dependencies.Diagnostics.Report(Guid.NewGuid().ToString("N"), exception);
+            if (!_closed)
+                ShowOperationMessage(TaskLocalization.Localize("Tasks.Peek.AddFailed", "无法添加任务，请重试。"));
+        }
+        finally
+        {
+            _addBusy = false;
+            if (!_closed) _view.SetAddBusy(false);
+        }
+    }
     private readonly IDisposable? _changes;
     private async Task<bool> DetachAsync(TaskPeekRow row, FloatingPlacementHint? hint, CancellationToken cancellationToken)
     {
@@ -286,6 +329,7 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
         _selectedFilter = Enum.Parse<TaskFilter>(options.Filter);
         _view.CompleteRequested = CompleteAsync;
         _view.FilterRequested = SelectFilterAsync;
+        _view.AddRequested = AddTaskAsync;
         _view.DismissFeedback.Click += DismissFeedback;
         _view.Retry.Click += Retry;
         _view.OpenRequested += OpenDetails;
@@ -383,6 +427,7 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
             AutomationProperties.SetName(button, (string)button.Content);
         }
         _view.SelectFilter(_selectedFilter);
+        _view.ApplyAddLabels();
         _view.Summary.Text = _loading || _failed ? TaskLocalization.Localize("Tasks.Peek.Snapshot", "当前任务快照")
             : TaskLocalization.Format("Tasks.Peek.Count", "共 {0} 项 · {1} 项未完成", _totalCount, _openCount);
         _view.Feedback.Text = _loading ? TaskLocalization.Localize("Tasks.Loading", "正在读取任务…")
@@ -408,6 +453,14 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
         {
             _focusId = null; _focusName = null;
             if (!_closed && _selectedId is null) RestoreFocus(id, focusedName);
+        }
+        // 新建成功后的重载：按 Create 返回的 Id 聚焦新行；行不存在时保持当前焦点不动。
+        if (!_loading && !_failed && _newTaskId is { } newId)
+        {
+            _newTaskId = null;
+            if (!_closed && _selectedId is null && _rowsById.TryGetValue(newId, out var target) &&
+                _view.Rows.ItemContainerGenerator.ContainerFromItem(target) is DependencyObject container)
+                Buttons(container).FirstOrDefault(button => button.Name == "TaskCard" && button.IsEnabled && button.IsVisible)?.Focus();
         }
         LayoutInvalidated?.Invoke(this, EventArgs.Empty);
     }
@@ -517,7 +570,8 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
             InteractionChanged?.Invoke(this, EventArgs.Empty);
         }
     }
-    private void ShowOperationError(string text)
+    private void ShowOperationError(string text) => ShowOperationMessage(text);
+    private void ShowOperationMessage(string text)
     {
         CancelFeedback();
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -551,7 +605,7 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
         _view.CancelDrag(); _changes?.Dispose(); CancelFeedback();
         _view.DismissFeedback.Click -= DismissFeedback; _view.DragChanged -= DragChanged;
         _view.CanDetach = null;
-        _view.CompleteRequested = null; _view.FilterRequested = null;
+        _view.CompleteRequested = null; _view.FilterRequested = null; _view.AddRequested = null;
         _view.DetachRequested = null; _view.Detached -= DragDetached;
         _view.PreviewRequested = null; _view.PreviewMoved = null; _view.PreviewEnded = null;
         _view.OpenRequested -= OpenDetails; _lifetime.Cancel();

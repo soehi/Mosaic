@@ -2884,7 +2884,9 @@
         "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml",
         "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/en.xaml",
         "tests/Mosaic.Wpf.Tests/PresenceTests.cs",
-        "tests/Mosaic.Wpf.Tests/TaskPeekAddTests.cs"
+        "tests/Mosaic.Wpf.Tests/TaskPeekAddTests.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekAddRow.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekAddRow.xaml.cs"
       ],
       "readonly": [
         "src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskRequests.cs",

@@ -112,6 +112,13 @@
     <sys:String x:Key="Tasks.Peek.Processing">处理中…</sys:String>
     <sys:String x:Key="Tasks.Peek.CompletionFailed">无法更改任务状态，请重试。</sys:String>
     <sys:String x:Key="Tasks.Peek.DismissFeedback">关闭提示</sys:String>
+    <sys:String x:Key="Tasks.Peek.Add">添加任务</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddPlaceholder">新任务标题</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddSubmit">添加</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddCancel">取消</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddBusy">正在添加任务…</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddSuccess">已添加任务</sys:String>
+    <sys:String x:Key="Tasks.Peek.AddFailed">无法添加任务，请重试。</sys:String>
     <sys:String x:Key="Settings.Setting.FloatingNotesEditing">允许编辑浮窗详细内容</sys:String>
     <sys:String x:Key="Settings.Setting.FloatingNotesEditing.Description">开启后可在浮窗编辑任务备注，保存后同步到任务列表。</sys:String>
     <sys:String x:Key="Tasks.Floating.Notes.Label">任务备注</sys:String>
