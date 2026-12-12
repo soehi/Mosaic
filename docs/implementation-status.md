@@ -1,5 +1,35 @@
 # Mosaic：实施与验证记录
 
+## 任务速览添加任务与 Android 编辑保存优化（N50/N51，2026-12-12）
+
+### 根因位置
+
+- 速览添加：基准 `20d22b0` 的 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml` 头部只有筛选控件，没有添加入口；`TaskPeekViewFactory.cs` 的会话只实现列表/详情/完成/筛选，缺少 `CreateAsync` 路径。
+- 手机编辑提示：`TaskDetailViewModel.kt:131` 的 `edit()` 直接走 `mutate`，成功后复用 `afterLocalWrite`，会显示「已保存在本机」等通用提示；没有原值比较，未改动也会提交。`SettingsScreen.kt:443` 仍显示版本行。
+- 复核发现的 409 缺口：`Outbox.kt:114-115` 把 409 记为 `CONFLICT`，`SyncEngine.kt:94-108` 仍返回 `Success`；编辑队列只在非 Success 时提示，导致编辑冲突静默。
+
+### 改动位置
+
+- 速览添加（N50）：
+  - `TaskPeekView.xaml:77-79,91`：头部「+」（`AutomationId=PeekAdd`）、`AddHost` 挂载点。
+  - `TaskPeekView.xaml.cs:19-39,41-60,68-74`：展开/收起/取消、自动聚焦、标签与可访问名刷新。
+  - 新增 `TaskPeekAddRow.xaml/.cs`：单行输入、添加/取消、Enter/Esc、trim 空标题禁用、忙碌态。
+  - `TaskPeekViewFactory.cs:129-168,332,573-584,608`：`AddTaskAsync` 调用 `CreateAsync(new CreateTaskRequest(title.Trim(), "", false))`，成功切 All、重载、按新 Id 聚焦并反馈「已添加任务」；失败保留输入并提示；`CancelInteraction` 优先取消添加行。
+  - `Localization/zh.xaml`、`en.xaml`：7 个 `Tasks.Peek.Add*` 键。
+- 手机编辑保存（N51）：
+  - `TaskDetailViewModel.kt:97-194,230-246,285,423-428`：`TaskEditQueue`、`TaskEditCoordinator`、`syncFeedbackMessage`；保存前比较 trim 后的标题/备注，无改动直接返回；有改动乐观呈现后落库；本地失败回滚，服务端失败/`SyncOutcome` 非 Success/409 冲突提示，成功且无冲突静默。
+  - `OptimisticTaskState.kt:104-155`：`TaskEdit`/`OptimisticEdits` 内存乐观层，Room 值确认后清除。
+  - `TaskDetailScreen.kt:147-154`：保存前用 trim 后的实际提交值重置草稿，再退出编辑态。
+  - `SettingsScreen.kt`、`SettingsViewModel.kt`、`values/strings.xml`、`values-zh/strings.xml`：移除版本行与 `settings_version`；`BuildConfig.VERSION_NAME` 保留给更新检查/设备标识。
+- 测试：`tests/Mosaic.Wpf.Tests/TaskPeekAddTests.cs`（6 项）、`mobile-android/app/src/test/.../TaskDetailEditOptimisticTest.kt`（13 项）、`.../settings/SettingsVersionTest.kt`（2 项）。
+
+### 验收命令与结果
+
+- 桌面：`Mosaic.Wpf.Tests.exe -noColor` → **277/277 通过**（合并后复跑 0 skipped）；Desktop Release 构建 0 警告 0 错误；Architecture 5/5。
+- Android：`cd mobile-android && ./gradlew --no-daemon --rerun-tasks :core:testDebugUnitTest :app:testDebugUnitTest` → core **92/92**、app **64/64**。
+- 变异检验（已还原）：N50 去掉空标题守卫 → 用例红；失败分支收起 → 用例红。N51 去掉无改动比较 → 用例红；同步失败回滚 → 用例红；成功也提示 → 用例红；删除 409 冲突检查 → 冲突用例红；成功也弹消息 → 静默用例红。
+- 发布校验：`verify_client_release.py` → 桌面 0.19.35 / Android 0.5.3 (31)；`release_content_verify.py` → 0.19.35、91 条索引。
+
 ## Android 内联编辑/乐观状态与桌面未连接提示（N48/N49，2026-12-11）
 
 ### 根因位置
