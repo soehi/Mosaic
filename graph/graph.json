@@ -2907,7 +2907,7 @@
       "id": "N51",
       "title": "手机端编辑保存去重与乐观提交",
       "type": "task",
-      "status": "check",
+      "status": "done",
       "goal": "Android 详情页完成编辑时先比对原值，无改动直接退出且不提交、不提示；有改动先用乐观 UI 呈现再落库同步，只有提交失败才提示；同时移除设置页版本显示。",
       "contract": "1. 保存编辑（内联「保存」或 IME Done）先比较：title.trim() 与 notes 是否同时等于当前 TaskEntity 的 Title/Notes。完全相同 → 只退出编辑态并清草稿；不调用 TaskWriter.edit、不触发同步、不产生任何 Snackbar/提示。\n2. 有改动 → 立即用乐观 UI 呈现新标题/备注（详情内容与状态区同步），退出编辑态；随后调用 cache.writer.edit。乐观层只存内存 map（taskKey→title/notes），Room Flow 到达相同值后清除，不闪回；taskKey 切换/任务删除/归档时清理。\n3. 本地写入失败（异常或返回 false）→ 回滚到原值并提示 ErrorMessages；服务端同步失败（SyncOutcome 非 Success，含离线/超时/冲突/令牌）→ 保留本地已保存的编辑并提示现有失败原因，不回滚；同步成功 → 完全静默，不显示「已保存在本机」等成功提示。\n4. 编辑保存路径不得复用现有 mutate/afterLocalWrite 的通用成功/暂时不可达提示；只保留失败提示。附件、完成状态、归档、删除的现有提示行为不变。\n5. 移除手机版设置页「关于」中的版本行：删除 SettingsScreen.kt:443 的 AboutRow(settings_version) 与 SettingsViewModel.versionName；strings.xml/values-zh 删除 settings_version（若无其他引用）。保留 BuildConfig.VERSION_NAME 用于更新检查、设备标识与 User-Agent。\n6. 不改 TaskWriter 命令/outbox/协议/schema；不改更新检查功能；不改 TasksViewModel。\n7. 测试：无改动不调用 writer/sync 且无消息；有改动提交 trim 后的 title/notes；乐观值立即出现；本地失败回滚并提示；同步失败保留本地并提示；同步成功无消息；重复保存只提交一次；版本行不存在。",
       "files": [
@@ -2931,8 +2931,8 @@
         "ANDROID"
       ],
       "accept": "cd mobile-android && ./gradlew --no-daemon --rerun-tasks :core:testDebugUnitTest :app:testDebugUnitTest 退出码 0，新增测试全部通过。",
-      "commit": "",
-      "note": "执行完成 commit d1325d2；新增 10 项测试通过。转独立复核。",
+      "commit": "6cd5210",
+      "note": "复核通过；commit 6cd5210。",
       "parent": "ANDROID"
     }
   ]
