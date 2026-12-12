@@ -22,6 +22,14 @@
 - 变异检验（已还原）：把 `PresenceSettings.cs` 默认改回 `Reside` 后 `Settings_register_28_rows_project_6_normal_validate_save_and_revoke` 失败（`PresenceTests.cs:629` 的默认值断言）；恢复 `Exit` 后通过。
 - 实机：在本机 0.19.35 配置中写入 `desktop.closeBehavior="Exit"` 后启动，对主窗口发送 `WM_CLOSE`，进程 1 秒内退出；删除该行后点 X 走驻留分支（窗口隐藏、进程与边缘入口保留），与默认值改动一致。
 
+### 发布（2026-12-12）
+
+- 桌面 0.19.36：`artifacts/installer/0.19.36/Mosaic-0.19.36-win-x64.msi`，SHA-256 `64035263…55c1b`，52,726,079 字节；静默安装后 `DisplayVersion=0.19.36`，`ProductVersion=0.19.36+33f3b939…`；启动 8 秒存活，`CloseMainWindow` 后 1 秒内退出、退出码 0。
+- Android 0.5.4（versionCode 32）：`deploy/mosaic-mobile-0.5.4-release.apk`，SHA-256 `39002c24…11415`，17,839,739 字节，签名证书 `33486efa…b3dd601`（v2/v3 通过）。
+- Git：`4a9d729` 功能提交、`2326689` 图状态提交，tag `v0.19.36`；GitHub Release `https://github.com/soehi/Mosaic/releases/tag/v0.19.36`（target `main`，附 MSI）。
+- Coolify 部署 `dfdoewynelwkcvfewyw9gepo` 完成（2026-12-12T11:11:30Z）；线上 `GET /v1/updates/latest` 返回 `{"desktop":{"version":"0.19.36"},"android":{"version":"0.5.4","versionCode":32}}`；`/device/mobile.apk` 下载 SHA-256 与 `deploy/release.json` 一致。
+- 独立复核：general-purpose 代理对 N52/N53 逐条给出「过」，复核期间未修改文件；指出并已修正 `docs/desktop-presence-plan.md` 默认值与 `PresenceTests.cs` 行号引用。
+
 ### 影响与回滚
 
 - 升级后没有显式保存过 `desktop.closeBehavior` 的安装会采用 `Exit`：点 X 直接退出；曾选过“驻留后台”的用户保存了 `Reside`，行为不变。
