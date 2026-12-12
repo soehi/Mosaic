@@ -19,7 +19,7 @@
 
 - Android：`cd mobile-android && ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest --console=plain -q` → core 92、app 60，合计 152 通过、0 失败（原 64 中 4 条属于已删除的 `InlineTaskDraftTest`）。
 - 桌面：`dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` 0 警告 0 错误；`Mosaic.Wpf.Tests.exe -noColor` → **277/277 通过**。
-- 变异检验（已还原）：把 `PresenceSettings.cs` 默认改回 `Reside` 后 `Settings_register_28_rows_project_6_normal_validate_save_and_revoke` 失败（`PresenceTests.cs:666`）；恢复 `Exit` 后通过。
+- 变异检验（已还原）：把 `PresenceSettings.cs` 默认改回 `Reside` 后 `Settings_register_28_rows_project_6_normal_validate_save_and_revoke` 失败（`PresenceTests.cs:629` 的默认值断言）；恢复 `Exit` 后通过。
 - 实机：在本机 0.19.35 配置中写入 `desktop.closeBehavior="Exit"` 后启动，对主窗口发送 `WM_CLOSE`，进程 1 秒内退出；删除该行后点 X 走驻留分支（窗口隐藏、进程与边缘入口保留），与默认值改动一致。
 
 ### 影响与回滚

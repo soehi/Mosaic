@@ -285,7 +285,7 @@ ITasksApi.ListAsync(new TaskQuery(filter, sortOrder), cancellationToken)
 
 | ID | 建议默认 | 范围/枚举 | 类别 | 归属与生效 |
 | --- | --- | --- | --- | --- |
-| `desktop.closeBehavior` | `Reside` | Reside / Exit | Normal | Presence；下一次关闭时 |
+| `desktop.closeBehavior` | `Exit`（0.19.36 起；此前为 Reside） | Reside / Exit | Normal | Presence；下一次关闭时 |
 | `desktop.edge.activation` | `SingleClick` | Hover / SingleClick / DoubleClick | Normal | Presence；保存后立即更新事件接线 |
 | `desktop.popup.filter` | `All` | All / Open / Completed | Normal | Presence；下一次查询/已打开弹窗刷新 |
 | `desktop.edge.monitor` | `Primary` | Primary / LastMainWindow | Advanced | Presence；重新定位 |
