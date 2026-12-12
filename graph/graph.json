@@ -2869,6 +2869,37 @@
       "commit": "45ff9c0",
       "note": "复核通过；commit 45ff9c0。",
       "parent": "WINDOWS"
+    },
+    {
+      "id": "N50",
+      "title": "任务速览添加任务",
+      "type": "task",
+      "status": "doing",
+      "goal": "Windows 任务速览弹窗内新增可展开的快速添加行，输入标题即可创建任务并刷新列表；失败保留输入并提示，不离开速览。",
+      "contract": "1. 任务速览列表页头部新增「+」按钮（AutomationId=PeekAdd，文案/提示「添加任务」），只在列表页可见，详情页隐藏；不改变筛选控件的现有布局与点击。\n2. 点击「+」在列表上方展开内联添加行：单行标题输入框（占位「新任务标题」）、「添加」「取消」按钮；展开后自动聚焦输入框；Enter 提交，Esc 取消；标题空白时「添加」禁用；添加行不参与拖拽/完成手势。\n3. 提交调用 ITasksApi.CreateAsync(new CreateTaskRequest(title.Trim(), \"\", false))；提交期间禁用输入与按钮并显示忙碌态；成功后清空并收起添加行、将筛选切到 All（若当前是 Completed 则切到 All，否则保持），重新加载列表并在存在时聚焦新任务行，同时显示「已添加任务」反馈；不重复创建。\n4. 失败时保留输入与添加行展开状态，显示现有 OperationFeedback 错误文案（本地化），允许再次提交；不关闭速览、不切换筛选。\n5. 取消只清空并收起，不调用 API；Esc 与点击取消等价；关闭/重新打开速览默认收起添加行。\n6. 不修改 ITasksApi、任务持久化、同步、归档/完成语义、详情页与 TasksView；不新增设置或数据库迁移；现有拖拽、右键菜单、完成按钮、筛选行为保持。\n7. 测试（tests/Mosaic.Wpf.Tests/PresenceTests.cs）覆盖：展开/取消/Esc 不调用 API；空标题禁用；Enter 提交参数（标题 trim、notes 空、IsCompleted=false）；成功后收起、切换筛选、重新加载与反馈；失败保留输入并显示错误；添加行不触发拖拽；按钮可见性与 AutomationId。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekViewFactory.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/en.xaml",
+        "tests/Mosaic.Wpf.Tests/PresenceTests.cs",
+        "tests/Mosaic.Wpf.Tests/TaskPeekAddTests.cs"
+      ],
+      "readonly": [
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskRequests.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskContracts.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Contracts/PresenceContracts.cs"
+      ],
+      "deps": [
+        "WINDOWS"
+      ],
+      "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release 后 tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor 退出码 0，新增 PresenceTests 用例全部通过。",
+      "commit": "",
+      "note": "规划代理 dispatch：执行代理 sonnet（worktree .claude/worktrees/N50，分支 task/N50）。",
+      "parent": "WINDOWS"
     }
   ]
 }
