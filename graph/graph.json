@@ -2874,7 +2874,7 @@
       "id": "N50",
       "title": "任务速览添加任务",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "Windows 任务速览弹窗内新增可展开的快速添加行，输入标题即可创建任务并刷新列表；失败保留输入并提示，不离开速览。",
       "contract": "1. 任务速览列表页头部新增「+」按钮（AutomationId=PeekAdd，文案/提示「添加任务」），只在列表页可见，详情页隐藏；不改变筛选控件的现有布局与点击。\n2. 点击「+」在列表上方展开内联添加行：单行标题输入框（占位「新任务标题」）、「添加」「取消」按钮；展开后自动聚焦输入框；Enter 提交，Esc 取消；标题空白时「添加」禁用；添加行不参与拖拽/完成手势。\n3. 提交调用 ITasksApi.CreateAsync(new CreateTaskRequest(title.Trim(), \"\", false))；提交期间禁用输入与按钮并显示忙碌态；成功后清空并收起添加行、将筛选切到 All（若当前是 Completed 则切到 All，否则保持），重新加载列表并在存在时聚焦新任务行，同时显示「已添加任务」反馈；不重复创建。\n4. 失败时保留输入与添加行展开状态，显示现有 OperationFeedback 错误文案（本地化），允许再次提交；不关闭速览、不切换筛选。\n5. 取消只清空并收起，不调用 API；Esc 与点击取消等价；关闭/重新打开速览默认收起添加行。\n6. 不修改 ITasksApi、任务持久化、同步、归档/完成语义、详情页与 TasksView；不新增设置或数据库迁移；现有拖拽、右键菜单、完成按钮、筛选行为保持。\n7. 测试（tests/Mosaic.Wpf.Tests/PresenceTests.cs）覆盖：展开/取消/Esc 不调用 API；空标题禁用；Enter 提交参数（标题 trim、notes 空、IsCompleted=false）；成功后收起、切换筛选、重新加载与反馈；失败保留输入并显示错误；添加行不触发拖拽；按钮可见性与 AutomationId。",
       "files": [
@@ -2897,15 +2897,15 @@
         "WINDOWS"
       ],
       "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release 后 tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor 退出码 0，新增 PresenceTests 用例全部通过。",
-      "commit": "",
-      "note": "规划代理 dispatch：执行代理 sonnet（worktree .claude/worktrees/N50，分支 task/N50）。",
+      "commit": "79c2212",
+      "note": "复核通过；commit 79c2212。",
       "parent": "WINDOWS"
     },
     {
       "id": "N51",
       "title": "手机端编辑保存去重与乐观提交",
       "type": "task",
-      "status": "doing",
+      "status": "check",
       "goal": "Android 详情页完成编辑时先比对原值，无改动直接退出且不提交、不提示；有改动先用乐观 UI 呈现再落库同步，只有提交失败才提示；同时移除设置页版本显示。",
       "contract": "1. 保存编辑（内联「保存」或 IME Done）先比较：title.trim() 与 notes 是否同时等于当前 TaskEntity 的 Title/Notes。完全相同 → 只退出编辑态并清草稿；不调用 TaskWriter.edit、不触发同步、不产生任何 Snackbar/提示。\n2. 有改动 → 立即用乐观 UI 呈现新标题/备注（详情内容与状态区同步），退出编辑态；随后调用 cache.writer.edit。乐观层只存内存 map（taskKey→title/notes），Room Flow 到达相同值后清除，不闪回；taskKey 切换/任务删除/归档时清理。\n3. 本地写入失败（异常或返回 false）→ 回滚到原值并提示 ErrorMessages；服务端同步失败（SyncOutcome 非 Success，含离线/超时/冲突/令牌）→ 保留本地已保存的编辑并提示现有失败原因，不回滚；同步成功 → 完全静默，不显示「已保存在本机」等成功提示。\n4. 编辑保存路径不得复用现有 mutate/afterLocalWrite 的通用成功/暂时不可达提示；只保留失败提示。附件、完成状态、归档、删除的现有提示行为不变。\n5. 移除手机版设置页「关于」中的版本行：删除 SettingsScreen.kt:443 的 AboutRow(settings_version) 与 SettingsViewModel.versionName；strings.xml/values-zh 删除 settings_version（若无其他引用）。保留 BuildConfig.VERSION_NAME 用于更新检查、设备标识与 User-Agent。\n6. 不改 TaskWriter 命令/outbox/协议/schema；不改更新检查功能；不改 TasksViewModel。\n7. 测试：无改动不调用 writer/sync 且无消息；有改动提交 trim 后的 title/notes；乐观值立即出现；本地失败回滚并提示；同步失败保留本地并提示；同步成功无消息；重复保存只提交一次；版本行不存在。",
       "files": [
@@ -2930,7 +2930,7 @@
       ],
       "accept": "cd mobile-android && ./gradlew --no-daemon --rerun-tasks :core:testDebugUnitTest :app:testDebugUnitTest 退出码 0，新增测试全部通过。",
       "commit": "",
-      "note": "规划代理 dispatch：执行代理 sonnet（worktree .claude/worktrees/N51，分支 task/N51）。",
+      "note": "执行完成 commit d1325d2；新增 10 项测试通过。转独立复核。",
       "parent": "ANDROID"
     }
   ]
