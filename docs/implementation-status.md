@@ -29,6 +29,7 @@
 - Android：`cd mobile-android && ./gradlew --no-daemon --rerun-tasks :core:testDebugUnitTest :app:testDebugUnitTest` → core **92/92**、app **64/64**。
 - 变异检验（已还原）：N50 去掉空标题守卫 → 用例红；失败分支收起 → 用例红。N51 去掉无改动比较 → 用例红；同步失败回滚 → 用例红；成功也提示 → 用例红；删除 409 冲突检查 → 冲突用例红；成功也弹消息 → 静默用例红。
 - 发布校验：`verify_client_release.py` → 桌面 0.19.35 / Android 0.5.3 (31)；`release_content_verify.py` → 0.19.35、91 条索引。
+- 发布：桌面 0.19.35（tag `v0.19.35`；MSI SHA-256 `709134d5…68203`，静默安装后 `DisplayVersion=0.19.35`、`ProductVersion=0.19.35+c3896ad`，启动 8 秒存活）；Android 0.5.3（versionCode 31，`deploy/mosaic-mobile-0.5.3-release.apk`，SHA-256 `6e2a21a9…bb8ca`，签名证书 `33486e…`）。
 
 ## Android 内联编辑/乐观状态与桌面未连接提示（N48/N49，2026-12-11）
 

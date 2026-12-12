@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.34",
+  "currentReleaseId": "mosaic-0.19.35",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1455,6 +1455,22 @@
         "修复服务端镜像更新清单路径导致 /v1/updates/latest 恒返回 404。"
       ],
       "contentSha256": "4BFD12495F1D6F082F4D896FBF28FC4C255FFEF1E31A10C53C58CFF21461E274"
+    },
+    {
+      "releaseId": "mosaic-0.19.35",
+      "version": "0.19.35",
+      "releasedOn": "2026-12-12",
+      "previousReleaseId": "mosaic-0.19.34",
+      "added": [
+        "Windows 任务速览弹窗新增快速添加：头部「+」展开单行输入，Enter/添加创建，成功后切到全部并聚焦新任务，失败保留输入并提示。"
+      ],
+      "improved": [
+        "Android 编辑保存先比较标题与备注：无改动直接退出，不写库、不同步、不提示。",
+        "Android 编辑保存改为乐观 UI：有改动立即呈现，本地失败回滚提示，服务端失败或冲突保留本地并提示，成功静默。",
+        "Android 设置页移除版本号显示，更新检查与设备标识仍使用安装包版本。"
+      ],
+      "fixed": [],
+      "contentSha256": "9DE5C1F1811204C2ABCD830565F746DA1CC0AC20E09AD08B458404E308735BD9"
     }
   ]
 }
