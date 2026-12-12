@@ -440,7 +440,6 @@ fun SettingsScreen(factory: MosaicViewModelFactory) {
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        AboutRow(stringResource(R.string.settings_version), viewModel.versionName)
                         AboutRow(stringResource(R.string.settings_protocol), "v2")
                         AboutRow(
                             stringResource(R.string.settings_server),

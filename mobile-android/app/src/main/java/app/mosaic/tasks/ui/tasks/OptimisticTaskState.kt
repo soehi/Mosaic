@@ -100,6 +100,61 @@ internal class OptimisticCompletions {
     }
 }
 
+/** 详情页标题/备注的乐观投影值；标题已按保存规则 trim。 */
+internal data class TaskEdit(val title: String, val notes: String)
+
+/**
+ * 内联编辑的内存乐观层（taskKey → [TaskEdit]）。
+ *
+ * 保存时先登记意图，详情内容立即显示新值；本地写入成功后不主动移除，
+ * 等 Room Flow 给出相同值后由 [confirm] 清除，避免闪回旧实体。
+ * 写入失败由 [fail] 回滚；任务删除/归档或 taskKey 变化时由 [clear] 清理。
+ */
+internal class OptimisticEdits {
+    data class Token(val taskKey: String, val sequence: Long, val edit: TaskEdit)
+
+    private val _values = MutableStateFlow<Map<String, TaskEdit>>(emptyMap())
+    val values: StateFlow<Map<String, TaskEdit>> = _values.asStateFlow()
+
+    private val latestSequence = mutableMapOf<String, Long>()
+    private var nextSequence = 0L
+
+    fun begin(taskKey: String, title: String, notes: String): Token {
+        val token = Token(taskKey, ++nextSequence, TaskEdit(title, notes))
+        latestSequence[taskKey] = token.sequence
+        _values.update { it + (taskKey to token.edit) }
+        return token
+    }
+
+    fun isLatest(token: Token): Boolean = latestSequence[token.taskKey] == token.sequence
+
+    /** 写入失败：仅当该意图仍是最新时回滚，已被后续保存取代的失败直接忽略。 */
+    fun fail(token: Token): Boolean {
+        if (!isLatest(token)) return false
+        clear(token.taskKey)
+        return true
+    }
+
+    /** Room 已给出权威值：与乐观值一致时才移除，落库前的旧值不会引起闪回。 */
+    fun confirm(taskKey: String, title: String, notes: String) {
+        if (_values.value[taskKey] != TaskEdit(title, notes)) return
+        clear(taskKey)
+    }
+
+    fun clear(taskKey: String) {
+        latestSequence.remove(taskKey)
+        if (taskKey in _values.value) {
+            _values.update { it - taskKey }
+        }
+    }
+}
+
+/** 详情页投影：标题与备注用乐观值，成功后由 Room 实体接管。 */
+internal fun TaskEntity.withOptimisticEdit(edit: TaskEdit?): TaskEntity {
+    if (edit == null || (edit.title == title && edit.notes == notes)) return this
+    return copy(title = edit.title, notes = edit.notes)
+}
+
 /** 详情页投影：完成时间随乐观状态同步，成功后由 Room 实体接管。 */
 internal fun TaskEntity.withOptimisticCompletion(completed: Boolean?): TaskEntity {
     if (completed == null || completed == isCompleted) return this

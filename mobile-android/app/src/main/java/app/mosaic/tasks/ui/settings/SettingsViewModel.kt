@@ -39,7 +39,6 @@ class SettingsViewModel(
     private val _message = MutableStateFlow<UiMessage?>(null)
     val message: StateFlow<UiMessage?> = _message
 
-    val versionName: String = BuildConfig.VERSION_NAME
     val serverUrl: String = cache.account.serverUrl
 
     /** 规范化后等于内置正式地址：设置页显示「默认服务器」而不是域名。 */

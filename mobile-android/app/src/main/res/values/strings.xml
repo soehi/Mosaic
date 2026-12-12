@@ -252,7 +252,6 @@
     <string name="settings_clear_partial">Local data cleared, but these downloaded files could not be deleted: %1$s</string>
     <string name="settings_clear_rebootstrap_failed">Local data cleared, but the refresh failed: %1$s</string>
     <string name="settings_about">About</string>
-    <string name="settings_version">Version</string>
     <string name="settings_protocol">Sync protocol</string>
     <string name="settings_server">Server</string>
     <string name="settings_m1_note">Preview client: task reads/writes, attachments and offline sync are available. Widget actions and signed releases come in later milestones.</string>

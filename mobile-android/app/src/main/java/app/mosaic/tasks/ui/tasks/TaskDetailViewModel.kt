@@ -73,6 +73,126 @@ internal class TaskCompletionQueue(
     }
 }
 
+/** 内联编辑写入的最小依赖；测试可注入 fake，生产实现落到 [app.mosaic.tasks.core.data.TaskWriter]。 */
+internal fun interface TaskEditWriter {
+    suspend fun edit(taskKey: String, title: String, notes: String): Boolean
+}
+
+/** 编辑保存后的同步端口；返回 null 表示本机/未登录模式，未尝试同步。 */
+internal fun interface TaskEditSyncer {
+    suspend fun sync(): SyncOutcome?
+}
+
+/** 本地写入返回 false（没有可应用的变更）时用于生成提示。 */
+internal class TaskEditNotAppliedException : IllegalStateException("task edit was not applied")
+
+/**
+ * 详情编辑保存流水线：与原值相同则整笔跳过；有改动先登记乐观值再落库。
+ *
+ * 与完成状态的 [TaskCompletionQueue] 不同，编辑保存成功不产生任何提示：
+ * 只有本地写入失败（异常或 false）才回滚并提示；服务端同步失败保留本地已保存值，
+ * 只提示现有失败原因。重复保存（含 Room 尚未确认时再次保存）由当前投影比对拦住，
+ * 只提交一次。
+ */
+internal class TaskEditQueue(
+    private val tracker: OptimisticEdits,
+    private val currentEdit: () -> TaskEdit?,
+    private val writer: TaskEditWriter,
+    private val syncer: TaskEditSyncer,
+    private val onApplied: suspend () -> Unit,
+    private val onLocalFailure: (Throwable) -> Unit,
+    private val onSyncOutcome: suspend (SyncOutcome) -> Unit,
+    private val scope: CoroutineScope,
+) {
+    private val gate = Mutex()
+
+    fun submit(taskKey: String, title: String, notes: String) {
+        // 与 TaskMutations 一致：标题与备注都按 trim 后的值比较和落库。
+        val cleanTitle = title.trim()
+        val cleanNotes = notes.trim()
+        if (cleanTitle.isEmpty()) return
+        // 乐观值优先：Room 尚未确认的第一次保存在这里拦住重复提交。
+        val current = tracker.values.value[taskKey] ?: currentEdit()
+        if (current != null && current.title == cleanTitle && current.notes == cleanNotes) return
+
+        val token = tracker.begin(taskKey, cleanTitle, cleanNotes)
+        scope.launch {
+            var applied = false
+            gate.withLock {
+                if (!tracker.isLatest(token)) return@withLock
+                applied = try {
+                    writer.edit(taskKey, cleanTitle, cleanNotes)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    if (tracker.fail(token)) onLocalFailure(error)
+                    return@withLock
+                }
+                if (!applied && tracker.fail(token)) {
+                    onLocalFailure(TaskEditNotAppliedException())
+                }
+            }
+            if (!applied) return@launch
+            onApplied()
+            val outcome = try {
+                syncer.sync()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                // 同步本身抛错也属于同步失败：本地已保存，只提示原因。
+                onLocalFailure(error)
+                return@launch
+            } ?: return@launch
+            // 成功也回调：SyncEngine 把 409 记进 outbox 后仍返回 Success，需由调用方查冲突。
+            onSyncOutcome(outcome)
+        }
+    }
+}
+
+/**
+ * 编辑保存的 ViewModel 级协调器：持有乐观层与消息出口，便于在 JVM 上覆盖
+ * 「成功静默 / 409 冲突提示 / 同步失败保留并提示 / 本地失败回滚提示」。
+ * 生产由 [TaskDetailViewModel] 使用，测试注入 fake writer、同步结果与冲突谓词。
+ */
+internal class TaskEditCoordinator(
+    private val taskKey: String,
+    private val tracker: OptimisticEdits,
+    currentEdit: () -> TaskEdit?,
+    writer: TaskEditWriter,
+    syncer: TaskEditSyncer,
+    private val hasConflict: suspend () -> Boolean,
+    onApplied: suspend () -> Unit,
+    private val message: MutableStateFlow<UiMessage?>,
+    scope: CoroutineScope,
+) {
+    private val queue = TaskEditQueue(
+        tracker = tracker,
+        currentEdit = currentEdit,
+        writer = writer,
+        syncer = syncer,
+        onApplied = onApplied,
+        onLocalFailure = { message.value = ErrorMessages.of(it) },
+        onSyncOutcome = { outcome ->
+            syncFeedbackMessage(outcome, hasConflict())?.let { message.value = it }
+        },
+        scope = scope,
+    )
+
+    fun submit(title: String, notes: String) = queue.submit(taskKey, title, notes)
+}
+
+/** 同步结果文案：冲突优先；成功且无冲突为 null（编辑保存成功后完全静默）。 */
+internal suspend fun syncFeedbackMessage(outcome: SyncOutcome, hasConflict: Boolean): UiMessage? {
+    if (hasConflict) return UiMessage.code(R.string.sync_conflict_kept_local)
+    return when {
+        outcome is SyncOutcome.Success -> null
+        outcome == SyncOutcome.AuthRequired -> UiMessage.code(R.string.sync_auth_kept_local)
+        ErrorMessages.isTransient(outcome) -> UiMessage.code(R.string.sync_saved_local)
+        outcome is SyncOutcome.Failed -> UiMessage.detail(R.string.sync_failed_kept_local, outcome.code)
+        else -> null
+    }
+}
+
 /** 附件上传/下载的内存态（上传为全局单次，下载按附件 id 记录）。 */
 data class AttachmentBusy(
     val uploading: Boolean = false,
@@ -90,6 +210,9 @@ class TaskDetailViewModel(
     /** 本机（离线）账户：不显示附件上传入口，附件区只读；变更只落本地库。 */
     val isLocal: Boolean = cache.account.isLocal
 
+    private val _message = MutableStateFlow<UiMessage?>(null)
+    val message: StateFlow<UiMessage?> = _message.asStateFlow()
+
     /** 完成状态的乐观层；Room Flow 到达相同值后自动移除，成功时不闪回旧实体。 */
     private val optimisticCompleted = OptimisticCompletions()
 
@@ -101,25 +224,56 @@ class TaskDetailViewModel(
         scope = viewModelScope,
     )
 
+    /** 标题/备注的乐观层；Room Flow 到达相同值后移除，保存成功不提示。 */
+    private val optimisticEdits = OptimisticEdits()
+
+    private val editWrites = TaskEditCoordinator(
+        taskKey = taskKey,
+        tracker = optimisticEdits,
+        // 优先使用详情投影（含尚未确认的乐观值），无投影时取当前实体。
+        currentEdit = { task.value?.let { TaskEdit(it.title, it.notes) } },
+        writer = TaskEditWriter { key, title, notes -> cache.writer.edit(key, title, notes) },
+        syncer = TaskEditSyncer {
+            if (container.session.state.value !is SessionState.Active) return@TaskEditSyncer null
+            try {
+                cache.syncRunner.run()
+            } finally {
+                container.refreshTaskWidget()
+            }
+        },
+        hasConflict = ::taskHasConflict,
+        onApplied = { container.refreshTaskWidget() },
+        message = _message,
+        scope = viewModelScope,
+    )
+
     val task: StateFlow<TaskEntity?> = combine(
         cache.repository.observeTask(taskKey),
         optimisticCompleted.values,
-    ) { entity, overlay ->
-        entity?.withOptimisticCompletion(overlay[taskKey])
+        optimisticEdits.values,
+    ) { entity, completions, edits ->
+        entity
+            ?.withOptimisticCompletion(completions[taskKey])
+            ?.withOptimisticEdit(edits[taskKey])
     }
         .onEach { _loaded.value = true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     init {
-        // Room 是完成状态的权威来源：旧值不清乐观层，写入落库后的相同值才清除。
+        // Room 是完成状态与编辑内容的权威来源：旧值不清乐观层，写入落库后的相同值才清除。
         // 任务消失、删除或归档时立即清理，避免乐观条目残留。
         viewModelScope.launch {
             cache.repository.observeTask(taskKey).collect { entity ->
                 when {
-                    entity == null || entity.deleted || entity.archivedAtUtc != null ->
+                    entity == null || entity.deleted || entity.archivedAtUtc != null -> {
                         optimisticCompleted.clear(taskKey)
+                        optimisticEdits.clear(taskKey)
+                    }
 
-                    else -> optimisticCompleted.confirm(taskKey, entity.isCompleted)
+                    else -> {
+                        optimisticCompleted.confirm(taskKey, entity.isCompleted)
+                        optimisticEdits.confirm(taskKey, entity.title, entity.notes)
+                    }
                 }
             }
         }
@@ -128,7 +282,7 @@ class TaskDetailViewModel(
     val attachments: StateFlow<List<AttachmentEntity>> = cache.repository.observeAttachments(taskKey)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun edit(title: String, notes: String) = mutate { cache.writer.edit(taskKey, title, notes) }
+    fun edit(title: String, notes: String) = editWrites.submit(title, notes)
 
     /**
      * 详情完成按钮：先翻转界面，再后台写入；失败回滚并提示。
@@ -140,11 +294,13 @@ class TaskDetailViewModel(
 
     fun setArchived(archived: Boolean) {
         optimisticCompleted.clear(taskKey)
+        optimisticEdits.clear(taskKey)
         mutate { cache.writer.setArchived(taskKey, archived) }
     }
 
     fun delete() {
         optimisticCompleted.clear(taskKey)
+        optimisticEdits.clear(taskKey)
         mutate { cache.writer.delete(taskKey) }
     }
 
@@ -154,9 +310,6 @@ class TaskDetailViewModel(
 
     private val _attachmentBusy = MutableStateFlow(AttachmentBusy())
     val attachmentBusy: StateFlow<AttachmentBusy> = _attachmentBusy.asStateFlow()
-
-    private val _message = MutableStateFlow<UiMessage?>(null)
-    val message: StateFlow<UiMessage?> = _message.asStateFlow()
 
     fun consumeMessage() {
         _message.value = null
@@ -271,16 +424,8 @@ class TaskDetailViewModel(
     }
 
     /** 保存后的同步结果：成功静默；暂时不可达提示已存本机；失败/冲突给出原因。 */
-    private suspend fun syncFeedback(outcome: SyncOutcome): UiMessage? {
-        if (taskHasConflict()) return UiMessage.code(R.string.sync_conflict_kept_local)
-        return when {
-            outcome is SyncOutcome.Success -> null
-            outcome == SyncOutcome.AuthRequired -> UiMessage.code(R.string.sync_auth_kept_local)
-            ErrorMessages.isTransient(outcome) -> UiMessage.code(R.string.sync_saved_local)
-            outcome is SyncOutcome.Failed -> UiMessage.detail(R.string.sync_failed_kept_local, outcome.code)
-            else -> null
-        }
-    }
+    private suspend fun syncFeedback(outcome: SyncOutcome): UiMessage? =
+        syncFeedbackMessage(outcome, taskHasConflict())
 
     /** 冲突在 outbox 中占位时不随本轮同步消失，需单独识别才能提示用户处理。 */
     private suspend fun taskHasConflict(): Boolean =

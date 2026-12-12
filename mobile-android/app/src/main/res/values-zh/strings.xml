@@ -252,7 +252,6 @@
     <string name="settings_clear_partial">本地数据已清除，但以下下载文件未能删除：%1$s</string>
     <string name="settings_clear_rebootstrap_failed">本地数据已清除，但重新拉取失败：%1$s</string>
     <string name="settings_about">关于</string>
-    <string name="settings_version">版本</string>
     <string name="settings_protocol">同步协议</string>
     <string name="settings_server">服务器</string>
     <string name="settings_m1_note">预览版客户端：任务读写、附件与离线同步已可用；小组件动作与正式签名发布在后续里程碑提供。</string>

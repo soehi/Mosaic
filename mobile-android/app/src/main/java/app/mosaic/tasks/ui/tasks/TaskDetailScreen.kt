@@ -146,6 +146,8 @@ fun TaskDetailScreen(
     }
     val saveEditing = {
         if (editing && draft.canSave) {
+            // 草稿先归一为实际提交的值，再退出编辑态；避免同一帧重进编辑读到旧文本。
+            draft = draft.copy(title = draft.title.trim(), notes = draft.notes.trim())
             editing = false
             viewModel.edit(draft.title, draft.notes)
         }
@@ -226,6 +228,7 @@ fun TaskDetailScreen(
                 draft = draft,
                 onDraftTitleChange = { draft = draft.copy(title = it) },
                 onDraftNotesChange = { draft = draft.copy(notes = it) },
+                onSaveEditing = saveEditing,
                 onEdit = startEditing,
                 onToggleCompleted = { viewModel.setCompleted(!current.isCompleted) },
                 onToggleArchived = { viewModel.setArchived(current.archivedAtUtc == null) },
@@ -266,6 +269,7 @@ private fun InlineTaskEditor(
     draft: InlineTaskDraft,
     onTitleChange: (String) -> Unit,
     onNotesChange: (String) -> Unit,
+    onSave: () -> Unit,
 ) {
     val titleFocus = remember { FocusRequester() }
     val notesFocus = remember { FocusRequester() }
@@ -296,6 +300,7 @@ private fun InlineTaskEditor(
             maxLines = 8,
             shape = RoundedCornerShape(16.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onSave() }),
         )
     }
 }
@@ -311,6 +316,7 @@ private fun TaskDetailContent(
     draft: InlineTaskDraft,
     onDraftTitleChange: (String) -> Unit,
     onDraftNotesChange: (String) -> Unit,
+    onSaveEditing: () -> Unit,
     onEdit: () -> Unit,
     onToggleCompleted: () -> Unit,
     onToggleArchived: () -> Unit,
@@ -337,6 +343,7 @@ private fun TaskDetailContent(
                         draft = draft,
                         onTitleChange = onDraftTitleChange,
                         onNotesChange = onDraftNotesChange,
+                        onSave = onSaveEditing,
                     )
                 } else {
                     Text(
