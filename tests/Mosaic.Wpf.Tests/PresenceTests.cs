@@ -624,6 +624,10 @@ public sealed class PresenceTests
         var timing = Assert.Single(definitions, item => item.Id == "desktop.edge.showTiming");
         Assert.Equal("Resident", timing.DefaultValue);
         Assert.Equal(["Resident", "Minimized", "Always"], timing.Options!.Select(option => option.Value));
+        // 点主窗口 X 默认退出应用：驻留后台只能由用户显式选择。
+        var closeBehavior = Assert.Single(definitions, item => item.Id == "desktop.closeBehavior");
+        Assert.Equal("Exit", closeBehavior.DefaultValue);
+        Assert.Equal(DesktopCloseBehavior.Exit, module.Api.CloseBehavior);
         Assert.All(definitions, item => Assert.Equal(SettingsGroup.DesktopPresence, item.Group));
         Assert.All(definitions.Where(item => item.Id is "desktop.popup.fitContent" or "desktop.popup.padding" or
             "desktop.popup.cornerRadius" or "desktop.popup.rowGap" or "desktop.popup.rowPaddingY" or
@@ -633,7 +637,10 @@ public sealed class PresenceTests
         Assert.Contains("desktop.edge.visibleDepth", invalid.Value.Keys);
         invalid = await settings.Api.ProposeChangesAsync(new Dictionary<string, object?> { ["desktop.popup.openColor"] = "red" });
         Assert.Contains("desktop.popup.openColor", invalid.Value.Keys);
-        var saved = await settings.Api.ProposeChangesAsync(new Dictionary<string, object?> { ["desktop.closeBehavior"] = "Exit" });
+        var saved = await settings.Api.ProposeChangesAsync(new Dictionary<string, object?> { ["desktop.closeBehavior"] = "Reside" });
+        Assert.Empty(saved.Value);
+        Assert.Equal(DesktopCloseBehavior.Reside, module.Api.CloseBehavior);
+        saved = await settings.Api.ProposeChangesAsync(new Dictionary<string, object?> { ["desktop.closeBehavior"] = "Exit" });
         Assert.Empty(saved.Value);
         Assert.Equal(DesktopCloseBehavior.Exit, module.Api.CloseBehavior);
         // 独立偏好通道只允许模块写入自己的隐藏本机设置。

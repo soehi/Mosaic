@@ -1,9 +1,9 @@
 {
   "desktop": {
-    "version": "0.19.35"
+    "version": "0.19.36"
   },
   "android": {
-    "version": "0.5.3",
-    "versionCode": 31
+    "version": "0.5.4",
+    "versionCode": 32
   }
 }

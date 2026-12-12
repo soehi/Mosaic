@@ -9,7 +9,7 @@ internal sealed class PresenceSettings(Func<IReadOnlyDictionary<string, object?>
     public string ModuleId => "desktop-presence";
     public IReadOnlyList<SettingDefinition> Definitions { get; } =
     [
-        Define("desktop.closeBehavior", "关闭主窗口", "驻留后台或退出应用；退出后边缘入口也会关闭", "Reside", ["Reside", "Exit"], normal: true),
+        Define("desktop.closeBehavior", "关闭主窗口", "退出应用或驻留后台；驻留后从边缘入口恢复，退出后边缘入口也会关闭", "Exit", ["Reside", "Exit"], normal: true),
         Define("desktop.edge.showTiming", "任务速览入口显示时机", "主窗口关闭后出现；也可选择最小化时出现或一直显示", "Resident", ["Resident", "Minimized", "Always"], normal: true),
         Define("desktop.edge.activation", "入口触发方式", "通过悬停、单击或双击打开任务摘要", "SingleClick", ["Hover", "SingleClick", "DoubleClick"], normal: true),
         Define("desktop.popup.filter", "速览默认筛选", "在速览中选择筛选前或隐藏筛选切换时使用", "All", ["All", "Open", "Completed"], normal: true),

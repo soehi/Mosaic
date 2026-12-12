@@ -20,6 +20,7 @@ public sealed partial class DesktopTests
                 Assert.True((await tasks.Repository.InsertAsync(new(Guid.NewGuid(), title, "", false, now, now, 1))).IsSuccess);
         }
 
+        await SeedCloseBehavior(root, "Reside");
         using var process = Start(root, presence: true);
         GetCursorPos(out var originalPointer);
         AutomationElement[] Surfaces(string automationId) => AutomationElement.RootElement.FindAll(TreeScope.Children,

@@ -11,7 +11,7 @@ public sealed class PresenceController(
     private MainWindowPresentation[] _showTiming = [MainWindowPresentation.Hidden];
     private bool _subscribed;
     public DesktopPresenceState State { get; private set; } = DesktopPresenceState.MainVisible;
-    public DesktopCloseBehavior CloseBehavior { get; private set; } = DesktopCloseBehavior.Reside;
+    public DesktopCloseBehavior CloseBehavior { get; private set; } = DesktopCloseBehavior.Exit;
     public void Configure(DesktopCloseBehavior behavior) => CloseBehavior = behavior;
 
     // Timing picks the main-window presentations that keep the edge entry visible. Resident (hidden

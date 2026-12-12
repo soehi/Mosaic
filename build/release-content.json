@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.35",
+  "currentReleaseId": "mosaic-0.19.36",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1471,6 +1471,19 @@
       ],
       "fixed": [],
       "contentSha256": "9DE5C1F1811204C2ABCD830565F746DA1CC0AC20E09AD08B458404E308735BD9"
+    },
+    {
+      "releaseId": "mosaic-0.19.36",
+      "version": "0.19.36",
+      "releasedOn": "2026-12-12",
+      "previousReleaseId": "mosaic-0.19.35",
+      "added": [],
+      "improved": [
+        "Windows 主窗口点 X 默认退出应用；需要在后台驻留时在设置中把「关闭主窗口」改为驻留后台。",
+        "Android 任务详情恢复弹窗编辑，回退页内内联编辑；编辑保存仍先比对标题与备注，无改动不提交、不提示。"
+      ],
+      "fixed": [],
+      "contentSha256": "48DCD1BA38F210FE1129DE9AD63C88A9D11BF162C8475600B7F58D6BEACADAE8"
     }
   ]
 }

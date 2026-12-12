@@ -2934,6 +2934,53 @@
       "commit": "6cd5210",
       "note": "复核通过；commit 6cd5210。",
       "parent": "ANDROID"
+    },
+    {
+      "id": "N52",
+      "title": "回退 Android 详情内联编辑",
+      "type": "task",
+      "status": "doing",
+      "goal": "详情页编辑恢复弹窗，保留 N51 的改动比对与乐观提交",
+      "contract": "详情页编辑恢复 TaskEditorDialog，保存调用 viewModel.edit(title, notes)，取消不提交；删除 InlineTaskDraft、InlineTaskEditor、底部操作条与相关导入，标题与备注卡常显；保留无改动不提交/不提示、有改动乐观呈现、失败或 409 冲突保留本地并提示",
+      "files": [
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt",
+        "mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/OptimisticTaskState.kt",
+        "mobile-android/app/src/test/java/app/mosaic/tasks/ui/tasks/InlineTaskDraftTest.kt",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N51"
+      ],
+      "accept": "cd mobile-android && ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest --console=plain -q（core 92、app 60 全通过）",
+      "commit": "",
+      "note": "执行：回退内联编辑，恢复弹窗",
+      "parent": "N51"
+    },
+    {
+      "id": "N53",
+      "title": "桌面主窗口关闭默认退出",
+      "type": "task",
+      "status": "doing",
+      "goal": "点 X 默认退出应用，驻留后台改为显式选择",
+      "contract": "desktop.closeBehavior 默认 Exit：设置定义、模块读取默认、PresenceController 初值一致；默认配置点 X 退出应用，显式 Reside 保持驻留；驻留烟雾用例显式写入 Reside，新增默认关闭退出用例",
+      "files": [
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Core/PresenceController.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/DesktopPresenceModule.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSettings.cs",
+        "tests/Mosaic.Wpf.Tests/PresenceTests.cs",
+        "tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs",
+        "tests/Mosaic.Desktop.SmokeTests/PeekCompletionTests.cs",
+        "tests/Mosaic.Desktop.SmokeTests/PeekDragTests.cs"
+      ],
+      "readonly": [],
+      "deps": [
+        "N38"
+      ],
+      "accept": "Mosaic.Wpf.Tests.exe -noColor 277/277；publish 后 Mosaic.Desktop.SmokeTests.exe -noColor 65/65",
+      "commit": "",
+      "note": "执行：关闭默认退出",
+      "parent": "N38"
     }
   ]
 }

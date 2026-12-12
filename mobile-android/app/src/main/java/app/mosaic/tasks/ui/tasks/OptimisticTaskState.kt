@@ -8,34 +8,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * 详情页内联编辑草稿。`taskKey` 一并保存，界面用
- * `rememberSaveable(taskKey, saver = ...)` 让旋转/进程重建后草稿仍在，
- * 切换到别的任务时由输入键重置。
- */
-internal data class InlineTaskDraft(
-    val taskKey: String,
-    val title: String,
-    val notes: String,
-) {
-    /** 标题去除首尾空白后为空时禁用保存，与 [app.mosaic.tasks.core.data.TaskMutations] 一致。 */
-    val canSave: Boolean get() = title.isNotBlank()
-
-    fun toSaved(): List<String> = listOf(taskKey, title, notes)
-
-    companion object {
-        /** 进入编辑态或取消编辑时都从这里取原值。 */
-        fun forTask(task: TaskEntity): InlineTaskDraft =
-            InlineTaskDraft(task.key, task.title, task.notes)
-
-        fun fromSaved(saved: List<String>): InlineTaskDraft = InlineTaskDraft(
-            taskKey = saved.getOrElse(0) { "" },
-            title = saved.getOrElse(1) { "" },
-            notes = saved.getOrElse(2) { "" },
-        )
-    }
-}
-
-/**
  * 详情与列表共用的内存乐观完成状态（taskKey → completed）。
  *
  * 只影响界面投影，不写设置或数据库；[begin] 返回的序号保证同一任务并发点击时

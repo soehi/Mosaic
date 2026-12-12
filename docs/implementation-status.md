@@ -1,5 +1,32 @@
 # Mosaic：实施与验证记录
 
+## 回退 Android 内联编辑与桌面关闭默认退出（N52/N53，2026-12-12）
+
+### 根因位置
+
+- 内联编辑（N52）：`mobile-android/app/src/main/java/app/mosaic/tasks/ui/tasks/TaskDetailScreen.kt:103-107` 用 `rememberSaveable(taskKey, stateSaver = InlineTaskDraftSaver)` 维护页内草稿，`:138-149` 在底部操作条保存/取消，`:263` 起渲染 `InlineTaskEditor` 并把标题、备注改为页内输入框；`OptimisticTaskState.kt:15-36` 的 `InlineTaskDraft` 承载草稿编解码。该交互来自 N48，用户要求回到弹窗编辑。
+- 关闭不退出（N53）：`src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSettings.cs:12` 的 `desktop.closeBehavior` 默认值为 `"Reside"`，`DesktopPresenceModule.cs:37` 读取默认同样回落 `"Reside"`，`Mosaic.DesktopPresence.Core/PresenceController.cs:14` 初始值也是 `Reside`。用户配置里没有显式 `desktop.closeBehavior`，点 X 进入 `src/Mosaic.Desktop/ShutdownCoordinator.cs:31` 的驻留分支：窗口隐藏、进程与边缘入口保留，表现为“点 X 不退出”。
+
+### 改动位置
+
+- `TaskDetailScreen.kt:102`（`editing` 恢复为普通 `rememberSaveable`）、`:125-140`（恢复 `TaskEditorDialog`，保存仍调用 `viewModel.edit(title, notes)`）、删除 `bottomBar` 与 `InlineTaskEditor`/`InlineTaskDraftSaver`，`TaskDetailContent` 去掉 `editing/draft/onDraft*` 参数，标题与备注卡恢复常显。
+- `OptimisticTaskState.kt`：删除 `InlineTaskDraft`，保留 `OptimisticCompletions`、`TaskEdit`、`OptimisticEdits`；删除 `mobile-android/app/src/test/java/app/mosaic/tasks/ui/tasks/InlineTaskDraftTest.kt`。
+- N51 的去重与乐观提交保留在 `TaskDetailViewModel.kt:285` 的 `edit()`：无改动不写库/不同步/不提示，有改动乐观呈现，服务端失败或 409 冲突保留本地并提示。
+- `PresenceSettings.cs:12`、`DesktopPresenceModule.cs:37`、`PresenceController.cs:14`：`desktop.closeBehavior` 默认值由 `Reside` 改为 `Exit`，设置说明改为“退出应用或驻留后台”。
+- `tests/Mosaic.Wpf.Tests/PresenceTests.cs:628-632,640-646`：断言默认值 `Exit`、模块启动即为 `Exit`，并验证运行中切到 `Reside` 再切回 `Exit`。
+
+### 验证
+
+- Android：`cd mobile-android && ./gradlew :core:testDebugUnitTest :app:testDebugUnitTest --console=plain -q` → core 92、app 60，合计 152 通过、0 失败（原 64 中 4 条属于已删除的 `InlineTaskDraftTest`）。
+- 桌面：`dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release` 0 警告 0 错误；`Mosaic.Wpf.Tests.exe -noColor` → **277/277 通过**。
+- 变异检验（已还原）：把 `PresenceSettings.cs` 默认改回 `Reside` 后 `Settings_register_28_rows_project_6_normal_validate_save_and_revoke` 失败（`PresenceTests.cs:666`）；恢复 `Exit` 后通过。
+- 实机：在本机 0.19.35 配置中写入 `desktop.closeBehavior="Exit"` 后启动，对主窗口发送 `WM_CLOSE`，进程 1 秒内退出；删除该行后点 X 走驻留分支（窗口隐藏、进程与边缘入口保留），与默认值改动一致。
+
+### 影响与回滚
+
+- 升级后没有显式保存过 `desktop.closeBehavior` 的安装会采用 `Exit`：点 X 直接退出；曾选过“驻留后台”的用户保存了 `Reside`，行为不变。
+- 回滚：桌面重装 0.19.35；Android 重装 0.5.3 恢复内联编辑。无数据库 schema 变更。
+
 ## 任务速览添加任务与 Android 编辑保存优化（N50/N51，2026-12-12）
 
 ### 根因位置

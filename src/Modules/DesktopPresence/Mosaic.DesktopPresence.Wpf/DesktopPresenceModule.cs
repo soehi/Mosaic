@@ -34,7 +34,7 @@ public sealed class DesktopPresenceModule : IModuleActivation
         _surface.Api = _controller;
         _settings = new(async values =>
         {
-            _controller.Configure(Enum.Parse<DesktopCloseBehavior>(PresenceSettings.ReadString(values, "desktop.closeBehavior", "Reside")));
+            _controller.Configure(Enum.Parse<DesktopCloseBehavior>(PresenceSettings.ReadString(values, "desktop.closeBehavior", "Exit")));
             _controller.ConfigureShowTiming(ShowTiming(values));
             await _surface.UpdateSettingsAsync(values);
         }, _surface.MaximumOffset, dependencies.Dispatcher);

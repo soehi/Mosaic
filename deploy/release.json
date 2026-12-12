@@ -1,6 +1,6 @@
 {
   "package": "app.mosaic.tasks",
-  "apk": "mosaic-mobile-0.5.3-release.apk",
-  "sha256": "6e2a21a996d50d07dcf4261605994b32e196a4f9d7188a701efd03c677ebb8ca",
+  "apk": "mosaic-mobile-0.5.4-release.apk",
+  "sha256": "39002c244b43af1d33b310ded869400659e2db88eba47b2d576243018e5a4115",
   "certificateSha256": "33486efaac7543ea5df61f958daa895fbf7489f6337adc9b39bb9fa43b3dd601"
 }

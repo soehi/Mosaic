@@ -135,6 +135,16 @@ public sealed partial class DesktopTests
         _ = SendMessage(button.Value, 0x00F5 /*BM_CLICK*/, IntPtr.Zero, IntPtr.Zero);
         await UntilCondition(() => !DialogStillOpen(process.Id), "Unsaved dialog did not close: " + description);
     }
+    // 默认关闭行为已是“退出应用”；驻留相关的烟雾用例必须先把设置写成 Reside 再启动，
+    // 否则点 X 会直接退出，边缘入口不会出现。
+    private static async Task SeedCloseBehavior(string dataRoot, string value)
+    {
+        await using var storage = new Mosaic.Storage.Sqlite.SqliteModule(new(Path.Combine(dataRoot, "Data/mosaic.sqlite")), new FloatingDiagnostics());
+        await storage.ActivateAsync();
+        await using var settings = new Mosaic.Settings.Sqlite.SettingsSqliteModule(new(storage.Session));
+        await settings.ActivateAsync();
+        Assert.True((await settings.Repository.SaveAsync(new Dictionary<string, object?> { ["desktop.closeBehavior"] = value })).IsSuccess);
+    }
     private static async Task Close(Process process)
     {
         process.Refresh(); Assert.True(process.CloseMainWindow());
@@ -174,7 +184,8 @@ public sealed partial class DesktopTests
     [Fact]
     public async Task Presence_parks_keeps_draft_restores_on_second_launch_and_exits_explicitly()
     {
-        var root = NewRoot(); using var process = Start(root, presence: true);
+        var root = NewRoot(); await SeedCloseBehavior(root, "Reside");
+        using var process = Start(root, presence: true);
         try
         {
             Text(await Control(process, "TaskTitle"), "未保存的驻留草稿");
@@ -210,6 +221,23 @@ public sealed partial class DesktopTests
             Click(exit);
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
             Assert.Equal(0, process.ExitCode);
+        }
+        finally { Cleanup(process); }
+    }
+
+    [Fact]
+    public async Task Default_close_exits_instead_of_parking()
+    {
+        var root = NewRoot(); using var process = Start(root, presence: true);
+        try
+        {
+            await Control(process, "TaskTitle");
+            process.Refresh(); Assert.True(process.CloseMainWindow());
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(0, process.ExitCode);
+            await UntilCondition(() => AutomationElement.RootElement.FindFirst(TreeScope.Children,
+                new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, process.Id),
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "PresenceEdge"))) is null, "Edge entry survived close");
         }
         finally { Cleanup(process); }
     }

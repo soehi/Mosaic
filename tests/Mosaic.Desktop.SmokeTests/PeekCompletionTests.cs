@@ -16,7 +16,7 @@ public sealed partial class DesktopTests
             var now = DateTimeOffset.UtcNow;
             Assert.True((await tasks.Repository.InsertAsync(new(id, "速览完成回归", "", false, now, now, 1))).IsSuccess);
             await using var settings = new Mosaic.Settings.Sqlite.SettingsSqliteModule(new(storage.Session)); await settings.ActivateAsync();
-            Assert.True((await settings.Repository.SaveAsync(new Dictionary<string, object?> { ["desktop.popup.autoHide"] = false, ["updates.summaryTask.enabled"] = false })).IsSuccess);
+            Assert.True((await settings.Repository.SaveAsync(new Dictionary<string, object?> { ["desktop.popup.autoHide"] = false, ["updates.summaryTask.enabled"] = false, ["desktop.closeBehavior"] = "Reside" })).IsSuccess);
         }
         AutomationElement? Surface(Process app, string name) => AutomationElement.RootElement.FindFirst(TreeScope.Children,
             new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, app.Id), new PropertyCondition(AutomationElement.AutomationIdProperty, name)));
