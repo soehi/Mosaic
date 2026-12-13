@@ -3073,7 +3073,7 @@
       "id": "N57",
       "title": "内存热点诊断与可达目标",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "基于 N56 基线定位冷启动空闲 Working Set 热点，给出可验证的优化目标和风险",
       "contract": "1. 基于 N56 基线（run1-3，300 秒稳定 163.1/161.7/155.3 MiB，中位 161.7 MiB）诊断冷启动空闲 Working Set 的构成。2. 按启动链 App.OnStartup → Bootstrapper.StartAsync → Shell.InitializeAsync → 模块 ActivateAsync → 页面装载，分别列出空闲期常驻对象、瞬时分配、WPF/.NET 框架固定开销三类。3. 每个热点给出文件:行或符号证据、证据类型（静态分析/已有测量/对照实验）、预计可削减区间与验证方式。4. 给出可达优化目标（相对 N56 基线的百分比区间）与 100 倍目标的可行性结论及不可达依据。5. 不改生产代码、设置默认值、任务数据与同步协议。",
       "files": [
@@ -3091,35 +3091,39 @@
         "N56"
       ],
       "accept": "docs/memory-optimization-plan.md 新增热点诊断章节，含三类清单、逐条证据、目标百分比区间与 100 倍可行性结论；docs/implementation-status.md 新增 N57 根因/改动/验收记录；文档中每个论断都能对应到文件:行、符号或 N56 JSON 数据。",
-      "commit": "",
-      "note": "规划代理任命执行·N57（opus）诊断启动链内存热点",
+      "commit": "2240908b71ed333971eddc6dcfd38c9dfd9f692b",
+      "note": "N57 复核通过：热点诊断与目标区间入库，100 倍不可行论证成立",
       "parent": "N56",
-      "context": ".graph\\workorders\\N57.md"
+      "context": ""
     },
     {
       "id": "N58",
-      "title": "桌面冷启动内存优化实施",
+      "title": "桌面低风险内存优化包（模块工厂惰性化与首屏精简）",
       "type": "task",
-      "status": "align",
-      "goal": "按 N57 热点实施可达的内存优化，保持功能与交互不变",
-      "contract": "1. 只实施 N57 已列热点，逐条对应改动与证据。2. 保持启动、导航、任务清单、速览、浮窗和设置行为不变。3. 禁止为降低 Working Set 牺牲崩溃恢复、单实例、更新检查或数据完整性。4. 优化后冷启动与空闲 Working Set 相对 N56 基线有可复现实测改善。",
+      "status": "doing",
+      "goal": "实施 N57 的 A2 及 A3/A4 安全子集，在不改变行为的前提下降低冷启动空闲 Working Set",
+      "contract": "1. A2：把 BuiltInModuleCatalog 的模块目录改为按配置模块 id 惰性解析清单与工厂，未启用模块的 Mosaic.* 程序集不再因目录静态初始化被加载；以仅 Shell 配置下 Get-Process.Modules 的 Mosaic.* 数量为对照（N57 基线 31 个）。2. A3 安全子集：只减少 ShellWindow 首屏未被其他页面共享的图标字体与模板实例，不改 Theme.xaml 共享资源、不改主题配色。3. A4 安全子集：空任务列表时不创建行内图标/附件徽标实例；有任务时行为不变。4. 不改变启动顺序、模块激活时机、导航项、任务清单/速览/浮窗/设置行为与数据。5. N56 同口径（全新数据目录、300 秒、1 秒采样、WorkingSet64）三轮 stable300 中位数相对 161.7 MiB 下降 ≥2%（≥3.2 MiB）为通过，5% 为目标；未达标如实报告实际值与原因。6. 不改发布内容条目、不改任务数据与同步协议。",
       "files": [
-        "src/Mosaic.Desktop/App.xaml.cs",
-        "src/Mosaic.Desktop/Bootstrapper.cs",
-        "src/Mosaic.Desktop/Mosaic.Desktop.csproj",
-        "src/Mosaic.Shell.Wpf/ShellViewModel.cs",
+        "src/Mosaic.Desktop/BuiltInModuleCatalog.cs",
         "src/Mosaic.Shell.Wpf/ShellWindow.xaml",
-        "src/Mosaic.Shell.Wpf/ShellWindow.xaml.cs",
-        "src/Modules/Tasks/Mosaic.Tasks.Wpf/TasksUiModule.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Themes/TaskRowIcons.xaml",
         "docs/implementation-status.md"
       ],
-      "readonly": [],
+      "readonly": [
+        "src/Mosaic.Kernel/ModuleRuntime.cs",
+        "src/Mosaic.Desktop/Bootstrapper.cs",
+        "src/Mosaic.Desktop/App.xaml.cs",
+        "src/Mosaic.Desktop/Mosaic.Desktop.csproj",
+        "src/Mosaic.Presentation.Wpf/Themes/Theme.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts"
+      ],
       "deps": [
         "N57"
       ],
-      "accept": "N56 同一工具同样场景连续 3 次测量，报告中位峰值/稳定值下降且有改善百分比；dotnet build Mosaic.sln -c Release -m:1 与受影响测试项目通过。",
+      "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 后运行 Mosaic.Wpf.Tests.exe -noColor 退出码 0；powershell -NoProfile -File build/publish.ps1 退出码 0；dotnet build tests/Mosaic.Desktop.SmokeTests -c Release -m:1 并运行烟测通过；N56 工具三轮 300 秒测量并给出相对基线百分比；仅 Shell 配置 Mosaic.* 程序集数下降。",
       "commit": "",
-      "note": "依赖 N57 的热点与目标；范围以 N57 报告为准。",
+      "note": "规划代理任命执行·N58（sonnet）实施低风险内存优化包",
       "parent": "N57"
     },
     {
@@ -3136,11 +3140,38 @@
       ],
       "readonly": [],
       "deps": [
-        "N58"
+        "N58",
+        "N60"
       ],
       "accept": "N56 工具前后各 3 次测量数据；dotnet build build/publish.ps1 产物后运行 Mosaic.Desktop.SmokeTests；发布内容校验退出 0。",
       "commit": "",
-      "note": "依赖 N58 实施；验证以 N56 口径为准。",
+      "note": "依赖 N58 与 N60；最终以 N56 同口径三轮对比 161.7 MiB 基准。",
+      "parent": "N60"
+    },
+    {
+      "id": "N60",
+      "title": "可选模块延迟激活",
+      "type": "task",
+      "status": "align",
+      "goal": "把 auth/sync/presence/floating/release-summary/maintenance 等可选模块的激活推迟到首次使用，争取 5%-10% 空闲 Working Set 降幅",
+      "contract": "1. 启动时只激活默认页与核心基础设施所需模块，可选模块在首次导航/首次服务解析时激活。2. 保持 host.providers 契约与依赖顺序，任何 provider 在被解析前必须已激活。3. 可选模块首次使用路径有测试覆盖，行为与现在一致（仅首次激活延迟）。4. N56 同口径三轮 stable300 中位数相对 161.7 MiB 下降 ≥5%，争取 10%；未达如实报告。5. 不改任务数据、同步协议、导航项最终集合与用户可见行为。",
+      "files": [
+        "src/Mosaic.Kernel/ModuleRuntime.cs",
+        "src/Mosaic.Desktop/BuiltInModuleCatalog.cs",
+        "src/Mosaic.Desktop/Bootstrapper.cs",
+        "src/Mosaic.Desktop/App.xaml.cs",
+        "src/Mosaic.Shell.Wpf/ShellViewModel.cs",
+        "src/Mosaic.Shell.Wpf/NavigationService.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/TasksUiModule.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N58"
+      ],
+      "accept": "Mosaic.Kernel.Tests 与 Mosaic.Wpf.Tests 定向通过；首次导航到账户/设置/速览/浮窗路径烟测通过；N56 工具三轮 300 秒测量并给出百分比。",
+      "commit": "",
+      "note": "依赖 N58 低风险包结果；A1 风险：贡献注册时机与 host.providers 契约，需先 ready 对齐。",
       "parent": "N58"
     }
   ]
