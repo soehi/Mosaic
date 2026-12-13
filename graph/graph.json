@@ -3044,6 +3044,103 @@
       "note": "N55 复核通过：完成框跟随主题 SurfaceBrushKey/BorderBrushKey，深色主题不再刺眼",
       "parent": "N54",
       "context": ""
+    },
+    {
+      "id": "N56",
+      "title": "冷启动内存基线测量工具",
+      "type": "task",
+      "status": "todo",
+      "goal": "建立可复现的 Mosaic.Desktop 冷启动与空闲 Working Set 基线，输出可比对数据",
+      "contract": "1. 使用独立 --data-root 启动当前发布的 Mosaic.Desktop.exe，冷启动后静置 5 分钟，按固定间隔采样 WorkingSet64。2. 记录冷启动峰值、60 秒稳定值、300 秒稳定值、平均、采样次数、进程退出码与哈希/提交标识。3. 工具可重复运行 3 次，输出机器可读 JSON 与人类可读摘要。4. 不改桌面应用源码、设置、任务数据、同步协议。5. 基线数据写入 docs/memory-optimization-plan.md。",
+      "files": [
+        "tests/Mosaic.Desktop.MemoryBaseline/Mosaic.Desktop.MemoryBaseline.csproj",
+        "tests/Mosaic.Desktop.MemoryBaseline/Program.cs",
+        "docs/memory-optimization-plan.md",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N55"
+      ],
+      "accept": "dotnet build tests/Mosaic.Desktop.MemoryBaseline/Mosaic.Desktop.MemoryBaseline.csproj -c Release -m:1 退出码 0；连续 3 次运行成功并产出 JSON，docs/memory-optimization-plan.md 含三次测量数据与采样口径。",
+      "commit": "",
+      "note": "用户目标：Windows 桌面 Working Set，冷启动与空闲，可达目标优先，100 倍为方向。取证 .graph/code-intel/N56-code-intel.json。",
+      "parent": "N55",
+      "context": ".graph\\workorders\\N56.md"
+    },
+    {
+      "id": "N57",
+      "title": "内存热点诊断与可达目标",
+      "type": "task",
+      "status": "align",
+      "goal": "基于 N56 基线定位冷启动空闲 Working Set 热点，给出可验证的优化目标和风险",
+      "contract": "1. 报告按启动链列出空闲期常驻对象、瞬时分配、框架固定开销三类。2. 每个热点给出文件/符号证据与验证方式。3. 可达目标相对 N56 基线按百分比表达，100 倍作为方向单列可行性结论。4. 不改生产代码与设置。",
+      "files": [
+        "docs/memory-optimization-plan.md",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [
+        "src/Mosaic.Desktop/App.xaml.cs",
+        "src/Mosaic.Desktop/Bootstrapper.cs",
+        "src/Mosaic.Shell.Wpf/ShellViewModel.cs",
+        "src/Mosaic.Shell.Wpf/ShellWindow.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/TasksUiModule.cs"
+      ],
+      "deps": [
+        "N56"
+      ],
+      "accept": "docs/memory-optimization-plan.md 含热点表、证据、目标百分比和 100 倍可行性结论；docs/implementation-status.md 记录根因与验收。",
+      "commit": "",
+      "note": "依赖 N56 的三轮实测基线；不做无证据猜测。",
+      "parent": "N56",
+      "context": ".graph\\workorders\\N57.md"
+    },
+    {
+      "id": "N58",
+      "title": "桌面冷启动内存优化实施",
+      "type": "task",
+      "status": "align",
+      "goal": "按 N57 热点实施可达的内存优化，保持功能与交互不变",
+      "contract": "1. 只实施 N57 已列热点，逐条对应改动与证据。2. 保持启动、导航、任务清单、速览、浮窗和设置行为不变。3. 禁止为降低 Working Set 牺牲崩溃恢复、单实例、更新检查或数据完整性。4. 优化后冷启动与空闲 Working Set 相对 N56 基线有可复现实测改善。",
+      "files": [
+        "src/Mosaic.Desktop/App.xaml.cs",
+        "src/Mosaic.Desktop/Bootstrapper.cs",
+        "src/Mosaic.Desktop/Mosaic.Desktop.csproj",
+        "src/Mosaic.Shell.Wpf/ShellViewModel.cs",
+        "src/Mosaic.Shell.Wpf/ShellWindow.xaml",
+        "src/Mosaic.Shell.Wpf/ShellWindow.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/TasksUiModule.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N57"
+      ],
+      "accept": "N56 同一工具同样场景连续 3 次测量，报告中位峰值/稳定值下降且有改善百分比；dotnet build Mosaic.sln -c Release -m:1 与受影响测试项目通过。",
+      "commit": "",
+      "note": "依赖 N57 的热点与目标；范围以 N57 报告为准。",
+      "parent": "N57"
+    },
+    {
+      "id": "N59",
+      "title": "内存优化回归与验收",
+      "type": "task",
+      "status": "align",
+      "goal": "验证优化后功能无回归、内存改善可复现并有完整前后对比",
+      "contract": "1. 同一测量工具至少 3 次前后对比；给出改善百分比与未达标项。2. 启动、任务清单、速览、新建任务、完成切换、浮窗、设置页面烟测通过。3. 100 倍若不可达，明确说明不可达原因与实际改善。4. 不包含未验证的性能声明。",
+      "files": [
+        "docs/memory-optimization-plan.md",
+        "docs/implementation-status.md",
+        "tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs"
+      ],
+      "readonly": [],
+      "deps": [
+        "N58"
+      ],
+      "accept": "N56 工具前后各 3 次测量数据；dotnet build build/publish.ps1 产物后运行 Mosaic.Desktop.SmokeTests；发布内容校验退出 0。",
+      "commit": "",
+      "note": "依赖 N58 实施；验证以 N56 口径为准。",
+      "parent": "N58"
     }
   ]
 }
