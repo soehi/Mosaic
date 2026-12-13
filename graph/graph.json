@@ -2988,7 +2988,7 @@
       "type": "task",
       "status": "done",
       "goal": "速览「+」与筛选胶囊对齐；任务清单完成框改为精致的正方形；任务状态改动走乐观 UI，页面不出现刷新闪屏",
-      "contract": "1. 任务速览头部「+」为矢量图标，按钮与筛选胶囊同高、同垂直中心，加号图形中心与筛选文字中心对齐（实测偏差 ≤1 物理像素），右边缘与任务卡片右边缘对齐。2. 任务清单每行完成框为正方形（按钮 34×34，视觉框 20×20、圆角 5）；未完成白底空框、已完成强调色方块+对勾；悬停、按下、禁用有明确反馈；框与标题之间保留 ≥6 逻辑像素间距。3. 点击任务清单完成框立即翻转该行状态（乐观 UI），不进入全局忙碌态、不显示加载遮罩、不使列表变灰；进行中的行忽略重复点击；请求使用原 Revision。4. 切换成功不触发整表重新查询（列表行就地更新，计数与筛选可见性同步）；失败回滚该行并显示错误；Revision 冲突时静默对账；编辑器/速览对同一任务的显示同步（编辑器有未保存修改时不覆盖）。5. 任务速览点击完成按钮后行立即翻转，列表保持可见、不出现「正在读取任务…」；成功用返回 DTO 校准并静默重取计数与筛选成员；失败回滚并显示错误；变更订阅触发的重取同样不隐藏列表。6. 不出现整页刷新闪屏：除初次加载、筛选切换和手动刷新外，状态改动与后台刷新都不显示 TaskLoadingOverlay 或速览加载态。不改 Tasks 契约、同步协议、设置默认值、Presence 公开契约与宿主窗口。",
+      "contract": "1. 任务速览头部「+」为矢量图标，按钮与筛选胶囊同高、同垂直中心，加号图形中心与筛选文字中心对齐（实测偏差 ≤1 物理像素），右边缘与任务卡片右边缘对齐。2. 任务清单每行完成框为正方形（按钮 34×34，视觉框 20×20、圆角 5）；未完成白底空框、已完成强调色方块+对勾；悬停、按下、禁用有明确反馈；框与标题之间保留 ≥6 逻辑像素间距。3. 点击任务清单完成框立即翻转该行状态（乐观 UI），不进入全局忙碌态、不显示加载遮罩、不使列表变灰；进行中的行忽略重复点击；请求使用原 Revision。4. 切换成功不触发整表重新查询（列表行就地更新，计数与筛选可见性同步）；失败回滚该行并显示错误；Revision 冲突时静默对账；编辑器/速览对同一任务的显示同步（编辑器有未保存修改时不覆盖）。5. 任务速览点击完成按钮后行立即翻转，列表保持可见、不出现「正在读取任务…」；成功用返回 DTO 校准并静默重取计数与筛选成员；失败回滚并显示错误；变更订阅触发的重取同样不隐藏列表。6. 不出现整页刷新闪屏：除初次加载、筛选切换和手动刷新外，状态改动与后台刷新都不显示 TaskLoadingOverlay 或速览加载态。不改 Tasks 契约、同步协议、设置默认值、Presence 公开契约与宿主窗口。 7. 完成框配色跟随主题：未完成方框背景与边框使用主题资源（SurfaceBrushKey / BorderBrushKey / AccentBrushKey），不得硬编码 White；已完成方块的背景与对勾使用强调色资源；浅色与深色主题下均有足够对比度。",
       "files": [
         "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
         "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs",
@@ -3014,10 +3014,36 @@
       ],
       "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 后直接运行 tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor，退出码 0；python -I scripts/release_content_verify.py 退出码 0；实机点击任务清单白框与速览完成按钮时行立即翻转、无加载遮罩、列表不变灰不消失，速览「+」与筛选胶囊同高同中心，完成框为正方形。",
       "commit": "124c7030f188c48713f2dd05fccdfc9e1206b658",
-      "note": "第三轮复核由规划代理执行（后台 opus 代理两次因会话结束中断）：build 0 警告 0 错误、WPF 测试 284/284、release verify 退出 0；6 条契约关键代码点逐条核对；执行·第三轮（sonnet，新实例），补完三项后交付",
+      "note": "第三轮复核通过，2026-12-13；契约补充主题配色要求由独立 N55 承载",
       "parent": "N50",
       "context": "",
       "rework_count": 2
+    },
+    {
+      "id": "N55",
+      "title": "完成框配色主题化",
+      "type": "task",
+      "status": "done",
+      "goal": "任务清单完成框去掉硬编码 White，改用主题资源色，深浅主题都协调",
+      "contract": "1. 未完成完成框背景使用 MosaicTheme.SurfaceBrushKey（不再硬编码 White），边框使用 MosaicTheme.BorderBrushKey，悬停使用 MosaicTheme.AccentBrushKey。2. 已完成背景/对勾继续使用 AccentButtonBackgroundBrushKey / AccentButtonTextBrushKey。3. 浅色、深色、高对比度三套调色板下，未完成空框与行背景可区分（边框对比度 ≥1.5:1）。4. 测试按调色板断言背景/边框资源，不再断言 Colors.White。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [
+        "src/Mosaic.Presentation.Wpf/Themes/Palettes/Dark.xaml",
+        "src/Mosaic.Presentation.Wpf/Themes/Palettes/Light.xaml",
+        "src/Mosaic.Presentation.Wpf/Themes/Palettes/HighContrast.xaml"
+      ],
+      "deps": [
+        "N54"
+      ],
+      "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 后运行 tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor，退出码 0；三套调色板测试通过；实机深色主题下完成框不再是刺眼纯白。",
+      "commit": "a20fc44d66929da41390550954be66027c3e7644",
+      "note": "N55 复核通过：完成框跟随主题 SurfaceBrushKey/BorderBrushKey，深色主题不再刺眼",
+      "parent": "N54",
+      "context": ""
     }
   ]
 }
