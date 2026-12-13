@@ -24,6 +24,7 @@
 - `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：退出码 0，280/280 通过（执行代理与独立复核各跑一次）。
 - `python -I scripts/release_content_verify.py`：退出码 0，`Release content verified: 0.19.36, mosaic-0.19.36, 92 indexed releases.`；不改既有发布条目，用户可见变化待下一次版本发布写入新条目。
 - 独立复核（opus）：6 条契约逐条通过，`git diff b7ded50 -- TaskPeekView.xaml TaskPeekViewFactory.cs` 只剩头部两列交换，无范围外改动。
+- 本机实机核验（`artifacts/local-run/Mosaic.Desktop.exe --data-root artifacts/n54-live`）：任务清单未完成行显示白底空框，真实鼠标点击后 `CompletionBadge` 名称由「未完成」变为「已完成」，再次点击回到「未完成」，行 `SelectionItemPattern.IsSelected` 始终为 false；任务速览完成控件为圆形空心图标，`PeekAdd`（x=2468）位于筛选组（x=2188–2450）右侧。
 - 回滚：还原上述源文件、`TaskPeekView.xaml`/`TaskPeekViewFactory.cs` 到 `b7ded50` 基准，删除新增测试；无数据、设置或协议迁移。
 
 ## 回退 Android 内联编辑与桌面关闭默认退出（N52/N53，2026-12-12）
