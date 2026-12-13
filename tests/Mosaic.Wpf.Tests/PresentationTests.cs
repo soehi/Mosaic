@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -65,7 +65,9 @@ public sealed class PresentationTests
             return result;
         }
         public Task<OperationResult<TaskItemDto>> UpdateAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default) { Updates++; return Task.FromResult(SaveError is null ? OperationResult<TaskItemDto>.Success(Item with { Title = request.Title, Revision = request.ExpectedRevision + 1 }) : OperationResult<TaskItemDto>.Failure(SaveError)); }
-        public Task<OperationResult<TaskItemDto>> SetCompletedAsync(SetTaskCompletedRequest request, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult<TaskItemDto>.Success(Item with { IsCompleted = request.IsCompleted }));
+        internal Func<SetTaskCompletedRequest, Task<OperationResult<TaskItemDto>>>? Complete;
+        public Task<OperationResult<TaskItemDto>> SetCompletedAsync(SetTaskCompletedRequest request, CancellationToken cancellationToken = default) =>
+            Complete?.Invoke(request) ?? Task.FromResult(OperationResult<TaskItemDto>.Success(Item with { IsCompleted = request.IsCompleted }));
         internal Func<SetTaskArchivedRequest, Task<OperationResult<TaskItemDto>>>? Archive;
         public Task<OperationResult<TaskItemDto>> SetArchivedAsync(SetTaskArchivedRequest request, CancellationToken cancellationToken = default) => Archive?.Invoke(request) ?? throw new NotSupportedException();
         // 批量删除的部分失败场景需要按 Id 决定每条的结果，这里留一个可选钩子。
@@ -1377,17 +1379,27 @@ public sealed class PresentationTests
             {
                 var title = Assert.Single(FindVisualChildren<TextBlock>(list), text => text.Text == task.Title);
                 var row = Assert.IsType<ListBoxItem>(ItemsControl.ContainerFromElement(list, title));
-                var state = Assert.Single(FindVisualChildren<Border>(row), border => border.Name == "CompletionBadge");
-                // 未完成行整块徽标隐藏（圆点不再出现），已完成行保留强调色对勾。
-                Assert.Equal(task.IsCompleted ? Visibility.Visible : Visibility.Collapsed, state.Visibility);
-                var mark = Assert.IsType<System.Windows.Shapes.Path>(state.Child);
-                var markBrush = task.IsCompleted ? mark.Stroke : mark.Fill;
-                Assert.Same(resources[task.IsCompleted ? MosaicTheme.AccentButtonTextBrushKey : MosaicTheme.TextSecondaryBrushKey], markBrush);
+                var state = Assert.Single(FindVisualChildren<Button>(row), button => button.Name == "CompletionBadge");
+                // 主列表每行始终显示完成框：未完成为白底空方框，已完成为强调色实心方块 + 对勾。
+                Assert.Equal(Visibility.Visible, state.Visibility);
+                Assert.True(state.ActualWidth > 0 && state.ActualHeight > 0);
+                var box = Assert.Single(FindVisualChildren<Border>(state), border => border.Name == "Box");
+                var mark = Assert.Single(FindVisualChildren<System.Windows.Shapes.Path>(state), path => path.Name == "CompletionMark");
                 if (task.IsCompleted)
                 {
+                    Assert.Same(resources[MosaicTheme.AccentButtonBackgroundBrushKey], box.Background);
+                    Assert.Equal(0d, box.BorderThickness.Left);
+                    Assert.Equal(Visibility.Visible, mark.Visibility);
+                    Assert.Same(resources[MosaicTheme.AccentButtonTextBrushKey], mark.Stroke);
                     Assert.True(mark.ActualWidth > 0 && mark.ActualHeight > 0);
                 }
-                // 隐藏徽标不影响行级无障碍名称，完成状态文案仍在其中。
+                else
+                {
+                    Assert.Equal(Colors.White, Assert.IsType<SolidColorBrush>(box.Background).Color);
+                    Assert.Equal(1d, box.BorderThickness.Left);
+                    Assert.Equal(Visibility.Collapsed, mark.Visibility);
+                }
+                // 完成框仍保留行级无障碍名称，完成状态文案仍在其中。
                 var viewModel = Assert.IsType<TaskListItemViewModel>(row.DataContext);
                 Assert.Contains(viewModel.CompletionLabel, System.Windows.Automation.AutomationProperties.GetName(row));
                 var badge = Assert.Single(FindVisualChildren<Border>(row), border => border.Name == "AttachmentBadge");
@@ -1400,6 +1412,109 @@ public sealed class PresentationTests
                     Assert.Equal(TaskLocalization.AttachmentCountLabel(task.AttachmentCount), badge.ToolTip);
                 }
             }
+        }
+        finally
+        {
+            await page.Controller.DisposeAsync();
+        }
+    });
+    [Fact]
+    public Task Task_list_completion_box_toggles_completion_without_opening_details_or_multiselect() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var id = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var completed = false;
+        long revision = 3;
+        var requests = new List<SetTaskCompletedRequest>();
+        var api = new Api();
+        api.Query = _ => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success(
+            [new TaskItemDto(id, "任务", "", completed, now, now, revision)]));
+        api.Complete = request =>
+        {
+            requests.Add(request);
+            completed = request.IsCompleted;
+            revision = request.ExpectedRevision + 1;
+            return Task.FromResult(OperationResult<TaskItemDto>.Success(
+                new TaskItemDto(id, "任务", "", completed, now, now, revision)));
+        };
+        var page = await Page(api, new());
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        Arrange(page.View, 900, 650);
+        var list = Assert.IsType<ListBox>(page.View.FindName("TaskListBox"));
+
+        async Task ToggleAsync()
+        {
+            var row = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
+            var badge = Assert.Single(FindVisualChildren<Button>(row), button => button.Name == "CompletionBadge");
+            Assert.Equal(Visibility.Visible, badge.Visibility);
+            Assert.Same(row.DataContext, badge.CommandParameter);
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
+            Assert.Null(Get<object?>(model, "SelectedItem"));
+            Assert.False(Get<bool>(model, "HasMultiSelection"));
+            // 完成框上的预览隧道事件不参与行选中/多选。
+            badge.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+            Assert.Null(Get<object?>(model, "SelectedItem"));
+            Assert.False(Get<bool>(model, "HasMultiSelection"));
+            var command = Assert.IsAssignableFrom<IAsyncRelayCommand<TaskListItemViewModel>>(badge.Command);
+            await command.ExecuteAsync((TaskListItemViewModel)badge.CommandParameter);
+            // 切换完成不打开详情/编辑器，也不进入多选。
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
+            Assert.Null(Get<object?>(model, "SelectedItem"));
+            Assert.False(Get<bool>(model, "HasMultiSelection"));
+        }
+
+        await ToggleAsync();
+        var first = Assert.Single(requests);
+        Assert.Equal(id, first.Id);
+        Assert.True(first.IsCompleted);
+        Assert.Equal(3L, first.ExpectedRevision);
+        Assert.True(Assert.Single(Items(model).Cast<TaskListItemViewModel>()).IsCompleted);
+
+        // 未完成→完成→未完成：行 Revision 随回包递增并作为下一次的 ExpectedRevision。
+        await ToggleAsync();
+        Assert.Equal(2, requests.Count);
+        Assert.False(requests[1].IsCompleted);
+        Assert.Equal(4L, requests[1].ExpectedRevision);
+        Assert.False(Assert.Single(Items(model).Cast<TaskListItemViewModel>()).IsCompleted);
+
+        // 冲突失败：行状态保持不变并显示错误。
+        api.Complete = request =>
+        {
+            requests.Add(request);
+            return Task.FromResult(OperationResult<TaskItemDto>.Failure(new(ErrorCodes.Conflict, "stale revision")));
+        };
+        await ToggleAsync();
+        Assert.Equal(3, requests.Count);
+        Assert.True(requests[2].IsCompleted);
+        Assert.False(Assert.Single(Items(model).Cast<TaskListItemViewModel>()).IsCompleted);
+        Assert.False(string.IsNullOrEmpty(Get<string>(model, "Error")));
+        Assert.True(Get<bool>(model, "HasConflict"));
+        await page.Controller.DisposeAsync();
+    });
+    [Fact]
+    public Task Archived_page_does_not_offer_completion_toggle() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var archivedTask = new TaskItemDto(Guid.NewGuid(), "已归档", "", true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 7)
+        { ArchivedAtUtc = DateTimeOffset.UtcNow.AddDays(-2) };
+        var api = new Api { Item = archivedTask };
+        api.Query = _ => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success([archivedTask]));
+        var module = new TasksUiModule(new(api, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics()));
+        await module.ActivateAsync();
+        var contribution = Assert.Single(module.Views, view => view.Id == "tasks.archived.list");
+        var page = contribution.Factory.Create();
+        try
+        {
+            await page.Controller.InitializeAsync();
+            var model = page.View.DataContext;
+            Assert.False(Get<bool>(model, "ShowCompletionToggle"));
+            Arrange(page.View, 900, 650);
+            var list = Assert.IsType<ListBox>(page.View.FindName("TaskListBox"));
+            var row = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
+            var badge = Assert.Single(FindVisualChildren<Button>(row), button => button.Name == "CompletionBadge");
+            Assert.Equal(Visibility.Collapsed, badge.Visibility);
         }
         finally
         {

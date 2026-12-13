@@ -116,6 +116,8 @@ public partial class TasksView : UserControl
     private void OnTaskListPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_model is null) return;
+        // 完成框自带命令处理点击：命中启用的完成框时不参与行选中/多选，交回按钮自身。
+        if (FindCompletionBadge(e.OriginalSource as DependencyObject) is { IsEnabled: true }) return;
         if (FindItem(e.OriginalSource as DependencyObject) is not { } container
             || container.DataContext is not TaskListItemViewModel item) return;
         e.Handled = true;
@@ -140,6 +142,16 @@ public partial class TasksView : UserControl
         while (node is not null && node is not ListBoxItem)
             node = VisualTreeHelper.GetParent(node);
         return node as ListBoxItem;
+    }
+
+    private static Button? FindCompletionBadge(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is Button { Name: "CompletionBadge" } badge) return badge;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return null;
     }
 
     // 点击已在预览事件手动裁决（Ctrl 切换多选、否则单选），SelectionChanged 只来自

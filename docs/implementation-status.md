@@ -1,28 +1,30 @@
 # Mosaic：实施与验证记录
 
-## 任务速览白框完成切换与新建入口（N54，2026-12-13）
+## 任务清单完成框切换与速览新建入口归位（N54 返工，2026-12-13）
 
 ### 根因位置
 
-- 视觉：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:150-153` 的完成控件沿用 `QuietButton`，未完成态绘制的是主题色空心圆（`TaskPeekViewFactory.cs` 的 `Geometry` 在未完成时返回圆形），没有独立白底方框，深色与自定义底色下也不保证「白色空框」的可辨识外观。
-- 状态绑定：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekViewFactory.cs:55-61` 只有 `GlyphVisibility`（未忙碌即显示），对勾与空心圆共用同一可见性，无法表达「未完成空框、完成带标记」。
-- 点击路由：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml.cs:75-81` 的 `CompleteTask` 已只调用 `CompleteRequested` 并设置 `e.Handled = true`，不会触发行详情的 `OpenRequested`；本次补齐白框后继续保持该路由。
+- 上一轮把「白框」需求落点误判为任务速览，在 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:18-54,150-153`（返工前）的 `PeekCompleteButton`/`PeekCompleteGlyph` 上做了白底方框；用户澄清实际落点是任务清单主列表行模板 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:227-268`（返工前）。该处的 `CompletionBadge` 原来是 `Border`：未完成时 `Visibility=Collapsed`（整块隐藏），没有点击切换能力；`src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs:116-126`（返工前）的 `OnTaskListPreviewMouseLeftButtonDown` 把行内所有左键点击 `e.Handled=true` 并选中该行 → 打开详情，无法满足「每行始终显示白框、点击直接切换完成」。
+- 速览头部 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:74-80`（返工前）排布为「数量 | + | 筛选」，`+` 居中，需求是移到筛选行最右侧「数量 | 筛选 | +」。
 
 ### 改动位置
 
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:18-25`：新增 `PeekCompleteGlyph`，完成标记固定深绿 `#214D3B`（深色主题的浅色次级文字在白底上对比不足），自定义颜色仍通过 `HasCustomColor` 覆盖。
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:26-54`：新增 `PeekCompleteButton` 模板，显式 `Background="White"`、1px 主题边框与 4px 圆角；悬停、按下、禁用只改边框/透明度，不改变白底。
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:150-153`：完成按钮改用上述样式；`CompletionMark` 的可见性改绑 `CompletionMarkVisibility`，未完成与忙碌时不渲染对勾；保留 `AutomationId="PeekComplete"`、`Click="CompleteTask"` 与可访问名称绑定。头部 `+`（`AutomationId="PeekAdd"`）未改动，继续可见。
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekViewFactory.cs:55-61`：用 `CompletionMarkVisibility => !IsBusy && IsCompleted` 取代 `GlyphVisibility`；`:84` 在完成状态变化时同时通知该属性，保证 `tasks.changes` 刷新后白框与对勾一致。
-- `tests/Mosaic.Wpf.Tests/PresenceTests.cs`：新增 `Peek_completion_box_is_white_empty_when_open_and_marked_when_completed`，验证两种状态下方框均可见且为白色、未完成无对勾、已完成有对勾、自动化名称区分；既有共享状态图标断言改为只统计已完成行的对勾。
-- `tests/Mosaic.Wpf.Tests/TaskPeekAddTests.cs`：新增 `Peek_completion_box_toggles_without_details_and_keeps_state_on_failure`（连续点击完成→未完成→完成、请求携带行 Revision、失败保留原状态、始终不打开详情）和 `Peek_header_add_entry_is_visible_and_enter_creates_task`（头部 `+` 可见、Enter 提交 trimmed 标题并刷新）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:227-269`：`CompletionBadge` 由 `Border` 改为始终可见的 `Button`（22×22、`CornerRadius 7`、第 0 列）；未完成 `Background="White"` + 1px `BorderBrushKey` 边框且对勾 `Collapsed`，已完成用强调色 `AccentButtonBackgroundBrushKey` 实心方块 + `AccentButtonTextBrushKey` 对勾。`Command` 绑定 `DataContext.ToggleCompletedCommand`，`CommandParameter` 为行项，`ToolTip`/`AutomationProperties.Name` 沿用 `CompletionLabel`；`Visibility` 绑 `ShowCompletionToggle`（归档页隐藏）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs`：`OnTaskListPreviewMouseLeftButtonDown` 增加 `FindCompletionBadge` 前置判断，命中启用的完成框时直接返回，不选中行、不进入多选；新增 `FindCompletionBadge` 视觉树辅助方法。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs`：新增 `ToggleCompletedCommand`（`IAsyncRelayCommand<TaskListItemViewModel>`）与内部 `ToggleCompletedFromListAsync`，沿用 `ITasksApi.SetCompletedAsync` 并携带行 `Revision`，成功后 `EnsureTaskVisible` + 同步非脏同任务的编辑器 + `LoadAsync` 刷新，失败 `ShowError` 保留原状态；新增 `ShowCompletionToggle => !_archivedOnly`，并在 `NotifyCommands` 通知 `CanExecute`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml`：恢复基准 `b7ded50` 的完成控件（`QuietButton` + `PeekStatusGlyph` + `GlyphVisibility`），删除 `PeekCompleteButton`/`PeekCompleteGlyph` 与 `CompletionMarkVisibility`；头部 `+`（`PeekAdd`）由第 1 列移到第 2 列，`Filters` 移到第 1 列。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekViewFactory.cs`：恢复基准 `GlyphVisibility`，去掉 `CompletionMarkVisibility`。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：更新 `Task_list_renders_status_marks_...` 断言完成框为 `Button`、未完成白底无对勾 / 已完成强调色带对勾；新增 `Task_list_completion_box_toggles_completion_without_opening_details_or_multiselect`（请求携带行 Revision、连续切换、失败保留原状态并报错、不选中/不多选/不开编辑器）与 `Archived_page_does_not_offer_completion_toggle`。`Api` 增加 `Complete` 替身钩子。
+- `tests/Mosaic.Wpf.Tests/PresenceTests.cs`：删除上一轮的 `Peek_completion_box_is_white_empty_when_open_and_marked_when_completed`，共享状态图标断言恢复基准（两行均渲染 `CompletionMark`）。
+- `tests/Mosaic.Wpf.Tests/TaskPeekAddTests.cs`：删除上一轮的速览白框用例与 `Api.Complete` 钩子，`Peek_header_add_entry_...` 增加 `Filters` 第 1 列、`PeekAdd` 第 2 列且 `+` 位于筛选右侧的断言。
 
 ### 验收
 
-- `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1`：见本轮命令输出与退出码。
-- `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：见本轮命令输出与退出码。
-- `python -I scripts/release_content_verify.py`：当前 `mosaic-0.19.36` 已进入 `build/published-release-index.json` 冻结链，无未发布条目；本轮不改既有发布条目，故内容源保持不变，校验应继续退出 0。用户可见变化待下一次版本发布时写入新条目。
-- 回滚：还原上述四个源码/测试文件并重新构建；无数据、设置或协议迁移。
+- `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1`：退出码 0，0 警告 0 错误。
+- `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：退出码 0，280/280 通过（执行代理与独立复核各跑一次）。
+- `python -I scripts/release_content_verify.py`：退出码 0，`Release content verified: 0.19.36, mosaic-0.19.36, 92 indexed releases.`；不改既有发布条目，用户可见变化待下一次版本发布写入新条目。
+- 独立复核（opus）：6 条契约逐条通过，`git diff b7ded50 -- TaskPeekView.xaml TaskPeekViewFactory.cs` 只剩头部两列交换，无范围外改动。
+- 回滚：还原上述源文件、`TaskPeekView.xaml`/`TaskPeekViewFactory.cs` 到 `b7ded50` 基准，删除新增测试；无数据、设置或协议迁移。
 
 ## 回退 Android 内联编辑与桌面关闭默认退出（N52/N53，2026-12-12）
 

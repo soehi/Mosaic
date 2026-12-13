@@ -56,10 +56,7 @@ public sealed class TaskPeekAddTests
         public Task<OperationResult<TaskCountsDto>> CountAsync(TaskQuery query, CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<TaskCountsDto>.Success(new(_last?.Count ?? 0, _last?.Count(item => !item.IsCompleted) ?? 0)));
         public Task<OperationResult<TaskItemDto>> UpdateAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        internal Func<SetTaskCompletedRequest, CancellationToken, Task<OperationResult<TaskItemDto>>> Complete =
-            (_, _) => throw new NotSupportedException("Complete must not be called");
-        public Task<OperationResult<TaskItemDto>> SetCompletedAsync(SetTaskCompletedRequest request, CancellationToken cancellationToken = default) =>
-            Complete(request, cancellationToken);
+        public Task<OperationResult<TaskItemDto>> SetCompletedAsync(SetTaskCompletedRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<OperationResult<TaskItemDto>> SetArchivedAsync(SetTaskArchivedRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<OperationResult> DeleteAsync(DeleteTaskRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<OperationResult<TaskConstraintsDto>> GetConstraintsAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -314,85 +311,6 @@ public sealed class TaskPeekAddTests
     }
 
     [Fact]
-    public Task Peek_completion_box_toggles_without_details_and_keeps_state_on_failure() => Sta.Run(async () =>
-    {
-        var oldLanguage = MosaicLocalizationManager.Current;
-        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
-        try
-        {
-            var current = Item("点击方框");
-            var requests = new List<SetTaskCompletedRequest>();
-            var fail = true;
-            var api = new Api();
-            api.Query = (_, _) => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success([current]));
-            api.Complete = (request, _) =>
-            {
-                requests.Add(request);
-                if (fail) return Task.FromResult(OperationResult<TaskItemDto>.Failure(new(ErrorCodes.StorageUnavailable, "不可用")));
-                current = current with { IsCompleted = request.IsCompleted, Revision = request.ExpectedRevision + 1 };
-                return Task.FromResult(OperationResult<TaskItemDto>.Success(current));
-            };
-            await using var module = new TasksUiModule(new(api, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics()));
-            await module.ActivateAsync();
-            await using var session = module.CompanionFactory.Create(new("All", 12, "Theme", "Theme"));
-            await session.InitializeAsync(); Texts(session.View);
-            var view = session.View; var host = Host(view);
-            try
-            {
-                static System.Windows.Shapes.Path Mark(FrameworkElement view) =>
-                    Descendants(view).OfType<System.Windows.Shapes.Path>().Single(path => path.Name == "CompletionMark");
-                static TaskPeekRow Row(Button button) => Assert.IsType<TaskPeekRow>(button.DataContext);
-                var button = FindButton(view, "PeekComplete");
-                Assert.True(button.IsVisible);
-                Assert.False(Row(button).IsCompleted);
-                Assert.Equal(Visibility.Collapsed, Mark(button).Visibility);
-
-                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Drain(); view.UpdateLayout();
-                Assert.Single(requests);
-                Assert.True(requests[0].IsCompleted);
-                Assert.Equal(1, requests[0].ExpectedRevision);
-                Assert.False(Row(FindButton(view, "PeekComplete")).IsCompleted);
-                Assert.Equal(Visibility.Collapsed, Mark(FindButton(view, "PeekComplete")).Visibility);
-                Assert.Equal(Visibility.Visible, Element(view, "OperationFeedback").Visibility);
-                Assert.False(((ICompanionNavigation)session).TryGoBack());
-
-                fail = false;
-                FindButton(view, "PeekComplete").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Drain(); view.UpdateLayout();
-                Assert.Equal(2, requests.Count);
-                Assert.True(requests[1].IsCompleted);
-                Assert.Equal(1, requests[1].ExpectedRevision);
-                button = FindButton(view, "PeekComplete");
-                Assert.True(Row(button).IsCompleted);
-                Assert.Equal(Visibility.Visible, Mark(button).Visibility);
-                Assert.Contains("恢复未完成", AutomationProperties.GetName(button));
-                Assert.False(((ICompanionNavigation)session).TryGoBack());
-
-                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Drain(); view.UpdateLayout();
-                Assert.Equal(3, requests.Count);
-                Assert.False(requests[2].IsCompleted);
-                Assert.Equal(2, requests[2].ExpectedRevision);
-                Assert.False(Row(FindButton(view, "PeekComplete")).IsCompleted);
-                Assert.Equal(Visibility.Collapsed, Mark(FindButton(view, "PeekComplete")).Visibility);
-                Assert.False(((ICompanionNavigation)session).TryGoBack());
-
-                FindButton(view, "PeekComplete").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Drain(); view.UpdateLayout();
-                Assert.Equal(4, requests.Count);
-                Assert.True(requests[3].IsCompleted);
-                Assert.Equal(3, requests[3].ExpectedRevision);
-                Assert.True(Row(FindButton(view, "PeekComplete")).IsCompleted);
-                Assert.Equal(Visibility.Visible, Mark(FindButton(view, "PeekComplete")).Visibility);
-                Assert.False(((ICompanionNavigation)session).TryGoBack());
-            }
-            finally { host.Close(); }
-        }
-        finally { MosaicLocalizationManager.SetLanguage(oldLanguage); }
-    });
-
-    [Fact]
     public Task Peek_header_add_entry_is_visible_and_enter_creates_task() => Sta.Run(async () =>
     {
         var oldLanguage = MosaicLocalizationManager.Current;
@@ -412,6 +330,11 @@ public sealed class TaskPeekAddTests
             {
                 var addOpen = FindButton(view, "PeekAdd");
                 Assert.True(addOpen.IsVisible);
+                // 新建入口位于筛选行最右侧：数量 | 筛选 | +。
+                var filters = Element(view, "Filters");
+                Assert.Equal(1, Grid.GetColumn(filters));
+                Assert.Equal(2, Grid.GetColumn(addOpen));
+                Assert.True(addOpen.TranslatePoint(new Point(0, 0), view).X > filters.TranslatePoint(new Point(0, 0), view).X);
                 addOpen.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); view.UpdateLayout();
                 var input = Input(view);
                 input.Text = "  头部添加  ";

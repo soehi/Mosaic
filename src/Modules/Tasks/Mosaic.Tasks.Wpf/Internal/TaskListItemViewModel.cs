@@ -19,6 +19,7 @@ internal sealed class TaskListItemViewModel : INotifyPropertyChanged
     public Guid Id => _item.Id;
     public string Title => string.IsNullOrWhiteSpace(_item.Title) ? _untitledTitle : _item.Title;
     public bool IsCompleted => _item.IsCompleted;
+    public long Revision => _item.Revision;
     public bool HasAttachments => _item.HasAttachments;
     public string CreatedLabel => TaskLocalization.Format(
         "Tasks.List.Created",
@@ -55,6 +56,7 @@ internal sealed class TaskListItemViewModel : INotifyPropertyChanged
     {
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(IsCompleted));
+        OnPropertyChanged(nameof(Revision));
         OnPropertyChanged(nameof(HasAttachments));
         OnPropertyChanged(nameof(CreatedLabel));
         OnPropertyChanged(nameof(CompletionLabel));
