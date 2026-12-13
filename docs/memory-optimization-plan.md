@@ -112,7 +112,101 @@ foreach ($n in 1,2,3) {
 - 取三轮中位数作为后续对照基准：峰值约 161.7 MiB、60 秒约 154.4 MiB、300 秒约 161.7 MiB、平均约 155.3 MiB。
 - 后续优化不得改变测量口径（全新数据目录、300 秒、1 秒采样、WorkingSet64）；需要调整口径时必须在本文新增一节说明并重跑基线。
 
+## 冷启动内存热点诊断（N57，2026-12-13）
+
+本节回答一个问题：N56 的 161.7 MiB 空闲 Working Set 里，哪些部分是可归因、可削减的。结论先行：**托管堆只有 5.47 MiB（3.4%），self-contained .NET 10 + WPF 空窗口本身就有 93.3–93.7 MiB（约 58%）；相对 161.7 MiB 的框架外增量约 68 MiB（按本次全量 154.0 MiB 计约 60 MiB），其中最大可控块是「启动时全量装配的模块」和「Shell/默认页的原生渲染与程序集映射」，不是数据库、缓存或日志对象。**
+
+### 诊断口径与证据来源
+
+- 被测产物与 N56 完全相同：`artifacts/local-run/Mosaic.Desktop.exe`，SHA-256 `7e39828b0f4064bedeb2d125ca8cf16f054d72e2b209306ba92f98b6d38c1e1d`，提交 `039a2f0`。
+- 对照实验统一采用：全新空数据目录（`--data-root`）、启动后不点击不登录、静置 90 秒采样 `WorkingSet64`/`PrivateMemorySize64`/线程数/句柄数/已加载模块数。90 秒口径只为同一台机器、同一次会话内的横向比较；**绝对验收仍以 N56 的 300 秒三轮为准**，两者在 run3 上吻合（本次全量 154.0–155.5 MiB vs N56 run3 155.3 MiB）。
+- 工具：
+  - `dotnet-gcdump collect -p <pid> -o <file>.gcdump` + `dotnet-gcdump report <file>.gcdump`（托管堆总量与类型分布；.NET 10 目标运行时提示 lossy buffering，总量按近似值使用）。
+  - PowerShell `Get-Process`（WorkingSet64、PrivateMemorySize64、Threads.Count、HandleCount、Modules.Count），`GetGuiResources`（GDI/USER 对象数）。
+  - 受控模块变体：只在独立数据目录的 `Config/appsettings.json` 中裁剪 `modules`/`providers`，不改生产默认值、不改源码、不复用用户数据；变体目录位于 `artifacts/n57-diag/`（gitignore）。
+  - 空载基线：`%TEMP%\n57-wpf-baseline` 下的空白 WPF 模板应用，`dotnet publish -c Release -r win-x64 --self-contained true`，`RuntimeFrameworkVersion 10.0.15`，`coreclr.dll` 文件版本 `10.0.1526.53008`，与 Mosaic 完全一致；窗口设为 1504×1012（与 ShellWindow 默认一致）和默认 800×450 各测一次。
+- 机器环境与 N56 相同：Windows 11、64 GiB、2560×1600 @150% 缩放、无其他 local-run 实例并行测量（安装版进程 3296 保留运行，不影响单进程 Working Set 读数）。
+
+分层测量结果（90 秒，单轮；同一配置取两次时列两个值）：
+
+| 配置（模块数） | Working Set | Private | 线程 | 已加载模块 | 托管堆 |
+| --- | --- | --- | --- | --- | --- |
+| 全量 18 模块 | 154.0 / 155.5 MiB | 128.8 MiB | 27 / 23 | 248 | 5.47 MiB / 70,627 对象 |
+| 去掉 auth/sync/auth-ui（12 模块） | 145.6 / 149.4 MiB | 130.2 MiB | 21 | 222 | — |
+| 最小可用（6 模块：storage/settings/tasks 核心 + tasks-ui） | 137.2 / 140.6 MiB | 118.3 MiB | 21 | 218 | 4.22 MiB / 58,043 对象 |
+| 去掉 tasks-ui，仅 tasks-sqlite/core（5 模块） | 130.2 MiB | 81.5 MiB | 22 | 210 | — |
+| 仅 Shell（3 模块：storage + settings） | 125.0 / 125.6 MiB | 79.9 MiB | 21 | 209 | — |
+| 空 WPF 窗口 1504×1012 | 93.7 MiB | 66.7 MiB | 17 | 128 | 1.24 MiB / 18,241 对象 |
+| 空 WPF 窗口 800×450 | 93.3 MiB | 57.8 MiB | 22 | 127 | — |
+
+由同一会话数据可拆出的增量（相对全量 154.0 MiB，误差约 ±2 MiB）：
+
+| 增量块 | 计算 | 结果 | 占 N56 中位数 161.7 MiB |
+| --- | --- | --- | --- |
+| 空载 .NET/WPF 框架 | 空 WPF 窗口 | 93.3–93.7 MiB | 57.7%–58.0% |
+| Shell + 主题 + 设置/日志/SQLite 基础设施 | 125.0 − 93.7 | 31.3 MiB | 19.4% |
+| tasks-sqlite/core（无 UI） | 130.2 − 125.0 | 5.2 MiB | 3.2% |
+| tasks-ui 默认页 | 137.2 − 130.2 | 7.0 MiB | 4.3% |
+| 其余可选模块（presence/settings-ui/release-summary/floating/maintenance/auth/sync 等） | 154.0 − 137.2 | 16.8 MiB | 10.4% |
+
+表中单项增量在重复测量间的波动可达 4–5 MiB（例如 tasks 页增量 7.0 MiB 由 137.2−130.2 得出，另一次最小配置为 140.6 MiB，对应页面增量约 10 MiB）；因此下文一律使用区间，不把单次差值当作精确预算。
+
+启动链核对（源码）：`App.OnStartup`（`src/Mosaic.Desktop/App.xaml.cs:26`）先 `MosaicThemeManager.Attach`（`:30`）并弹出一个只含 `TextBlock` 的启动窗口（`:32-47`），随后 `Bootstrapper.StartAsync`（`src/Mosaic.Desktop/Bootstrapper.cs:33`）→ `StartCoreAsync`（`:84`）→ `ModuleRuntime.StartAsync` 按依赖顺序逐个 `ActivateAsync`（`src/Mosaic.Kernel/ModuleRuntime.cs:31-41`）→ 构造 `ShellWindow`（`Bootstrapper.cs:66` 附近）→ `ShellWindow.InitializeAsync`（`src/Mosaic.Shell.Wpf/ShellWindow.xaml.cs:58`）→ `ShellViewModel.InitializeAsync`（`src/Mosaic.Shell.Wpf/ShellViewModel.cs:74`）读设置并导航默认页（`:86-99`）→ `NavigationService.NavigateAsync`（`src/Mosaic.Shell.Wpf/NavigationService.cs:15`）→ `TaskViewFactory.Create`（`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskViewFactory.cs:8-13`）实例化 `TasksViewModel` 与 `TasksView`。默认页是 `tasks.list` 时，任务页在首帧之前就已创建，不属于“懒加载”。
+
+### 热点一：空闲期常驻对象
+
+| # | 热点 | 位置 | 证据 | 预计可削减 | 验证方式 | 风险 |
+| --- | --- | --- | --- | --- | --- | --- |
+| A1 | 启动时激活全部 18 个模块，无按需激活 | `src/Mosaic.Desktop/Bootstrapper.cs:56`（`_runtime.StartAsync`）、`src/Mosaic.Kernel/ModuleRuntime.cs:31-41` | 受控裁剪实验：去掉 12 个可选模块后 154.0→137.2 MiB（−16.8 MiB），其中 auth/sync/auth-ui 去后 145.6–149.4 MiB（−5~−10 MiB） | 8–15 MiB（5%–9%），可把 auth/sync/presence/floating/release-summary/maintenance 的激活推迟到首次使用 | 同配置两侧各跑 N56 三轮 300 秒；目标 median ≤149 MiB | 模块依赖图要求 provider 在激活后才可解析；推迟会改变其他模块启动时可用性，需保持 `host.providers` 契约 |
+| A2 | 即使模块未启用，其程序集仍被加载：仅 3 模块配置也加载 31 个 `Mosaic.*` 程序集（含 Auth.Http、Sync.Http、Presence.Wpf、FloatingWindows.Wpf、Maintenance.Wpf、ReleaseSummary、Tasks.Wpf） | `src/Mosaic.Desktop/BuiltInModuleCatalog.cs:40-170`（同一个工厂方法引用全部模块类型）；实测 shell-only 配置 `Modules.Count=209` vs 空 WPF 128 | 模块清单实验（15 秒时 `Get-Process.Modules`）；实测配置裁剪不能阻止程序集装载，**推断**原因是同一工厂方法的类型引用在 JIT 时被解析 | 3–8 MiB（2%–5%，**推断**：上限 18.1 MiB 为 shell-only 相对空窗口的共享页增量，其中含主题/Shell 内容，不能全归因于程序集） | 在 shell-only 配置下对比加载的 `Mosaic.*` 清单；改造后同一命令应只剩基础程序集；再跑 N56 三轮 | 需要拆分模块工厂为按模块惰性构造；WPF 资源字典/本地化仍引用模块程序集，拆分不彻底会无收益 |
+| A3 | Shell 视觉树 + 主题资源常驻 | `src/Mosaic.Desktop/App.xaml:8` 合并 `Theme.xaml`；`src/Mosaic.Presentation.Wpf/Themes/Theme.xaml`（849 行、109 处 Style/ControlTemplate、55 KB）；`src/Mosaic.Shell.Wpf/ShellWindow.xaml`（512 行、36 KB，窗口 1504×1012）；`ShellWindow.xaml:14` 的系统字体键、`:99/:138/:263` 的 `Segoe MDL2 Assets` 图标字体 | shell-only 125.0 MiB − 空窗口 93.7 MiB = 31.3 MiB；其中 Private 增量 13.2 MiB、共享页（WS−Private）增量 18.1 MiB（**推断**：共享页来自额外 81 个已加载模块与 WPF 主题程序集） | 3–8 MiB（2%–5%，**推断**）：精简视觉树、减少首屏模板/图标字体实例、评估只加载当前主题所需资源 | N56 三轮；同时用 gcdump 确认托管堆不升、模块数与共享页下降 | 视觉与主题回归；`Theme.xaml` 被所有页面共享，拆分后需覆盖浅色/深色/高对比度 |
+| A4 | 默认任务页在首帧前创建（空数据目录也会实例化整个页面） | `ShellViewModel.cs:86-99`；`NavigationService.cs:15-26`；`TaskViewFactory.cs:8-13`；`src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:151`（`ItemsSource`）、`:166`（`VirtualizingStackPanel`） | tasks-ui 页增量 7.0 MiB（137.2−130.2）；tasks-sqlite/core 另 5.2 MiB | 3–5 MiB（2%–3%，**推断**）：空列表时仅保留骨架/延迟绑定图标与行模板；不能整页延迟（默认页语义） | 空数据目录 N56 三轮；对照首次导航耗时不得回退 | 默认页首屏空白或闪烁；行模板精简影响已有多行任务场景 |
+| A5 | SQLite 单连接 + 有界队列常驻 | `src/Modules/Storage/Mosaic.Storage.Sqlite/SqliteModule.cs:17`（默认 `ReusedSingle`）；`Internal/DatabaseWorker.cs:24`（Channel）、`:80-89`（`OpenConnection`） | tasks-sqlite/core 增量 5.2 MiB 中数据库只占一部分；managed heap 中无 `Sqlite*` 大对象 | <1 MiB（**推断**） | gcdump 前后对比 + SQLite 缓存/连接计数 | 改连接模式会引入每次操作建连开销，不建议 |
+| A6 | Presence/浮窗/更新摘要/维护/设置 UI 常驻对象 | `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/DesktopPresenceModule.cs:32-60`；`PresenceSurface.cs:21-27`（3 个 `DispatcherTimer`）、`:194`/`:276`（边缘窗/弹窗懒创建）；`Bootstrapper.cs:61-62`（更新摘要请求、浮窗恢复）；`src/Modules/ReleaseSummary/Mosaic.ReleaseSummary/ReleaseSummaryModule.cs:33-40` | 可选模块合计 16.8 MiB；去掉 auth 组后其余可选模块两次配对差值为 5.0 MiB 与 12.2 MiB；静态确认空数据目录不会创建边缘窗/弹窗（`RequestRefreshAsync` 在 `MainVisible` 下提前返回） | 5–8 MiB（3%–5%），与 A1 同一改动合并计量 | 裁剪对照 + N56 三轮 | 边缘页签/浮窗恢复/更新摘要的启动时机与用户可见行为 |
+| A7 | 文件日志 | `Bootstrapper.cs:109`（`FileLoggerProvider`）；`src/Mosaic.Desktop/FileLogging.cs:23-35`（每次 `File.AppendAllText`，不常驻句柄） | 静态分析；空数据目录启动日志仅 6 行 | 约 0（<0.2 MiB） | 无需优化；可改为按需等级 | 无 |
+| A8 | 更新检查 | `App.xaml.cs:73` 调用、`:109` 在未登录时直接返回 | 静态分析：冷启动未登录数据目录不发起 HTTP；登录后也只有一次短生命周期请求 | 约 0 | 无 | 无 |
+
+### 热点二：瞬时分配（启动期）
+
+| # | 热点 | 位置 | 证据 | 预计可削减 | 验证方式 | 风险 |
+| --- | --- | --- | --- | --- | --- | --- |
+| B1 | 启动期 JIT 与本机代码映射（未启用 ReadyToRun） | `src/Mosaic.Desktop/Mosaic.Desktop.csproj:2`（无 `PublishReadyToRun`，`PublishTrimmed=false`）；`build/publish.ps1:16` 仅 self-contained 发布 | N56 峰值与 300 秒稳定值之差：run1 +17.2 MiB、run2 0、run3 +2.0 MiB；本会话全量峰值未单采，不作为数字依据 | 稳态 0–3 MiB，峰值 0–5 MiB（**推断**） | `-p:PublishReadyToRun=true` 发布后同机 N56 三轮，比较峰值与稳定值 | R2R 会增大安装包与映射镜像，稳态可能不降反升；WPF 反射/XAML 兼容性需回归 |
+| B2 | 启动期 XAML 解析与模板实例化 | `Theme.xaml`（55 KB/849 行）、`ShellWindow.xaml`（36 KB）、`TasksView.xaml`（31 KB） | 托管堆稳态仅 5.47 MiB（全量）/4.22 MiB（最小）/1.24 MiB（空窗口）；启动窗口 `App.xaml.cs:32-47` 在 shell 创建前关闭 | 稳态 <2 MiB（**推断**） | gcdump 在 90 秒与 300 秒各采一次，堆总量差应 <0.5 MiB | 解析器缓存是 WPF 内部行为，代码层可调空间小 |
+| B3 | 列表实体化 | `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:1055-1056`（`Items.Clear`/逐项 `Add`） | 冷启动空数据目录任务数为 0，不存在实体化；A4 的 7.0 MiB 与行数据无关 | 0（本基线场景） | 有 1000 条任务的对照数据目录另测，不纳入本基线 | 不要把热态任务列表的结论套到冷启动 |
+| B4 | GC 峰值与段提交 | CLR 默认工作站 GC；托管堆 5.47 MiB | 全量 gcdump 70,627 对象，Top 类型是 CLR 字典/数组与 WPF DependencyProperty 表，无 `Mosaic.*` 类型进入前 15；WS 与 Private 的差值（共享页）从空窗口 27.0 MiB 增至 shell-only 45.1 MiB，主要对应额外装载的程序集，说明提交/映射量大于托管堆 | 稳态 <1 MiB | `DOTNET_GCConserveMemory` 对照实验（未做） | 堆本身很小，GC 调参收益有限 |
+
+### 热点三：框架固定开销
+
+| # | 热点 | 位置 | 证据 | 预计可削减 | 验证方式 | 风险 |
+| --- | --- | --- | --- | --- | --- | --- |
+| C1 | self-contained .NET 10 + WPF 运行时与空窗口 | `Mosaic.Desktop.csproj:2`（`UseWPF`、`SelfContained`）；`build/publish.ps1:10` | 空 WPF 1504×1012：93.7 MiB WS/66.7 MiB Private/128 模块；800×450：93.3 MiB/57.8 MiB/127 模块 | 0（除非更换 UI 栈或改为框架依赖部署） | 同版本空窗口基线即上限；换栈方案另立节点 | 框架依赖部署依赖用户机器安装 .NET 10 Desktop Runtime，改变安装契约 |
+| C2 | OS/GPU/DWM/字体驱动开销 | 进程内 | 空窗口已包含；GDI 对象 24、USER 对象 41（全量），空窗口 16/35，均很低 | 0 | `GetGuiResources` 已测 | 不是杠杆 |
+| C3 | 窗口面积与 DPI 渲染面 | `ShellWindow.xaml` 1504×1012；150% 缩放 → 2256×1518 物理像素 | 把空窗口放大到同尺寸，WS 仅 93.3→93.7 MiB（+0.4），Private +8.9；最小化全量窗口 158.7→159.6→160.9 MiB，WS 不下降 | 0（对空闲 WS 无杠杆；只影响 Private/GPU 提交） | 已用同尺寸空窗口与最小化实验证伪 | 不要以“缩小窗口/最小化”作为 WS 优化项 |
+| C4 | JIT W^X 双映射（候选已被实验否决） | 运行时开关 `DOTNET_EnableWriteXorExecute=0` | 全量配置下 155.0 MiB WS、151.2 MiB Private，对比默认 154.0/128.8 MiB：WS 无收益、Private 增加约 22 MiB | 0 | 已测，结论为不采用 | 关闭 W^X 还削弱 JIT 代码写保护 |
+
+### 可达优化目标
+
+以 N56 中位数 161.7 MiB 为基准（下文百分比均相对它）：
+
+- **保守目标：下降 8%–10%（13–16 MiB，稳定值约 146–149 MiB）**。依据：可选模块激活实测占 16.8 MiB（10.4%），把 auth/sync/presence/floating/release-summary/maintenance 的激活推迟到首次使用，即可拿走其中大部分；A4/A3 的轻量精简补足余量。此档不改 UI 结构、不改测量口径。
+- **激进目标：下降 15%–20%（24–32 MiB，稳定值约 130–138 MiB）**。依据：可选模块 16.8 MiB + 模块程序集惰性装载 3–8 MiB + Shell/默认页精简 6–13 MiB 的组合。20% 是组合上界，只有在 A1+A2+A3+A4 全部落地且不回退功能时才可能达到；任何一项不达标就回落到 10%–15%。
+- **20%–40% 区间**：只有 20% 端可达；30% 目标为 161.7−48.5=113.2 MiB，距空窗口地板只剩 19.5 MiB；40% 目标为 97.0 MiB，距地板只剩 3.3 MiB，等价于把应用 UI 删到接近空窗口，不属于可用产品目标。
+- **50%–70%：不可达**。50% 对应 80.9 MiB、70% 对应 48.5 MiB，均低于空 WPF 窗口实测 93.3–93.7 MiB 的框架地板；在不更换 UI 栈、不把进程拆小的前提下没有任何实现路径。
+- **理论天花板：约 42%（161.7→93.7 MiB）**，即所有 Mosaic 代码、XAML、模块与页面成本归零、只剩空 WPF 窗口；这是归因意义上的上界，不是可交付目标。
+
+验收统一使用 N56 的 300 秒三轮口径（全新数据目录、1 秒采样、`WorkingSet64`），以三轮 `stable300Bytes` 中位数对照 161.7 MiB；每落地一项热点，先跑一次 90 秒同配置快测筛选，再跑三轮 300 秒定论。峰值只作参考（N56 轮间峰值差可达 23 MiB）。
+
+### “100 倍”可行性结论
+
+**技术上不可行，差约 58 倍，不存在含糊空间。** 161.7 MiB / 100 = 1.617 MiB。实测同版本 self-contained .NET 10 + WPF 的空窗口（无任何 Mosaic 代码、无数据库、无网络、无主题，coreclr 版本 `10.0.1526.53008`）Working Set 为 93.3–93.7 MiB，是 1.617 MiB 的 57.7–58.0 倍；即便只算空窗口的托管堆，也有 1.24 MiB / 18,241 个对象，已接近 1.617 MiB 的总预算，而进程还必须装载 CoreCLR、WPF、DWM 与图形驱动。因此 100 倍（以及任何低于约 93 MiB 的目标）在本技术栈上不可能；本链路可争取的上限就是上文 15%–20%（激进）与 42%（理论归因上界）。
+
+### 推断与未测量项
+
+- 已实测：各配置 WS/Private/线程/句柄/模块数、三档托管堆总量与对象数、GDI/USER 数、窗口最小化与同尺寸空窗口对照、`DOTNET_EnableWriteXorExecute=0` 对照。
+- **推断（有依据但未单独测量）**：A2 的 3–8 MiB（依据：shell-only 相对空窗口共享页增量 18.1 MiB 是上限，且模块清单证明未启用程序集已加载）；A3 的 3–8 MiB（依据：31.3 MiB Shell 增量扣掉 13.2 MiB Private 后的共享页与 JIT/渲染成分无法用现有工具再拆）；A4 的 3–5 MiB（依据：7.0 MiB 页面增量中行模板/图标占比未知）；A5、B1、B2、B4 的小幅区间。
+- **未测量**：每个程序集的独立 WS 贡献、JIT 代码与 WPF 原生堆的精确拆分（需要 VMMap/ETW 原生分配跟踪，当前机器未安装）、GPU/DWM 显存、R2R 发布后的实际收益、软件渲染模式收益。以上任何一项在实施前都应先做对照实验，不得直接写入收益承诺。
+
 ## 回滚
 
-- 本文与 `tests/Mosaic.Desktop.MemoryBaseline/` 均为只读测量设施，不参与生产运行时；回滚只需删除新增文件，恢复 `docs/implementation-status.md` 中对应 N56 段。
+- 本文与 `tests/Mosaic.Desktop.MemoryBaseline/` 均为只读测量设施，不参与生产运行时；回滚只需删除新增文件，恢复 `docs/implementation-status.md` 中对应 N56/N57 段。
 - 测量本身不修改桌面应用源码、设置默认值、任务数据与同步协议；各轮数据目录位于 `artifacts/memory-baseline/`，可直接删除。

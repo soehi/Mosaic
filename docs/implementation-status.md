@@ -1,5 +1,28 @@
 # Mosaic：实施与验证记录
 
+## 冷启动内存热点诊断与可达目标（N57，2026-12-13）
+
+### 根因位置
+
+- 缺少热点归因：`docs/memory-optimization-plan.md` 在 N57 前只有 N56 的三轮基线数据与「初读结论」（`docs/memory-optimization-plan.md:91-113`），没有任何按启动链（`App.OnStartup` → `Bootstrapper.StartAsync` → `Shell.InitializeAsync` → 模块 `ActivateAsync` → 页面装载）拆分的常驻对象、瞬时分配与框架开销清单。触发条件：进入 N57 及后续桌面内存优化链路时，161.7 MiB 中哪些 MiB 可削减、削减上限是多少无法从既有文档判定，优化目标只能凭感觉设定，也无法在回归时判断收益是否真实。
+- 实测发现的两个直接机制：`src/Mosaic.Desktop/Bootstrapper.cs:56` 在创建 Shell 之前按依赖顺序激活全部 18 个模块（`src/Mosaic.Kernel/ModuleRuntime.cs:31-41`），且 `src/Mosaic.Desktop/BuiltInModuleCatalog.cs:40-170` 用同一个工厂方法引用全部模块类型；实测仅启用 3 个模块的配置仍加载 31 个 `Mosaic.*` 程序集（工厂方法 JIT 时解析类型引用为推断）。这两点是当前最大可控增量块，但此前没有任何记录。
+
+### 改动位置
+
+- `docs/memory-optimization-plan.md:115-207`：在「初读结论」之后、「回滚」之前新增「冷启动内存热点诊断（N57，2026-12-13）」一节，包含诊断口径、分层测量结果表、启动链源码核对、三类热点表（A1–A8 常驻、B1–B4 瞬时、C1–C4 框架）、可达目标（保守 8%–10%、激进 15%–20%、理论上限约 42%、50%–70% 与 100 倍不可行）、推断与未测量项。
+- `docs/implementation-status.md:3-24`：本 N57 段。
+- 未修改任何生产源码、设置默认值、任务数据、同步协议、`graph/graph.json` 或 `graph/graph.prg`；对照实验只在 `artifacts/n57-diag/`（gitignore）的独立数据目录中裁剪 `Config/appsettings.json` 的 `modules`/`providers`。
+
+### 验收
+
+- 被测 exe 与 N56 相同：SHA-256 `7e39828b0f4064bedeb2d125ca8cf16f054d72e2b209306ba92f98b6d38c1e1d`，提交 `039a2f0`；每轮全新 `--data-root`，静置 90 秒后读 `WorkingSet64`。
+- 分层结果（90 秒，WS）：全量 18 模块 154.0/155.5 MiB；去 auth/sync/auth-ui 145.6/149.4 MiB；最小 6 模块 137.2/140.6 MiB；去 tasks-ui 130.2 MiB；仅 Shell 3 模块 125.0/125.6 MiB；空 WPF 同版本窗口 93.3–93.7 MiB。托管堆（`dotnet-gcdump report`）：全量 5.47 MiB/70,627 对象、最小 4.22 MiB/58,043 对象、空窗口 1.24 MiB/18,241 对象。
+- 负结果实验：同尺寸空窗口（1504×1012）只比 800×450 高 0.4 MiB WS；最小化全量窗口 WS 158.7→159.6→160.9 MiB 不下降；`DOTNET_EnableWriteXorExecute=0` 全量 155.0 MiB WS、Private 151.2 MiB（默认 154.0/128.8），无收益且 Private 变差。三项均已写入诊断章节，避免后续重复尝试。
+- 模块清单证据：仅 3 模块配置运行 15 秒时 `Get-Process.Modules` 仍包含 `Mosaic.Auth.Http.dll`、`Mosaic.Sync.Http.dll`、`Mosaic.DesktopPresence.Wpf.dll`、`Mosaic.FloatingWindows.Wpf.dll`、`Mosaic.Maintenance.Wpf.dll`、`Mosaic.ReleaseSummary.dll`、`Mosaic.Tasks.Wpf.dll`，已加载模块 209 个（全量 248、空窗口 128）。
+- 数值判定：161.7 MiB 中空载框架占 93.3–93.7 MiB（57.7%–58.0%）；框架外增量按本次全量 154.0 MiB 计约 60 MiB、按 161.7 MiB 基准计约 68 MiB。因此 20%–40% 区间只有 20% 端在激进方案下可能达到，50%–70% 因低于框架地板而不可达，100 倍（1.617 MiB）比空窗口地板小约 58 倍，技术上不可行。
+- 命令与原始产物：`dotnet-gcdump collect/report`（`artifacts/n57-diag/*.gcdump`、`idle1.txt`）、PowerShell `Get-Process`/`GetGuiResources` 采样、`artifacts/n57-diag/idle-*/Config/appsettings.json` 变体配置、`%TEMP%\n57-wpf-baseline` 空 WPF 基线；`artifacts/` 与临时目录均不提交。
+- 回滚：删除本 N57 段与 `docs/memory-optimization-plan.md` 中新增章节即可，无代码、数据或协议迁移。
+
 ## 冷启动内存基线测量工具与三轮基线（N56，2026-12-13）
 
 ### 根因位置
