@@ -3049,12 +3049,13 @@
       "id": "N56",
       "title": "冷启动内存基线测量工具",
       "type": "task",
-      "status": "todo",
+      "status": "done",
       "goal": "建立可复现的 Mosaic.Desktop 冷启动与空闲 Working Set 基线，输出可比对数据",
       "contract": "1. 使用独立 --data-root 启动当前发布的 Mosaic.Desktop.exe，冷启动后静置 5 分钟，按固定间隔采样 WorkingSet64。2. 记录冷启动峰值、60 秒稳定值、300 秒稳定值、平均、采样次数、进程退出码与哈希/提交标识。3. 工具可重复运行 3 次，输出机器可读 JSON 与人类可读摘要。4. 不改桌面应用源码、设置、任务数据、同步协议。5. 基线数据写入 docs/memory-optimization-plan.md。",
       "files": [
         "tests/Mosaic.Desktop.MemoryBaseline/Mosaic.Desktop.MemoryBaseline.csproj",
         "tests/Mosaic.Desktop.MemoryBaseline/Program.cs",
+        "tests/Mosaic.Desktop.MemoryBaseline/packages.lock.json",
         "docs/memory-optimization-plan.md",
         "docs/implementation-status.md"
       ],
@@ -3063,18 +3064,18 @@
         "N55"
       ],
       "accept": "dotnet build tests/Mosaic.Desktop.MemoryBaseline/Mosaic.Desktop.MemoryBaseline.csproj -c Release -m:1 退出码 0；连续 3 次运行成功并产出 JSON，docs/memory-optimization-plan.md 含三次测量数据与采样口径。",
-      "commit": "",
-      "note": "用户目标：Windows 桌面 Working Set，冷启动与空闲，可达目标优先，100 倍为方向。取证 .graph/code-intel/N56-code-intel.json。",
+      "commit": "fa99cd2cbf84b369cba08586806ee9e7d4a499d8",
+      "note": "N56 复核通过：工具可复现，run1-3 数据入库，预检修正后补测一轮通过",
       "parent": "N55",
-      "context": ".graph\\workorders\\N56.md"
+      "context": ""
     },
     {
       "id": "N57",
       "title": "内存热点诊断与可达目标",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "基于 N56 基线定位冷启动空闲 Working Set 热点，给出可验证的优化目标和风险",
-      "contract": "1. 报告按启动链列出空闲期常驻对象、瞬时分配、框架固定开销三类。2. 每个热点给出文件/符号证据与验证方式。3. 可达目标相对 N56 基线按百分比表达，100 倍作为方向单列可行性结论。4. 不改生产代码与设置。",
+      "contract": "1. 基于 N56 基线（run1-3，300 秒稳定 163.1/161.7/155.3 MiB，中位 161.7 MiB）诊断冷启动空闲 Working Set 的构成。2. 按启动链 App.OnStartup → Bootstrapper.StartAsync → Shell.InitializeAsync → 模块 ActivateAsync → 页面装载，分别列出空闲期常驻对象、瞬时分配、WPF/.NET 框架固定开销三类。3. 每个热点给出文件:行或符号证据、证据类型（静态分析/已有测量/对照实验）、预计可削减区间与验证方式。4. 给出可达优化目标（相对 N56 基线的百分比区间）与 100 倍目标的可行性结论及不可达依据。5. 不改生产代码、设置默认值、任务数据与同步协议。",
       "files": [
         "docs/memory-optimization-plan.md",
         "docs/implementation-status.md"
@@ -3089,9 +3090,9 @@
       "deps": [
         "N56"
       ],
-      "accept": "docs/memory-optimization-plan.md 含热点表、证据、目标百分比和 100 倍可行性结论；docs/implementation-status.md 记录根因与验收。",
+      "accept": "docs/memory-optimization-plan.md 新增热点诊断章节，含三类清单、逐条证据、目标百分比区间与 100 倍可行性结论；docs/implementation-status.md 新增 N57 根因/改动/验收记录；文档中每个论断都能对应到文件:行、符号或 N56 JSON 数据。",
       "commit": "",
-      "note": "依赖 N56 的三轮实测基线；不做无证据猜测。",
+      "note": "规划代理任命执行·N57（opus）诊断启动链内存热点",
       "parent": "N56",
       "context": ".graph\\workorders\\N57.md"
     },
