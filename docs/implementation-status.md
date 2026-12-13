@@ -15,7 +15,8 @@
 
 - `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1`：退出码 0。
 - `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：退出码 0，284/284 通过。
-- `python -I scripts/release_content_verify.py`：退出码 0。
+- `python -I scripts/release_content_verify.py`：退出码 0，`Release content verified: 0.19.36, mosaic-0.19.36, 92 indexed releases.`
+- 实机核验：浅色主题方框填充 `#FFFFFF`（行背景同为 `#FFFFFF`）、边框 `#E2E8E4`；切到深色主题后填充 `#282F2B`（与行背景一致）、边框 `#414D45`，不再是刺眼纯白。核验后已删除临时主题覆盖并恢复原主题。
 - 回滚：还原上述 XAML 与测试到 `5bc6c04` 基准；无设置或协议迁移。
 
 ## 任务清单完成框样式、速览加号对齐与状态改动乐观 UI（N54 第三轮返工，2026-12-13）
