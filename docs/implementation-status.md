@@ -1,5 +1,30 @@
 # Mosaic：实施与验证记录
 
+## 冷启动内存基线测量工具与三轮基线（N56，2026-12-13）
+
+### 根因位置
+
+- 缺少可复现基线：仓库中不存在 `tests/Mosaic.Desktop.MemoryBaseline/` 测量项目，也没有 `docs/memory-optimization-plan.md`；`build/publish.ps1` 发布的 `artifacts/local-run/Mosaic.Desktop.exe` 从未记录冷启动与空闲 Working Set。触发条件：开始桌面冷启动内存优化链路时没有任何可对照、可复跑的基线数据，优化收益无法量化验收。
+
+### 改动位置
+
+- `tests/Mosaic.Desktop.MemoryBaseline/Mosaic.Desktop.MemoryBaseline.csproj`（新增）：.NET 10 控制台项目，仅依赖 BCL，不引用生产项目。
+- `tests/Mosaic.Desktop.MemoryBaseline/Program.cs`（新增）：`--exe/--data-root/--duration/--interval/--out` 参数解析；启动被测进程前预检关闭 `D:\Code\Mosaic\` 下所有 local-run 实例（local-run 实例共用同一 exe 路径，不豁免同路径实例，不触碰 `%LocalAppData%` 安装版）；以独立空数据目录启动被测 exe，按间隔采样 `WorkingSet64`；窗口结束 `CloseMainWindow` 正常关闭，15 秒未退则强制结束并非零返回；输出固定字段 JSON 与人类可读摘要；提前退出返回 3、关闭超时返回 4、参数/启动错误返回 2、JSON 写入失败返回 5。
+- `docs/memory-optimization-plan.md`（新增）：指标口径、测量场景、机器环境、构建与复跑命令、工具行为与退出码、三轮基线数据、初读结论、回滚。
+- `docs/implementation-status.md`：本 N56 段。
+- 未改动生产源码、设置默认值、任务数据与同步协议；原始 JSON 留在 `artifacts/memory-baseline/`（已被 `.gitignore` 忽略）。
+
+### 验收
+
+- 发布被测产物：`powershell -NoProfile -File build/publish.ps1` 退出码 0（首次因 `Mosaic.Desktop (331724)` 占用 `artifacts/local-run` 失败，关闭该 local-run 实例后重跑成功）；exe 版本 0.19.36，SHA-256 `7e39828b0f4064bedeb2d125ca8cf16f054d72e2b209306ba92f98b6d38c1e1d`，对应 `git rev-parse HEAD` = `039a2f04c1d7cca5afdb41f7e6d479f6d1eb1942`。
+- 构建：`dotnet build tests/Mosaic.Desktop.MemoryBaseline/Mosaic.Desktop.MemoryBaseline.csproj -c Release -m:1` 退出码 0，0 警告 0 错误（预检修正后重跑同样 0 警告 0 错误）。
+- run1：`--data-root artifacts/memory-baseline/run1`，退出码 0；298 采样；峰值 180.3 MiB（189,046,784 B）、60s 165.1 MiB（173,096,960 B）、300s 163.1 MiB（171,057,152 B）、平均 163.6 MiB（171,580,216 B）；被测进程退出码 0。
+- run2：`--data-root artifacts/memory-baseline/run2`，退出码 0；298 采样；峰值 161.7 MiB（169,533,440 B）、60s 154.4 MiB（161,853,440 B）、300s 161.7 MiB（169,533,440 B）、平均 155.3 MiB（162,799,959 B）；被测进程退出码 0。
+- run3：`--data-root artifacts/memory-baseline/run3`，退出码 0；298 采样；峰值 157.3 MiB（164,978,688 B）、60s 152.3 MiB（159,715,328 B）、300s 155.3 MiB（162,852,864 B）、平均 154.5 MiB（161,998,092 B）；被测进程退出码 0。
+- 预检修正验证：先用 `--data-root artifacts/n54-live` 启动 local-run 预览实例（PID 574680，主窗口句柄 23267504），再运行工具 300 秒一轮（`--data-root artifacts/memory-baseline/run-preflight`）：日志输出 `preflight: closed 1 stray local-run Mosaic.Desktop process(es).`，预览实例被关闭；工具退出码 0，298 采样，峰值 157.9 MiB（165,605,376 B）、60s 153.9 MiB（161,357,824 B）、300s 154.7 MiB（162,254,848 B）、平均 154.3 MiB（161,840,560 B），被测进程退出码 0；结束后无 local-run 残留。该次为预检修正后的重复性验证，不替代 run1–run3 基线。
+- 残留检查：三轮结束后仅剩已安装版 `Mosaic.Desktop (3296)`（`C:\Users\ASUS\AppData\Local\Programs\Mosaic\`），无 local-run 进程残留；原始 JSON 位于 `artifacts/memory-baseline/run1.json`、`run2.json`、`run3.json`、`run-preflight.json`。
+- 回滚：删除新增测量项目与 `docs/memory-optimization-plan.md`，移除本 N56 段；不涉及设置、任务数据或协议迁移。
+
 ## 完成框配色主题化（N55，2026-12-13）
 
 ### 根因位置
