@@ -1,5 +1,29 @@
 # Mosaic：实施与验证记录
 
+## 任务速览白框完成切换与新建入口（N54，2026-12-13）
+
+### 根因位置
+
+- 视觉：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:150-153` 的完成控件沿用 `QuietButton`，未完成态绘制的是主题色空心圆（`TaskPeekViewFactory.cs` 的 `Geometry` 在未完成时返回圆形），没有独立白底方框，深色与自定义底色下也不保证「白色空框」的可辨识外观。
+- 状态绑定：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekViewFactory.cs:55-61` 只有 `GlyphVisibility`（未忙碌即显示），对勾与空心圆共用同一可见性，无法表达「未完成空框、完成带标记」。
+- 点击路由：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml.cs:75-81` 的 `CompleteTask` 已只调用 `CompleteRequested` 并设置 `e.Handled = true`，不会触发行详情的 `OpenRequested`；本次补齐白框后继续保持该路由。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:18-25`：新增 `PeekCompleteGlyph`，完成标记固定深绿 `#214D3B`（深色主题的浅色次级文字在白底上对比不足），自定义颜色仍通过 `HasCustomColor` 覆盖。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:26-54`：新增 `PeekCompleteButton` 模板，显式 `Background="White"`、1px 主题边框与 4px 圆角；悬停、按下、禁用只改边框/透明度，不改变白底。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:150-153`：完成按钮改用上述样式；`CompletionMark` 的可见性改绑 `CompletionMarkVisibility`，未完成与忙碌时不渲染对勾；保留 `AutomationId="PeekComplete"`、`Click="CompleteTask"` 与可访问名称绑定。头部 `+`（`AutomationId="PeekAdd"`）未改动，继续可见。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekViewFactory.cs:55-61`：用 `CompletionMarkVisibility => !IsBusy && IsCompleted` 取代 `GlyphVisibility`；`:84` 在完成状态变化时同时通知该属性，保证 `tasks.changes` 刷新后白框与对勾一致。
+- `tests/Mosaic.Wpf.Tests/PresenceTests.cs`：新增 `Peek_completion_box_is_white_empty_when_open_and_marked_when_completed`，验证两种状态下方框均可见且为白色、未完成无对勾、已完成有对勾、自动化名称区分；既有共享状态图标断言改为只统计已完成行的对勾。
+- `tests/Mosaic.Wpf.Tests/TaskPeekAddTests.cs`：新增 `Peek_completion_box_toggles_without_details_and_keeps_state_on_failure`（连续点击完成→未完成→完成、请求携带行 Revision、失败保留原状态、始终不打开详情）和 `Peek_header_add_entry_is_visible_and_enter_creates_task`（头部 `+` 可见、Enter 提交 trimmed 标题并刷新）。
+
+### 验收
+
+- `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1`：见本轮命令输出与退出码。
+- `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：见本轮命令输出与退出码。
+- `python -I scripts/release_content_verify.py`：当前 `mosaic-0.19.36` 已进入 `build/published-release-index.json` 冻结链，无未发布条目；本轮不改既有发布条目，故内容源保持不变，校验应继续退出 0。用户可见变化待下一次版本发布时写入新条目。
+- 回滚：还原上述四个源码/测试文件并重新构建；无数据、设置或协议迁移。
+
 ## 回退 Android 内联编辑与桌面关闭默认退出（N52/N53，2026-12-12）
 
 ### 根因位置

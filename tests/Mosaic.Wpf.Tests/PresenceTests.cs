@@ -1193,6 +1193,34 @@ public sealed class PresenceTests
     });
 
     [Fact]
+    public Task Peek_completion_box_is_white_empty_when_open_and_marked_when_completed() => Sta.Run(async () =>
+    {
+        var api = new Api { Query = (_, _) => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success([
+            Item("未完成方框"), Item("已完成方框", true)])) };
+        await using var module = new TasksUiModule(new(api, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics()));
+        await module.ActivateAsync();
+        await using var session = module.CompanionFactory.Create(new("All", 12, "Theme", "Theme"));
+        await session.InitializeAsync(); Texts(session.View);
+        var buttons = Descendants(session.View).OfType<Button>().Where(button => button.Name == "CompleteButton").ToArray();
+        Assert.Equal(2, buttons.Length);
+        foreach (var button in buttons)
+        {
+            Assert.Equal(Visibility.Visible, button.Visibility);
+            Assert.True(button.ActualWidth > 0 && button.ActualHeight > 0);
+            Assert.Equal(Colors.White, Assert.IsType<SolidColorBrush>(button.Background).Color);
+        }
+        var open = buttons.Single(button => !((Mosaic.Tasks.Wpf.Internal.TaskPeekRow)button.DataContext).IsCompleted);
+        var done = buttons.Single(button => ((Mosaic.Tasks.Wpf.Internal.TaskPeekRow)button.DataContext).IsCompleted);
+        static System.Windows.Shapes.Path Mark(Button button) =>
+            Descendants(button).OfType<System.Windows.Shapes.Path>().Single(path => path.Name == "CompletionMark");
+        Assert.Equal(Visibility.Collapsed, Mark(open).Visibility);
+        Assert.Equal(Visibility.Visible, Mark(done).Visibility);
+        Assert.Equal("PeekComplete", System.Windows.Automation.AutomationProperties.GetAutomationId(open));
+        Assert.Contains("标记完成", System.Windows.Automation.AutomationProperties.GetName(open));
+        Assert.Contains("恢复未完成", System.Windows.Automation.AutomationProperties.GetName(done));
+    });
+
+    [Fact]
     public Task Companion_renders_status_and_limit_without_exposing_editors_and_requeries_each_open() => Sta.Run(async () =>
     {
         var queries = 0;
@@ -1207,7 +1235,7 @@ public sealed class PresenceTests
         {
             await session.InitializeAsync(); var texts = Texts(session.View);
             Assert.Contains("Open title", texts); Assert.Contains("Done title", texts); Assert.DoesNotContain("More", texts);
-            Assert.Equal(2, Descendants(session.View).OfType<System.Windows.Shapes.Path>()
+            Assert.Equal(1, Descendants(session.View).OfType<System.Windows.Shapes.Path>()
                 .Count(path => path.Name == "CompletionMark" && path.Visibility == Visibility.Visible));
             foreach (var card in Descendants(session.View).OfType<Button>().Where(button => button.Name == "TaskCard"))
                 Assert.DoesNotContain(Descendants(card).OfType<TextBlock>(), text => text.Text is "未完成" or "已完成");

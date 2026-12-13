@@ -52,12 +52,13 @@ internal sealed class TaskPeekRow(Guid id, CompanionViewOptions options) : INoti
         {
             if (_busy == value) return;
             _busy = value;
-            Notify(nameof(IsBusy), nameof(CanComplete), nameof(BusyVisibility), nameof(GlyphVisibility));
+            Notify(nameof(IsBusy), nameof(CanComplete), nameof(BusyVisibility), nameof(CompletionMarkVisibility));
             RefreshText();
         }
     }
     public Visibility BusyVisibility => IsBusy ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility GlyphVisibility => IsBusy ? Visibility.Collapsed : Visibility.Visible;
+    /// <summary>未完成只显示白色空方框，已完成才显示对勾；忙碌时由省略号替代。</summary>
+    public Visibility CompletionMarkVisibility => !IsBusy && IsCompleted ? Visibility.Visible : Visibility.Collapsed;
     public bool CanComplete => !IsBusy;
     public string CompletionName => Title + " · " + TaskLocalization.Localize(IsBusy ? "Tasks.Peek.Processing" : IsCompleted ? "Tasks.Peek.Reopen" : "Tasks.Peek.Complete", IsBusy ? "处理中…" : IsCompleted ? "恢复未完成" : "标记完成");
     public Visibility CompletionVisibility => Options.ShowCompletionToggle ? Visibility.Visible : Visibility.Collapsed;
@@ -80,7 +81,7 @@ internal sealed class TaskPeekRow(Guid id, CompanionViewOptions options) : INoti
         if (!string.Equals(_title, title, StringComparison.Ordinal)) { _title = title; Notify(nameof(Title)); }
         if (!string.Equals(_status, status, StringComparison.Ordinal)) { _status = status; Notify(nameof(Status)); }
         if (_attachmentCount != attachmentCount) { _attachmentCount = attachmentCount; Notify(nameof(AttachmentCount), nameof(HasAttachments)); }
-        if (_completed != completed) { _completed = completed; Notify(nameof(IsCompleted), nameof(Geometry)); }
+        if (_completed != completed) { _completed = completed; Notify(nameof(IsCompleted), nameof(Geometry), nameof(CompletionMarkVisibility)); }
         if (!SameBrush(_customColor, customColor)) { _customColor = customColor; Notify(nameof(CustomColor), nameof(HasCustomColor)); }
         if (_revision != revision) { _revision = revision; Notify(nameof(Revision)); }
     }

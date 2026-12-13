@@ -15,6 +15,43 @@
                     </DataTrigger>
                 </Style.Triggers>
             </Style>
+            <Style x:Key="PeekCompleteGlyph" TargetType="Path">
+                <Setter Property="Stroke" Value="#214D3B"/>
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding HasCustomColor}" Value="True">
+                        <Setter Property="Stroke" Value="{Binding CustomColor}"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="PeekCompleteButton" TargetType="Button">
+                <Setter Property="Width" Value="30"/>
+                <Setter Property="Height" Value="26"/>
+                <Setter Property="Margin" Value="0,0,6,0"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="Background" Value="White"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FocusVisualStyle" Value="{DynamicResource MosaicButtonFocusVisual}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}" BorderThickness="1" CornerRadius="4">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBorderBrushKey}}"/>
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="Box" Property="Opacity" Value="0.55"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style x:Key="PeekFilterButton" TargetType="RadioButton">
                 <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
                 <Setter Property="Background" Value="Transparent"/>
@@ -110,10 +147,10 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <Button x:Name="CompleteButton" AutomationProperties.AutomationId="PeekComplete" Click="CompleteTask" Width="30" Padding="4" Margin="0,0,4,0" Visibility="{Binding CompletionVisibility}" IsEnabled="{Binding CanComplete}" AutomationProperties.Name="{Binding CompletionName}" ToolTip="{Binding CompletionName}" Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+                                        <Button x:Name="CompleteButton" AutomationProperties.AutomationId="PeekComplete" Click="CompleteTask" Visibility="{Binding CompletionVisibility}" IsEnabled="{Binding CanComplete}" AutomationProperties.Name="{Binding CompletionName}" ToolTip="{Binding CompletionName}" Style="{StaticResource PeekCompleteButton}">
                                             <Grid>
-                                                <TextBlock Text="…" Visibility="{Binding BusyVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                <Path x:Name="CompletionMark" Visibility="{Binding GlyphVisibility}" Width="18" Height="18" Stretch="Uniform" Data="{Binding Geometry}" StrokeThickness="1.7" Style="{StaticResource PeekStatusGlyph}"/>
+                                                <TextBlock Text="…" Visibility="{Binding BusyVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#214D3B"/>
+                                                <Path x:Name="CompletionMark" Visibility="{Binding CompletionMarkVisibility}" Width="16" Height="16" Stretch="Uniform" Data="{Binding Geometry}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Style="{StaticResource PeekCompleteGlyph}"/>
                                             </Grid>
                                         </Button>
                                         <Button x:Name="TaskCard" Grid.Column="1" Click="OpenTask" ContextMenuOpening="OpenMenu" Padding="{Binding Padding}" BorderThickness="1" HorizontalContentAlignment="Stretch" Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}" AutomationProperties.Name="{Binding AccessibleName}" ToolTip="{DynamicResource Tasks.Peek.ViewDetails}">
