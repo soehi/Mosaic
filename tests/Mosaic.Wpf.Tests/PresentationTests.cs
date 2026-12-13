@@ -42,6 +42,7 @@ public sealed class PresentationTests
         internal Func<TaskQuery, Task<OperationResult<IReadOnlyList<TaskItemDto>>>> Query = _ => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success([]));
         internal OperationError? SaveError;
         internal int Gets;
+        internal int Lists;
         internal int Creates;
         internal int Updates;
         internal int Deletes;
@@ -60,6 +61,7 @@ public sealed class PresentationTests
         }
         public async Task<OperationResult<IReadOnlyList<TaskItemDto>>> ListAsync(TaskQuery query, CancellationToken cancellationToken = default)
         {
+            Lists++;
             var result = await Query(query);
             if (result.IsSuccess) _lastList = result.Value;
             return result;
@@ -181,14 +183,25 @@ public sealed class PresentationTests
     private static void SetProperty(object model, string property, object value) => model.GetType().GetProperty(property)!.SetValue(model, value);
     private static IList VisibleRows(object model) => (IList)model.GetType().GetProperty("VisibleRows")!.GetValue(model)!;
     private static IList<string> RowIds(object model) => VisibleRows(model).Cast<object>().Select(row => (string)row.GetType().GetProperty("Id")!.GetValue(row)!).ToList();
+    // 只暴露订阅回调，便于测试手动触发后台变更刷新。
+    private sealed class Changes : ITaskChangeSource
+    {
+        internal Action<TaskChange>? Observer;
+        public IDisposable Subscribe(Action<TaskChange> observer)
+        {
+            Observer = observer;
+            return new Unsubscriber();
+        }
+        private sealed class Unsubscriber : IDisposable { public void Dispose() { } }
+    }
     private static T Get<T>(object model, string property) => (T)model.GetType().GetProperty(property)!.GetValue(model)!;
     private static void Set(object model, string property, object value) => model.GetType().GetProperty(property)!.SetValue(model, value);
     private static IReadOnlyList<object> Items(object model) => ((IEnumerable)Get<object>(model, "Items")).Cast<object>().ToArray();
     private static async Task<ViewPage> Page(Api api, Dialogs dialogs, Diagnostics? diagnostics = null,
-        ITaskAttachmentApi? attachments = null)
+        ITaskAttachmentApi? attachments = null, ITaskChangeSource? changes = null)
     {
         var module = new TasksUiModule(new(api, new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, diagnostics ?? new Diagnostics(),
-            Attachments: attachments));
+            Attachments: attachments, Changes: changes));
         Assert.Empty(module.Views); await module.ActivateAsync();
         return Assert.Single(module.Views, view => view.Id == "tasks.list").Factory.Create();
     }
@@ -1380,11 +1393,20 @@ public sealed class PresentationTests
                 var title = Assert.Single(FindVisualChildren<TextBlock>(list), text => text.Text == task.Title);
                 var row = Assert.IsType<ListBoxItem>(ItemsControl.ContainerFromElement(list, title));
                 var state = Assert.Single(FindVisualChildren<Button>(row), button => button.Name == "CompletionBadge");
-                // 主列表每行始终显示完成框：未完成为白底空方框，已完成为强调色实心方块 + 对勾。
+                // 主列表每行始终显示完成框：34×34 命中区内的 20×20 方框；未完成为白底空方框，已完成为强调色实心方块 + 对勾。
                 Assert.Equal(Visibility.Visible, state.Visibility);
-                Assert.True(state.ActualWidth > 0 && state.ActualHeight > 0);
+                Assert.Equal(34d, state.ActualWidth, 1);
+                Assert.Equal(34d, state.ActualHeight, 1);
                 var box = Assert.Single(FindVisualChildren<Border>(state), border => border.Name == "Box");
                 var mark = Assert.Single(FindVisualChildren<System.Windows.Shapes.Path>(state), path => path.Name == "CompletionMark");
+                Assert.Equal(20d, box.ActualWidth, 1);
+                Assert.Equal(20d, box.ActualHeight, 1);
+                Assert.Equal(new CornerRadius(5), box.CornerRadius);
+                Assert.Equal(12d, mark.Width, 1);
+                // 完成框与标题之间至少留 6 逻辑像素。
+                var stateX = state.TranslatePoint(new Point(0, 0), row).X;
+                var titleX = title.TranslatePoint(new Point(0, 0), row).X;
+                Assert.True(titleX - (stateX + state.ActualWidth) >= 6, $"完成框与标题间距不足：{titleX - (stateX + state.ActualWidth)}");
                 if (task.IsCompleted)
                 {
                     Assert.Same(resources[MosaicTheme.AccentButtonBackgroundBrushKey], box.Background);
@@ -1396,7 +1418,7 @@ public sealed class PresentationTests
                 else
                 {
                     Assert.Equal(Colors.White, Assert.IsType<SolidColorBrush>(box.Background).Color);
-                    Assert.Equal(1d, box.BorderThickness.Left);
+                    Assert.Equal(1.5d, box.BorderThickness.Left, 1);
                     Assert.Equal(Visibility.Collapsed, mark.Visibility);
                 }
                 // 完成框仍保留行级无障碍名称，完成状态文案仍在其中。
@@ -1440,6 +1462,7 @@ public sealed class PresentationTests
         };
         var page = await Page(api, new());
         await page.Controller.InitializeAsync();
+        var listsAfterLoad = api.Lists;
         var model = page.View.DataContext;
         Arrange(page.View, 900, 650);
         var list = Assert.IsType<ListBox>(page.View.FindName("TaskListBox"));
@@ -1471,6 +1494,9 @@ public sealed class PresentationTests
         Assert.True(first.IsCompleted);
         Assert.Equal(3L, first.ExpectedRevision);
         Assert.True(Assert.Single(Items(model).Cast<TaskListItemViewModel>()).IsCompleted);
+        // 乐观切换：成功后不再整表刷新，也不进入加载态。
+        Assert.False(Get<bool>(model, "IsLoading"));
+        Assert.Equal(listsAfterLoad, api.Lists);
 
         // 未完成→完成→未完成：行 Revision 随回包递增并作为下一次的 ExpectedRevision。
         await ToggleAsync();
@@ -1478,8 +1504,8 @@ public sealed class PresentationTests
         Assert.False(requests[1].IsCompleted);
         Assert.Equal(4L, requests[1].ExpectedRevision);
         Assert.False(Assert.Single(Items(model).Cast<TaskListItemViewModel>()).IsCompleted);
-
-        // 冲突失败：行状态保持不变并显示错误。
+        Assert.False(Get<bool>(model, "IsLoading"));
+        Assert.Equal(listsAfterLoad, api.Lists);
         api.Complete = request =>
         {
             requests.Add(request);
@@ -1491,7 +1517,144 @@ public sealed class PresentationTests
         Assert.False(Assert.Single(Items(model).Cast<TaskListItemViewModel>()).IsCompleted);
         Assert.False(string.IsNullOrEmpty(Get<string>(model, "Error")));
         Assert.True(Get<bool>(model, "HasConflict"));
+        // 冲突后做一次静默对账（ListAsync），但不显示加载遮罩。
+        Assert.Equal(listsAfterLoad + 1, api.Lists);
+        Assert.False(Get<bool>(model, "IsLoading"));
         await page.Controller.DisposeAsync();
+    });
+    [Fact]
+    public Task Task_list_completion_is_optimistic_and_conflicts_reconcile_silently() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var id = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var completed = false;
+        long revision = 3;
+        var api = new Api();
+        api.Query = _ => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success(
+            [new TaskItemDto(id, "任务", "", completed, now, now, revision)]));
+        var gate = new TaskCompletionSource<OperationResult<TaskItemDto>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = new List<SetTaskCompletedRequest>();
+        api.Complete = request => { requests.Add(request); return gate.Task; };
+        var page = await Page(api, new());
+        await page.Controller.InitializeAsync();
+        var listsAfterLoad = api.Lists;
+        var model = page.View.DataContext;
+        try
+        {
+            var item = Assert.Single(Items(model).Cast<TaskListItemViewModel>());
+            var command = Get<IAsyncRelayCommand<TaskListItemViewModel>>(model, "ToggleCompletedCommand");
+
+            // API 未返回时行已翻转；不进入忙碌态，列表仍可交互。
+            var first = command.ExecuteAsync(item);
+            Assert.True(item.IsCompleted);
+            Assert.False(Get<bool>(model, "IsLoading"));
+            Assert.False(Get<bool>(model, "IsBusy"));
+            Assert.False(command.CanExecute(item));
+            // 进行中重复点击不会发出第二次请求。
+            await command.ExecuteAsync(item);
+            Assert.Single(requests);
+
+            completed = true; revision = 4;
+            gate.SetResult(OperationResult<TaskItemDto>.Success(new TaskItemDto(id, "任务", "", completed, now, now, revision)));
+            await first;
+            Assert.True(item.IsCompleted);
+            Assert.Equal(4L, item.Revision);
+            // 成功不再整表刷新。
+            Assert.Equal(listsAfterLoad, api.Lists);
+
+            // 冲突：先乐观翻转，失败后回滚，并静默对账一次。
+            var conflict = new TaskCompletionSource<OperationResult<TaskItemDto>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            api.Complete = request => { requests.Add(request); return conflict.Task; };
+            var second = command.ExecuteAsync(item);
+            Assert.False(item.IsCompleted);
+            Assert.False(Get<bool>(model, "IsLoading"));
+            conflict.SetResult(OperationResult<TaskItemDto>.Failure(new(ErrorCodes.Conflict, "stale revision")));
+            await second;
+            Assert.True(item.IsCompleted);
+            Assert.Equal(4L, item.Revision);
+            Assert.Equal(listsAfterLoad + 1, api.Lists);
+            Assert.False(Get<bool>(model, "IsLoading"));
+            Assert.True(Get<bool>(model, "HasConflict"));
+            Assert.Equal(2, requests.Count);
+        }
+        finally
+        {
+            await page.Controller.DisposeAsync();
+        }
+    });
+    [Fact]
+    public Task Task_list_completion_switches_hidden_filter_to_all_and_reloads_silently() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var id = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var completed = false;
+        long revision = 3;
+        var api = new Api();
+        api.Query = _ => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success(
+            [new TaskItemDto(id, "任务", "", completed, now, now, revision)]));
+        api.Complete = request =>
+        {
+            completed = request.IsCompleted;
+            revision++;
+            return Task.FromResult(OperationResult<TaskItemDto>.Success(
+                new TaskItemDto(id, "任务", "", completed, now, now, revision)));
+        };
+        var page = await Page(api, new());
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        try
+        {
+            Set(model, "FilterIndex", 1);
+            await Get<IAsyncRelayCommand>(model, "LoadCommand").ExecutionTask!;
+            Assert.Equal(1, Get<int>(model, "FilterIndex"));
+            var listsBefore = api.Lists;
+            var item = Assert.Single(Items(model).Cast<TaskListItemViewModel>());
+
+            // 未完成筛选下勾选完成：自动切到「全部」并以静默方式补取完整列表。
+            await Get<IAsyncRelayCommand<TaskListItemViewModel>>(model, "ToggleCompletedCommand").ExecuteAsync(item);
+            Assert.Equal(0, Get<int>(model, "FilterIndex"));
+            Assert.Equal(listsBefore + 1, api.Lists);
+            Assert.False(Get<bool>(model, "IsLoading"));
+            Assert.Same(item, Assert.Single(Items(model).Cast<TaskListItemViewModel>()));
+        }
+        finally
+        {
+            await page.Controller.DisposeAsync();
+        }
+    });
+    [Fact]
+    public Task Silent_background_refresh_failure_keeps_rows_without_list_error() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var item = new TaskItemDto(Guid.NewGuid(), "保留行", "", false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 3);
+        var fail = false;
+        var api = new Api();
+        api.Query = _ => Task.FromResult(fail
+            ? OperationResult<IReadOnlyList<TaskItemDto>>.Failure(new(ErrorCodes.StorageUnavailable, "offline"))
+            : OperationResult<IReadOnlyList<TaskItemDto>>.Success([item]));
+        var changes = new Changes();
+        var page = await Page(api, new(), changes: changes);
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext;
+        try
+        {
+            Assert.Single(Items(model));
+            fail = true;
+            Assert.NotNull(changes.Observer);
+            changes.Observer!(new TaskChange(item.Id, 4, TaskChangeKind.Updated));
+            await Task.Delay(300);
+            // 后台静默刷新失败：保留现有行，不切换到列表错误页。
+            Assert.Single(Items(model));
+            Assert.Equal("", Get<string>(model, "ListError"));
+            Assert.False(Get<bool>(model, "HasListError"));
+            Assert.False(Get<bool>(model, "IsLoading"));
+        }
+        finally
+        {
+            await page.Controller.DisposeAsync();
+        }
     });
     [Fact]
     public Task Archived_page_does_not_offer_completion_toggle() => Sta.Run(async () =>

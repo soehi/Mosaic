@@ -1,31 +1,32 @@
 # Mosaic：实施与验证记录
 
-## 任务清单完成框切换与速览新建入口归位（N54 返工，2026-12-13）
+## 任务清单完成框样式、速览加号对齐与状态改动乐观 UI（N54 第三轮返工，2026-12-13）
 
 ### 根因位置
 
-- 上一轮把「白框」需求落点误判为任务速览，在 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:18-54,150-153`（返工前）的 `PeekCompleteButton`/`PeekCompleteGlyph` 上做了白底方框；用户澄清实际落点是任务清单主列表行模板 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:227-268`（返工前）。该处的 `CompletionBadge` 原来是 `Border`：未完成时 `Visibility=Collapsed`（整块隐藏），没有点击切换能力；`src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs:116-126`（返工前）的 `OnTaskListPreviewMouseLeftButtonDown` 把行内所有左键点击 `e.Handled=true` 并选中该行 → 打开详情，无法满足「每行始终显示白框、点击直接切换完成」。
-- 速览头部 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:74-80`（返工前）排布为「数量 | + | 筛选」，`+` 居中，需求是移到筛选行最右侧「数量 | 筛选 | +」。
+- 速览「+」偏低：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml` 的 `AddOpen` 用文本 `"+"`（FontSize 16）居中，字形基线相对文本行盒下移，实机 ink 中心 y=156 而筛选/汇总文字中心为 153/154（差 2–3 物理像素）；按钮 26 逻辑高，筛选胶囊 30 逻辑高，上下边缘也不齐。
+- 完成框变竖胶囊：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:229`（返工前）的 `CompletionBadge` 显式 `Width/Height=22`，但主题隐式 Button 样式 `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml:89` 前后的 `MinHeight=34` 在 WPF 布局中优先于 `Height`，实际被钳制为 22×34 白色竖胶囊；`CornerRadius=7` 进一步放大了药丸感。
+- 状态改动闪屏：`TasksViewModel.ToggleCompletedFromListAsync` 先 `EnterBusy` 显示 `TaskLoadingOverlay`，成功后 `await LoadAsync()` 整表刷新；`TasksViewModel.ToggleAsync`（编辑器）成功也 `await LoadAsync()`；`TaskPeekViewFactory.SubmitCompletionAsync` 置 `row.IsBusy=true`（出现「处理中…」并替换状态图标）且 `await InitializeAsync()` 以非静默方式隐藏列表；`TasksViewModel.RefreshFromChangeAsync` 同样调用非静默 `LoadAsync()`。
 
 ### 改动位置
 
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:227-269`：`CompletionBadge` 由 `Border` 改为始终可见的 `Button`（22×22、`CornerRadius 7`、第 0 列）；未完成 `Background="White"` + 1px `BorderBrushKey` 边框且对勾 `Collapsed`，已完成用强调色 `AccentButtonBackgroundBrushKey` 实心方块 + `AccentButtonTextBrushKey` 对勾。`Command` 绑定 `DataContext.ToggleCompletedCommand`，`CommandParameter` 为行项，`ToolTip`/`AutomationProperties.Name` 沿用 `CompletionLabel`；`Visibility` 绑 `ShowCompletionToggle`（归档页隐藏）。
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs`：`OnTaskListPreviewMouseLeftButtonDown` 增加 `FindCompletionBadge` 前置判断，命中启用的完成框时直接返回，不选中行、不进入多选；新增 `FindCompletionBadge` 视觉树辅助方法。
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs`：新增 `ToggleCompletedCommand`（`IAsyncRelayCommand<TaskListItemViewModel>`）与内部 `ToggleCompletedFromListAsync`，沿用 `ITasksApi.SetCompletedAsync` 并携带行 `Revision`，成功后 `EnsureTaskVisible` + 同步非脏同任务的编辑器 + `LoadAsync` 刷新，失败 `ShowError` 保留原状态；新增 `ShowCompletionToggle => !_archivedOnly`，并在 `NotifyCommands` 通知 `CanExecute`。
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml`：恢复基准 `b7ded50` 的完成控件（`QuietButton` + `PeekStatusGlyph` + `GlyphVisibility`），删除 `PeekCompleteButton`/`PeekCompleteGlyph` 与 `CompletionMarkVisibility`；头部 `+`（`PeekAdd`）由第 1 列移到第 2 列，`Filters` 移到第 1 列。
-- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekViewFactory.cs`：恢复基准 `GlyphVisibility`，去掉 `CompletionMarkVisibility`。
-- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：更新 `Task_list_renders_status_marks_...` 断言完成框为 `Button`、未完成白底无对勾 / 已完成强调色带对勾；新增 `Task_list_completion_box_toggles_completion_without_opening_details_or_multiselect`（请求携带行 Revision、连续切换、失败保留原状态并报错、不选中/不多选/不开编辑器）与 `Archived_page_does_not_offer_completion_toggle`。`Api` 增加 `Complete` 替身钩子。
-- `tests/Mosaic.Wpf.Tests/PresenceTests.cs`：删除上一轮的 `Peek_completion_box_is_white_empty_when_open_and_marked_when_completed`，共享状态图标断言恢复基准（两行均渲染 `CompletionMark`）。
-- `tests/Mosaic.Wpf.Tests/TaskPeekAddTests.cs`：删除上一轮的速览白框用例与 `Api.Complete` 钩子，`Peek_header_add_entry_...` 增加 `Filters` 第 1 列、`PeekAdd` 第 2 列且 `+` 位于筛选右侧的断言。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml:77-88`：`AddOpen` 去掉文本 `Content="+"`，改为 12×12 矢量 `Path` 加号（`TextSecondaryBrushKey`、`StrokeThickness=1.6`、Round caps、居中），按钮 `MinWidth/MinHeight=30`、`Padding=0`、`VerticalAlignment=Center`，与 30 高的 `Filters` 胶囊同中心、同边缘。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:229-291`：`CompletionBadge` 固定 34×34 命中区（与首列同宽、居中），模板根改为 `Grid Background="Transparent"`，内部 `Border x:Name="Box"` 20×20、`CornerRadius=5`；未完成白底 + 1.5px `ControlHoverBorderBrushKey` 边框、对勾 `Collapsed`；已完成 `AccentButtonBackgroundBrushKey` 实心、`BorderThickness=0`、对勾可见；悬停未完成边框转 `AccentBrushKey`、已完成转 `AccentHoverBrushKey`（`MultiDataTrigger` 的 `IsMouseOver` 条件用 `RelativeSource TemplatedParent`），按下 `Opacity=0.85`，禁用 `Opacity=0.55`；标题列增加 `Margin="6,0,0,0"` 保证间距。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:307`：`LoadAsync(bool silent = false)`，`silent` 不设置 `IsLoading`；silent 失败且 `Items.Count > 0` 时保留现有行、不设置列表错误（回包失败与异常分支一致），无行时才按普通加载清空并报错；`:1456` `RefreshFromChangeAsync` 改为 `LoadAsync(silent: true)`；`LoadCommand` 用 lambda 绑定以适配可选参数。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:658`：`ToggleCompletedFromListAsync` 改为乐观切换——先 `item.Update(previous with { IsCompleted = target })`，用 `_pendingCompletion` 防重入，不 `EnterBusy`；成功 `item.Update(result.Value)` + `Editor.Load`（同任务且非脏）+ `ApplyCompletionVisibility`（可见时保留行；隐藏时按 `_autoSwitchToAllOnHidden` 切到全部并返回 true，调用方随即 `await LoadAsync(silent: true)` 补齐「全部」列表，否则移除行并 `PruneMultiSelection`/`SetSelectedItem(null)`/`NotifyListState`）+ `ShowMessage`，不再整表刷新；失败 `item.Update(previous)` 回滚 + `ShowError`，`ErrorCodes.Conflict` 时 `await LoadAsync(silent: true)` 静默对账。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:620`：编辑器 `ToggleAsync` 成功路径去掉无条件 `await LoadAsync()`，改为本地更新列表行 + `Editor.Load` + 可见性处理（切换筛选时静默重取）+ `ShowMessage`；新增 `IsVisibleInCurrentFilter` 供 `EnsureTaskVisible`/`ApplyCompletionVisibility` 共用。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekViewFactory.cs:378`：新增 `ReloadAsync(silent)`，公开 `InitializeAsync` 与 `_changes` 订阅分别走非静默/静默；`:390` `LoadAsync(..., bool silent)` 在有行时静默刷新不隐藏列表、不显示「正在读取任务…」，静默失败保留现有行；`:517`/`:521` 抽出 `CompletionStatus`/`CompletionBrush` 供列表构建与乐观翻转复用；`:572` `CompleteAsync` 不再置 `row.IsBusy`；`:580` `SubmitCompletionAsync` 点击即 `row.Update(...)` + `RefreshText()`，成功用回包校准后 `await ReloadAsync(silent: true)`，失败回滚该行并 `ShowOperationError`，再静默重取。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：样式断言更新为 34×34 命中区、20×20/圆角 5 方框、12×12 对勾、与标题间距 ≥6；完成切换用例补充「成功不触发 ListAsync、不进入 IsLoading」；新增 `Task_list_completion_is_optimistic_and_conflicts_reconcile_silently`（API 未返回即翻转、重复点击只发一次、成功不重取、冲突回滚并静默对账）、`Task_list_completion_switches_hidden_filter_to_all_and_reloads_silently`（未完成筛选下完成一行 → FilterIndex=0、ListAsync +1、IsLoading=false、行保留）与 `Silent_background_refresh_failure_keeps_rows_without_list_error`（后台静默刷新失败保留行且无列表错误）。`Api` 增加 `Lists` 计数并支持注入变更源。
+- `tests/Mosaic.Wpf.Tests/PresenceTests.cs`：速览完成用例去掉 disabled/「处理中…」断言，改为点击后立即翻转、按钮可用、列表保持可见、无加载文案；新增 `Peek_completion_failure_rolls_back_without_busy_or_loading_state`（失败回滚且行仍在列表）。
+- `tests/Mosaic.Wpf.Tests/TaskPeekAddTests.cs`：`PeekAdd` 断言改为自动化名称、矢量 `Path` 图标、30 高以及与 `Filters`/`Summary` 中心差 ≤0.5 逻辑像素，不再依赖 `Content="+"`。
 
 ### 验收
 
 - `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1`：退出码 0，0 警告 0 错误。
-- `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：退出码 0，280/280 通过（执行代理与独立复核各跑一次）。
-- `python -I scripts/release_content_verify.py`：退出码 0，`Release content verified: 0.19.36, mosaic-0.19.36, 92 indexed releases.`；不改既有发布条目，用户可见变化待下一次版本发布写入新条目。
-- 独立复核（opus）：6 条契约逐条通过，`git diff b7ded50 -- TaskPeekView.xaml TaskPeekViewFactory.cs` 只剩头部两列交换，无范围外改动。
-- 本机实机核验（`artifacts/local-run/Mosaic.Desktop.exe --data-root artifacts/n54-live`）：任务清单未完成行显示白底空框，真实鼠标点击后 `CompletionBadge` 名称由「未完成」变为「已完成」，再次点击回到「未完成」，行 `SelectionItemPattern.IsSelected` 始终为 false；任务速览完成控件为圆形空心图标，`PeekAdd`（x=2468）位于筛选组（x=2188–2450）右侧。
-- 回滚：还原上述源文件、`TaskPeekView.xaml`/`TaskPeekViewFactory.cs` 到 `b7ded50` 基准，删除新增测试；无数据、设置或协议迁移。
+- `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：退出码 0，284/284 通过。
+- `python -I scripts/release_content_verify.py`：退出码 0，`Release content verified: 0.19.36, mosaic-0.19.36, 92 indexed releases.`；不改既有发布条目。
+- 待复核：实机 2560×1600 复测加号 ink 中心与筛选/汇总中心 ≤1 物理像素、完成框 UIA 矩形为 34×34 正方形，以及任务清单/速览切换时无遮罩、无「处理中…」闪屏。
+- 回滚：还原上述源文件与三个测试文件到 `dc9a7a9` 基准即可；无数据、设置或协议迁移。
 
 ## 回退 Android 内联编辑与桌面关闭默认退出（N52/N53，2026-12-12）
 

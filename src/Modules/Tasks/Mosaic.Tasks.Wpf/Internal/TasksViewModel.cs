@@ -46,6 +46,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private bool _confirmDelete = true;
     private bool _confirmUnsaved = true;
     private bool _autoSwitchToAllOnHidden = true;
+    // 行内完成切换请求进行中的任务；用于防重入，不驱动忙碌遮罩。
+    private readonly HashSet<Guid> _pendingCompletion = [];
     private bool _defaultFilterApplied;
     private readonly bool _archivedOnly;
     private TaskSortOrder _sortOrder = TaskSortOrder.CreatedDesc;
@@ -86,13 +88,13 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         _settings = settings;
         _settingsTarget = settingsTarget;
         Editor = new(attachments, dispatcher);
-        LoadCommand = new AsyncRelayCommand(LoadAsync, AsyncRelayCommandOptions.AllowConcurrentExecutions);
+        LoadCommand = new AsyncRelayCommand(() => LoadAsync(), AsyncRelayCommandOptions.AllowConcurrentExecutions);
         NewCommand = new AsyncRelayCommand(NewAsync, () => !IsBusy && !_archivedOnly);
         SelectCommand = new AsyncRelayCommand<TaskItemDto>(SelectFromCommandAsync, _ => !IsBusy);
         BackToListCommand = new AsyncRelayCommand(BackToListAsync, () => !IsBusy && IsEditorOpen);
         SaveCommand = new AsyncRelayCommand(SaveAsync, () => !IsBusy && Editor.IsDirty && !IsArchived);
         ToggleCommand = new AsyncRelayCommand(ToggleAsync, () => !IsBusy && Editor.HasTask && !IsArchived);
-        ToggleCompletedCommand = new AsyncRelayCommand<TaskListItemViewModel>(ToggleCompletedFromListAsync, item => !IsBusy && !_archivedOnly && item is not null);
+        ToggleCompletedCommand = new AsyncRelayCommand<TaskListItemViewModel>(ToggleCompletedFromListAsync, item => !IsBusy && !_archivedOnly && item is not null && !_pendingCompletion.Contains(item.Id));
         ArchiveCommand = new AsyncRelayCommand(ArchiveAsync, () => !IsBusy && Editor.HasTask);
         DeleteCommand = new AsyncRelayCommand(DeleteAsync, () => !IsBusy && Editor.HasTask);
         ReloadCommand = new AsyncRelayCommand(ReloadAsync, () => !IsBusy && Editor.HasTask);
@@ -302,7 +304,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         await RefreshConnectionStatusAsync();
     }
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(bool silent = false)
     {
         if (_disposed) return;
         var version = ++_queryVersion;
@@ -311,7 +313,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         _query = query;
         ListError = "";
         _listErrorKind = TasksFeedbackKind.None;
-        IsLoading = true;
+        // 后台静默刷新不显示 TaskLoadingOverlay，也不把列表置灰。
+        if (!silent) IsLoading = true;
         try
         {
             var archived = FilterIndex == 3;
@@ -321,6 +324,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             await _dispatcher.InvokeAsync(() =>
             {
                 if (_disposed || version != _queryVersion) return;
+                // 后台静默刷新失败且列表已有内容时保留现有行，不弹列表错误页。
+                if (silent && !result.IsSuccess && Items.Count > 0) return;
                 ApplyListResult(result);
             });
         }
@@ -333,6 +338,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             await _dispatcher.InvokeAsync(() =>
             {
                 if (_disposed || version != _queryVersion) return;
+                // 同回包失败：已有行时静默保留，无行时才切换到错误页。
+                if (silent && Items.Count > 0) return;
                 ClearList();
                 SetListError(TasksFeedbackKind.LoadFailed, null, correlationId);
             });
@@ -624,10 +631,13 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             var result = await _api.SetCompletedAsync(new(current.Id, !current.IsCompleted, current.Revision), _lifetime.Token);
             if (result.IsSuccess)
             {
-                EnsureTaskVisible(result.Value);
+                // 本地更新列表行，不再整表刷新，避免遮罩闪屏。
+                var row = Items.FirstOrDefault(entry => entry.Id == result.Value.Id);
+                var switched = row is not null && ApplyCompletionVisibility(row, result.Value);
+                if (row is null) EnsureTaskVisible(result.Value);
+                if (switched) await LoadAsync(silent: true);
                 Editor.Load(result.Value);
                 ShowMessage(result.Value.IsCompleted ? _text.CompletedSuccess : _text.RestoredSuccess);
-                await LoadAsync();
             }
             else
             {
@@ -648,40 +658,68 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     }
 
     // 任务清单行内完成切换：直接提交该行的 SetCompletedAsync（携带行 Revision），
-    // 不经过选中/详情流程；成功后刷新列表，失败保留原状态并显示错误。
+    // 不经过选中/详情流程。点击即翻转、不进入忙碌态；成功以回包校准行并本地处理可见性，
+    // 失败回滚；Revision 冲突时静默重取对账。
     private async Task ToggleCompletedFromListAsync(TaskListItemViewModel? item)
     {
-        if (item is null || IsBusy || _archivedOnly) return;
-        EnterBusy(TasksFeedbackKind.Updating);
+        if (item is null || IsBusy || _archivedOnly || !_pendingCompletion.Add(item.Id)) return;
+        var previous = item.Item;
+        var target = !previous.IsCompleted;
         ClearFeedback();
+        item.Update(previous with { IsCompleted = target }, _text.UntitledTask);
+        NotifyCommands();
         try
         {
-            var result = await _api.SetCompletedAsync(new(item.Id, !item.IsCompleted, item.Revision), _lifetime.Token);
+            var result = await _api.SetCompletedAsync(new(previous.Id, target, previous.Revision), _lifetime.Token);
             if (result.IsSuccess)
             {
-                EnsureTaskVisible(result.Value);
+                item.Update(result.Value, _text.UntitledTask);
                 // 编辑器正显示同一任务且无未保存修改时同步回包，避免后续切换读到旧 Revision。
                 if (Editor.Current is { } current && current.Id == result.Value.Id && !Editor.IsDirty)
                     Editor.Load(result.Value);
+                if (ApplyCompletionVisibility(item, result.Value))
+                    await LoadAsync(silent: true);
                 ShowMessage(result.Value.IsCompleted ? _text.CompletedSuccess : _text.RestoredSuccess);
-                await LoadAsync();
             }
             else
             {
+                item.Update(previous, _text.UntitledTask);
                 ShowError(result.Error!);
+                if (result.Error!.Code == ErrorCodes.Conflict)
+                    await LoadAsync(silent: true);
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
+            item.Update(previous, _text.UntitledTask);
         }
         catch (Exception ex)
         {
+            item.Update(previous, _text.UntitledTask);
             SetError(TasksFeedbackKind.ToggleFailed, null, Report(ex));
         }
         finally
         {
-            ExitBusy();
+            _pendingCompletion.Remove(item.Id);
+            NotifyCommands();
         }
+    }
+
+    // 完成切换后该行是否仍属于当前筛选；不满足时按设置切换筛选或直接从列表移除。
+    // 返回 true 表示已切到「全部」筛选，调用方需静默重取以补齐该筛选的完整列表。
+    private bool ApplyCompletionVisibility(TaskListItemViewModel item, TaskItemDto task)
+    {
+        if (IsVisibleInCurrentFilter(task)) return false;
+        if (_autoSwitchToAllOnHidden)
+        {
+            SetFilter(0, load: false);
+            return true;
+        }
+        Items.Remove(item);
+        PruneMultiSelection();
+        SetSelectedItem(null);
+        NotifyListState();
+        return false;
     }
 
     private TaskItemDto? CurrentArchiveVersion => _archivedVersion is { } archived && archived.Id == Editor.Current?.Id
@@ -895,15 +933,17 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         if (load) LoadCommand.Execute(null);
     }
 
+    private bool IsVisibleInCurrentFilter(TaskItemDto task) => FilterIndex switch
+    {
+        1 => !task.IsCompleted,
+        2 => task.IsCompleted,
+        _ => true
+    };
+
     private void EnsureTaskVisible(TaskItemDto task)
     {
-        var visible = FilterIndex switch
-        {
-            1 => !task.IsCompleted,
-            2 => task.IsCompleted,
-            _ => true
-        };
-        if (!visible && _autoSwitchToAllOnHidden) SetFilter(0, load: false);
+        if (IsVisibleInCurrentFilter(task) || !_autoSwitchToAllOnHidden) return;
+        SetFilter(0, load: false);
     }
 
     private void EnterBusy(TasksFeedbackKind kind)
@@ -1419,9 +1459,9 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             {
             _changePending=false;
             await Task.Delay(60,_lifetime.Token);
-            if(IsBusy)await _idle.Task;
+            if (IsBusy)await _idle.Task;
             if(_disposed)return;
-            await LoadAsync();
+            await LoadAsync(silent: true);
             if (Editor.Current is { } current)
             {
                 var result=await _api.GetAsync(current.Id,_lifetime.Token);

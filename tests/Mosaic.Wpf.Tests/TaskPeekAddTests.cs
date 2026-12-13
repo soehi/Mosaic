@@ -97,6 +97,16 @@ public sealed class TaskPeekAddTests
         Assert.Equal("PeekAdd", AutomationProperties.GetAutomationId(addOpen));
         Assert.Equal("添加任务", AutomationProperties.GetName(addOpen));
         Assert.Equal("添加任务", addOpen.ToolTip);
+        // 加号改用矢量 Path（不再依赖 "+" 文本），按钮与筛选胶囊、汇总文字同中心对齐。
+        var icon = Assert.IsType<System.Windows.Shapes.Path>(addOpen.Content);
+        Assert.Equal(12d, icon.Width, 1);
+        Assert.Equal(12d, icon.Height, 1);
+        Assert.Equal(30d, addOpen.ActualHeight, 1);
+        var filters = Assert.IsAssignableFrom<FrameworkElement>(view.FindName("Filters"));
+        var summary = Assert.IsAssignableFrom<FrameworkElement>(view.FindName("Summary"));
+        double Center(FrameworkElement element) => element.TranslatePoint(new Point(0, element.ActualHeight / 2), view).Y;
+        Assert.InRange(Math.Abs(Center(addOpen) - Center(filters)), 0, 0.5);
+        Assert.InRange(Math.Abs(Center(addOpen) - Center(summary)), 0, 0.5);
         var host = Host(view);
         try
         {

@@ -343,7 +343,7 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
         _changes = dependencies.Changes?.Subscribe(change => _ = dependencies.Dispatcher.InvokeAsync(() =>
         {
             if (_closed) return;
-            _ = InitializeAsync();
+            _ = ReloadAsync(silent: true);
             if (_selectedId == change.TaskId) _ = StartDetailQuery(change.TaskId);
         }));
         MosaicLocalizationManager.LanguageChanged += LanguageChanged;
@@ -372,22 +372,33 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
 
     public FrameworkElement View => _view;
     public event EventHandler? LayoutInvalidated;
-    public Task InitializeAsync(CancellationToken cancellationToken = default)
+    public Task InitializeAsync(CancellationToken cancellationToken = default) => ReloadAsync(silent: false, cancellationToken);
+
+    // 后台变更与完成切换后的重取：已有行时保持列表可见，不显示加载文案。
+    private Task ReloadAsync(bool silent, CancellationToken cancellationToken = default)
     {
         if (_closed) return Task.CompletedTask;
         _listCancellation?.Cancel();
         _listCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
-        var query = LoadAsync(++_generation, _listCancellation);
+        var query = LoadAsync(++_generation, _listCancellation, silent);
         _allQueries = Task.WhenAll(_allQueries, query);
         return query;
     }
     private async void Retry(object sender, RoutedEventArgs e) { if (!_loading) await InitializeAsync(); }
     private void LanguageChanged(object? sender, EventArgs e) { if (!_closed) { UpdateView(); RenderDetails(); } }
 
-    private async Task LoadAsync(int generation, CancellationTokenSource linked)
+    private async Task LoadAsync(int generation, CancellationTokenSource linked, bool silent)
     {
         using var owned = linked;
-        _loading = true; _failed = false; UpdateView();
+        if (silent)
+        {
+            // 已有行时静默刷新保持列表可见；没有可复用的行时维持当前状态直到回包。
+            if (_rows.Length > 0 && _loading) { _loading = false; UpdateView(); }
+        }
+        else
+        {
+            _loading = true; _failed = false; UpdateView();
+        }
         try
         {
             // The popup renders MaxItems rows: fetch that page without notes and count the rest with
@@ -397,7 +408,14 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
             await _dependencies.Dispatcher.InvokeAsync(() =>
             {
                 if (_closed || generation != _generation || linked.IsCancellationRequested) return;
-                _loading = false; _failed = !result.IsSuccess;
+                _loading = false;
+                if (!result.IsSuccess && silent)
+                {
+                    // 静默失败保留现有行，不切换为错误页。
+                    UpdateView();
+                    return;
+                }
+                _failed = !result.IsSuccess;
                 _items = result.IsSuccess ? result.Value : [];
                 _totalCount = counts is { IsSuccess: true } ? counts.Value.Total : _items.Count;
                 _openCount = counts is { IsSuccess: true } ? counts.Value.Open : _items.Count(item => !item.IsCompleted);
@@ -409,7 +427,13 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
         {
             _dependencies.Diagnostics.Report(Guid.NewGuid().ToString("N"), exception);
             if (!_closed && generation == _generation)
-                await _dependencies.Dispatcher.InvokeAsync(() => { if (_closed) return; _loading = false; _failed = true; UpdateView(); });
+                await _dependencies.Dispatcher.InvokeAsync(() =>
+                {
+                    if (_closed) return;
+                    _loading = false;
+                    if (!silent) _failed = true;
+                    UpdateView();
+                });
         }
         finally { if (ReferenceEquals(_listCancellation, linked)) _listCancellation = null; }
     }
@@ -474,25 +498,32 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
         var seen = new HashSet<Guid>();
         foreach (var item in _items.Take(_options.MaxItems))
         {
-            var status = TaskLocalization.Localize(item.IsCompleted ? "Tasks.Peek.Completed" : "Tasks.Peek.Open", item.IsCompleted ? "已完成" : "未完成");
-            var title = string.IsNullOrWhiteSpace(item.Title) ? TaskLocalization.Localize("Tasks.Peek.Untitled", "未命名任务") : item.Title;
-            var color = item.IsCompleted ? _options.CompletedColor : _options.OpenColor;
-            Brush? brush = color != "Theme" && !SystemParameters.HighContrast && MosaicThemeManager.Current != MosaicThemeVariant.HighContrast &&
-                color.Length == 7 && color[0] == '#' && color[1..].All(Uri.IsHexDigit)
-                ? new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)) : null;
             if (!_rowsById.TryGetValue(item.Id, out var row))
             {
                 row = new TaskPeekRow(item.Id, _options);
                 _rowsById[item.Id] = row;
             }
-            row.Update(item.Revision, title, status, item.IsCompleted, item.AttachmentCount, brush);
-            var busy = _pending.Contains(item.Id);
-            if (row.IsBusy != busy) row.IsBusy = busy;
+            row.Update(item.Revision, DisplayTitle(item.Title), CompletionStatus(item.IsCompleted), item.IsCompleted, item.AttachmentCount, CompletionBrush(item.IsCompleted));
             rows.Add(row);
             seen.Add(item.Id);
         }
         foreach (var stale in _rowsById.Keys.Where(id => !seen.Contains(id)).ToArray()) _rowsById.Remove(stale);
         return [.. rows];
+    }
+
+    private static string DisplayTitle(string title) =>
+        string.IsNullOrWhiteSpace(title) ? TaskLocalization.Localize("Tasks.Peek.Untitled", "未命名任务") : title;
+
+    private static string CompletionStatus(bool completed) => TaskLocalization.Localize(
+        completed ? "Tasks.Peek.Completed" : "Tasks.Peek.Open",
+        completed ? "已完成" : "未完成");
+
+    private Brush? CompletionBrush(bool completed)
+    {
+        var color = completed ? _options.CompletedColor : _options.OpenColor;
+        return color != "Theme" && !SystemParameters.HighContrast && MosaicThemeManager.Current != MosaicThemeVariant.HighContrast &&
+            color.Length == 7 && color[0] == '#' && color[1..].All(Uri.IsHexDigit)
+            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)) : null;
     }
 
     private bool SameRows(IReadOnlyList<TaskPeekRow> rows)
@@ -541,32 +572,56 @@ internal sealed class TaskPeekViewModel : ICompanionViewSession, ICompanionFilte
     private Task CompleteAsync(TaskPeekRow row)
     {
         if (_closed || !_options.ShowCompletionToggle || !_pending.Add(row.Id)) return Task.CompletedTask;
-        row.IsBusy = true; InteractionChanged?.Invoke(this, EventArgs.Empty);
+        InteractionChanged?.Invoke(this, EventArgs.Empty);
         var operation = SubmitCompletionAsync(row);
         _allQueries = Task.WhenAll(_allQueries, operation);
         return operation;
     }
     private async Task SubmitCompletionAsync(TaskPeekRow row)
     {
+        var previousRevision = row.Revision;
+        var previousCompleted = row.IsCompleted;
+        var previousStatus = row.Status;
+        var target = !previousCompleted;
         try
         {
             _view.OperationFeedback.Visibility = Visibility.Collapsed;
-            var result = await _dependencies.Api.SetCompletedAsync(new(row.Id, !row.IsCompleted, row.Revision), _lifetime.Token);
+            // 点击即翻转：不置 IsBusy，不出现「处理中…」，也不隐藏状态图标。
+            row.Update(previousRevision, row.Title, CompletionStatus(target), target, row.AttachmentCount, CompletionBrush(target));
+            row.RefreshText();
+            var result = await _dependencies.Api.SetCompletedAsync(new(row.Id, target, previousRevision), _lifetime.Token);
             if (_closed) return;
-            if (!result.IsSuccess) ShowOperationError(TaskErrorLocalizer.Localize(result.Error!));
-            // Read the authoritative snapshot, including after a revision conflict.
-            await InitializeAsync();
+            if (result.IsSuccess)
+            {
+                // 先用回包校准该行，再静默重取；不隐藏列表、不显示加载文案。
+                var updated = result.Value;
+                row.Update(updated.Revision, DisplayTitle(updated.Title), CompletionStatus(updated.IsCompleted), updated.IsCompleted,
+                    updated.AttachmentCount, CompletionBrush(updated.IsCompleted));
+                row.RefreshText();
+            }
+            else
+            {
+                row.Update(previousRevision, row.Title, previousStatus, previousCompleted, row.AttachmentCount, CompletionBrush(previousCompleted));
+                row.RefreshText();
+                ShowOperationError(TaskErrorLocalizer.Localize(result.Error!));
+            }
+            // 读取权威快照，Revision 冲突时也借此静默对账。
+            await ReloadAsync(silent: true);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception)
         {
             _dependencies.Diagnostics.Report(Guid.NewGuid().ToString("N"), exception);
-            if (!_closed) ShowOperationError(TaskLocalization.Localize("Tasks.Peek.CompletionFailed", "无法更改任务状态，请重试。"));
+            if (!_closed)
+            {
+                row.Update(previousRevision, row.Title, previousStatus, previousCompleted, row.AttachmentCount, CompletionBrush(previousCompleted));
+                row.RefreshText();
+                ShowOperationError(TaskLocalization.Localize("Tasks.Peek.CompletionFailed", "无法更改任务状态，请重试。"));
+            }
         }
         finally
         {
             _pending.Remove(row.Id);
-            row.IsBusy = false;
             InteractionChanged?.Invoke(this, EventArgs.Empty);
         }
     }

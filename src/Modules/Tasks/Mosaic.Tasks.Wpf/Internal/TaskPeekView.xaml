@@ -74,9 +74,17 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="Summary" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-                <Button x:Name="AddOpen" Grid.Column="2" Content="+" FontSize="16" Padding="0" MinWidth="26" MinHeight="26" Margin="8,0,0,0"
+                <!-- 矢量加号：避开“+”字形的字体基线偏移，保证与 30 高的筛选胶囊同中心。 -->
+                <Button x:Name="AddOpen" Grid.Column="2" Padding="0" MinWidth="30" MinHeight="30" Margin="8,0,0,0"
                         VerticalAlignment="Center" Click="OpenAdd" AutomationProperties.AutomationId="PeekAdd"
-                        Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"/>
+                        Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+                    <Path Width="12" Height="12" Stretch="None"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Data="M 1,6 L 11,6 M 6,1 L 6,11"
+                          Stroke="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                          StrokeThickness="1.6"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                </Button>
                 <Border x:Name="Filters" Grid.Column="1" Margin="10,0,0,0" Padding="1" CornerRadius="8" BorderThickness="1"
                         Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
                         BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">

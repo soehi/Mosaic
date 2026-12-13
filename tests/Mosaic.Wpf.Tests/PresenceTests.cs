@@ -286,8 +286,14 @@ public sealed class PresenceTests
         var button = Completion(session.View);
         Assert.Contains("标记完成", System.Windows.Automation.AutomationProperties.GetName(button));
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Assert.False(button.IsEnabled); Assert.True(((ICompanionInteraction)session).IsInteracting);
-        Assert.Contains("处理中", System.Windows.Automation.AutomationProperties.GetName(button));
+        // 乐观翻转：请求未返回时按钮已切换为「恢复未完成」，保持可用，不显示「处理中…」或加载文案。
+        Assert.True(button.IsEnabled);
+        var optimisticName = System.Windows.Automation.AutomationProperties.GetName(button);
+        Assert.Contains("恢复未完成", optimisticName);
+        Assert.DoesNotContain("处理中", optimisticName);
+        Assert.True(((ICompanionInteraction)session).IsInteracting);
+        Assert.Contains("可完成任务", Texts(session.View));
+        Assert.DoesNotContain("正在读取任务", Texts(session.View));
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Assert.Equal(1, writes);
         item = item with { IsCompleted = true, Revision = 8 }; pending.SetResult(OperationResult<TaskItemDto>.Success(item)); await Drain();
         Assert.False(((ICompanionInteraction)session).IsInteracting); Assert.All(queries, filter => Assert.Equal(TaskFilter.Open, filter));
@@ -444,6 +450,34 @@ public sealed class PresenceTests
         var dismiss = Descendants(session.View).OfType<Button>().Single(button => button.Name == "DismissFeedback");
         dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(Visibility.Collapsed, ((FrameworkElement)session.View.FindName("OperationFeedback")).Visibility);
+    });
+
+    [Fact]
+    public Task Peek_completion_failure_rolls_back_without_busy_or_loading_state() => Sta.Run(async () =>
+    {
+        var item = Item("失败回滚任务");
+        var pending = new TaskCompletionSource<OperationResult<TaskItemDto>>();
+        var api = new Api {
+            Query = (_, _) => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success([item])),
+            Complete = (_, _) => pending.Task
+        };
+        await using var module = new TasksUiModule(new(api, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics()));
+        await module.ActivateAsync(); await using var session = module.CompanionFactory.Create(new("All", 12, "Theme", "Theme"));
+        await session.InitializeAsync(); Texts(session.View);
+        var button = Completion(session.View);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        // 请求未返回时先乐观翻转，且保持可用、列表可见、无加载文案。
+        Assert.Contains("恢复未完成", System.Windows.Automation.AutomationProperties.GetName(button));
+        Assert.DoesNotContain("处理中", System.Windows.Automation.AutomationProperties.GetName(button));
+        Assert.True(button.IsEnabled);
+        Assert.Contains("失败回滚任务", Texts(session.View));
+        pending.SetResult(OperationResult<TaskItemDto>.Failure(new(ErrorCodes.ValidationFailed, "boom")));
+        await Drain();
+        // 失败回滚到原状态，行仍在列表中。
+        Assert.Contains("标记完成", System.Windows.Automation.AutomationProperties.GetName(button));
+        Assert.True(button.IsEnabled);
+        Assert.Contains("失败回滚任务", Texts(session.View));
+        Assert.DoesNotContain("正在读取任务", Texts(session.View));
     });
 
     [Fact]
