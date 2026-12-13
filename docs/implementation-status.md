@@ -1,5 +1,23 @@
 # Mosaic：实施与验证记录
 
+## 完成框配色主题化（N55，2026-12-13）
+
+### 根因位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:244`（改动前）的完成框 `Border Background="White"` 硬编码纯白；深色主题行表面色是 `#282F2B`，纯白方框与主题配色不一致、实机显得刺眼。边框也用了 `ControlHoverBorderBrushKey`，静态状态跟随的是悬停色而不是常规边框色。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:240-246`：未完成方框背景改为 `{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}`，边框改为 `MosaicTheme.BorderBrushKey`；悬停 `AccentBrushKey`、已完成的强调色背景与对勾保持不变。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs:1418-1423`：未完成分支不再断言 `Colors.White`，改为按当前调色板断言 `SurfaceBrushKey` 背景与 `BorderBrushKey` 边框。
+
+### 验收
+
+- `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1`：退出码 0。
+- `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：退出码 0，284/284 通过。
+- `python -I scripts/release_content_verify.py`：退出码 0。
+- 回滚：还原上述 XAML 与测试到 `5bc6c04` 基准；无设置或协议迁移。
+
 ## 任务清单完成框样式、速览加号对齐与状态改动乐观 UI（N54 第三轮返工，2026-12-13）
 
 ### 根因位置

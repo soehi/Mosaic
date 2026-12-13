@@ -1393,7 +1393,7 @@ public sealed class PresentationTests
                 var title = Assert.Single(FindVisualChildren<TextBlock>(list), text => text.Text == task.Title);
                 var row = Assert.IsType<ListBoxItem>(ItemsControl.ContainerFromElement(list, title));
                 var state = Assert.Single(FindVisualChildren<Button>(row), button => button.Name == "CompletionBadge");
-                // 主列表每行始终显示完成框：34×34 命中区内的 20×20 方框；未完成为白底空方框，已完成为强调色实心方块 + 对勾。
+                // 主列表每行始终显示完成框：34×34 命中区内的 20×20 方框；未完成为主题表面色空方框，已完成为强调色实心方块 + 对勾。
                 Assert.Equal(Visibility.Visible, state.Visibility);
                 Assert.Equal(34d, state.ActualWidth, 1);
                 Assert.Equal(34d, state.ActualHeight, 1);
@@ -1417,7 +1417,8 @@ public sealed class PresentationTests
                 }
                 else
                 {
-                    Assert.Equal(Colors.White, Assert.IsType<SolidColorBrush>(box.Background).Color);
+                    Assert.Same(resources[MosaicTheme.SurfaceBrushKey], box.Background);
+                    Assert.Same(resources[MosaicTheme.BorderBrushKey], box.BorderBrush);
                     Assert.Equal(1.5d, box.BorderThickness.Left, 1);
                     Assert.Equal(Visibility.Collapsed, mark.Visibility);
                 }
