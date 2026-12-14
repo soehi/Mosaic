@@ -70,8 +70,10 @@ internal sealed class ShutdownCoordinator(ShellWindow shell, Bootstrapper bootst
                     if(choice==MessageBoxResult.No){floating.AllowUnsavedExit();break;}
                 }
             }
+            // N56：接受退出后不再禁用主窗口。IsEnabled=false 会让 WPF 立即把整个窗体渲染成灰态，
+            // 而真正关闭要等 ContextIdle 清理，用户会看到任务清单闪一下灰屏。窗口保持原有外观，
+            // 由 _accepted 阻止重复进入关闭流程、_cleanup 保证清理只执行一次。
             _accepted = true;
-            shell.IsEnabled = false;
             _ = shell.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => { _cleanup ??= FinishExitAsync(); }));
             return ExitRequestResult.Accepted;
         }

@@ -1,5 +1,25 @@
 # Mosaic：实施与验证记录
 
+## 点 X 退出主窗口闪灰屏（N56，2026-12-14）
+
+### 根因位置
+
+- `src/Mosaic.Desktop/ShutdownCoordinator.cs:74`（改动前）：退出请求被接受后执行 `shell.IsEnabled = false`，再通过 `DispatcherPriority.ContextIdle` 调度清理与关闭。WPF 在 `IsEnabled=false` 的同一渲染帧把整个主窗口（含任务清单、标题栏交互）画成禁用灰态，而清理要等调度空闲，用户因此看到一次明显的灰屏闪烁后才真正关闭。
+
+### 改动位置
+
+- `src/Mosaic.Desktop/ShutdownCoordinator.cs:73-77`：删除退出接受分支里的 `shell.IsEnabled = false`，窗口保持原有外观与启用状态直到 `FinishExitAsync` 真正关闭；`_accepted` 仍在调度前置位以阻止重复进入关闭流程，`_cleanup ??=` 仍保证清理只执行一次。页面离开守卫、浮窗未保存确认、驻留分支均未改动。
+- `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs`：新增 `Accepted_exit_keeps_the_main_window_enabled_and_cleans_up_once`，在 STA 线程构造真实 `ShellWindow` 与 `ShutdownCoordinator`，断言接受退出后及重复退出请求后 `IsEnabled` 保持 `true`、ContextIdle 清理只执行一次且无异常上报。进程级 Smoke 用例只能观察关闭结果，无法在关闭后读取 `IsEnabled`，故状态机在进程内直接断言；真实进程点 X 路径由既有窗口用例覆盖。
+- `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs` 文件头补充 `System.Windows`、`System.Windows.Threading`、`Mosaic.DesktopPresence.Contracts`、`Mosaic.Presentation.Contracts`、`Mosaic.Shell.Wpf` 引用，并新增测试内 `ShutdownDialogs` 替身与 `EnsureShellTheme`（解析 `Theme.xaml`，满足 `ShellWindow` BAML 的 `StaticResource`）。
+
+### 验收
+
+- `dotnet build tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -c Release -m:1`：退出码 0，0 警告 0 错误。
+- `dotnet tests/Mosaic.Desktop.SmokeTests/bin/Release/net10.0-windows/Mosaic.Desktop.SmokeTests.dll -method Mosaic.Desktop.SmokeTests.DesktopTests.Accepted_exit_keeps_the_main_window_enabled_and_cleans_up_once`：退出码 0，1/1 通过。
+- `dotnet tests/Mosaic.Desktop.SmokeTests/bin/Release/net10.0-windows/Mosaic.Desktop.SmokeTests.dll`：退出码 0，66/66 通过、0 跳过，耗时 81.6 秒。
+- `python -I scripts/release_content_verify.py`：退出码 0，`Release content verified: 0.19.36, mosaic-0.19.36, 92 indexed releases.`
+- 回滚：还原 `ShutdownCoordinator.cs` 与 `DesktopTests.cs` 两处改动即可；无数据、设置或协议迁移。
+
 ## 完成框配色主题化（N55，2026-12-13）
 
 ### 根因位置

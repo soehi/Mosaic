@@ -2,7 +2,12 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Threading;
+using Mosaic.DesktopPresence.Contracts;
+using Mosaic.Presentation.Contracts;
+using Mosaic.Shell.Wpf;
 
 namespace Mosaic.Desktop.SmokeTests;
 
@@ -701,5 +706,82 @@ public sealed partial class DesktopTests
             await Close(process);
         }
         finally { Cleanup(process); }
+    }
+
+    // N56：退出分支接受后主窗口必须保持启用，直到 ContextIdle 清理真正关闭窗口；重复 Exit 不重复清理。
+    // 进程级 Smoke 用例只能看到关闭结果，无法在窗口关闭后观察 IsEnabled，因此在 STA 线程直接构造
+    // ShellWindow + ShutdownCoordinator 断言状态机；真实进程的点 X 路径仍由其余窗口用例覆盖。
+    [Fact]
+    public async Task Accepted_exit_keeps_the_main_window_enabled_and_cleans_up_once()
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+            dispatcher.BeginInvoke(async () =>
+            {
+                try { await VerifyAcceptedExitAsync(); completion.TrySetResult(); }
+                catch (Exception exception) { completion.TrySetException(exception); }
+                finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
+            });
+            Dispatcher.Run();
+        })
+        { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    private static async Task VerifyAcceptedExitAsync()
+    {
+        EnsureShellTheme();
+        var shell = new ShellWindow(new ContributionRegistry(), new ShutdownDialogs());
+        var bootstrapper = new Bootstrapper();
+        var failures = new List<Exception>();
+        var cleanups = 0;
+        var coordinator = new ShutdownCoordinator(
+            shell,
+            bootstrapper,
+            () => { cleanups++; return Task.CompletedTask; },
+            exception => failures.Add(exception));
+        try
+        {
+            Assert.True(shell.IsEnabled);
+            Assert.Equal(ExitRequestResult.Accepted, await coordinator.RequestExitAsync());
+            Assert.True(shell.IsEnabled); // 根因回归：接受退出后不得立刻禁用窗口（原实现导致任务清单闪灰）。
+            Assert.Equal(ExitRequestResult.Accepted, await coordinator.RequestExitAsync());
+            Assert.True(shell.IsEnabled); // 重复退出请求同样不得改动窗口外观。
+            var deadline = Stopwatch.StartNew();
+            while (cleanups == 0 && failures.Count == 0 && deadline.Elapsed < TimeSpan.FromSeconds(10))
+                await Task.Delay(25);
+            Assert.Empty(failures);
+            Assert.Equal(1, cleanups);
+        }
+        finally
+        {
+            try { await shell.DisposeAsync(); } catch { }
+            try { shell.Close(); } catch { }
+        }
+    }
+
+    // ShellWindow 的 BAML 在解析时用 StaticResource 取 Theme.xaml 的按钮样式；进程内直接构造窗口
+    // 需要先保证 Application 资源存在。一个进程只能有一个 Application，因此复用已有实例。
+    private static void EnsureShellTheme()
+    {
+        if (Application.Current is not null) return;
+        var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        application.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/Mosaic.Presentation.Wpf;component/Themes/Theme.xaml", UriKind.Relative)
+        });
+    }
+
+    private sealed class ShutdownDialogs : IUserDialogService
+    {
+        public Task<bool> ConfirmAsync(string title, string message) => Task.FromResult(false);
+        public Task<bool> ConfirmDeleteAsync(string title) => Task.FromResult(false);
+        public Task<UnsavedChoice> AskUnsavedChangesAsync() => Task.FromResult(UnsavedChoice.Cancel);
+        public Task ShowErrorAsync(string message) => Task.CompletedTask;
     }
 }
