@@ -3100,7 +3100,7 @@
       "id": "N58",
       "title": "桌面低风险内存优化包（模块工厂惰性化与首屏精简）",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "实施 N57 的 A2 及 A3/A4 安全子集，在不改变行为的前提下降低冷启动空闲 Working Set",
       "contract": "1. A2：把 BuiltInModuleCatalog 的模块目录改为按配置模块 id 惰性解析清单与工厂，未启用模块的 Mosaic.* 程序集不再因目录静态初始化被加载；以仅 Shell 配置下 Get-Process.Modules 的 Mosaic.* 数量为对照（N57 基线 31 个）。2. A3 安全子集：只减少 ShellWindow 首屏未被其他页面共享的图标字体与模板实例，不改 Theme.xaml 共享资源、不改主题配色。3. A4 安全子集：空任务列表时不创建行内图标/附件徽标实例；有任务时行为不变。4. 不改变启动顺序、模块激活时机、导航项、任务清单/速览/浮窗/设置行为与数据。5. N56 同口径（全新数据目录、300 秒、1 秒采样、WorkingSet64）三轮 stable300 中位数相对 161.7 MiB 下降 ≥2%（≥3.2 MiB）为通过，5% 为目标；未达标如实报告实际值与原因。6. 不改发布内容条目、不改任务数据与同步协议。",
       "files": [
@@ -3122,8 +3122,8 @@
         "N57"
       ],
       "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 后运行 Mosaic.Wpf.Tests.exe -noColor 退出码 0；powershell -NoProfile -File build/publish.ps1 退出码 0；dotnet build tests/Mosaic.Desktop.SmokeTests -c Release -m:1 并运行烟测通过；N56 工具三轮 300 秒测量并给出相对基线百分比；仅 Shell 配置 Mosaic.* 程序集数下降。",
-      "commit": "",
-      "note": "规划代理任命执行·N58（sonnet）实施低风险内存优化包",
+      "commit": "ce052959092161866a07116d46643bb88f5af785",
+      "note": "N58 复核通过：A2 达标（3.8% ≥ 2%），A3/A4 跳过有依据",
       "parent": "N57"
     },
     {
@@ -3150,28 +3150,31 @@
     },
     {
       "id": "N60",
-      "title": "可选模块延迟激活",
+      "title": "页面级可选模块按需激活",
       "type": "task",
-      "status": "align",
-      "goal": "把 auth/sync/presence/floating/release-summary/maintenance 等可选模块的激活推迟到首次使用，争取 5%-10% 空闲 Working Set 降幅",
-      "contract": "1. 启动时只激活默认页与核心基础设施所需模块，可选模块在首次导航/首次服务解析时激活。2. 保持 host.providers 契约与依赖顺序，任何 provider 在被解析前必须已激活。3. 可选模块首次使用路径有测试覆盖，行为与现在一致（仅首次激活延迟）。4. N56 同口径三轮 stable300 中位数相对 161.7 MiB 下降 ≥5%，争取 10%；未达如实报告。5. 不改任务数据、同步协议、导航项最终集合与用户可见行为。",
+      "status": "doing",
+      "goal": "只对维护/设置页/账户页等页面级可选模块做按需激活，保留同步与速览等启动即用行为，争取额外 2%-5% 空闲 Working Set 降幅",
+      "contract": "1. 只把纯页面/纯入口类可选模块（维护页、设置扩展页、账户页及其 WPF 呈现程序集）的激活推迟到首次导航或首次打开该入口；同步、鉴权会话、速览、浮窗、更新摘要保持启动即激活，行为与现在完全一致。2. 导航项与设置页列表在启动时仍需完整可见：延迟只影响模块激活与其 WPF 程序集装载，不影响导航贡献的可见集合（必要时提供轻量清单，不装载呈现程序集）。3. 延迟模块首次激活后行为与现在一致；重复导航不重复激活；失败时给出与现在相同的错误提示。4. 不改变 host.providers 契约、依赖顺序与 ModuleRuntime 的单次运行约束。5. 以 N56 同口径三轮 stable300 中位数相对 N58 结果 155.6 MiB 至少再降 2%（≥3.1 MiB）为通过；未达如实报告实际值与原因，允许结论为不可达。6. 不改任务数据、同步协议、发布内容条目、导航项最终集合与用户可见行为。",
       "files": [
         "src/Mosaic.Kernel/ModuleRuntime.cs",
         "src/Mosaic.Desktop/BuiltInModuleCatalog.cs",
         "src/Mosaic.Desktop/Bootstrapper.cs",
-        "src/Mosaic.Desktop/App.xaml.cs",
         "src/Mosaic.Shell.Wpf/ShellViewModel.cs",
         "src/Mosaic.Shell.Wpf/NavigationService.cs",
-        "src/Modules/Tasks/Mosaic.Tasks.Wpf/TasksUiModule.cs",
         "docs/implementation-status.md"
       ],
-      "readonly": [],
+      "readonly": [
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/TasksUiModule.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs",
+        "src/Modules/Sync/Mosaic.Sync.Core",
+        "src/Modules/Auth/Mosaic.Auth.Core"
+      ],
       "deps": [
         "N58"
       ],
-      "accept": "Mosaic.Kernel.Tests 与 Mosaic.Wpf.Tests 定向通过；首次导航到账户/设置/速览/浮窗路径烟测通过；N56 工具三轮 300 秒测量并给出百分比。",
+      "accept": "dotnet build tests/Mosaic.Wpf.Tests -c Release -m:1 后 Mosaic.Wpf.Tests.exe -noColor 退出码 0；Mosaic.Kernel.Tests 定向通过；首次导航到维护页/账户页/设置页烟测通过；N56 工具三轮 300 秒并给出相对 155.6 MiB 的百分比。",
       "commit": "",
-      "note": "依赖 N58 低风险包结果；A1 风险：贡献注册时机与 host.providers 契约，需先 ready 对齐。",
+      "note": "规划代理任命执行·N60（opus）评估页面级可选模块按需激活",
       "parent": "N58"
     }
   ]
