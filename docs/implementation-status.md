@@ -1,5 +1,33 @@
 # Mosaic：实施与验证记录
 
+## 桌面模块目录惰性化与首屏精简评估（N58，2026-12-14）
+
+### 根因位置
+
+- A2：`src/Mosaic.Desktop/BuiltInModuleCatalog.cs`（改动前 `814d267` 版本）的 `Entries` 字典在静态字段初始化时以 `SqliteModule.Definition.Id` 等表达式为键，并同时求值 `X.Definition` 作为值（`:79-245`）；唯一的 `Create` 工厂方法体又引用全部 18 个模块类型（`:275-290`），`DefaultModules`/`DefaultProviders` 再由 `Entries.Values` 派生（`:267-273`）。触发条件：`BuiltInModuleCatalog` 类型首次被 `Bootstrapper.StartAsync` 或 `AppConfiguration` 触达时执行静态初始化，18 个 `Definition` getter 与工厂类型引用被解析，未启用模块的程序集随之装载——仅 3 模块配置也加载 31 个 `Mosaic.*` 程序集；`DefaultModules`/`DefaultProviders` 又迫使全量清单在启动时求值，二者叠加使按配置裁剪模块无法阻止程序集加载。
+- A3/A4 无可安全改动：`ShellWindow.xaml` 首屏图标都是 `DataTemplate` 内按项实例化的系统 `Segoe MDL2 Assets` 字形或内联 `Path`，未声明可裁剪的独立图标字体；空任务列表时 `ListBox.ItemTemplate` 不会实例化，`TaskRowIcons.xaml` 只是共享 `Style`，不产生行内徽标/回形针实例。静态确认没有既能削减实例、又不改变首屏或已有任务行行为的改动，按契约跳过，未修改三个 XAML 文件。
+
+### 改动位置
+
+- `src/Mosaic.Desktop/BuiltInModuleCatalog.cs`：
+  - `DefaultModules`（`:83-102`）与 `DefaultProviders`（`:105-133`）改为字面量，保持原 `Entries` 顺序与 26 条能力绑定不变，静态初始化不再触达任何模块类型。
+  - `Definitions`（`:135`）改由 `DefinitionMap`（`:421-446`）实现 `IReadOnlyDictionary<string, ModuleManifest>`：索引器/`TryGetValue`/`ContainsKey` 按 id 调用 `TryGetDefinition`（`:163-183`），只有被请求的 id 才经独立方法（`:185-202`）读取对应 `X.Definition`；`Keys`/`Count` 用字面量清单，仅在枚举时逐个解析。调用方 `Bootstrapper.cs:105`、`HostConfigurationValidator.cs:15`、`AppConfiguration.cs:202` 的 `Definitions[...]`/`TryGetValue` 形状未变。
+  - `Create`（`:137-160`）改为按 `manifest.Id` 分派到 18 个独立工厂方法（`:204-419`），方法体与原 lambda 逐行一致；清单与工厂方法均标 `MethodImplOptions.NoInlining`，避免 JIT 把单行清单方法内联回分派器而重新装载全部程序集。
+- 未修改 `Bootstrapper.cs`、`ModuleRuntime.cs`、`ShellWindow.xaml`、`TasksView.xaml`、`TaskRowIcons.xaml`、`Theme.xaml`、设置默认值、任务数据或同步协议；`graph/graph.json`、`graph/graph.prg` 未动。
+
+### 验收
+
+- 构建/测试：`dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1` 退出码 0（0 警告 0 错误）；`tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor` 退出码 0，284 通过、0 失败。
+- 发布/烟测：确认无 `D:\Code\Mosaic` 下 local-run 实例后 `powershell -NoProfile -File build/publish.ps1` 退出码 0（版本 0.19.36，输出 `artifacts/local-run`）；`dotnet build tests/Mosaic.Desktop.SmokeTests -c Release -m:1` 退出码 0；烟测退出码 0，65 通过、0 失败（跑已发布产物）。
+- A2 生效对照：把 `artifacts/n57-diag/idle-shell/Config/appsettings.json`（仅 `storage-sqlite`/`settings-sqlite`/`settings-core`）复制到全新 `--data-root artifacts/n58-diag/shell`，启动已发布 exe，15 秒时 `Get-Process.Modules` 中 `Mosaic.*` 为 19 个（N57 基线 31 个，减少 12 个）。`Mosaic.Auth.Http`、`Mosaic.Auth.Windows`、`Mosaic.Auth.Wpf`、`Mosaic.Sync.Http`、`Mosaic.Sync.Core`、`Mosaic.Tasks.Core`、`Mosaic.Tasks.Sqlite`、`Mosaic.Tasks.Wpf`、`Mosaic.Settings.Wpf`、`Mosaic.FloatingWindows.Sqlite`、`Mosaic.Maintenance.Windows`、`Mosaic.Maintenance.Wpf`、`Mosaic.DesktopPresence.Wpf` 均不再装载；残留的 `Auth.Core`、`DesktopPresence.Contracts`、`FloatingWindows.Wpf`、`Maintenance.Contracts`、`ReleaseSummary` 来自 `ModuleRuntimeContext` 属性类型与 `Bootstrapper` 字段类型，不由目录静态初始化产生。
+- 内存三轮（每轮全新 data-root，300 秒、1 秒采样，原始 JSON 在 `artifacts/n58-baseline/`）：
+  - run1：`stable300` 155.1 MiB（162,586,624 B），峰值 159.0 MiB，298 采样，退出码 0；
+  - run2：`stable300` 155.6 MiB（163,151,872 B），峰值 159.0 MiB，298 采样，退出码 0；
+  - run3b：`stable300` 156.8 MiB（164,438,016 B），峰值 160.3 MiB，298 采样，退出码 0（首轮 run3 的被测进程在 76.3 秒自行退出、工具退出码 3 且 `stable300` 为空，判为无效并整轮重跑）。
+  - 三轮中位数 155.6 MiB，相对 N56 中位 161.7 MiB（169,533,440 B）下降 6.1 MiB、3.8%，达到 ≥2% 目标。
+- 被测产物：`artifacts/local-run/Mosaic.Desktop.exe` SHA-256 `c2cdfb40dc5f49e28c6430fd65c69b4cfc28336a58cdbe1cd7f764b2194c4031`，提交 `814d267a4105610d677dcc3136f05aa4a6c1643c`。
+- 回滚：把 `src/Mosaic.Desktop/BuiltInModuleCatalog.cs` 恢复到 `814d267` 版本即可，不涉及数据、配置或协议迁移。
+
 ## 冷启动内存热点诊断与可达目标（N57，2026-12-13）
 
 ### 根因位置
