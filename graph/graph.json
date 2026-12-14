@@ -3044,6 +3044,32 @@
       "note": "N55 复核通过：完成框跟随主题 SurfaceBrushKey/BorderBrushKey，深色主题不再刺眼",
       "parent": "N54",
       "context": ""
+    },
+    {
+      "id": "N56",
+      "title": "点 X 退出主窗口闪屏",
+      "type": "task",
+      "status": "done",
+      "goal": "点击主窗口 X 退出时，任务清单不再先变灰再关闭",
+      "contract": "1. 退出分支接受后不再将 shell.IsEnabled 设为 false；主窗口在真正关闭前保持原有外观与启用状态。2. 退出流程仍只执行一次清理与关闭；重复点 X 或重复 Exit 请求不产生二次副作用。3. 页面级未保存守卫、浮窗未保存确认与驻留分支行为不变。4. 实机点 X 退出时任务清单无灰态闪烁。",
+      "files": [
+        "src/Mosaic.Desktop/ShutdownCoordinator.cs",
+        "tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [
+        "src/Mosaic.Desktop/App.xaml.cs",
+        "src/Mosaic.Shell.Wpf/ShellWindow.xaml.cs",
+        "src/Modules/DesktopPresence/Mosaic.DesktopPresence.Core/PresenceController.cs"
+      ],
+      "deps": [
+        "N55"
+      ],
+      "accept": "dotnet build tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -c Release -m:1 退出 0；运行 Smoke 测试退出 0；实机点 X 退出，任务清单内容不变灰、无闪屏。",
+      "commit": "ac2684f90c2d30cd558ca7f37451ca06ebf23a9a",
+      "note": "N56 复核通过：退出不再灰化窗口",
+      "parent": "N55",
+      "context": ""
     }
   ]
 }
