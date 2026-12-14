@@ -18,6 +18,7 @@
 - `dotnet tests/Mosaic.Desktop.SmokeTests/bin/Release/net10.0-windows/Mosaic.Desktop.SmokeTests.dll -method Mosaic.Desktop.SmokeTests.DesktopTests.Accepted_exit_keeps_the_main_window_enabled_and_cleans_up_once`：退出码 0，1/1 通过。
 - `dotnet tests/Mosaic.Desktop.SmokeTests/bin/Release/net10.0-windows/Mosaic.Desktop.SmokeTests.dll`：退出码 0，66/66 通过、0 跳过，耗时 81.6 秒。
 - `python -I scripts/release_content_verify.py`：退出码 0，`Release content verified: 0.19.36, mosaic-0.19.36, 92 indexed releases.`
+- 实机连拍（30ms 间隔，第 4 帧发 WM_CLOSE）：关闭前任务清单行保持 `#282F2B` 正常表面色，下一帧窗口直接消失，中间无禁用灰态帧。
 - 回滚：还原 `ShutdownCoordinator.cs` 与 `DesktopTests.cs` 两处改动即可；无数据、设置或协议迁移。
 
 ## 完成框配色主题化（N55，2026-12-13）
