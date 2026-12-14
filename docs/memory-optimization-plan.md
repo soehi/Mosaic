@@ -210,3 +210,71 @@ foreach ($n in 1,2,3) {
 
 - 本文与 `tests/Mosaic.Desktop.MemoryBaseline/` 均为只读测量设施，不参与生产运行时；回滚只需删除新增文件，恢复 `docs/implementation-status.md` 中对应 N56/N57 段。
 - 测量本身不修改桌面应用源码、设置默认值、任务数据与同步协议；各轮数据目录位于 `artifacts/memory-baseline/`，可直接删除。
+
+## 结论（N59，2026-12-14）
+
+### 被测产物与口径
+
+- 产物：`artifacts/local-run/Mosaic.Desktop.exe`，版本 0.19.36，SHA-256 `c2cdfb40dc5f49e28c6430fd65c69b4cfc28336a58cdbe1cd7f764b2194c4031`（与 N58 被测二进制相同）。
+- 提交：测量工具记录的 `commit` 为 `eca41f82be9c56b2d1bbc11b230df95b4b4c577f`（测量时的 HEAD）；`git diff --stat ce05295..HEAD -- src/` 为空，即 HEAD 的 `src/` 与 N58 交付提交 `ce05295` 相同。N58 的 `BuiltInModuleCatalog` 改动已在产物内，N60 无源码改动，因此该二进制即当前 HEAD 产物，未重新发布。
+- 口径与 N56 完全一致：全新空 `--data-root`、观察窗口 300 秒、采样间隔 1 秒、`Process.WorkingSet64`、串行执行；测量期间不做其它 dotnet 构建、测试或发布。
+- 命令（每轮替换 `X`）：
+
+```powershell
+tests/Mosaic.Desktop.MemoryBaseline/bin/Release/net10.0/Mosaic.Desktop.MemoryBaseline.exe `
+  --exe D:/Code/Mosaic/artifacts/local-run/Mosaic.Desktop.exe `
+  --data-root D:/Code/Mosaic/artifacts/n59-baseline/runX `
+  --duration 300 --interval 1 `
+  --out D:/Code/Mosaic/artifacts/n59-baseline/stable-X.json
+```
+
+### 最终三轮数据
+
+| 轮次 | 采样次数 | 峰值 | 60 秒稳定值 | 300 秒稳定值 | 平均值 | 进程退出码 |
+| --- | --- | --- | --- | --- | --- | --- |
+| run1b | 298 | 177.9 MiB (186,552,320 B) | 163.1 MiB (170,999,808 B) | 162.6 MiB (170,496,000 B) | 161.8 MiB (169,634,822 B) | 0 |
+| run2b | 298 | 156.5 MiB (164,114,432 B) | 152.7 MiB (160,067,584 B) | 152.9 MiB (160,329,728 B) | 152.6 MiB (160,043,310 B) | 0 |
+| run3c | 298 | 164.2 MiB (172,204,032 B) | 164.2 MiB (172,204,032 B) | 157.1 MiB (164,683,776 B) | 157.2 MiB (164,866,419 B) | 0 |
+
+- 三轮 `stable300` 中位数：**157.1 MiB（164,683,776 字节）**。
+- 相对 N56 中位 161.7 MiB（169,533,440 字节）：下降 **4.6 MiB（4,849,664 字节），2.86%**。达到 N58 设定的 ≥2% 改善目标。
+- 与 N58 中位 155.6 MiB（163,151,872 字节）相比：本轮中位高 1.5 MiB（0.9%）。N58 相对基线降 3.76%，本轮降 2.86%；两组方向一致（均低于 N56 基线），绝对幅度差落在轮间波动内。本轮三轮区间 152.9–162.6 MiB（9.7 MiB）大于 N58 的 155.1–156.8 MiB（1.7 MiB），单轮不具定论性，按 N56 约定仍以三轮中位数对照。
+
+### 无效轮次与排除规则
+
+- 批次 A（09:41–09:50）：run1 完整 300 秒（见补充数据）；run2 在 282.8 秒、run3 在 3.2 秒提前退出。应用日志均为 `Application is shutting down...` 的正常关闭记录，无异常或崩溃；工具按契约返回退出码 3、`stable300` 为空。该批次后两轮被外部关闭，整批不纳入正式对照。
+- 批次 B（09:57–10:10）：run1b、run2b 完整 300 秒；run3b 在 199.2 秒提前正常退出（退出码 3），按 N58 的 run3→run3b 先例，以 run3c（300 秒、157.1 MiB）1:1 替换。
+- 原始证据全部保留且不提交：`artifacts/n59-baseline/stable-run1.json`、`stable-run2.json`、`stable-run3.json`、`stable-1b.json`、`stable-2b.json`、`stable-3b.json`、`stable-3c.json` 及对应 `run*.log`；`artifacts/` 已被 `.gitignore` 忽略。
+
+### 补充数据（不计入中位数）
+
+- 批次 A run1：300 秒完整，`stable300` 149.2 MiB（156,413,952 字节），相对基线下降 7.74%。该轮与同批次两轮被外部关闭相邻，且会话期间系统存在还原点/更新活动，仅作参考，不纳入正式中位数。
+
+### 100 倍不可达的原因
+
+- 161.7 MiB / 100 = 1.617 MiB。N57 实测同版本 self-contained .NET 10 + WPF 空窗口（无任何 Mosaic 代码、数据库、网络与主题）Working Set 为 93.3–93.7 MiB，已是 1.617 MiB 的 57.7–58.0 倍；即使只算空窗口托管堆，也有 1.24 MiB / 18,241 个对象，接近 1.617 MiB 的总预算。进程还必须装载 CoreCLR、WPF、DWM 与图形驱动。
+- 因此 100 倍（及任何低于约 93 MiB 的目标）在本技术栈上不存在实现路径，差距约 58 倍；可争取的归因上限仍是 N57 的「约 42%（161.7→93.7 MiB）」，且那要求所有 Mosaic 代码成本归零。
+
+### N60 不可达说明
+
+- N60 要求在 N58 中位 155.6 MiB 基础上再降 2%（≈3.1 MiB）。按冻结契约，只有维护页、设置扩展页、账户页三个纯页面模块可以延迟激活；实测将这三个模块整组删除、完全不加载也不激活的收益上界仅 0.0–0.8 MiB（0%–0.5%），低于 3.1 MiB 门槛。延迟激活只能在该删除上界内再扣除保留清单解析与占位成本，因此 N60 目标不可达，未提交源码改动。证据见 `docs/implementation-status.md` 的 N60 段与 `artifacts/n60-feas/`。
+
+### 未达标项
+
+- N60 的「再降 2%」未达成（不可达，上界 0.0–0.8 MiB < 3.1 MiB）。
+- N57 的保守目标 8%–10% 与激进目标 15%–20% 未追求：本链路实际落地且可复现的优化只有 N58 的模块目录惰性化，实测 2.86%（N59 中位）/3.76%（N58 中位）。
+- 50%–70% 与 100 倍目标不可达（低于空 WPF 窗口 93.3–93.7 MiB 的框架地板）。
+
+### 后续可选方向（不做承诺）
+
+- A1 推迟可选模块激活（auth/sync/presence/floating/release-summary/maintenance）：N57 受控裁剪上界 16.8 MiB（10.4%），但会改变启动时可用性与 `host.providers` 契约，实施前必须先做 N56 口径三轮对照。
+- A3 Shell 视觉树与主题资源精简：N57 推断 3–8 MiB，需用同版本空窗口与 shell-only 对照验证，并覆盖浅色/深色/高对比度回归。
+- B1 ReadyToRun：N57 推断稳态 0–3 MiB、峰值 0–5 MiB，需发布后三轮对照，存在安装包增大与稳态不降反升的风险。
+- 框架依赖部署（C1）：可减少运行时映射，但改变安装契约，需另立节点评估。
+- 以上任何方向在实施前都必须先跑 90 秒同配置快测筛选，再按本文件口径跑三轮 300 秒定论；本段不构成收益承诺。
+
+### 数字追溯
+
+- 内存三轮原始 JSON：`artifacts/n59-baseline/stable-1b.json`、`stable-2b.json`、`stable-3c.json`（无效轮为 `stable-run2.json`、`stable-run3.json`、`stable-3b.json`，补充数据为 `stable-run1.json`）。
+- 功能回归记录：`artifacts/n59-baseline/wpf-tests.log`（284 通过、0 失败）、`smoke-tests.log`（65 通过、0 失败）、`release-content-verify.log`（退出码 0）。
+- N56 基线：`artifacts/memory-baseline/run1.json`、`run2.json`、`run3.json`；N58 对照：`artifacts/n58-baseline/stable-run1.json`、`stable-run2.json`、`stable-run3b.json`；N60 对照：`artifacts/n60-feas/base.json`、`base2.json`、`nopages.json`、`nopages2.json`。

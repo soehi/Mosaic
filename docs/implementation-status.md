@@ -1,5 +1,33 @@
 # Mosaic：实施与验证记录
 
+## 内存优化最终回归与验收（N59，2026-12-14）
+
+### 根因位置
+
+- 缺少收口验收：N56 建立测量基线、N57 完成热点诊断、N58 交付模块目录惰性化、N60 判定页面级激活不可达之后，没有一次在最终 HEAD 产物上按 N56 同一口径复跑三轮，并串行跑完 WPF 全量测试、桌面烟测与发布内容校验的收口记录；触发条件：进入发布前，无法用单段记录同时回答「改善是否可复现」「功能是否回归」「与 100 倍/N60 目标的关系」。同时 `docs/memory-optimization-plan.md` 缺少结论章节把基线、诊断、N58 数据、N60 不可达与最终复跑串联起来。
+
+### 改动位置
+
+- `docs/memory-optimization-plan.md`：末尾新增「结论（N59，2026-12-14）」章节，含被测产物与口径、最终三轮数据表、无效轮次与排除规则、补充数据、100 倍不可达原因（引用 N57 空 WPF 地板 93.3–93.7 MiB）、N60 不可达说明、未达标项、后续可选方向与数字追溯。
+- `docs/implementation-status.md`：本 N59 段。
+- 未修改生产源码、测试代码、`graph/graph.json` 或 `graph/graph.prg`；`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs` 未改动，现有 65 条烟测已覆盖启动、任务清单、新建任务、完成切换、速览、浮窗与设置页面。
+
+### 验收
+
+- 被测产物：`artifacts/local-run/Mosaic.Desktop.exe`，版本 0.19.36，SHA-256 `c2cdfb40dc5f49e28c6430fd65c69b4cfc28336a58cdbe1cd7f764b2194c4031`；测量记录的提交为 `eca41f82be9c56b2d1bbc11b230df95b4b4c577f`，`git diff --stat ce05295..HEAD -- src/` 为空，即产物与当前 HEAD 的 `src/` 一致（N60 无源码改动），无需重新发布。
+- 内存三轮（每轮全新 `--data-root`、300 秒、1 秒采样，原始 JSON 在 `artifacts/n59-baseline/`）：
+  - run1b：`stable300` 162.6 MiB（170,496,000 B），峰值 177.9 MiB，298 采样，退出码 0；
+  - run2b：`stable300` 152.9 MiB（160,329,728 B），峰值 156.5 MiB，298 采样，退出码 0；
+  - run3c：`stable300` 157.1 MiB（164,683,776 B），峰值 164.2 MiB，298 采样，退出码 0。
+  - 三轮中位数 157.1 MiB，相对 N56 中位 161.7 MiB（169,533,440 B）下降 4.6 MiB（4,849,664 B）、2.86%，达到 ≥2% 目标；相对 N58 中位 155.6 MiB（163,151,872 B）高 1.5 MiB（0.9%），方向一致、幅度差在轮间波动内。
+  - 无效轮次：批次 A 的 run2（282.8 秒）与 run3（3.2 秒）、批次 B 的 run3b（199.2 秒）均为被测进程提前正常退出（应用日志 `Application is shutting down...`，无异常或崩溃），工具按契约返回退出码 3、`stable300` 为空；同批次 run1（149.2 MiB，300 秒完整）作为补充数据保留但不纳入正式中位数。原始 JSON 与日志保留在 `artifacts/n59-baseline/`，不提交。
+- 功能回归（串行执行）：
+  - `dotnet build tests/Mosaic.Wpf.Tests -c Release -m:1` 退出码 0（0 警告 0 错误）；`tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor` 退出码 0，284 通过、0 失败（日志 `artifacts/n59-baseline/wpf-tests.log`）。
+  - `dotnet build tests/Mosaic.Desktop.SmokeTests -c Release -m:1` 退出码 0（0 警告 0 错误）；`tests/Mosaic.Desktop.SmokeTests/bin/Release/net10.0-windows/Mosaic.Desktop.SmokeTests.exe` 退出码 0，65 通过、0 失败（跑已发布产物；日志 `artifacts/n59-baseline/smoke-tests.log`）。
+  - `python -I scripts/release_content_verify.py` 退出码 0，输出 `Release content verified: 0.19.36, mosaic-0.19.36, 92 indexed releases.`（日志 `artifacts/n59-baseline/release-content-verify.log`）。
+- 未达标项：N60 的「再降 2%（≈3.1 MiB）」未达成（实测上界 0.0–0.8 MiB，目标不可达）；N57 的保守 8%–10% 与激进 15%–20% 目标未追求；50%–70% 与 100 倍不可达（低于空 WPF 窗口 93.3–93.7 MiB 地板）。
+- 回滚：只改两份文档；恢复即删除本 N59 段与 `docs/memory-optimization-plan.md` 的「结论（N59，2026-12-14）」章节，不涉及设置、任务数据、安装升级或协议迁移。
+
 ## 桌面模块目录惰性化与首屏精简评估（N58，2026-12-14）
 
 ### 根因位置
