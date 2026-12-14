@@ -3130,7 +3130,7 @@
       "id": "N59",
       "title": "内存优化最终回归与验收",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "验证优化后功能无回归、内存改善可复现并有完整前后对比",
       "contract": "1. 以 N56 同一工具同口径（全新 data-root、300 秒、1 秒采样、WorkingSet64）在 N58 优化后的产物上复跑三轮，给出与 161.7 MiB 基线的改善百分比与未达标项。2. 启动、任务清单、新建任务、完成切换、速览、浮窗、设置页面烟测通过（Mosaic.Desktop.SmokeTests）。3. 发布内容校验与 WPF 全量测试通过。4. 100 倍不可达的原因、N60 不可达结论与实际达成改善写进 docs/memory-optimization-plan.md 结论章节。5. 不包含未验证的性能声明；所有数字可追溯到 artifacts 下 JSON 或命令输出。",
       "files": [
@@ -3144,8 +3144,8 @@
         "N60"
       ],
       "accept": "N56 工具三轮 300 秒 JSON；Mosaic.Wpf.Tests.exe -noColor 284/284；build/publish.ps1 与 Mosaic.Desktop.SmokeTests 退出码 0；python -I scripts/release_content_verify.py 退出码 0；docs/memory-optimization-plan.md 结论章节含最终百分比、100 倍与 N60 不可达说明。",
-      "commit": "",
-      "note": "规划代理任命执行·N59（sonnet）最终回归与验收",
+      "commit": "d5d43434fd1b73a25d8cdf492bcf7879c84a71ef",
+      "note": "N59 复核通过：内存优化链路收口，最终改善 2.86%，100 倍与 N60 不可达已说明",
       "parent": "N60"
     },
     {
