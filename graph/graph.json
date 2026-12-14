@@ -3128,11 +3128,11 @@
     },
     {
       "id": "N59",
-      "title": "内存优化回归与验收",
+      "title": "内存优化最终回归与验收",
       "type": "task",
-      "status": "align",
+      "status": "doing",
       "goal": "验证优化后功能无回归、内存改善可复现并有完整前后对比",
-      "contract": "1. 同一测量工具至少 3 次前后对比；给出改善百分比与未达标项。2. 启动、任务清单、速览、新建任务、完成切换、浮窗、设置页面烟测通过。3. 100 倍若不可达，明确说明不可达原因与实际改善。4. 不包含未验证的性能声明。",
+      "contract": "1. 以 N56 同一工具同口径（全新 data-root、300 秒、1 秒采样、WorkingSet64）在 N58 优化后的产物上复跑三轮，给出与 161.7 MiB 基线的改善百分比与未达标项。2. 启动、任务清单、新建任务、完成切换、速览、浮窗、设置页面烟测通过（Mosaic.Desktop.SmokeTests）。3. 发布内容校验与 WPF 全量测试通过。4. 100 倍不可达的原因、N60 不可达结论与实际达成改善写进 docs/memory-optimization-plan.md 结论章节。5. 不包含未验证的性能声明；所有数字可追溯到 artifacts 下 JSON 或命令输出。",
       "files": [
         "docs/memory-optimization-plan.md",
         "docs/implementation-status.md",
@@ -3143,16 +3143,16 @@
         "N58",
         "N60"
       ],
-      "accept": "N56 工具前后各 3 次测量数据；dotnet build build/publish.ps1 产物后运行 Mosaic.Desktop.SmokeTests；发布内容校验退出 0。",
+      "accept": "N56 工具三轮 300 秒 JSON；Mosaic.Wpf.Tests.exe -noColor 284/284；build/publish.ps1 与 Mosaic.Desktop.SmokeTests 退出码 0；python -I scripts/release_content_verify.py 退出码 0；docs/memory-optimization-plan.md 结论章节含最终百分比、100 倍与 N60 不可达说明。",
       "commit": "",
-      "note": "依赖 N58 与 N60；最终以 N56 同口径三轮对比 161.7 MiB 基准。",
+      "note": "规划代理任命执行·N59（sonnet）最终回归与验收",
       "parent": "N60"
     },
     {
       "id": "N60",
       "title": "页面级可选模块按需激活",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "只对维护/设置页/账户页等页面级可选模块做按需激活，保留同步与速览等启动即用行为，争取额外 2%-5% 空闲 Working Set 降幅",
       "contract": "1. 只把纯页面/纯入口类可选模块（维护页、设置扩展页、账户页及其 WPF 呈现程序集）的激活推迟到首次导航或首次打开该入口；同步、鉴权会话、速览、浮窗、更新摘要保持启动即激活，行为与现在完全一致。2. 导航项与设置页列表在启动时仍需完整可见：延迟只影响模块激活与其 WPF 程序集装载，不影响导航贡献的可见集合（必要时提供轻量清单，不装载呈现程序集）。3. 延迟模块首次激活后行为与现在一致；重复导航不重复激活；失败时给出与现在相同的错误提示。4. 不改变 host.providers 契约、依赖顺序与 ModuleRuntime 的单次运行约束。5. 以 N56 同口径三轮 stable300 中位数相对 N58 结果 155.6 MiB 至少再降 2%（≥3.1 MiB）为通过；未达如实报告实际值与原因，允许结论为不可达。6. 不改任务数据、同步协议、发布内容条目、导航项最终集合与用户可见行为。",
       "files": [
@@ -3173,8 +3173,8 @@
         "N58"
       ],
       "accept": "dotnet build tests/Mosaic.Wpf.Tests -c Release -m:1 后 Mosaic.Wpf.Tests.exe -noColor 退出码 0；Mosaic.Kernel.Tests 定向通过；首次导航到维护页/账户页/设置页烟测通过；N56 工具三轮 300 秒并给出相对 155.6 MiB 的百分比。",
-      "commit": "",
-      "note": "规划代理任命执行·N60（opus）评估页面级可选模块按需激活",
+      "commit": "39d988edc5bbf38e8a0c843740c2b29c3d1b367a",
+      "note": "N60 复核通过：以不可达结论收尾，无源码变更",
       "parent": "N58"
     }
   ]
