@@ -4169,3 +4169,39 @@ pwsh -File build/test-install.ps1
 
 - 构建 0 警告 0 错误；`Mosaic.Sync.Core.Tests` 101/101、`Mosaic.Tasks.Core.Tests` 41/41、`Mosaic.Architecture.Tests` 5/5、`Mosaic.Storage.Sqlite.Tests` 44/44；跨端附件真实服务端 e2e PASS（含上传 409 场景）。
 - 回滚：卸载 0.19.23 重装 0.19.22；数据库无破坏性迁移。
+
+## N60 页面级可选模块按需激活（2026-12-14，结论：不可达）
+
+### 结论
+
+N60 的验收口径是空闲 Working Set 相对 N56 的 stable300 中位 155.6 MiB 再降 2%（≈3.1 MiB）。按冻结契约第 1、2 条，只有维护页、设置扩展页、账户页这三个纯页面模块可以延迟激活，其余必须启动即激活；实测「把这三个模块从配置中整组删除、完全不加载也不激活」的收益上界只有 0.0–0.8 MiB（0%–0.5%），低于门槛。源头改动（延迟激活）只能在删除收益之内再扣掉保留清单解析与占位贡献的成本，因此 N60 目标不可达；按契约第 5 条如实报告，未提交任何源码改动。
+
+### 阻塞点与证据（文件:行号）
+
+1. **导航完整性绑定在激活上**：`src/Modules/Settings/Mosaic.Settings.Wpf/SettingsUiModule.cs:27-31` 的 `Navigation`/`Views` 以 `_active` 为条件，未激活时为空；UI 贡献只在 `ModuleStarted` 事件里注册（`src/Mosaic.Desktop/Bootstrapper.cs:163-166`），而 `ContributionRegistry.Register` 对重复视图/导航 id 直接抛 `InvalidOperationException`（`src/Mosaic.Shell.Wpf/ContributionRegistry.cs:38-42`）。要让设置导航项在启动时可见，必须在 Desktop 侧额外登记占位导航 + 占位视图工厂，并在该模块真正激活时抑制其自身贡献注册，否则重复注册中断导航重建。
+2. **设置页列表完整性反向拉回激活**：`src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs:362` 在视图构造时一次性快照 `SettingsPageRegistry.Pages`；账户页行与维护页行分别在 `src/Modules/Auth/Mosaic.Auth.Wpf/AuthUiModule.cs:39-47`、`src/Modules/Maintenance/Mosaic.Maintenance.Wpf/MaintenanceUiModule.cs:38-49` 的 `ActivateAsync` 中登记。为了让设置页一打开就显示「账户与备份」「维护」两行，必须在构造设置视图前激活这两个模块，延迟链在第一次打开设置页时被整体拉回。
+3. **呈现程序集与模块入口同程序集，延迟装载需复制清单**：`SettingsUiModule` 与 `SettingsViewFactory` 同在 `Mosaic.Settings.Wpf`（`SettingsUiModule.cs:15`、`:30`），`AuthUiModule`/`MaintenanceUiModule` 同理（`AuthUiModule.cs:21,46`、`MaintenanceUiModule.cs:21,45`）。而模块清单在启动时即通过 `BuiltInModuleCatalog.Definitions[id]` 解析（`src/Mosaic.Desktop/Bootstrapper.cs:105`），解析本身就会装载这些程序集。若要让「呈现程序集」真正延后装载，必须在 `BuiltInModuleCatalog.cs` 复制三份轻量 `ModuleManifest`，且 `id/provides/requires/responsibility/lifecycle/entryVersion` 必须与模块内定义逐字一致（`ModuleRuntime.Matches`，`src/Mosaic.Kernel/ModuleRuntime.cs:69-78`），否则激活时抛「manifest 不匹配」；这形成两处元数据漂移源。
+4. **ModuleRuntime 单次运行约束**：`StartAsync` 只能调用一次（`ModuleRuntime.cs:28`），能力解析只查已激活表（`:11-19`），停机回滚只遍历 `_started`（`:52-66`）。延迟激活需要新增一次性激活入口并维护 `_started`/`_activeModules` 的并发单一激活与失败回滚；技术上可以在不放开「StartAsync 只调一次」的前提下完成，但属于内核 API 扩展，且上述 1–3 的占位/复制成本已经超过收益上界。
+
+### 收益上界实测（N56 工具同口径，90 秒 1 秒采样，全新 data-root）
+
+用同一份已发布产物（`artifacts/local-run`，exe sha256 `c2cdfb40dc5f`）做受控对照：把 `settings-ui`、`auth-ui`、`maintenance-ui` 从模块清单与 `app.maintenance@1` 绑定中整组删除（复制 `artifacts/local-run` 后修改其 `appsettings.json`），与完整清单各跑一轮：
+
+| 轮次 | 完整清单 stable90 | 删除三模块 stable90 | 差值 |
+| --- | --- | --- | --- |
+| 第 1 对 | 158,552,064 B（151.2 MiB） | 158,744,576 B（151.4 MiB） | +0.2 MiB |
+| 第 2 对 | 158,470,144 B（151.1 MiB） | 157,614,080 B（150.3 MiB） | −0.8 MiB |
+
+两轮方向不一致、幅度在轮间噪声内，上界取 −0.8 MiB（≈0.5%）；这是「连程序集都不加载」的收益，延迟激活保留清单解析与占位贡献，实际只会更小。数据文件：`artifacts/n60-feas/{base,base2,nopages,nopages2}.json`。
+
+### 替代方案
+
+- A1 的 16.8 MiB 收益集中在 `desktop-presence`、`floating-windows`、`release-summary`、`auth`/`sync` 等启动即用模块；契约第 1 条明确它们必须保持启动即激活，不能作为 N60 的延迟对象。
+- 页面级模块延迟激活只能作为代码整洁项（占位贡献 + 复制清单），不应挂内存指标；若坚持实施，验收阈值应改为 ≤1 MiB 并单列，且需接受清单双处维护。
+- 建议按 `docs/memory-optimization-plan.md` 转向其他热点（Shell/默认页精简、速览/浮窗启动路径的惰性化）重新立项，并以 N56 三轮 300 秒定论。
+
+### 验收记录
+
+- 未修改任何源码文件（`src/Mosaic.Kernel/ModuleRuntime.cs`、`src/Mosaic.Desktop/BuiltInModuleCatalog.cs`、`Bootstrapper.cs`、`src/Mosaic.Shell.Wpf/ShellViewModel.cs`、`NavigationService.cs` 保持原样）；因此未执行 WPF/Kernel 测试、发布与三轮 300 秒定论——验收对象（行为变更）不存在。
+- 可行性对照实验两对（见上表）均退出码 0，应用日志仅含正常启动/关闭记录。
+- 未提交、未推送、未发布 Release、未安装。
