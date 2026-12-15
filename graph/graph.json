@@ -3132,7 +3132,7 @@
       "id": "N59",
       "title": "新建与编辑任务独立弹窗",
       "type": "task",
-      "status": "todo",
+      "status": "done",
       "goal": "任务编辑器从右侧常驻面板改为独立弹窗，点击新建/编辑时出现，保存或关闭后回到主页面",
       "contract": "1. 宽屏与窄屏都不再常驻 TaskEditorPane；点击新建任务或选中任务编辑时弹出独立窗口。2. 弹窗保存后关闭并刷新列表；取消/关闭走未保存三键确认，确认后关闭且不丢主页面状态。3. 主页面启动即可用列表与新建入口，不再依赖 TaskTitle/TaskNotes 常驻。4. 速览的添加行保持不变。5. 测试覆盖弹窗打开、保存后关闭、未保存取消、宽窄屏布局。",
       "files": [
@@ -3153,18 +3153,18 @@
         "N58"
       ],
       "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 与 Mosaic.Wpf.Tests.exe -noColor 均退出 0；桌面 Smoke 测试退出 0。",
-      "commit": "",
-      "note": "编辑弹窗先于日历实现，便于日历格内加号复用。",
+      "commit": "6ef827f",
+      "note": "验收通过：commit 6ef827f",
       "parent": "N58",
-      "context": ".graph\\workorders\\N59.md"
+      "context": ""
     },
     {
       "id": "N60",
       "title": "任务页内列表与日历切换",
       "type": "task",
-      "status": "align",
+      "status": "todo",
       "goal": "任务页提供列表/日历切换，月历显示按日任务、今日高亮、翻月与格内新建入口",
-      "contract": "1. 任务页内提供列表/日历切换，用户可自选；不新增侧栏导航。2. 月历按周日起、今日高亮、左右翻月、格内显示该日任务条。3. 顶部提供无日期(N)与今天入口；无日期任务单独展示。4. 格内「+」打开完整新建弹窗并预填该格日期。5. 不引入第三方日历包，不改速览与浮窗。",
+      "contract": "任务页内提供「列表/日历」切换（不加侧栏导航）；月历为周日→周六 7 列网格，今日高亮，支持上一月/下一月翻月；每格显示该日任务条；提供「无日期(N)」区域与「今天」入口；格内「+」打开 N59 的 TaskEditorWindow 并预填该格日期；不引入第三方日历包。",
       "files": [
         "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
         "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs",
@@ -3178,7 +3178,7 @@
       "deps": [
         "N59"
       ],
-      "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 与 Mosaic.Wpf.Tests.exe -noColor 均退出 0，新增日历交互测试通过。",
+      "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 与 Mosaic.Wpf.Tests.exe -noColor 退出 0；桌面 Smoke 测试退出 0。",
       "commit": "",
       "note": "视图切换由用户自选择；日历格内加号复用 N59 弹窗。",
       "parent": "N59",
