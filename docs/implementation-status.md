@@ -1,5 +1,37 @@
 # Mosaic：实施与验证记录
 
+## 新建与编辑任务独立弹窗（N59，2026-12-15）
+
+### 根因位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs:295-314`（改动前）：`UpdatePaneVisibility` 在宽屏无条件 `TaskEditorPane.Visibility = Visible`（`:303`），窄屏在 `editorOpen` 时整页切换编辑器；编辑器是右侧/整页常驻面板，列表长期被挤占，无法满足“弹窗新建、关闭回主页”的产品决策。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:100-112,404`（改动前）：`TaskEditorView` 以 `x:Name="TaskEditorPane"` 常驻第三列（列宽 `3*`），多选面板只能“替代编辑器”显示。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:577-622`（改动前）：`SaveAsync` 成功后不关闭编辑会话、不清行选中；`NewAsync`/`SelectAsync` 仅靠 `IsEditorOpen` 驱动页内面板，没有独立窗口宿主，也没有“保存后自动关闭”的会话收尾。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:100-108`：第三列/第三行改为 `MultiSelectColumn`/`MultiSelectRow` 且默认宽高 0；删除常驻 `<views:TaskEditorView x:Name="TaskEditorPane"/>`；`ListMessageText` 增加 `AutomationProperties.AutomationId="ListMessage"`（保存后提示改在列表浮层显示，供烟雾测试断言）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs:312-338`：`UpdatePaneVisibility` 移除全部 `TaskEditorPane`/`IsEditorOpen` 布局分支；宽屏与窄屏列表都保持可见，只有窄屏多选仍整页替换，宽屏多选占右侧列。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs:340-366`：新增 `UpdateEditorWindow`：`IsEditorOpen=true` 时创建/复用 `TaskEditorWindow`，`Owner=Window.GetWindow(this)`、`ShowInTaskbar=false`、`CenterOwner`；正在关闭的旧窗口不复用，关闭完成后若会话仍开则补开；`:29-43` 数据上下文切换、`Loaded` 重开弹窗、`Unloaded`（导航离开，离开守卫已执行）无提示收尾关闭。
+- 新增 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorWindow.xaml`：独立 Window，标题区（新建/编辑标题 + 关闭按钮）+ 复用 `TaskEditorView`，`AutomationId=TaskEditorWindow`；`TaskEditorWindow.xaml.cs:12-116`：`UpdateEditorTitle` 按 `Editor.HasTask` 切换标题；监听 `IsEditorOpen` 变 false 后以 Background 优先级关闭（保存/归档/删除自动收尾）；用户关闭与关闭按钮走 `BackToListCommand`，即 `AskUnsavedChangesAsync` 三键确认，取消则保持打开；语言切换回到窗口调度器更新标题。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:605-611`：保存成功后 `SetSelectedItem(null)` 并 `IsEditorOpen=false`：弹窗关闭、列表刷新。`:1024-1027`：`ApplyListResult` 只在 `IsEditorOpen` 时按 `Editor.Current` 恢复行选中，否则沿用当前选中；修复了保存后的后台刷新把刚清掉的选中重新写回、同一行再次点选不触发选中变化导致弹窗无法重开的问题。`:633,648` 与 `:820,845`：完成切换/重载前若未保存守卫选择保存导致会话关闭，成功后恢复 `IsEditorOpen=true`，弹窗继续停留。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs:182-187`：`SelectionChanged` 兜住键盘/辅助技术/自动化直接改 ListBox 选中的路径（鼠标点击仍由 `PreviewMouseLeftButtonDown` 接管），保证同样打开编辑弹窗。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml:45-47`、`en.xaml:45-47`：新增 `Tasks.Window.Title.New` / `Tasks.Window.Title.Edit` / `Tasks.Window.Close`，双语一致。
+
+### 测试改动
+
+- `tests/Mosaic.Wpf.Tests/ResponsiveLayoutTests.cs:24-150`：原“双栏常驻”用例改为 `Task_page_keeps_the_list_full_and_opens_the_editor_in_a_separate_window`（宽/窄屏均无 `TaskEditorPane`、列表可见、弹窗标题与内容、草稿跨断点保留）；新增 `Tasks_view_opens_the_editor_window_when_the_model_requests_it`（真实宿主窗口内由视图打开/收尾弹窗）与 `Task_editor_window_closes_after_save_and_stays_open_when_close_is_cancelled`（取消/放弃/保存三条关闭路径）；`Over_compressed_task_views_keep_actions_and_text_operable` 改为在弹窗内容上断言动作栏。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs:724-727`：动作栏排版断言改为从 `TaskEditorWindow` 取 `TaskEditorView`；多选用例（`:2329,2420` 附近）不再查找 `TaskEditorPane`，改为断言 `IsEditorOpen=false` 与列表/多选面板可见性。
+- `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:99-135`：辅助器区分主窗口与编辑弹窗。编辑弹窗是 `ShowInTaskbar=False` 的工具窗口（`WS_EX_TOOLWINDOW`），UIA 桌面根节点不会列出它，因此 `Surfaces` 用 Win32 `EnumWindows` 枚举进程可见顶层 HWND 后 `AutomationElement.FromHandle` 取元素；`EditorControl` 定位弹窗内控件，`Message` 同时识别编辑弹窗 `TaskMessage` 与列表浮层 `ListMessage`（`ListMessage` AutomationId 本次新增）；CRUD（`:236-282`）与驻留（`:283-305`）用例先点「新建任务」，保存后重新选中任务再次打开弹窗；`PeekCompletionTests.cs`、`PeekDragTests.cs` 的页面就绪标志改为「新建任务」按钮。
+
+### 验收
+
+- 构建：`dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1` 与 `dotnet build tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -c Release -m:1` 均 0 警告 0 错误。
+- `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：286/286 通过（含新增弹窗开关与视图自动开窗用例）。
+- `build/publish.ps1` 发布 `artifacts/local-run`（含 N59）后运行 `dotnet tests/Mosaic.Desktop.SmokeTests/bin/Release/net10.0-windows/Mosaic.Desktop.SmokeTests.dll`：66/66 通过（69.556s），含 CRUD 弹窗新建/保存关闭/重选重开/删除与驻留草稿恢复。
+- `python -I scripts/release_content_verify.py`：退出码 0，`Release content verified: 0.19.37, mosaic-0.19.37, 93 indexed releases`。
+- 回滚：还原上述视图、新增 Window、ViewModel 会话收尾、本地化与测试改动即可；无数据层、同步协议、迁移或配置变化，旧数据目录与已有安装无需迁移。
+
 ## 任务本地计划日期字段与 008 迁移（N58，2026-12-15）
 
 ### 根因位置

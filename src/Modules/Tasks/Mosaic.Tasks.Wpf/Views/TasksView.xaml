@@ -2,7 +2,6 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:theme="clr-namespace:Mosaic.Presentation.Wpf;assembly=Mosaic.Presentation.Wpf"
-             xmlns:views="clr-namespace:Mosaic.Tasks.Wpf.Views"
              Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"
              FontSize="14"
              Background="{DynamicResource {x:Static theme:MosaicTheme.CanvasBrushKey}}"
@@ -101,12 +100,12 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="TaskListColumn" Width="5*" MinWidth="300"/>
                 <ColumnDefinition x:Name="ContentGapColumn" Width="24"/>
-                <ColumnDefinition x:Name="TaskEditorColumn" Width="3*"/>
+                <ColumnDefinition x:Name="MultiSelectColumn" Width="0"/>
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
                 <RowDefinition x:Name="TaskListRow" Height="*"/>
                 <RowDefinition x:Name="ContentGapRow" Height="0"/>
-                <RowDefinition x:Name="TaskEditorRow" Height="0"/>
+                <RowDefinition x:Name="MultiSelectRow" Height="0"/>
             </Grid.RowDefinitions>
 
             <Grid x:Name="TaskListPane" MinWidth="0">
@@ -393,6 +392,7 @@
                             Opacity="0"
                             Visibility="Collapsed">
                         <TextBlock x:Name="ListMessageText"
+                                   AutomationProperties.AutomationId="ListMessage"
                                    TextWrapping="Wrap"
                                    HorizontalAlignment="Center"
                                    FontSize="12"
@@ -401,9 +401,8 @@
                 </Grid>
             </Grid>
 
-            <views:TaskEditorView x:Name="TaskEditorPane" Grid.Column="2" MinWidth="0"/>
-
-            <!-- 多选操作面板：Ctrl 切换多选后替代任务编辑器显示，批量归档/恢复/删除选中项 -->
+            <!-- 多选操作面板：Ctrl 切换多选后显示。宽屏占用右侧列，窄屏替换整个页面；
+                 新建/编辑已改为独立弹窗（TaskEditorWindow），不再占用页内列。 -->
             <Border x:Name="MultiSelectPane"
                     Grid.Column="2"
                     MinWidth="0"

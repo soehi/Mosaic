@@ -28,7 +28,8 @@ public sealed partial class DesktopTests
                 new PropertyCondition(AutomationElement.AutomationIdProperty, automationId))).Cast<AutomationElement>().ToArray();
         try
         {
-            await Control(process, "TaskTitle");
+            // N59：编辑器改为独立弹窗，不再常驻 TaskTitle；以「新建任务」按钮作为页面就绪标志。
+            await Control(process, "NewTask");
             process.Refresh();
             Assert.True(process.CloseMainWindow());
             var edge = await Until(() => Surfaces("PresenceEdge").FirstOrDefault(), "Missing edge");

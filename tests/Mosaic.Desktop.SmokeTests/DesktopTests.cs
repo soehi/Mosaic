@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -82,12 +82,46 @@ public sealed partial class DesktopTests
         var deadline = Stopwatch.StartNew();
         while (deadline.Elapsed < TimeSpan.FromSeconds(30))
         {
-            try { if (get() is { } result) return result; } catch (ElementNotAvailableException) { }
+            try { if (get() is { } result) return result; }
+            catch (ElementNotAvailableException) { }
+            catch (System.Runtime.InteropServices.COMException) { }
+            catch (InvalidOperationException) { }
             await Task.Delay(75);
         }
         throw new TimeoutException(description);
     }
-    private static AutomationElement? Window(Process process) => AutomationElement.RootElement.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, process.Id));
+    private static AutomationElement[] Windows(Process process) =>
+        AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, process.Id))
+            .Cast<AutomationElement>()
+            .ToArray();
+    // N59：新建/编辑任务改为独立弹窗，弹窗标题是「新建任务/编辑任务」。主窗口标题以 "Mosaic" 开头，
+    // 这里的 Window 只匹配主窗口，弹窗控件一律走 EditorControl。
+    private static AutomationElement? Window(Process process) =>
+        Windows(process).FirstOrDefault(w => w.Current.Name.StartsWith("Mosaic", StringComparison.Ordinal));
+    private static AutomationElement? EditorWindow(Process process) =>
+        Surfaces(process).FirstOrDefault(w => Id(w, "TaskTitle") is not null);
+    // N59：编辑弹窗是 ShowInTaskbar=False 的工具窗口（WS_EX_TOOLWINDOW），UIA 的
+    // 桌面根节点不会把它列为子窗口。这里用 Win32 枚举进程的可见顶层 HWND，
+    // 再按句柄取 UIA 元素，既覆盖主窗口也覆盖编辑弹窗/消息框。
+    private static AutomationElement[] Surfaces(Process process)
+    {
+        var result = new List<AutomationElement>(Windows(process));
+        var known = result.Select(element => element.Current.NativeWindowHandle).ToHashSet();
+        var handles = new List<IntPtr>();
+        EnumWindows((handle, _) =>
+        {
+            GetWindowThreadProcessId(handle, out uint owner);
+            if (owner == (uint)process.Id && IsWindowVisible(handle)) handles.Add(handle);
+            return true;
+        }, IntPtr.Zero);
+        foreach (var handle in handles)
+        {
+            if (!known.Add((int)handle)) continue;
+            try { if (AutomationElement.FromHandle(handle) is { } element) result.Add(element); }
+            catch (Exception) { }
+        }
+        return result.ToArray();
+    }
     private static AutomationElement? Id(AutomationElement parent, string id) => parent.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
     private static AutomationElement? Name(AutomationElement parent, string name) => parent.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name));
     // 任务行的自动化名称是整行无障碍标签（标题 + 完成状态 + 附件/时间），不再等于标题；
@@ -102,7 +136,42 @@ public sealed partial class DesktopTests
     private static void Select(AutomationElement element) => ((SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
     private static void Text(AutomationElement element, string value) => ((ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern)).SetValue(value);
     private static Task<AutomationElement> Control(Process process, string id) => Until(() => Window(process) is { } w ? Id(w, id) : null, "Missing control: " + id);
-    private static Task<AutomationElement> Message(Process process, string text) => Until(() => Window(process) is { } w && Id(w, "TaskMessage") is { } m && m.Current.Name.Contains(text, StringComparison.Ordinal) ? m : null, "Missing message: " + text);
+    private static async Task<AutomationElement> EditorControl(Process process, string id)
+    {
+        try
+        {
+            return await Until(() => EditorWindow(process) is { } w ? Id(w, id) : null, "Missing editor control: " + id);
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException("Missing editor control: " + id + " | " + DumpWindows(process));
+        }
+    }
+    private static string DumpWindows(Process process)
+    {
+        var parts = new List<string>();
+        foreach (var window in Surfaces(process))
+        {
+            try
+            {
+                var names = window.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "TaskTitle"))
+                    .Cast<AutomationElement>().Select(e => e.Current.AutomationId);
+                parts.Add($"'{window.Current.Name}' title='{window.Current.AutomationId}' off={window.Current.IsOffscreen} taskTitles=[{string.Join(",", names)}]");
+            }
+            catch (Exception ex) { parts.Add(ex.GetType().Name); }
+        }
+        return string.Join(" | ", parts);
+    }
+    private static Task<AutomationElement> Message(Process process, string text) => Until(() =>
+        Surfaces(process)
+            .SelectMany(w => w.FindAll(TreeScope.Descendants,
+                new OrCondition(
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "TaskMessage"),
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "ListMessage")))
+                .Cast<AutomationElement>())
+            .FirstOrDefault(m => m.Current.Name.Contains(text, StringComparison.Ordinal)),
+        "Missing message: " + text);
     // N38 驻留守卫：驻留（隐藏主窗口）前若有未保存内容会先弹三键 MessageBox（#32770）。
     // 注意：Win32 MessageBox 不出现在 UIA 桌面树（RootElement.FindFirst 拿不到 #32770），
     // 必须走 Win32 EnumWindows/GetDlgItem；按钮控件 ID：是(IDYES)=6、否(IDNO)=7、取消(IDCANCEL)=2。
@@ -164,21 +233,28 @@ public sealed partial class DesktopTests
         try
         {
             process = Start(root);
-            var title = await Control(process, "TaskTitle"); Text(title, "中文烟雾任务 😀");
-            Text(await Control(process, "TaskNotes"), "重启后应保留的备注"); Click(await Control(process, "SaveTask")); await Message(process, "已保存");
-            Text(title, "编辑后的任务"); Click(await Control(process, "SaveTask")); await Message(process, "已保存");
-            Click(await Control(process, "ToggleTask")); await Message(process, "已标记完成");
-            Click(await Control(process, "ToggleTask")); await Message(process, "已恢复");
+            // N59：编辑器改为独立弹窗，启动后不再有常驻 TaskTitle，先点「新建任务」再操作。
+            Click(await Control(process, "NewTask"));
+            var title = await EditorControl(process, "TaskTitle"); Text(title, "中文烟雾任务 😀");
+            Text(await EditorControl(process, "TaskNotes"), "重启后应保留的备注"); Click(await EditorControl(process, "SaveTask")); await Message(process, "已保存");
+            // 保存后弹窗自动关闭；重新选中任务再次打开编辑弹窗。
+            Select(await Until(() => Window(process) is { } w ? TaskRow(w, "中文烟雾任务 😀") : null, "Created task not found"));
+            var editTitle = await EditorControl(process, "TaskTitle");
+            await Until(() => ((ValuePattern)editTitle.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "中文烟雾任务 😀" ? new object() : null, "Editor did not load");
+            Text(editTitle, "编辑后的任务"); Click(await EditorControl(process, "SaveTask")); await Message(process, "已保存");
+            Select(await Until(() => Window(process) is { } w ? TaskRow(w, "编辑后的任务") : null, "Edited task not found"));
+            Click(await EditorControl(process, "ToggleTask")); await Message(process, "已标记完成");
+            Click(await EditorControl(process, "ToggleTask")); await Message(process, "已恢复");
             using (var secondary = Start(root + Path.DirectorySeparatorChar)) { await secondary.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); Assert.Equal(0, secondary.ExitCode); }
             Assert.False(process.HasExited);
             await Close(process); process.Dispose(); process = Start(root);
-            await Control(process, "TaskTitle");
             var item = await Until(() => Window(process) is { } w ? TaskRow(w, "编辑后的任务") : null, "Persisted task not found");
             Select(item);
-            await Until(() => ((ValuePattern)Id(Window(process)!, "TaskTitle")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "编辑后的任务" ? new object() : null, "Editor did not load");
-            Assert.Equal("重启后应保留的备注", ((ValuePattern)(await Control(process, "TaskNotes")).GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
-            Click(await Control(process, "DeleteTask"));
-            var confirm = await Until(() => Window(process)?.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "6")), "Delete confirmation not found");
+            await Until(() => EditorWindow(process) is { } w && Id(w, "TaskTitle") is { } t && ((ValuePattern)t.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "编辑后的任务" ? new object() : null, "Editor did not load");
+            Assert.Equal("重启后应保留的备注", ((ValuePattern)(await EditorControl(process, "TaskNotes")).GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
+            Click(await EditorControl(process, "DeleteTask"));
+            var confirm = await Until(() => Surfaces(process).SelectMany(w => w.FindAll(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "6")).Cast<AutomationElement>()).FirstOrDefault(), "Delete confirmation not found");
             Click(confirm); await Message(process, "已删除");
             await Close(process); process.Dispose(); process = null;
             Assert.True(File.Exists(Path.Combine(root, "Data/mosaic.sqlite")));
@@ -193,7 +269,8 @@ public sealed partial class DesktopTests
         using var process = Start(root, presence: true);
         try
         {
-            Text(await Control(process, "TaskTitle"), "未保存的驻留草稿");
+            Click(await Control(process, "NewTask"));
+            Text(await EditorControl(process, "TaskTitle"), "未保存的驻留草稿");
             process.Refresh(); Assert.True(process.CloseMainWindow());
             // N38 驻留守卫：驻留前必须先过页面守卫。草稿未保存时点 X 会先弹三键框，
             // 选「是（保存并离开）」落库后再驻留；草稿标题随任务保留，恢复后仍可断言。
@@ -207,11 +284,13 @@ public sealed partial class DesktopTests
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "PresencePopup"))), "Missing task overview");
             Assert.Null(Id(popup, "TaskTitle"));
             Click(await Until(() => Id(popup, "PresenceRestore"), "Missing restore control"));
-            Assert.Equal("未保存的驻留草稿", ((ValuePattern)(await Control(process, "TaskTitle")).GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
+            // 保存并驻留后弹窗已关闭；恢复后重新选中任务打开弹窗断言草稿标题。
+            Select(await Until(() => Window(process) is { } w ? TaskRow(w, "未保存的驻留草稿") : null, "Persisted draft not found"));
+            Assert.Equal("未保存的驻留草稿", ((ValuePattern)(await EditorControl(process, "TaskTitle")).GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
             using (var secondary = Start(root, presence: true)) await secondary.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             // 清空已保存任务的标题同样属于未保存修改：点 X 先弹三键框，选「否（放弃）」
             // 把编辑器重置回已保存内容后再驻留。
-            Text(await Control(process, "TaskTitle"), "");
+            Text(await EditorControl(process, "TaskTitle"), "");
             process.Refresh(); Assert.True(process.CloseMainWindow());
             await AnswerUnsavedDialog(process, 7, "before second park");
             edge = await Until(() => AutomationElement.RootElement.FindFirst(TreeScope.Children,
@@ -236,7 +315,8 @@ public sealed partial class DesktopTests
         var root = NewRoot(); using var process = Start(root, presence: true);
         try
         {
-            await Control(process, "TaskTitle");
+            // N59：编辑器是独立弹窗，启动就绪以主窗口「新建任务」按钮为准。
+            await Control(process, "NewTask");
             process.Refresh(); Assert.True(process.CloseMainWindow());
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
             Assert.Equal(0, process.ExitCode);

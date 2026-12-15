@@ -22,7 +22,8 @@ public sealed partial class DesktopTests
             new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, app.Id), new PropertyCondition(AutomationElement.AutomationIdProperty, name)));
         async Task ParkAsync(Process app)
         {
-            await Control(app, "TaskTitle");
+            // N59：编辑器改为独立弹窗，不再常驻 TaskTitle；以主窗口「新建任务」按钮作为页面就绪标志。
+            await Control(app, "NewTask");
             app.Refresh();
             Assert.True(app.CloseMainWindow());
         }

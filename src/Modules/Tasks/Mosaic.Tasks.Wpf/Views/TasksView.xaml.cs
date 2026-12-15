@@ -14,17 +14,32 @@ public partial class TasksView : UserControl
     private bool? _isCompact;
     private TasksViewModel? _model;
     private bool _syncingSelection;
+    private TaskEditorWindow? _editorWindow;
 
     public TasksView()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
         SizeChanged += OnSizeChanged;
         PreviewKeyDown += OnTasksViewPreviewKeyDown;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e) => UpdateResponsiveLayout(ActualWidth);
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        UpdateResponsiveLayout(ActualWidth);
+        UpdateEditorWindow();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        // 页面离开时编辑器弹窗是独立顶层窗口，不会随页面一起从视觉树移除；
+        // 离开守卫（CanLeaveAsync）已由导航流程执行，这里只负责收尾关闭。
+        var window = _editorWindow;
+        _editorWindow = null;
+        window?.CloseWithoutPrompt();
+    }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e) => UpdateResponsiveLayout(e.NewSize.Width);
 
@@ -45,17 +60,21 @@ public partial class TasksView : UserControl
         SyncListBoxSelection();
         UpdatePaneVisibility();
         UpdateListMessageToast();
+        UpdateEditorWindow();
     }
 
     private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(TasksViewModel.IsEditorOpen) or nameof(TasksViewModel.HasMultiSelection))
+        if (e.PropertyName == nameof(TasksViewModel.IsEditorOpen))
+        {
+            UpdateEditorWindow();
+        }
+        else if (e.PropertyName == nameof(TasksViewModel.HasMultiSelection))
         {
             // 多选进出时 SelectionChanged 可能先于 HasMultiSelection 通知到达，
             // 必须按最新状态重放同步（如多选退出后把 SelectedItem 锚点写回）。
             UpdatePaneVisibility();
-            if (e.PropertyName == nameof(TasksViewModel.HasMultiSelection))
-                SyncListBoxSelection();
+            SyncListBoxSelection();
         }
         else if (e.PropertyName == nameof(TasksViewModel.SelectedItem))
             SyncListBoxSelection();
@@ -157,8 +176,14 @@ public partial class TasksView : UserControl
     // 点击已在预览事件手动裁决（Ctrl 切换多选、否则单选），SelectionChanged 只来自
     // SyncListBoxSelection 的容器 IsSelected 调整与键鼠导航兜底；均不再回写
     // ViewModel.SelectedTasks，否则单选会经镜像误入多选集合（0.17.10 的架构纠缠）。
+    // 鼠标点击已在预览事件手动裁决（Ctrl 切换多选、否则单选）；这里兜住键盘方向键、
+    // UIA/辅助技术等直接改 ListBox 选中项的路径（SelectedItem 绑定可能已被
+    // SyncListBoxSelection 的本地赋值覆盖），保证同样打开编辑弹窗。
     private void OnTaskListSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_syncingSelection || _model is null || _model.HasMultiSelection) return;
+        if (TaskListBox.SelectedItem is TaskListItemViewModel item && !ReferenceEquals(_model.SelectedItem, item))
+            _model.SelectedItem = item;
     }
 
     // 容器循环只负责多选叠加高亮，锚点行的 IsSelected 由 SelectedItem 驱动：
@@ -247,21 +272,15 @@ public partial class TasksView : UserControl
 
         TaskListColumn.Width = new GridLength(1, GridUnitType.Star);
         TaskListColumn.MinWidth = _model?.ListMinColumnWidth ?? 300;
-        ContentGapColumn.Width = new GridLength(_model?.PaneGap ?? 24);
-        TaskEditorColumn.Width = new GridLength(Math.Clamp(
-            ActualWidth - LayoutRoot.Margin.Left - LayoutRoot.Margin.Right -
-            (_model?.PaneGap ?? 24) - (_model?.ListMinColumnWidth ?? 300),
-            360, _model?.EditorPaneWidth ?? 480));
+        ContentGapColumn.Width = new GridLength(0);
+        MultiSelectColumn.Width = new GridLength(0);
         TaskListRow.Height = new GridLength(1, GridUnitType.Star);
         ContentGapRow.Height = new GridLength(0);
-        TaskEditorRow.Height = new GridLength(0);
+        MultiSelectRow.Height = new GridLength(0);
         Grid.SetColumn(TaskListPane, 0);
         Grid.SetRow(TaskListPane, 0);
-        Grid.SetColumn(TaskEditorPane, 2);
-        Grid.SetRow(TaskEditorPane, 0);
         Grid.SetColumn(MultiSelectPane, 2);
         Grid.SetRow(MultiSelectPane, 0);
-        TaskEditorPane.SetCompactNavigationVisible(false);
         UpdatePaneVisibility();
     }
 
@@ -281,12 +300,10 @@ public partial class TasksView : UserControl
         TaskListColumn.Width = new GridLength(1, GridUnitType.Star);
         TaskListColumn.MinWidth = 0;
         ContentGapColumn.Width = new GridLength(0);
-        TaskEditorColumn.Width = new GridLength(0);
+        MultiSelectColumn.Width = new GridLength(0);
         ContentGapRow.Height = new GridLength(0);
         Grid.SetColumn(TaskListPane, 0);
         Grid.SetRow(TaskListPane, 0);
-        Grid.SetColumn(TaskEditorPane, 0);
-        Grid.SetRow(TaskEditorPane, 2);
         Grid.SetColumn(MultiSelectPane, 0);
         Grid.SetRow(MultiSelectPane, 2);
         UpdatePaneVisibility();
@@ -296,21 +313,59 @@ public partial class TasksView : UserControl
     {
         var compact = _isCompact == true;
         var multiSelectActive = _model?.HasMultiSelection == true;
-        var editorOpen = compact && _model?.IsEditorOpen == true && !multiSelectActive;
-        var multiSelect = compact && multiSelectActive;
-        var paneOpen = editorOpen || multiSelect;
-        TaskListPane.Visibility = !paneOpen ? Visibility.Visible : Visibility.Collapsed;
-        TaskEditorPane.Visibility = !multiSelectActive && (!compact || editorOpen) ? Visibility.Visible : Visibility.Collapsed;
-        MultiSelectPane.Visibility = multiSelectActive && (!compact || multiSelect)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        HeaderPanel.Visibility = !paneOpen ? Visibility.Visible : Visibility.Collapsed;
-        HeaderContentGapRow.Height = paneOpen
-            ? new GridLength(0)
-            : new GridLength(16);
-        TaskListRow.Height = compact && paneOpen ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-        TaskEditorRow.Height = compact && paneOpen ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        TaskEditorPane.SetCompactNavigationVisible(editorOpen);
+        // 编辑/新建已改为独立弹窗：列表在宽窄两种布局下都不再被编辑器列挤占。
+        // 窄屏多选仍沿用整页替换（列表与页头让位给多选面板），宽屏多选在右侧列显示。
+        var multiSelectPaneOpen = compact && multiSelectActive;
+        TaskListPane.Visibility = multiSelectPaneOpen ? Visibility.Collapsed : Visibility.Visible;
+        MultiSelectPane.Visibility = multiSelectActive ? Visibility.Visible : Visibility.Collapsed;
+        HeaderPanel.Visibility = multiSelectPaneOpen ? Visibility.Collapsed : Visibility.Visible;
+        HeaderContentGapRow.Height = multiSelectPaneOpen ? new GridLength(0) : new GridLength(16);
+        TaskListRow.Height = multiSelectPaneOpen ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        MultiSelectRow.Height = multiSelectPaneOpen ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        if (!compact)
+        {
+            var gap = _model?.PaneGap ?? 24;
+            ContentGapColumn.Width = multiSelectActive ? new GridLength(gap) : new GridLength(0);
+            MultiSelectColumn.Width = multiSelectActive
+                ? new GridLength(Math.Clamp(
+                    ActualWidth - LayoutRoot.Margin.Left - LayoutRoot.Margin.Right - gap - (_model?.ListMinColumnWidth ?? 300),
+                    320, _model?.EditorPaneWidth ?? 480))
+                : new GridLength(0);
+        }
         if (multiSelectActive) UpdateMultiSelectPaneText();
+    }
+
+    // 编辑器不再是页内常驻列：IsEditorOpen 为真时打开独立弹窗，多次请求只复用并激活同一窗口。
+    // 窗口自身监听 IsEditorOpen 变 false 后关闭，这里不重复关闭，避免关闭顺序竞争。
+    private void UpdateEditorWindow()
+    {
+        if (_model?.IsEditorOpen != true || !IsLoaded) return;
+        if (_editorWindow is { IsLoaded: true, IsClosingOrClosed: false } existing)
+        {
+            existing.UpdateEditorTitle();
+            if (!existing.IsActive) existing.Activate();
+            return;
+        }
+        var window = new TaskEditorWindow(_model);
+        var owner = Window.GetWindow(this);
+        if (owner is not null && !ReferenceEquals(owner, window))
+        {
+            window.Owner = owner;
+            window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        else
+        {
+            window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+        _editorWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_editorWindow, window)) _editorWindow = null;
+            // 旧窗口收尾时编辑会话若仍处于打开（例如保存后立刻切换任务，重开请求
+            // 落在旧窗口的关闭过程中），等它真正关闭后再补开一个新窗口，避免丢失弹窗。
+            if (_model?.IsEditorOpen == true)
+                Dispatcher.BeginInvoke(new Action(UpdateEditorWindow));
+        };
+        window.Show();
     }
 }

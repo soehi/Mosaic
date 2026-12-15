@@ -724,7 +724,9 @@ public sealed class PresentationTests
     public Task Editor_keeps_the_action_bar_outside_the_form_scroller_and_lets_notes_grow() => Sta.Run(async () =>
     {
         var page = await Page(new Api(), new Dialogs());
-        var editor = Assert.IsType<Mosaic.Tasks.Wpf.Views.TaskEditorView>(page.View.FindName("TaskEditorPane"));
+        var window = new TaskEditorWindow((TasksViewModel)page.View.DataContext!);
+        window.Resources.MergedDictionaries.Add(LoadTheme());
+        var editor = Assert.IsType<Mosaic.Tasks.Wpf.Views.TaskEditorView>(window.FindName("Editor"));
         Arrange(editor, 520, 640);
 
         var form = Assert.IsType<ScrollViewer>(editor.FindName("FormScrollViewer"));
@@ -2326,20 +2328,21 @@ public sealed class PresentationTests
             Assert.Equal(SelectionMode.Extended, listBox.SelectionMode);
             var items = Items(model).ToArray();
             Assert.Equal(2, items.Length);
-            var editorPane = Assert.IsType<TaskEditorView>(view.FindName("TaskEditorPane"));
             var multiPane = Assert.IsType<Border>(view.FindName("MultiSelectPane"));
-            Assert.Equal(Visibility.Visible, editorPane.Visibility);
+            var multiList = Assert.IsType<Grid>(view.FindName("TaskListPane"));
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
             Assert.Equal(Visibility.Collapsed, multiPane.Visibility);
 
             var toggle = model.GetType().GetMethod("ToggleSelection")!;
-            // Ctrl 加选第一项：进入多选，单任务编辑器隐藏、多选面板显示。
+            // Ctrl 加选第一项：进入多选，任务编辑器不再常驻，多选面板在右侧显示。
             Assert.True((bool)toggle.Invoke(model, [items[0]])!);
             Arrange(view, 1100, 780);
             Assert.True(Get<bool>(model, "HasMultiSelection"));
             Assert.Equal("已选 1 项", Get<string>(model, "SelectionSummary"));
             Assert.Equal("归档 1 项", Get<string>(model, "SelectionArchiveLabel"));
-            Assert.Equal(Visibility.Collapsed, editorPane.Visibility);
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
             Assert.Equal(Visibility.Visible, multiPane.Visibility);
+            Assert.Equal(Visibility.Visible, multiList.Visibility);
             Assert.Single((System.Collections.IEnumerable)Get<object>(model, "SelectedTasks"));
             view.UpdateLayout();
             Assert.True(listBox.SelectedItems.Contains(items[0]));
@@ -2366,7 +2369,7 @@ public sealed class PresentationTests
             Assert.Empty((System.Collections.IEnumerable)Get<object>(model, "SelectedTasks"));
             Assert.False(Get<bool>(model, "HasMultiSelection"));
             Arrange(view, 1100, 780);
-            Assert.Equal(Visibility.Visible, editorPane.Visibility);
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
             Assert.Equal(Visibility.Collapsed, multiPane.Visibility);
 
             // 恢复后回到列表：重新加选仍在列表中的 B，再次归档应携带刷新后的最新 Revision（实例替换）。
@@ -2407,7 +2410,6 @@ public sealed class PresentationTests
             var model = view.DataContext!;
             Arrange(view, 1100, 780);
             var listBox = Assert.IsType<ListBox>(view.FindName("TaskListBox"));
-            var editorPane = Assert.IsType<TaskEditorView>(view.FindName("TaskEditorPane"));
             var multiPane = Assert.IsType<Border>(view.FindName("MultiSelectPane"));
             var items = Items(model).ToArray();
 
@@ -2416,7 +2418,7 @@ public sealed class PresentationTests
             Assert.True((bool)toggle.Invoke(model, [items[1]])!);
             Assert.True(Get<bool>(model, "HasMultiSelection"));
             Assert.Null(Get<object>(model, "SelectedItem"));
-            Assert.Equal(Visibility.Collapsed, editorPane.Visibility);
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
 
             // 无 Ctrl 点击任务A：退出多选，A 成为单选项并打开其详情。
             SetProperty(model, "SelectedItem", items[0]);
@@ -2428,7 +2430,7 @@ public sealed class PresentationTests
             var current = Assert.IsType<TaskItemDto>(Get<object>(Get<object>(model, "Editor"), "Current"));
             Assert.Equal(taskA.Id, current.Id);
             Assert.True(Get<bool>(model, "IsEditorOpen"));
-            Assert.Equal(Visibility.Visible, editorPane.Visibility);
+            Assert.Equal(Visibility.Visible, Assert.IsType<Grid>(view.FindName("TaskListPane")).Visibility);
             Assert.Equal(Visibility.Collapsed, multiPane.Visibility);
             Assert.Same(items[0], listBox.SelectedItem);
             view.UpdateLayout();

@@ -604,6 +604,11 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             }
             ShowMessage(_text.SaveSuccess);
             await LoadAsync();
+            // N59：独立弹窗保存成功后关闭编辑会话。ApplyListResult 会按 Editor.Current 恢复
+            // 行选中，这里必须清空选中，否则弹窗关闭后再次点击同一行不会触发选中变化，
+            // 编辑器无法重新打开。
+            SetSelectedItem(null);
+            IsEditorOpen = false;
             return true;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -623,6 +628,9 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
 
     private async Task ToggleAsync()
     {
+        // 完成切换从弹窗发出；若 CanLeaveAsync 的未保存守卫先触发保存，SaveAsync 会
+        // 关闭编辑会话。这里记录进入时的状态，切换成功后在弹窗里继续停留。
+        var keepEditorOpen = IsEditorOpen;
         if (!await CanLeaveAsync() || Editor.Current is not { } current) return;
         EnterBusy(TasksFeedbackKind.Updating);
         ClearFeedback();
@@ -637,6 +645,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 if (row is null) EnsureTaskVisible(result.Value);
                 if (switched) await LoadAsync(silent: true);
                 Editor.Load(result.Value);
+                if (keepEditorOpen) IsEditorOpen = true;
                 ShowMessage(result.Value.IsCompleted ? _text.CompletedSuccess : _text.RestoredSuccess);
             }
             else
@@ -811,6 +820,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private async Task ReloadAsync()
     {
         if (Editor.Current is not { } current) return;
+        // 与 ToggleAsync 相同：重载前若守卫选择保存，保存会关闭弹窗；重载成功后恢复编辑会话。
+        var keepEditorOpen = IsEditorOpen;
         if (Editor.IsDirty)
         {
             if (!_confirmUnsaved)
@@ -831,6 +842,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             if (result.IsSuccess)
             {
                 Editor.Load(result.Value);
+                if (keepEditorOpen) IsEditorOpen = true;
                 ShowReloadedMessage();
             }
             else if (result.Error!.Code == ErrorCodes.NotFound)
@@ -1009,7 +1021,10 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     {
         if (result.IsSuccess)
         {
-            var selectedId = Editor.Current?.Id ?? SelectedItem?.Id;
+            // N59：编辑会话关闭（保存后弹窗已收尾）时不再按 Editor.Current 恢复行选中；
+            // 否则后台刷新会把刚清掉的选中重新写回，列表高亮与 VM 不一致，再次点选同一行
+            // 不会触发选中变化，编辑弹窗无法重新打开。
+            var selectedId = IsEditorOpen ? Editor.Current?.Id ?? SelectedItem?.Id : SelectedItem?.Id;
             ApplyItems(result.Value);
             SetSelectedItem(selectedId is null ? null : Items.FirstOrDefault(item => item.Id == selectedId));
             PruneMultiSelection();

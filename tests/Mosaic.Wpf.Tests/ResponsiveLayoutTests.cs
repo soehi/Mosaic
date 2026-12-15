@@ -12,6 +12,7 @@ using Mosaic.Settings.Contracts;
 using Mosaic.Shell.Wpf;
 using Mosaic.Tasks.Contracts;
 using Mosaic.Tasks.Wpf;
+using Mosaic.Tasks.Wpf.Internal;
 using Mosaic.Tasks.Wpf.Views;
 
 namespace Mosaic.Wpf.Tests;
@@ -20,69 +21,173 @@ namespace Mosaic.Wpf.Tests;
 public sealed class ResponsiveLayoutTests
 {
     [Fact]
-    public Task Task_page_keeps_both_panes_on_the_same_view_instances() => Sta.Run(async () =>
+    public Task Tasks_view_opens_the_editor_window_when_the_model_requests_it() => Sta.Run(async () =>
     {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api();
+        var page = await CreateTaskPage(api, new Dialogs());
+        var host = new Window
+        {
+            Content = page.View,
+            Width = 1220,
+            Height = 780,
+            Left = -4000,
+            Top = -4000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        host.Resources.MergedDictionaries.Add(LoadTheme());
+        host.Show();
+        try
+        {
+            await page.Controller.InitializeAsync();
+            Assert.True(page.View.IsLoaded);
+            await Get<IAsyncRelayCommand>(page.View.DataContext, "NewCommand").ExecuteAsync(null);
+            await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+
+            var field = typeof(TasksView).GetField("_editorWindow", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var editorWindow = Assert.IsType<TaskEditorWindow>(field.GetValue(page.View));
+            Assert.True(editorWindow.IsVisible);
+            Assert.Equal("新建任务", editorWindow.Title);
+            Assert.Same(page.View.DataContext, editorWindow.DataContext);
+
+            var model = page.View.DataContext!;
+            await Get<IAsyncRelayCommand>(model, "BackToListCommand").ExecuteAsync(null);
+            await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
+            Assert.False(editorWindow.IsVisible);
+            Assert.Null(field.GetValue(page.View));
+        }
+        finally
+        {
+            host.Close();
+        }
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task Task_page_keeps_the_list_full_and_opens_the_editor_in_a_separate_window() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
         var api = new Api();
         var page = await CreateTaskPage(api, new Dialogs());
         var view = page.View;
         view.Resources.MergedDictionaries.Add(LoadTheme());
         await page.Controller.InitializeAsync();
 
-        var model = view.DataContext!;
+        var model = (TasksViewModel)view.DataContext!;
         var editorModel = Get<object>(model, "Editor");
         var list = Assert.IsType<Grid>(view.FindName("TaskListPane"));
-        var editor = Assert.IsType<TaskEditorView>(view.FindName("TaskEditorPane"));
+
+        // 常驻编辑器容器已移除：视图里不再有 TaskEditorPane。
+        Assert.Null(view.FindName("TaskEditorPane"));
+
+        Arrange(view, 1220, 780);
+        Assert.Equal(Visibility.Visible, list.Visibility);
+
+        Arrange(view, 920, 780);
+        Assert.Equal(Visibility.Visible, list.Visibility);
+
+        Arrange(view, 839, 620);
+        Assert.Equal(Visibility.Visible, list.Visibility);
+
+        await Get<IAsyncRelayCommand<TaskItemDto>>(model, "SelectCommand").ExecuteAsync(api.Item);
+        view.UpdateLayout();
+        Assert.True(Get<bool>(model, "IsEditorOpen"));
+        // 弹窗不挤占列表：宽屏与窄屏列表都保持可见。
+        Assert.Equal(Visibility.Visible, list.Visibility);
+        Arrange(view, 760, 620);
+        Assert.Equal(Visibility.Visible, list.Visibility);
+
+        var window = new TaskEditorWindow(model);
+        window.Resources.MergedDictionaries.Add(LoadTheme());
+        var editor = Assert.IsType<TaskEditorView>(window.FindName("Editor"));
         var compactNavigation = Assert.IsType<Border>(editor.FindName("CompactNavigationBar"));
         var actionBar = Assert.IsType<Border>(editor.FindName("EditorActionBar"));
         var actionGrid = Assert.IsType<Grid>(editor.FindName("EditorActionGrid"));
         var deleteButton = Assert.IsType<Button>(editor.FindName("DeleteButton"));
 
-        Arrange(view, 920, 780);
-        Assert.Equal(Visibility.Visible, list.Visibility);
-        Assert.Equal(Visibility.Visible, editor.Visibility);
-        Assert.Equal(2, Grid.GetColumn(editor));
-        Assert.Equal(Visibility.Collapsed, compactNavigation.Visibility);
-
-        Arrange(view, 919, 780);
-        Assert.Equal(Visibility.Visible, list.Visibility);
-        Assert.Equal(Visibility.Collapsed, editor.Visibility);
-        Assert.Equal(0, Grid.GetColumn(editor));
-        Assert.Equal(2, Grid.GetRow(editor));
-        Assert.Equal(Visibility.Collapsed, compactNavigation.Visibility);
-
-        Arrange(view, 839, 620);
-        Assert.Equal(Visibility.Visible, list.Visibility);
-        Assert.Equal(Visibility.Collapsed, editor.Visibility);
-
-        await Get<IAsyncRelayCommand<TaskItemDto>>(model, "SelectCommand").ExecuteAsync(api.Item);
-        view.UpdateLayout();
-        Assert.True(Get<bool>(model, "IsEditorOpen"));
-        Assert.Equal(Visibility.Collapsed, list.Visibility);
-        Assert.Equal(Visibility.Visible, editor.Visibility);
-        Assert.Equal(Visibility.Visible, compactNavigation.Visibility);
-        Assert.Equal(0, Grid.GetColumn(editor));
-        Assert.Equal(2, Grid.GetRow(editor));
+        Assert.Equal("编辑任务", window.Title);
+        Assert.Equal("编辑任务", Assert.IsType<TextBlock>(window.FindName("WindowTitleText")).Text);
+        Assert.Same(model, window.DataContext);
 
         Set(editorModel, "Title", "断点往返后仍未保存的标题");
-        Arrange(view, 1220, 780);
-        Assert.Equal(Visibility.Visible, list.Visibility);
-        Assert.Equal(Visibility.Visible, editor.Visibility);
+        Arrange(editor, 520, 640);
         Assert.Equal(Visibility.Collapsed, compactNavigation.Visibility);
-        Assert.Equal("断点往返后仍未保存的标题", Get<string>(editorModel, "Title"));
-
-        Arrange(view, 760, 620);
-        Assert.Equal(Visibility.Collapsed, list.Visibility);
-        Assert.Equal(Visibility.Visible, editor.Visibility);
-        Assert.Equal(Visibility.Visible, compactNavigation.Visibility);
-        Assert.Equal(0, Grid.GetColumn(editor));
-        Assert.Equal(2, Grid.GetRow(editor));
         Assert.Equal("断点往返后仍未保存的标题", Get<string>(editorModel, "Title"));
         Assert.True(actionBar.ActualHeight > 0);
         Assert.Equal(1, Grid.GetRow(deleteButton));
         Assert.Equal(actionGrid.ColumnDefinitions.Count, Grid.GetColumnSpan(deleteButton));
         Assert.True(deleteButton.MinHeight >= 40);
-        Assert.True(actionBar.TranslatePoint(new Point(0, actionBar.ActualHeight), editor).Y <= editor.ActualHeight + 0.5);
 
+        // 布局切换不再影响弹窗内容，草稿保留。
+        Arrange(view, 1220, 780);
+        Arrange(view, 760, 620);
+        Assert.Equal("断点往返后仍未保存的标题", Get<string>(editorModel, "Title"));
+
+        window.CloseWithoutPrompt();
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public Task Task_editor_window_closes_after_save_and_stays_open_when_close_is_cancelled() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api();
+        var dialogs = new Dialogs();
+        var page = await CreateTaskPage(api, dialogs);
+        await page.Controller.InitializeAsync();
+        var model = (TasksViewModel)page.View.DataContext!;
+        var editorModel = Get<object>(model, "Editor");
+
+        await Get<IAsyncRelayCommand>(model, "NewCommand").ExecuteAsync(null);
+        Assert.True(Get<bool>(model, "IsEditorOpen"));
+
+        var window = new TaskEditorWindow(model)
+        {
+            Left = -4000,
+            Top = -4000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        window.Resources.MergedDictionaries.Add(LoadTheme());
+        Assert.Equal("新建任务", window.Title);
+        window.Show();
+        try
+        {
+            Assert.True(window.IsVisible);
+
+            Set(editorModel, "Title", "未保存的弹窗标题");
+            dialogs.Choice = UnsavedChoice.Cancel;
+            window.Close();
+            await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.True(window.IsVisible);
+            Assert.Equal(1, dialogs.UnsavedPrompts);
+            Assert.True(Get<bool>(model, "IsEditorOpen"));
+
+            dialogs.Choice = UnsavedChoice.Discard;
+            window.Close();
+            await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.False(window.IsVisible);
+            Assert.Equal(2, dialogs.UnsavedPrompts);
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
+
+            // 保存成功后弹窗自动关闭，列表刷新后可在主视图看到刚保存的任务。
+            await Get<IAsyncRelayCommand<TaskItemDto>>(model, "SelectCommand").ExecuteAsync(api.Item);
+            var savedWindow = new TaskEditorWindow(model);
+            savedWindow.Resources.MergedDictionaries.Add(LoadTheme());
+            Assert.Equal("编辑任务", savedWindow.Title);
+            Set(editorModel, "Title", "保存后关闭");
+            await Get<IAsyncRelayCommand>(model, "SaveCommand").ExecuteAsync(null);
+            Assert.Equal(1, api.Updates);
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
+        }
+        finally
+        {
+            window.CloseWithoutPrompt();
+        }
         await page.Controller.DisposeAsync();
     });
 
@@ -309,9 +414,20 @@ public sealed class ResponsiveLayoutTests
         view.Resources.MergedDictionaries.Add(LoadTheme());
         await page.Controller.InitializeAsync();
 
-        var model = view.DataContext!;
+        var model = (TasksViewModel)view.DataContext!;
         var list = Assert.IsType<Grid>(view.FindName("TaskListPane"));
-        var editor = Assert.IsType<TaskEditorView>(view.FindName("TaskEditorPane"));
+
+        Arrange(view, 420, 480);
+        Assert.True(view.ActualWidth <= 420);
+        Assert.Equal(Visibility.Visible, list.Visibility);
+        var newTask = Assert.IsType<Button>(view.FindName("NewTaskButton"));
+        Assert.True(newTask.ActualWidth >= 96);
+        Assert.True(newTask.ActualHeight >= 40);
+
+        await Get<IAsyncRelayCommand<TaskItemDto>>(model, "SelectCommand").ExecuteAsync(api.Item);
+        var window = new TaskEditorWindow(model);
+        window.Resources.MergedDictionaries.Add(LoadTheme());
+        var editor = Assert.IsType<TaskEditorView>(window.FindName("Editor"));
         var form = Assert.IsType<ScrollViewer>(editor.FindName("FormScrollViewer"));
         var actionBar = Assert.IsType<Border>(editor.FindName("EditorActionBar"));
         var notes = Assert.IsType<TextBox>(editor.FindName("NotesTextBox"));
@@ -319,18 +435,11 @@ public sealed class ResponsiveLayoutTests
         var reload = Assert.IsType<Button>(editor.FindName("ReloadButton"));
         var delete = Assert.IsType<Button>(editor.FindName("DeleteButton"));
 
-        Arrange(view, 420, 480);
-        Assert.True(view.ActualWidth <= 420);
-        Assert.Equal(Visibility.Visible, list.Visibility);
-        Assert.Equal(Visibility.Collapsed, editor.Visibility);
-        var newTask = Assert.IsType<Button>(view.FindName("NewTaskButton"));
-        Assert.True(newTask.ActualWidth >= 96);
-        Assert.True(newTask.ActualHeight >= 40);
-
-        await Get<IAsyncRelayCommand<TaskItemDto>>(model, "SelectCommand").ExecuteAsync(api.Item);
+        // 窄屏也不再切换到页内编辑器：列表保持可见，编辑器在独立弹窗中排版。
         Arrange(view, 560, 480);
-        Assert.Equal(Visibility.Collapsed, list.Visibility);
-        Assert.Equal(Visibility.Visible, editor.Visibility);
+        Assert.Equal(Visibility.Visible, list.Visibility);
+
+        Arrange(editor, 560, 480);
         Assert.True(toggle.ActualWidth >= 96);
         Assert.True(toggle.ActualHeight >= 40);
         Assert.True(reload.ActualWidth >= 96);
@@ -342,11 +451,12 @@ public sealed class ResponsiveLayoutTests
         Assert.True(actionBar.TranslatePoint(new Point(0, actionBar.ActualHeight), editor).Y <= editor.ActualHeight + 0.5);
 
         Arrange(view, 480, 480);
-        Assert.Equal(Visibility.Collapsed, list.Visibility);
-        Assert.Equal(Visibility.Visible, editor.Visibility);
+        Arrange(editor, 480, 480);
+        Assert.Equal(Visibility.Visible, list.Visibility);
         Assert.True(toggle.ActualWidth >= 96);
         Assert.True(delete.ActualHeight >= 40);
 
+        window.CloseWithoutPrompt();
         await page.Controller.DisposeAsync();
     });
 
@@ -430,9 +540,14 @@ public sealed class ResponsiveLayoutTests
     private sealed class Dialogs : IUserDialogService
     {
         public UnsavedChoice Choice { get; set; } = UnsavedChoice.Cancel;
+        public int UnsavedPrompts { get; private set; }
         public Task<bool> ConfirmAsync(string title, string message) => Task.FromResult(false);
         public Task<bool> ConfirmDeleteAsync(string title) => Task.FromResult(false);
-        public Task<UnsavedChoice> AskUnsavedChangesAsync() => Task.FromResult(Choice);
+        public Task<UnsavedChoice> AskUnsavedChangesAsync()
+        {
+            UnsavedPrompts++;
+            return Task.FromResult(Choice);
+        }
         public Task ShowErrorAsync(string message) => Task.CompletedTask;
     }
 

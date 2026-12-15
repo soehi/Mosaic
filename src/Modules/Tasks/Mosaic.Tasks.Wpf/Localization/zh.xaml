@@ -42,6 +42,9 @@
     <sys:String x:Key="Tasks.Delete">删除</sys:String>
     <sys:String x:Key="Tasks.Navigation">任务</sys:String>
     <sys:String x:Key="Tasks.Editor.New">新建任务</sys:String>
+    <sys:String x:Key="Tasks.Window.Title.New">新建任务</sys:String>
+    <sys:String x:Key="Tasks.Window.Title.Edit">编辑任务</sys:String>
+    <sys:String x:Key="Tasks.Window.Close">关闭</sys:String>
     <sys:String x:Key="Tasks.Editor.Details">任务详情</sys:String>
     <sys:String x:Key="Tasks.Editor.EmptyMetadata">记录一个想法，开始下一步。</sys:String>
     <sys:String x:Key="Tasks.Editor.Created">创建于 {0}</sys:String>
