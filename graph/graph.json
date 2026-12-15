@@ -3235,7 +3235,7 @@
       "id": "N62",
       "title": "革新集成验收与回归",
       "type": "task",
-      "status": "todo",
+      "status": "doing",
       "goal": "端到端验收新建弹窗、日历、改期、本地日期与同步隔离，并跑全链路测试",
       "contract": "1. 桌面端验收：普通新建无日期、格内加号带日期、拖拽改期、弹窗改期/清除日期、同步 payload 不含日期、数据库 007→008 升级保留旧任务。2. 全 WPF 测试、Smoke 测试、构建器及受影响测试项目全部退出 0。3. 记录根因、改动位置、验收与回滚到 implementation-status.md。",
       "files": [
@@ -3249,7 +3249,7 @@
       ],
       "accept": "dotnet build Mosaic.sln -c Release -m:1 退出 0；WPF 测试、Smoke 测试、构建器与受影响测试项目退出 0；实机验收流程通过。",
       "commit": "",
-      "note": "最后统一验收，之前的节点各自定向验收。",
+      "note": "规划代理任命执行·N62（sonnet）",
       "parent": "N61",
       "context": ".graph\\workorders\\N62.md"
     }
