@@ -177,15 +177,35 @@ public sealed partial class DesktopTests
         if (EditorSurface(process) is { } editor) ((WindowPattern)editor.GetCurrentPattern(WindowPattern.Pattern)).Close();
         await WaitEditorClosed(process);
     }
+    // 日历格「+」只在鼠标悬停当天格时显示（Collapsed 不进 UIA 树），且 Border 不暴露 UIA 节点；
+    // 用 CalendarGrid 的矩形按 7 列 × 6 行（周日开头，固定 42 格）换算当天格坐标。
+    private static Rect CalendarDayBounds(AutomationElement window, DateOnly day)
+    {
+        var grid = Id(window, "CalendarGrid") ?? throw new InvalidOperationException("CalendarGrid not found");
+        var rect = grid.Current.BoundingRectangle;
+        var first = new DateOnly(day.Year, day.Month, 1);
+        var index = ((int)first.DayOfWeek + 7) % 7 + day.Day - 1;
+        var width = rect.Width / 7;
+        var height = rect.Height / 6;
+        return new Rect(rect.Left + index % 7 * width, rect.Top + index / 7 * height, width, height);
+    }
+    private static async Task HoverCalendarDay(Process process, DateOnly day)
+    {
+        SetForegroundWindow((nint)Window(process)!.Current.NativeWindowHandle);
+        await Task.Delay(200);
+        var cell = CalendarDayBounds(Window(process)!, day);
+        SetCursorPos((int)(cell.Left + cell.Width / 2), (int)(cell.Top + cell.Height / 2));
+        await Task.Delay(350);
+    }
     // N62：拖拽必须走真实鼠标（WPF DoDragDrop 要越过系统拖拽阈值），InvokePattern 不会触发拖放。
     private static async Task DragCalendarTaskTo(Process process, string title, string targetDay)
     {
         var source = await CalendarTaskControl(process, title);
-        var target = await Control(process, "CalendarAdd_" + targetDay);
+        var target = CalendarDayBounds(Window(process)!, DateOnly.ParseExact(targetDay, "yyyy-MM-dd", CultureInfo.InvariantCulture));
         SetForegroundWindow((nint)Window(process)!.Current.NativeWindowHandle);
         await Task.Delay(200);
         var from = source.Current.BoundingRectangle;
-        var to = target.Current.BoundingRectangle;
+        var to = target;
         var x = (int)(from.Left + from.Width / 2);
         var y = (int)(from.Top + from.Height / 2);
         await PointerGesture(x, y, (int)(to.Left + to.Width / 2) - x, (int)(to.Top + to.Height / 2) - y, steps: 12, stepMs: 45);
@@ -357,7 +377,8 @@ public sealed partial class DesktopTests
             Click(await CalendarTaskControl(process, plainTitle));
             await WaitPlannedDate(process, null);
             await CloseEditor(process);
-            // 2. 格内「+」：编辑器预填该格日期。
+            // 2. 格内「+」：悬停当天格才显示，点击后编辑器预填该格日期。
+            await HoverCalendarDay(process, dayOne);
             Click(await Control(process, "CalendarAdd_" + oneLabel));
             await WaitPlannedDate(process, dayOne);
             Text(await EditorControl(process, "TaskTitle"), datedTitle);

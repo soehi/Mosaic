@@ -189,59 +189,54 @@
 
                     <!-- 计划日期可编辑：日历格「+」新建时预填该格日期；编辑已有任务可改期或清除。 -->
                     <Grid x:Name="PlannedDateRow"
-                          Margin="0,14,0,0"
+                          Margin="0,18,0,0"
                           AutomationProperties.AutomationId="EditorPlannedDate">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{DynamicResource Tasks.Editor.PlannedDateLabel}"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
-                                   VerticalAlignment="Center"/>
+                        <Grid Grid.Row="0" Margin="0,0,0,7">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Tasks.Editor.PlannedDateLabel}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                                       VerticalAlignment="Center"/>
+                            <Grid Grid.Column="1">
+                                <Grid.Style>
+                                    <Style TargetType="Grid">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Editor.HasPlannedDate}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Button x:Name="ClearPlannedDateButton"
+                                        Content="{DynamicResource Tasks.Editor.ClearPlannedDate}"
+                                        Command="{Binding Editor.ClearPlannedDateCommand}"
+                                        MinHeight="26"
+                                        Padding="8,2"
+                                        FontSize="12"
+                                        Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                        AutomationProperties.AutomationId="EditorClearPlannedDate"/>
+                            </Grid>
+                        </Grid>
                         <DatePicker x:Name="PlannedDatePicker"
-                                    Grid.Row="0"
-                                    Grid.Column="1"
-                                    Margin="10,0,8,0"
-                                    Padding="6,4"
+                                    Grid.Row="1"
                                     MinHeight="{Binding TaskButtonMinHeight}"
                                     SelectedDateFormat="Short"
                                     SelectedDate="{Binding Editor.PlannedDatePicker, UpdateSourceTrigger=PropertyChanged}"
                                     IsEnabled="{Binding Editor.CanEditPlannedDate}"
-                                    Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
-                                    BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-                                    Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"
                                     AutomationProperties.AutomationId="EditorPlannedDatePicker"/>
-                        <Grid Grid.Row="0" Grid.Column="2">
-                            <Grid.Style>
-                                <Style TargetType="Grid">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Editor.HasPlannedDate}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Grid.Style>
-                            <Button x:Name="ClearPlannedDateButton"
-                                    Content="{DynamicResource Tasks.Editor.ClearPlannedDate}"
-                                    Command="{Binding Editor.ClearPlannedDateCommand}"
-                                    MinHeight="{Binding TaskButtonMinHeight}"
-                                    Padding="10,0"
-                                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                                    AutomationProperties.AutomationId="EditorClearPlannedDate"/>
-                        </Grid>
                         <TextBlock x:Name="PlannedDateHint"
-                                   Grid.Row="1"
-                                   Grid.Column="1"
-                                   Grid.ColumnSpan="2"
-                                   Margin="10,4,0,0"
+                                   Grid.Row="2"
+                                   Margin="2,6,0,0"
                                    FontSize="12"
                                    Text="{Binding Editor.PlannedDateDisplay}"
                                    Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
