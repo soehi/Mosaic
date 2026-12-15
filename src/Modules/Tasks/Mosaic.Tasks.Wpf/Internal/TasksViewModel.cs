@@ -67,6 +67,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private TasksFeedbackKind _messageKind = TasksFeedbackKind.None;
     private string? _messageSettingsText;
     private bool _suppressSelectionSync;
+    private bool _suppressEditorFeedbackClear;
 
     internal TasksViewModel(
         ITasksApi api,
@@ -385,7 +386,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         if (_archivedOnly) return;
         if (!await CanLeaveAsync()) return;
         if (FilterIndex != 0) SetFilter(0, load: false);
-        Editor.Load(null, plannedDate: plannedDate);
+        LoadEditor(null, plannedDate: plannedDate);
         SetSelectedItem(null);
         IsEditorOpen = true;
         ClearFeedback();
@@ -445,7 +446,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 // 处理方看到的多选状态仍是 false）。
                 _suppressSelectionSync = true;
                 SetSelectedItem(null);
-                Editor.Load(null);
+                LoadEditor(null);
                 _archivedVersion = null;
                 IsEditorOpen = false;
                 ClearFeedback();
@@ -574,7 +575,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             var result = await _api.GetAsync(task.Id, _lifetime.Token);
             if (result.IsSuccess)
             {
-                Editor.Load(result.Value);
+                LoadEditor(result.Value);
                 SetSelectedItem(Items.FirstOrDefault(item => item.Id == result.Value.Id));
                 IsEditorOpen = true;
                 ClearFeedback();
@@ -609,7 +610,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         {
             var saved = await SaveContentAsync(Editor.Current);
             if (saved is null) return false;
-            Editor.Load(saved, preservePendingAttachments: true);
+            LoadEditor(saved, preservePendingAttachments: true);
             // 附件落库失败不回滚任务本体，但必须返回 false：CanLeaveAsync 的保存分支
             // 因此不离开窗口，失败附件留在暂存清单里并在 Message 显示明细。
             var attachmentFailure = await Editor.FlushPendingAttachmentsAsync(saved, _lifetime.Token);
@@ -680,7 +681,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             if (!dated.IsSuccess)
             {
                 // 内容可能已落库：先回填到该结果，避免用户重试时把内容再提交一次或丢失。
-                Editor.Load(saved, preservePendingAttachments: true);
+                LoadEditor(saved, preservePendingAttachments: true);
                 if (!Editor.SetFieldError(dated.Error!)) ShowError(dated.Error!);
                 if (dated.Error!.Code == ErrorCodes.Conflict) await LoadAsync(silent: true);
                 return null;
@@ -708,7 +709,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 var switched = row is not null && ApplyCompletionVisibility(row, result.Value);
                 if (row is null) EnsureTaskVisible(result.Value);
                 if (switched) await LoadAsync(silent: true);
-                Editor.Load(result.Value);
+                LoadEditor(result.Value);
                 if (keepEditorOpen) IsEditorOpen = true;
                 ShowMessage(result.Value.IsCompleted ? _text.CompletedSuccess : _text.RestoredSuccess);
             }
@@ -749,7 +750,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 item.Update(result.Value, _text.UntitledTask);
                 // 编辑器正显示同一任务且无未保存修改时同步回包，避免后续切换读到旧 Revision。
                 if (Editor.Current is { } current && current.Id == result.Value.Id && !Editor.IsDirty)
-                    Editor.Load(result.Value);
+                    LoadEditor(result.Value);
                 if (ApplyCompletionVisibility(item, result.Value))
                     await LoadAsync(silent: true);
                 ShowMessage(result.Value.IsCompleted ? _text.CompletedSuccess : _text.RestoredSuccess);
@@ -806,7 +807,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 item.Update(result.Value, _text.UntitledTask);
                 // 编辑器正显示同一任务且无未保存修改时同步回包，避免随后保存带上旧 Revision。
                 if (Editor.Current is { } current && current.Id == result.Value.Id && !Editor.IsDirty)
-                    Editor.Load(result.Value);
+                    LoadEditor(result.Value);
                 return true;
             }
             item.Update(previous, _text.UntitledTask);
@@ -878,7 +879,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 SetFilter(0, load: false);
                 if (baseline.Title == result.Value.Title && baseline.Notes == result.Value.Notes)
                 {
-                    Editor.Load(result.Value);
+                    LoadEditor(result.Value);
                     Editor.Title = title;
                     Editor.Notes = notes;
                 }
@@ -889,7 +890,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             }
             else
             {
-                Editor.Load(null);
+                LoadEditor(null);
                 SetSelectedItem(null);
                 IsEditorOpen = false;
             }
@@ -913,7 +914,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             var result = await _api.DeleteAsync(new(current.Id, current.Revision), _lifetime.Token);
             if (result.IsSuccess)
             {
-                Editor.Load(null);
+                LoadEditor(null);
                 SetSelectedItem(null);
                 IsEditorOpen = false;
                 ShowMessage(_text.DeleteSuccess);
@@ -946,7 +947,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         {
             if (!_confirmUnsaved)
             {
-                Editor.Load(Editor.Current);
+                LoadEditor(Editor.Current);
             }
             else
             {
@@ -961,13 +962,13 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             var result = await _api.GetAsync(current.Id, _lifetime.Token);
             if (result.IsSuccess)
             {
-                Editor.Load(result.Value);
+                LoadEditor(result.Value);
                 if (keepEditorOpen) IsEditorOpen = true;
                 ShowReloadedMessage();
             }
             else if (result.Error!.Code == ErrorCodes.NotFound)
             {
-                Editor.Load(null);
+                LoadEditor(null);
                 IsEditorOpen = false;
                 ShowError(result.Error);
             }
@@ -997,7 +998,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         {
             if (!_confirmUnsaved)
             {
-                Editor.Load(Editor.Current);
+                LoadEditor(Editor.Current);
                 SetSelectedItem(null);
                 IsEditorOpen = false;
                 return;
@@ -1009,7 +1010,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 case UnsavedChoice.Save when !await SaveAsync():
                     return;
                 case UnsavedChoice.Discard:
-                    Editor.Load(Editor.Current);
+                    LoadEditor(Editor.Current);
                     break;
             }
         }
@@ -1032,7 +1033,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
 
     private bool DiscardEditorChanges()
     {
-        Editor.Load(Editor.Current);
+        LoadEditor(Editor.Current);
         return true;
     }
 
@@ -1043,8 +1044,23 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             if (!Editor.HasTask && _archivedOnly && _archivedVersion is null) IsEditorOpen = false;
         }
         NotifyCommands();
-        if (e.PropertyName is nameof(TaskEditorViewModel.Title) or nameof(TaskEditorViewModel.Notes) or nameof(TaskEditorViewModel.PlannedDate))
+        // N63：TaskEditorViewModel.Load 会无条件重发 Title/Notes/PlannedDate 通知，后台同步变
+        // 更在保存/切换提示出现后会再次重载当前记录。程序化重载后 IsDirty 为 false（基线已随
+        // 记录切换），不能清掉列表或弹窗上的操作反馈；用户在弹窗里改字段才会让 IsDirty 变 true，
+        // 此时仍立即清除旧反馈。
+        if (!_suppressEditorFeedbackClear
+            && Editor.IsDirty
+            && e.PropertyName is nameof(TaskEditorViewModel.Title) or nameof(TaskEditorViewModel.Notes) or nameof(TaskEditorViewModel.PlannedDate))
             ClearFeedback();
+    }
+
+    // 所有由视图模型发起的编辑会话重载都走这里：Load 内部会重发字段通知，
+    // 期间必须屏蔽「改字段清反馈」逻辑，否则会误清刚显示的保存/切换提示。
+    private void LoadEditor(TaskItemDto? task, bool preservePendingAttachments = false, DateOnly? plannedDate = null)
+    {
+        _suppressEditorFeedbackClear = true;
+        try { Editor.Load(task, preservePendingAttachments, plannedDate); }
+        finally { _suppressEditorFeedbackClear = false; }
     }
 
     private void SetFilter(int value, bool load)
@@ -1053,7 +1069,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         ClearMultiSelection();
         if (!Editor.IsDirty)
         {
-            Editor.Load(null);
+            LoadEditor(null);
             SetSelectedItem(null);
             IsEditorOpen = false;
             ClearFeedback();
@@ -1609,10 +1625,10 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
                 if (result.IsSuccess && result.Value.Revision >= Math.Max(Editor.Current.Revision, _archivedVersion?.Id == current.Id ? _archivedVersion.Revision : 0))
                 {
                     _archivedVersion = result.Value.IsArchived && Editor.IsDirty ? result.Value : null;
-                    if (!Editor.IsDirty) Editor.Load(result.Value);
+                    if (!Editor.IsDirty) LoadEditor(result.Value);
                     NotifyCommands();
                 }
-                else if (result.Error?.Code == ErrorCodes.NotFound && !Editor.IsDirty) Editor.Load(null);
+                else if (result.Error?.Code == ErrorCodes.NotFound && !Editor.IsDirty) LoadEditor(null);
             }
             }
         }

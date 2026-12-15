@@ -339,6 +339,49 @@ public sealed class TaskCalendarTests
     });
 
     [Fact]
+    public Task Saved_feedback_survives_editor_reload_after_the_dialog_closes() => Sta.Run(async () =>
+    {
+        // N63 回归：保存成功浮层在弹窗关闭后本应留在列表上；后台同步变更会再次调用
+        // Editor.Load，而 Load 会无条件重发 PlannedDate 通知，旧实现据此清空了反馈。
+        var api = new Api();
+        api.Tasks.Add(MakeTask("保存反馈", null));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+
+        await model.SelectCommand.ExecuteAsync(api.Tasks[0]);
+        model.Editor.Title = "保存反馈（改）";
+        await model.SaveCommand.ExecuteAsync(null);
+
+        Assert.False(model.IsEditorOpen);
+        Assert.True(model.HasMessage);
+        Assert.True(model.ShowListMessage);
+
+        model.Editor.Load(api.Tasks[0]);
+
+        Assert.True(model.HasMessage);
+        Assert.True(model.ShowListMessage);
+    });
+
+    [Fact]
+    public Task Editing_a_field_clears_the_old_feedback_while_the_editor_is_open() => Sta.Run(async () =>
+    {
+        var api = new Api();
+        api.Tasks.Add(MakeTask("切换反馈", null));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+
+        await model.SelectCommand.ExecuteAsync(api.Tasks[0]);
+        await model.ToggleCommand.ExecuteAsync(null);
+        Assert.True(model.IsEditorOpen);
+        Assert.True(model.HasMessage);
+
+        model.Editor.Title = "切换反馈（改）";
+
+        // N63：编辑会话打开时用户改字段仍要立即清掉旧反馈。
+        Assert.False(model.HasMessage);
+    });
+
+    [Fact]
     public Task Editor_date_conflict_keeps_the_dialog_open_and_reconciles_silently() => Sta.Run(async () =>
     {
         var today = DateOnly.FromDateTime(DateTime.Now);
