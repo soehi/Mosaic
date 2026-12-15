@@ -226,9 +226,9 @@ check("HTML 不依赖第三方脚本或样式", () => {
 });
 
 check("版本号同时出现在可见内容中", () => {
-  assert(text.includes("0.19.28"), "可见文本缺少桌面版本 0.19.28");
-  assert(text.includes("0.5.0"), "可见文本缺少 Android 版本 0.5.0");
-  return "0.19.28 / 0.5.0";
+  assert(text.includes("0.19.37"), "可见文本缺少桌面版本 0.19.37");
+  assert(text.includes("0.5.4"), "可见文本缺少 Android 版本 0.5.4");
+  return "0.19.37 / 0.5.4";
 });
 
 check("下载、配对与仓库链接完整", () => {
@@ -255,11 +255,11 @@ check("校验值与安装包文件名已写入", () => {
   return includesAll(
     html,
     [
-      "Mosaic-0.19.28-win-x64.msi",
-      "mosaic-mobile-0.5.0-release.apk",
+      "Mosaic-0.19.37-win-x64.msi",
+      "mosaic-mobile-0.5.4-release.apk",
       "app.mosaic.tasks",
-      "43C0B2EE2F0722733FBCB5FC7E23543389639D60BD567E37AC6679062C40AE19",
-      "D2311C2FA959F21AA58C6CAF4A21EEABCEA0FCE047042EBBAB0886A26AA693B8",
+      "E6FE1A2AED4B89C3A6E22BFE0585DFD7F6A58D760CA76C5E30B7EA2453C0BFAF",
+      "39002C244B43AF1D33B310DED869400659E2DB88EBA47B2D576243018E5A4115",
       "33486EFAAC7543EA5DF61F958DAA895FBF7489F6337ADC9B39BB9FA43B3DD601"
     ],
     "版本与校验信息"
@@ -350,15 +350,15 @@ check("Android 静态回退值可用于无 JS 场景", () => {
   const versionFallbacks = elementsWithAttr(html, "data-android-version");
   assert(versionFallbacks.length >= 1, "缺少 data-android-version 回退节点");
   const versionPattern = new RegExp(
-    String.raw`<span[^>]*data-android-version[^>]*>\s*0.5.0\s*</span>`
+    String.raw`<span[^>]*data-android-version[^>]*>\s*0.5.4\s*</span>`
   );
-  assert(versionPattern.test(html), "data-android-version 回退值不是 0.5.0");
+  assert(versionPattern.test(html), "data-android-version 回退值不是 0.5.4");
   assert(
-    /data-android-file[^>]*>\s*mosaic-mobile-0.5.0-release\.apk\s*</.test(html),
+    /data-android-file[^>]*>\s*mosaic-mobile-0.5.4-release\.apk\s*</.test(html),
     "Android 文件名回退值缺失"
   );
   assert(
-    /data-android-sha[^>]*>\s*D2311C2FA959F21AA58C6CAF4A21EEABCEA0FCE047042EBBAB0886A26AA693B8\s*</.test(html),
+    /data-android-sha[^>]*>\s*39002C244B43AF1D33B310DED869400659E2DB88EBA47B2D576243018E5A4115\s*</.test(html),
     "Android SHA-256 回退值缺失"
   );
   return `${versionFallbacks.length} 个版本节点，无 JS 时仍完整`;
