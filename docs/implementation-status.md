@@ -1,5 +1,33 @@
 # Mosaic：实施与验证记录
 
+## 任务本地计划日期字段与 008 迁移（N58，2026-12-15）
+
+### 根因位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskRequests.cs:5`（改动前）：`TaskItemDto` 只有完成/归档/恢复时间，没有日历编排所需的计划日期字段，桌面端无法把任务归属到某一天。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs:15,24,56,84,98,107-109`（改动前）：SQLite `tasks` 表的插入/更新/查询列清单没有计划日期列，仓储往返会丢失该字段。
+- `src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskRequests.cs:49-77`（改动前）：`ITasksApi` 没有按预期 Revision 改期/清除日期的入口，`TaskService` 也没有对应写路径，导致日历拖拽/弹窗改期无法走乐观并发。
+- 同步契约没有计划日期字段（`SyncTaskFlatten.Flat` 固定字段集；服务端/Android 不变），因此日期只能存本地：若同步写入使用 `Values(record.Task)` 全列更新，服务端记录会把本地日期覆盖为 NULL。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskRequests.cs:13-18`：`TaskItemDto` 以 `init` 属性追加 `DateOnly? PlannedDateUtc`，不改位置构造参数；`:38-44` `UpdateTaskRequest` 追加 `PlannedDateUtc` 与 `PlannedDateSpecified`（未显式携带时普通编辑不动日期）；`:59-74` `ITasksApi.SetPlannedDateAsync(Guid, DateOnly?, long expectedRevision)` 默认实现为“读快照 → 按原 Revision 提交更新”，供包装 `ITasksApi` 的附件计数装饰器转发。
+- `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs:92-101`：`UpdateAsync` 仅在 `PlannedDateSpecified` 时改写日期，普通标题/备注保存保留本地日期；`:110-115` 新增 `SetPlannedDateAsync`，复用 `ChangeAsync`，Revision 过期或任务已归档返回 Conflict，成功时 Revision 递增并发布 `TaskChange.Updated`。
+- `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/GuardedTasksApi.cs:41-42`：实现 `ITasksApi.SetPlannedDateAsync`，参数校验后转 `TaskService.SetPlannedDateAsync`。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Migrations/008_TaskPlannedDate.sql`：新增本地迁移，`ALTER TABLE tasks ADD COLUMN planned_date_utc TEXT` 并建立部分索引 `ix_tasks_planned_date`；001-007 迁移文件未改动。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs:15,24,56,84,98,115,118,121`：Insert/InsertOnce/Update/Replace/Query 列清单与 `Values`/`Map` 全部携带 `planned_date_utc`（`yyyy-MM-dd` 文本）；备份恢复（`SqliteTaskTransferRepository.cs:11`）同样写入该列。
+- `src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs:384-391`：同步 upsert 不包含 `planned_date_utc` 且从 `Values` 移除 `$plannedDate`，服务端单条/增量写入不会把本地日期改成 NULL；`:241,251`（恢复）与 `:321,368`（快照重建）在清投影前 `CapturePlannedDates`、写完后 `RestorePlannedDates`（`:524-534`），同一任务 id 的本地日期在重建后保留。`ParseTask` 与 `SyncTaskFlatten.Flat` 未加日期字段，outbox payload 不含日期。
+- `tests/Mosaic.Tasks.Contract.Tests/RepositoryContractTests.cs`：新增 `Repository_contract_round_trips_local_planned_date`（SQLite/内存两种仓储的插入、列表投影、普通替换保留、显式清除、备份恢复与重开库往返）与 `SetPlannedDate_api_sets_clears_and_guards_revision`（直连与附件计数装饰器两条 API 路径的写入、清除、Revision 冲突、变更事件、普通编辑保留日期）。
+- `tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs`：新增 `Sync_projection_does_not_clear_local_planned_date`（单任务重投影与快照重建后日期保留）、`Outbox_payload_does_not_carry_planned_date`（outbox payload 无日期字段/值）、`Migration_008_adds_planned_date_and_keeps_existing_tasks`（只应用 001-007 的旧库插入任务后完整激活，旧任务保留、新列与索引存在、日期为 NULL）。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：退出码 0，0 警告 0 错误。
+- `dotnet test tests/Mosaic.Tasks.Contract.Tests/Mosaic.Tasks.Contract.Tests.csproj -c Release --no-build`：退出码 0，14/14 通过。
+- `dotnet test tests/Mosaic.Storage.Sqlite.Tests/Mosaic.Storage.Sqlite.Tests.csproj -c Release --no-build`：退出码 0，60/60 通过；三个新增用例如期执行并通过。
+- `dotnet test tests/Mosaic.Tasks.Core.Tests/Mosaic.Tasks.Core.Tests.csproj -c Release --no-build`：退出码 0，40/40 通过。
+- 回滚：还原上述契约、服务、仓储、同步与迁移测试改动；已升级到 008 的本地库需手工执行 `DROP INDEX ix_tasks_planned_date; ALTER TABLE tasks DROP COLUMN planned_date_utc;` 回到 007 结构（任务数据不受影响，日期列丢失即回到旧行为）。服务端、Android、同步 payload 与旧迁移 SQL 均未变化，无跨端回滚项。
+
 ## 点 X 退出主窗口闪灰屏（N56，2026-12-14）
 
 ### 根因位置

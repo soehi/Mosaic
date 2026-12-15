@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Mosaic.Tasks.Persistence.Contracts;
 using Mosaic.Contracts;
+using Mosaic.Storage.Contracts;
 using Mosaic.Storage.Sqlite;
 using Mosaic.Tasks.Contracts;
 using Mosaic.Tasks.Sqlite;
@@ -517,6 +518,108 @@ public sealed class SyncV2PersistenceTests
                 var retry = (ISyncOutboxRetry)tasks.SyncStore;
                 Assert.True((await retry.IncrementAttemptsAsync(operationId, 4)).IsSuccess);
             }
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Sync_projection_does_not_clear_local_planned_date()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var id = Guid.NewGuid();
+        var plan = new DateOnly(2026, 12, 21);
+        var epoch = DateTimeOffset.UnixEpoch;
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            Assert.True((await tasks.Repository.InsertAsync(new(id, "local-plan", "", false, epoch, epoch, 1) { PlannedDateUtc = plan })).IsSuccess);
+
+            // 服务端单任务重投影：标题被权威值覆盖，本地计划日期必须保留。
+            var server = new TaskSyncRecord(new(id, "server-title", "", false, epoch, epoch, 5), false, 5, null, []);
+            var applied = await tasks.SyncStore.ApplyCurrentTaskAsync(server, "epoch");
+            Assert.True(applied.IsSuccess, applied.Error?.Message);
+            var reprojected = (await tasks.Repository.FindAsync(id)).Value!;
+            Assert.Equal("server-title", reprojected.Title);
+            Assert.Equal(plan, reprojected.PlannedDateUtc);
+
+            // 快照重建会清空并重写任务投影；同一任务 id 的本地日期在重建后仍然存在。
+            var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.True((await tasks.SyncStore.MarkPushedAsync(pending.OperationId, 5)).IsSuccess);
+            var replaced = await tasks.SyncStore.ReplaceSnapshotAsync([server], "epoch", 9);
+            Assert.True(replaced.IsSuccess, replaced.Error?.Message);
+            var rebuilt = (await tasks.Repository.FindAsync(id)).Value!;
+            Assert.Equal("server-title", rebuilt.Title);
+            Assert.Equal(plan, rebuilt.PlannedDateUtc);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Outbox_payload_does_not_carry_planned_date()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var epoch = DateTimeOffset.UnixEpoch;
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            await tasks.Repository.InsertAsync(new(Guid.NewGuid(), "同步任务", "", false, epoch, epoch, 1) { PlannedDateUtc = new DateOnly(2026, 12, 22) });
+            var pending = Assert.Single((await tasks.SyncStore.ListPendingAsync()).Value);
+            Assert.DoesNotContain("planned", pending.PayloadJson, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("2026-12-22", pending.PayloadJson, StringComparison.Ordinal);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Migration_008_adds_planned_date_and_keeps_existing_tasks()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-sync-v2", Guid.NewGuid() + ".sqlite");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var id = Guid.NewGuid();
+        var epoch = DateTimeOffset.UnixEpoch;
+        try
+        {
+            await using var database = new SqliteModule(new(path), new Diagnostics());
+            await database.ActivateAsync();
+
+            // 只应用 001-007：模拟升级前的旧安装。
+            var assembly = typeof(TasksSqliteModule).Assembly;
+            var resources = assembly.GetManifestResourceNames()
+                .Where(name => name.StartsWith("Mosaic.Tasks.Sqlite.Migrations.", StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal).Take(7).ToArray();
+            Assert.Equal(7, resources.Length);
+            var migrations = new List<MigrationDefinition>();
+            for (var index = 0; index < resources.Length; index++)
+            {
+                using var stream = assembly.GetManifestResourceStream(resources[index])!;
+                using var reader = new StreamReader(stream);
+                migrations.Add(new(index + 1, await reader.ReadToEndAsync()));
+            }
+            var migrated = await database.Session.MigrateAsync(TasksSqliteModule.Definition.Id, migrations);
+            Assert.True(migrated.IsSuccess, migrated.Error?.Message);
+            var inserted = await database.Session.ExecuteAsync(new(
+                "INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision) VALUES($id,$title,$notes,0,$created,$updated,1)",
+                new Dictionary<string, object?> { ["$id"] = id.ToString("D"), ["$title"] = "旧任务", ["$notes"] = "", ["$created"] = epoch.ToString("O"), ["$updated"] = epoch.ToString("O") }));
+            Assert.True(inserted.IsSuccess, inserted.Error?.Message);
+
+            // 完整激活（应用 008）：旧任务保留，新列与索引存在，日期初始为 NULL。
+            await using var tasks = new TasksSqliteModule(database.Session);
+            await tasks.ActivateAsync();
+            var existing = (await tasks.Repository.FindAsync(id)).Value!;
+            Assert.Equal("旧任务", existing.Title);
+            Assert.Null(existing.PlannedDateUtc);
+            var columns = (await database.Session.QueryAsync(new("PRAGMA table_info(tasks)"))).Value;
+            Assert.Contains(columns, row => row.String("name") == "planned_date_utc");
+            var indexes = (await database.Session.QueryAsync(new("PRAGMA index_list(tasks)"))).Value;
+            Assert.Contains(indexes, row => row.String("name") == "ix_tasks_planned_date");
         }
         finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
     }

@@ -238,6 +238,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             // 恢复只替换任务投影；sync_outbox 是用户尚未送达服务端的操作，必须保留。
             // 有未确认 outbox 项的任务行与附件也一并保留：若删掉行只留队列项，上传阶段将找不到
             // 本地任务而无法重建命令（历史缺陷）。快照中的同 id 记录随后照常覆盖这些行。
+            var plannedDates = CapturePlannedDates(session);
             ClearProjectionKeepingPending(session);
             session.Execute(new("DELETE FROM sync_conflicts"));
             foreach (var record in records)
@@ -247,6 +248,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                 if (record.Deleted && PendingForTask(session, record.Task.Id.ToString()).Count > 0) continue;
                 WriteRecord(session, record);
             }
+            RestorePlannedDates(session, plannedDates);
             if (settings is not null && settingsRestore is not null)
             {
                 var committed = settingsRestore.Commit(session, settings, cancellationToken);
@@ -316,6 +318,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
             if (!replace && cursor < existingCursor) return OperationResult.Failure(new(ErrorCodes.Conflict, "忽略倒退的同步响应。"));
             if (cursor is null && GetMeta(session, "epoch") is { } previousEpoch && previousEpoch != epoch)
                 return OperationResult.Failure(new(ErrorCodes.Conflict, "同步基线发生变化，请先完整同步。"));
+            var plannedDates = replace ? CapturePlannedDates(session) : null;
             if (replace)
             {
                 // 快照重建只替换任务投影与游标；sync_outbox 中的未送达操作必须保留，
@@ -362,6 +365,7 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
                 }
                 WriteRecord(session, record with { SnapshotId = snapshotId, BaseProofJson = snapshotId is null ? null : JsonSerializer.Serialize(new { snapshotId, itemServerRevision = record.ServerRevision }) }, newer, authoritativeAttachments: replace || record.AttachmentsAuthoritative);
             }
+            if (plannedDates is not null) RestorePlannedDates(session, plannedDates);
             SetMeta(session, "epoch", epoch);
             if (cursor is { } next) SetMeta(session, "cursor", next.ToString(CultureInfo.InvariantCulture));
             return OperationResult.Success();
@@ -381,6 +385,9 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         {
             var values = SqliteTaskRepository.Values(record.Task);
             values["$newer"] = newer;
+            // 计划日期是桌面端本地字段：同步 payload 没有它，写入时既不携带也不覆盖，
+            // 避免服务端记录把用户本地编排的日期抹成 NULL。
+            values.Remove("$plannedDate");
             session.Execute(new("""
                 INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at)
                 VALUES($id,$title,$notes,$completed,$created,$updated,$revision,$completedAt,$archivedAt,$restoredAt)
@@ -512,6 +519,18 @@ internal sealed class SqliteTaskSyncRepository(IDatabaseSession database) : ITas
         session.Execute(new("DELETE FROM task_attachments WHERE task_id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
         session.Execute(new("DELETE FROM tasks WHERE id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
         session.Execute(new("DELETE FROM task_sync_state WHERE task_id NOT IN (SELECT substr(item_key,6) FROM sync_outbox WHERE kind='task')"));
+    }
+    /// <summary>
+    /// 快照/恢复重建投影前记下本地计划日期。服务端快照不含日期字段，重建后按任务 id 回填，
+    /// 保证同步不会把用户本地日历编排的日期清掉。
+    /// </summary>
+    private static Dictionary<string, string> CapturePlannedDates(ITransactionSession session) =>
+        session.Query(new("SELECT id,planned_date_utc FROM tasks WHERE planned_date_utc IS NOT NULL"))
+            .ToDictionary(row => row.String("id"), row => row.String("planned_date_utc"), StringComparer.Ordinal);
+    private static void RestorePlannedDates(ITransactionSession session, Dictionary<string, string> dates)
+    {
+        foreach (var (id, date) in dates)
+            session.Execute(new("UPDATE tasks SET planned_date_utc=$date WHERE id=$id AND planned_date_utc IS NULL", new Dictionary<string, object?> { ["$id"] = id, ["$date"] = date }));
     }
     /// <summary>该任务最早的待发 outbox 项；增量同步与快照/恢复的墓碑分支共用同一判定。</summary>
     private static IReadOnlyList<SqlRow> PendingForTask(ITransactionSession session, string id) =>

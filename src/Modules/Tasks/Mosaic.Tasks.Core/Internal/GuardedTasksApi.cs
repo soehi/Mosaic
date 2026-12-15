@@ -38,6 +38,8 @@ internal sealed class GuardedTasksApi(TaskService service, IModuleExecutionGate 
         Invoke(request is not null && Valid(request.Id, request.ExpectedRevision), () => service.SetCompletedAsync(request!, cancellationToken), cancellationToken);
     public Task<OperationResult<TaskItemDto>> SetArchivedAsync(SetTaskArchivedRequest request, CancellationToken cancellationToken = default) =>
         Invoke(request is not null && Valid(request.Id, request.ExpectedRevision), () => service.SetArchivedAsync(request!, cancellationToken), cancellationToken);
+    public Task<OperationResult<TaskItemDto>> SetPlannedDateAsync(Guid id, DateOnly? plannedDateUtc, long expectedRevision, CancellationToken cancellationToken = default) =>
+        Invoke(Valid(id, expectedRevision), () => service.SetPlannedDateAsync(id, plannedDateUtc, expectedRevision, cancellationToken), cancellationToken);
     public async Task<OperationResult> DeleteAsync(DeleteTaskRequest request, CancellationToken cancellationToken = default)
     {
         var result = await Invoke(request is not null && Valid(request.Id, request.ExpectedRevision), async () =>

@@ -92,7 +92,12 @@ internal sealed class TaskService(
     internal async Task<OperationResult<TaskItemDto>> UpdateAsync(UpdateTaskRequest request, CancellationToken ct)
     {
         if (Validate(request.Title, request.Notes) is { } error) return OperationResult<TaskItemDto>.Failure(error);
-        return await ChangeAsync(request.Id, request.ExpectedRevision, (task, _) => task with { Title = request.Title.Trim(), Notes = request.Notes }, ct).ConfigureAwait(false);
+        return await ChangeAsync(request.Id, request.ExpectedRevision, (task, _) =>
+        {
+            var updated = task with { Title = request.Title.Trim(), Notes = request.Notes };
+            // 计划日期是桌面端本地字段：普通编辑未显式携带时保持原值，避免保存标题/备注把日期清掉。
+            return request.PlannedDateSpecified ? updated with { PlannedDateUtc = request.PlannedDateUtc } : updated;
+        }, ct).ConfigureAwait(false);
     }
     internal Task<OperationResult<TaskItemDto>> SetCompletedAsync(SetTaskCompletedRequest request, CancellationToken ct) =>
         ChangeAsync(request.Id, request.ExpectedRevision, (task, now) => task.IsCompleted == request.IsCompleted ? task : task with
@@ -101,6 +106,13 @@ internal sealed class TaskService(
             CompletedAtUtc = request.IsCompleted ? now : null,
             RestoredAtUtc = null
         }, ct);
+
+    /// <summary>
+    /// 设置或清除本地计划日期；日期不参与同步。成功时 Revision 递增并发布任务变更，
+    /// Revision 过期或任务已归档返回 Conflict（与其它写路径一致）。
+    /// </summary>
+    internal Task<OperationResult<TaskItemDto>> SetPlannedDateAsync(Guid id, DateOnly? plannedDateUtc, long expectedRevision, CancellationToken ct) =>
+        ChangeAsync(id, expectedRevision, (task, _) => task.PlannedDateUtc == plannedDateUtc ? task : task with { PlannedDateUtc = plannedDateUtc }, ct);
 
     internal Task<OperationResult<TaskItemDto>> SetArchivedAsync(SetTaskArchivedRequest request, CancellationToken ct) =>
         ChangeAsync(request.Id, request.ExpectedRevision, (task, now) => task.IsArchived == request.IsArchived ? task : task with

@@ -12,7 +12,7 @@ internal sealed class SqliteTaskRepository(IDatabaseSession database) : ITaskRep
     public async Task<OperationResult> InsertAsync(TaskItemDto task, CancellationToken cancellationToken = default) =>
         (await database.TransactionAsync(session =>
         {
-            session.Execute(new("INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at) VALUES($id,$title,$notes,$completed,$created,$updated,$revision,$completedAt,$archivedAt,$restoredAt)", Values(task)));
+            session.Execute(new("INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at,planned_date_utc) VALUES($id,$title,$notes,$completed,$created,$updated,$revision,$completedAt,$archivedAt,$restoredAt,$plannedDate)", Values(task)));
             SyncMutation.Record(session, task, false);
             return OperationResult.Success();
         }, cancellationToken).ConfigureAwait(false)).Map();
@@ -21,7 +21,7 @@ internal sealed class SqliteTaskRepository(IDatabaseSession database) : ITaskRep
         var result = await database.TransactionAsync(session =>
         {
             var values = Values(task); values.Add("$expected", expectedRevision);
-            var count = session.Execute(new("UPDATE tasks SET title=$title,notes=$notes,completed=$completed,updated_at=$updated,revision=$revision,completed_at=$completedAt,archived_at=$archivedAt,restored_at=$restoredAt WHERE id=$id AND revision=$expected", values));
+            var count = session.Execute(new("UPDATE tasks SET title=$title,notes=$notes,completed=$completed,updated_at=$updated,revision=$revision,completed_at=$completedAt,archived_at=$archivedAt,restored_at=$restoredAt,planned_date_utc=$plannedDate WHERE id=$id AND revision=$expected", values));
             if (count != 1) return OperationResult.Failure(new(ErrorCodes.Conflict, "任务已更改或删除，请重新加载。"));
             SyncMutation.Record(session, task, false);
             return OperationResult.Success();
@@ -53,7 +53,7 @@ internal sealed class SqliteTaskRepository(IDatabaseSession database) : ITaskRep
     {
         var orderBy = query.SortOrder switch { TaskSortOrder.CreatedAsc => "created_at ASC", TaskSortOrder.TitleAsc => "title COLLATE NOCASE ASC", TaskSortOrder.TitleDesc => "title COLLATE NOCASE DESC", _ => "created_at DESC" };
         var where = Where(query, out var values);
-        var columns = query.IncludeNotes ? "*" : "id,title,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at";
+        var columns = query.IncludeNotes ? "*" : "id,title,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at,planned_date_utc";
         var paging = "";
         if (query.Limit > 0) { paging = " LIMIT $limit OFFSET $offset"; values["$limit"] = query.Limit; values["$offset"] = Math.Max(0, query.Offset); }
         var rows = await database.QueryAsync(new($"SELECT {columns} FROM tasks WHERE {where} ORDER BY {orderBy}, id COLLATE BINARY ASC{paging}", values), cancellationToken).ConfigureAwait(false);
@@ -81,7 +81,7 @@ internal sealed class SqliteTaskRepository(IDatabaseSession database) : ITaskRep
         var result = await database.TransactionAsync(session =>
         {
             var values = Values(task); values.Add("$expected", expectedRevision);
-            var count = session.Execute(new("UPDATE tasks SET title=$title,notes=$notes,completed=$completed,updated_at=$updated,revision=$revision,completed_at=$completedAt,archived_at=$archivedAt,restored_at=$restoredAt WHERE id=$id AND revision=$expected", values));
+            var count = session.Execute(new("UPDATE tasks SET title=$title,notes=$notes,completed=$completed,updated_at=$updated,revision=$revision,completed_at=$completedAt,archived_at=$archivedAt,restored_at=$restoredAt,planned_date_utc=$plannedDate WHERE id=$id AND revision=$expected", values));
             if (count != 1) return OperationResult.Failure(new(ErrorCodes.Conflict, "任务已更改或删除，请重新加载。"));
             SyncMutation.Record(session, task, false);
             return OperationResult.Success();
@@ -95,7 +95,7 @@ internal sealed class SqliteTaskRepository(IDatabaseSession database) : ITaskRep
             var receipts = session.Query(new("SELECT r.task_id,r.payload_fingerprint,CASE WHEN t.id IS NULL THEN 0 ELSE 1 END AS task_exists FROM task_creation_receipts r LEFT JOIN tasks t ON t.id=r.task_id WHERE r.source_id=$source AND r.request_key=$key", new Dictionary<string, object?> { ["$source"] = sourceId, ["$key"] = requestKey }));
             if (receipts.Count > 0)
                 return receipts[0].String("payload_fingerprint") == payloadFingerprint ? OperationResult<TaskCreateOnceResult>.Success(new(Guid.ParseExact(receipts[0].String("task_id"), "D"), TaskCreateOnceDisposition.AlreadyCreated, receipts[0].Int64("task_exists") == 1)) : OperationResult<TaskCreateOnceResult>.Failure(new(ErrorCodes.Conflict, "此创建请求标识已用于不同的任务内容。", "RequestKey"));
-            session.Execute(new("INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at) VALUES($id,$title,$notes,$completed,$created,$updated,$revision,$completedAt,$archivedAt,$restoredAt)", Values(task)));
+            session.Execute(new("INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at,planned_date_utc) VALUES($id,$title,$notes,$completed,$created,$updated,$revision,$completedAt,$archivedAt,$restoredAt,$plannedDate)", Values(task)));
             session.Execute(new("INSERT INTO task_creation_receipts(source_id,request_key,task_id,payload_fingerprint,created_at) VALUES($source,$key,$id,$fingerprint,$created)", new Dictionary<string, object?> { ["$source"] = sourceId, ["$key"] = requestKey, ["$id"] = task.Id.ToString("D"), ["$fingerprint"] = payloadFingerprint, ["$created"] = Utc(task.CreatedAtUtc)! }));
             SyncMutation.Record(session, task, false);
             return OperationResult<TaskCreateOnceResult>.Success(new(task.Id, TaskCreateOnceDisposition.Created, true));
@@ -112,11 +112,13 @@ internal sealed class SqliteTaskRepository(IDatabaseSession database) : ITaskRep
         ["$id"] = t.Id.ToString("D"), ["$title"] = t.Title, ["$notes"] = t.Notes, ["$completed"] = t.IsCompleted ? 1 : 0,
         ["$created"] = t.CreatedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture), ["$updated"] = t.UpdatedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
         ["$revision"] = t.Revision, ["$completedAt"] = Utc(t.CompletedAtUtc), ["$archivedAt"] = Utc(t.ArchivedAtUtc), ["$restoredAt"] = Utc(t.RestoredAtUtc),
+        ["$plannedDate"] = t.PlannedDateUtc?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
     };
     internal static TaskItemDto Map(SqlRow row, bool includeNotes = true) => new(Guid.ParseExact(row.String("id"), "D"), row.String("title"), includeNotes ? row.String("notes") : "", row.Int64("completed") == 1, DateTimeOffset.ParseExact(row.String("created_at"), "O", CultureInfo.InvariantCulture), DateTimeOffset.ParseExact(row.String("updated_at"), "O", CultureInfo.InvariantCulture), row.Int64("revision"))
-    { CompletedAtUtc = ReadUtc(row.String("completed_at")), ArchivedAtUtc = ReadUtc(row.String("archived_at")), RestoredAtUtc = ReadUtc(row.String("restored_at")) };
+    { CompletedAtUtc = ReadUtc(row.String("completed_at")), ArchivedAtUtc = ReadUtc(row.String("archived_at")), RestoredAtUtc = ReadUtc(row.String("restored_at")), PlannedDateUtc = ReadDate(row.String("planned_date_utc")) };
     private static string? Utc(DateTimeOffset? value) => value?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
     private static DateTimeOffset? ReadUtc(string? value) => value is null ? null : DateTimeOffset.ParseExact(value, "O", CultureInfo.InvariantCulture);
+    private static DateOnly? ReadDate(string? value) => value is null ? null : DateOnly.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 
 internal static class SyncTaskFlatten

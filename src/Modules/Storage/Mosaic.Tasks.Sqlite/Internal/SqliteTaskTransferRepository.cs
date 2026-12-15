@@ -8,7 +8,7 @@ namespace Mosaic.Tasks.Sqlite.Internal;
 internal sealed class SqliteTaskTransferRepository(IDatabaseSession database) : ITaskTransferRepository
 {
     private const string Insert =
-        "INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at) VALUES($id,$title,$notes,$completed,$created,$updated,$revision,$completedAt,$archivedAt,$restoredAt)";
+        "INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at,planned_date_utc) VALUES($id,$title,$notes,$completed,$created,$updated,$revision,$completedAt,$archivedAt,$restoredAt,$plannedDate)";
 
     // CREATE-records are kept: their task_id may now point at a restored row, which is exactly
     // what an idempotent create receipt should report. The table swap itself is atomic.
