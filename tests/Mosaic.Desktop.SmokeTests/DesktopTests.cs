@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using System.Windows.Threading;
 using Mosaic.DesktopPresence.Contracts;
 using Mosaic.Presentation.Contracts;
 using Mosaic.Shell.Wpf;
+using Mosaic.Storage.Contracts;
 
 namespace Mosaic.Desktop.SmokeTests;
 
@@ -132,6 +134,62 @@ public sealed partial class DesktopTests
                 .Cast<AutomationElement>()
                 .FirstOrDefault(element => element.Current.Name.Contains(title, StringComparison.Ordinal))
             : null;
+    // N62：月历任务按钮的 AutomationId 形如 CalendarTask_{任务Id}，按标题过滤即可定位格内/无日期区条目。
+    private static AutomationElement? CalendarTask(AutomationElement window, string title) =>
+        window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+            .Cast<AutomationElement>()
+            .FirstOrDefault(element => element.Current.AutomationId.StartsWith("CalendarTask_", StringComparison.Ordinal)
+                && element.Current.Name.Contains(title, StringComparison.Ordinal));
+    private static Task<AutomationElement> CalendarTaskControl(Process process, string title) =>
+        Until(() => Window(process) is { } w ? CalendarTask(w, title) : null, "Missing calendar task: " + title);
+    private static DateOnly? PlannedDateValue(AutomationElement picker)
+    {
+        var value = ((ValuePattern)picker.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+        return string.IsNullOrWhiteSpace(value) ? null : DateOnly.FromDateTime(DateTime.Parse(value, CultureInfo.CurrentCulture));
+    }
+    // N62：编辑器弹窗是主窗口的 owned tool window，UIA 会把它的子树并入主窗口表面，
+    // 按 TaskTitle 取到的第一个表面常常是主窗口；关闭/等待关闭必须按弹窗自身的 AutomationId 定位。
+    private static AutomationElement? EditorSurface(Process process) =>
+        Surfaces(process).FirstOrDefault(w => w.Current.AutomationId == "TaskEditorWindow");
+    private static async Task<DateOnly?> PlannedDateNow(Process process) => PlannedDateValue(await EditorControl(process, "EditorPlannedDatePicker"));
+    private static async Task WaitPlannedDate(Process process, DateOnly? expected)
+    {
+        var label = expected?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "无日期";
+        await UntilCondition(() =>
+        {
+            try { return EditorSurface(process) is { } w && Id(w, "EditorPlannedDatePicker") is { } picker && PlannedDateValue(picker) == expected; }
+            catch (Exception) { return false; }
+        }, "Planned date did not become " + label);
+    }
+    private static Task WaitEditorClosed(Process process) =>
+        UntilCondition(() => { try { return EditorSurface(process) is null; } catch (Exception) { return false; } }, "Editor did not close");
+    // N62：编辑弹窗关闭后 Process.MainWindowHandle 偶发失效（CloseMainWindow 返回 false），
+    // 改为对主窗口元素发 WindowPattern.Close，仍是等价的用户关窗路径。
+    private static async Task CloseMainWindow(Process process)
+    {
+        var window = Window(process) ?? throw new InvalidOperationException($"Main window not found (exited={process.HasExited}, handle={process.MainWindowHandle}) | " + DumpWindows(process));
+        ((WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern)).Close();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20)); Assert.Equal(0, process.ExitCode);
+    }
+    // 弹窗没有未保存修改时直接关窗，避免为了继续断言而再走一遍保存。
+    private static async Task CloseEditor(Process process)
+    {
+        if (EditorSurface(process) is { } editor) ((WindowPattern)editor.GetCurrentPattern(WindowPattern.Pattern)).Close();
+        await WaitEditorClosed(process);
+    }
+    // N62：拖拽必须走真实鼠标（WPF DoDragDrop 要越过系统拖拽阈值），InvokePattern 不会触发拖放。
+    private static async Task DragCalendarTaskTo(Process process, string title, string targetDay)
+    {
+        var source = await CalendarTaskControl(process, title);
+        var target = await Control(process, "CalendarAdd_" + targetDay);
+        SetForegroundWindow((nint)Window(process)!.Current.NativeWindowHandle);
+        await Task.Delay(200);
+        var from = source.Current.BoundingRectangle;
+        var to = target.Current.BoundingRectangle;
+        var x = (int)(from.Left + from.Width / 2);
+        var y = (int)(from.Top + from.Height / 2);
+        await PointerGesture(x, y, (int)(to.Left + to.Width / 2) - x, (int)(to.Top + to.Height / 2) - y, steps: 12, stepMs: 45);
+    }
     private static void Click(AutomationElement element) => ((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     private static void Select(AutomationElement element) => ((SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
     private static void Text(AutomationElement element, string value) => ((ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern)).SetValue(value);
@@ -262,6 +320,158 @@ public sealed partial class DesktopTests
             Click(confirm); await Message(process, "已删除");
             await Close(process); process.Dispose(); process = null;
             Assert.True(File.Exists(Path.Combine(root, "Data/mosaic.sqlite")));
+        }
+        finally { Cleanup(process); }
+    }
+
+    [Fact]
+    public async Task Calendar_planned_date_flow_end_to_end()
+    {
+        var root = NewRoot(); Process? process = null;
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var dayOne = new DateOnly(today.Year, today.Month, 15);
+        var dayTwo = new DateOnly(today.Year, today.Month, 16);
+        var oneLabel = dayOne.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        const string plainTitle = "无日期任务";
+        const string datedTitle = "带日期任务";
+        var oldDpi = SetThreadDpiAwarenessContext(-4); GetCursorPos(out var originalPointer);
+        try
+        {
+            process = Start(root);
+            await Control(process, "NewTask");
+            Click(await Control(process, "ViewToggleCalendar"));
+            await Control(process, "CalendarMonthTitle");
+            // 1. 普通新建：日期区可见但没有预填日期，也没有清除按钮。
+            Click(await Control(process, "NewTask"));
+            var picker = await EditorControl(process, "EditorPlannedDatePicker");
+            Assert.False(picker.Current.IsOffscreen);
+            Assert.Equal("", ((ValuePattern)picker.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
+            Assert.Null(Id(EditorWindow(process)!, "EditorClearPlannedDate"));
+            Text(await EditorControl(process, "TaskTitle"), plainTitle);
+            Click(await EditorControl(process, "SaveTask"));
+            // 日历视图没有列表消息条，弹窗按保存成功自行关闭即视为保存完成。
+            await WaitEditorClosed(process);
+            // 无日期区默认收起：展开前月历里没有这条任务，展开后才出现（唯一渲染位置就是无日期区）。
+            Assert.Null(CalendarTask(Window(process)!, plainTitle));
+            Click(await Control(process, "CalendarNoDate"));
+            Click(await CalendarTaskControl(process, plainTitle));
+            await WaitPlannedDate(process, null);
+            await CloseEditor(process);
+            // 2. 格内「+」：编辑器预填该格日期。
+            Click(await Control(process, "CalendarAdd_" + oneLabel));
+            await WaitPlannedDate(process, dayOne);
+            Text(await EditorControl(process, "TaskTitle"), datedTitle);
+            Click(await EditorControl(process, "SaveTask"));
+            // 日历视图没有列表消息条，弹窗按保存成功自行关闭即视为保存完成。
+            await WaitEditorClosed(process);
+            await CalendarTaskControl(process, datedTitle);
+            // 3. 弹窗改期：日期选择器改到另一天后保存，重新打开确认已持久化。
+            Click(await CalendarTaskControl(process, datedTitle));
+            Text(await EditorControl(process, "EditorPlannedDatePicker"), dayTwo.ToString("d", CultureInfo.CurrentCulture));
+            await WaitPlannedDate(process, dayTwo);
+            Click(await EditorControl(process, "SaveTask"));
+            // 日历视图没有列表消息条，弹窗按保存成功自行关闭即视为保存完成。
+            await WaitEditorClosed(process);
+            Click(await CalendarTaskControl(process, datedTitle));
+            await WaitPlannedDate(process, dayTwo);
+            await CloseEditor(process);
+            // 4. 拖拽改期：从 dayTwo 格拖到 dayOne 的格内「+」（Border 是唯一的 AllowDrop 祖先）。
+            var moved = false;
+            for (var attempt = 0; attempt < 3 && !moved; attempt++)
+            {
+                await DragCalendarTaskTo(process, datedTitle, oneLabel);
+                await Task.Delay(600);
+                Click(await CalendarTaskControl(process, datedTitle));
+                moved = await PlannedDateNow(process) == dayOne;
+                if (!moved) await CloseEditor(process);
+            }
+            Assert.True(moved, "拖拽改期未落到目标日期");
+            // 5. 弹窗清除日期：保存后任务回到无日期区（该区此前已展开）。
+            Click(await EditorControl(process, "EditorClearPlannedDate"));
+            await WaitPlannedDate(process, null);
+            Click(await EditorControl(process, "SaveTask"));
+            // 日历视图没有列表消息条，弹窗按保存成功自行关闭即视为保存完成。
+            await WaitEditorClosed(process);
+            // 编辑弹窗关闭后进程缓存的 MainWindowHandle 可能指向已销毁的弹窗，改走主窗口元素关窗。
+            await CloseMainWindow(process); process.Dispose(); process = null;
+            // 6. 落库与同步 payload 验收：日期已清除，sync_outbox 的 task 命令不含 planned 字段。
+            await using (var storage = new Mosaic.Storage.Sqlite.SqliteModule(new(Path.Combine(root, "Data/mosaic.sqlite")), new FloatingDiagnostics()))
+            {
+                await storage.ActivateAsync();
+                var tasks = await storage.Session.QueryAsync(new SqlStatement("SELECT title, planned_date_utc FROM tasks"));
+                Assert.True(tasks.IsSuccess, tasks.Error?.Message);
+                foreach (var title in new[] { plainTitle, datedTitle })
+                {
+                    var row = Assert.Single(tasks.Value, row => row.String("title") == title);
+                    Assert.Null(row.Value(1));
+                }
+                var total = await storage.Session.QueryAsync(new SqlStatement("SELECT COUNT(*) FROM sync_outbox WHERE kind='task'"));
+                Assert.True(total.IsSuccess, total.Error?.Message);
+                Assert.True(total.Value[0].Int64("COUNT(*)") > 0);
+                var datedPayloads = await storage.Session.QueryAsync(new SqlStatement("SELECT COUNT(*) FROM sync_outbox WHERE kind='task' AND lower(command_json) LIKE '%planned%'"));
+                Assert.True(datedPayloads.IsSuccess, datedPayloads.Error?.Message);
+                Assert.Equal(0, datedPayloads.Value[0].Int64("COUNT(*)"));
+            }
+        }
+        finally { try { SendMouse(0, 0, 4); SetCursorPos(originalPointer.X, originalPointer.Y); SetThreadDpiAwarenessContext(oldDpi); } finally { Cleanup(process); } }
+    }
+
+    [Fact]
+    public async Task Tasks_database_upgrade_from_007_keeps_legacy_task()
+    {
+        var root = NewRoot(); var path = Path.Combine(root, "Data/mosaic.sqlite"); var id = Guid.NewGuid();
+        Process? process = null;
+        try
+        {
+            process = Start(root);
+            await Control(process, "NewTask");
+            await Close(process); process.Dispose(); process = null;
+            var now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+            await using (var storage = new Mosaic.Storage.Sqlite.SqliteModule(new(path), new FloatingDiagnostics()))
+            {
+                await storage.ActivateAsync();
+                // 把任务库退回 007：删掉 008 迁移记录、计划日期列与索引，再写入一条旧任务。
+                foreach (var sql in new[]
+                {
+                    "DELETE FROM mosaic_migrations WHERE module_id='tasks-sqlite' AND version=8",
+                    "DROP INDEX IF EXISTS ix_tasks_planned_date",
+                    "ALTER TABLE tasks DROP COLUMN planned_date_utc"
+                })
+                {
+                    var step = await storage.Session.ExecuteAsync(new SqlStatement(sql));
+                    Assert.True(step.IsSuccess, step.Error?.Message);
+                }
+                var insert = await storage.Session.ExecuteAsync(new SqlStatement(
+                    "INSERT INTO tasks(id,title,notes,completed,created_at,updated_at,revision,completed_at,archived_at,restored_at) VALUES($id,$title,'迁移前备注',0,$now,$now,1,NULL,NULL,NULL)",
+                    new Dictionary<string, object?> { ["$id"] = id.ToString(), ["$title"] = "升级前旧任务", ["$now"] = now }));
+                Assert.True(insert.IsSuccess, insert.Error?.Message);
+                var columns = await storage.Session.QueryAsync(new SqlStatement("PRAGMA table_info(tasks)"));
+                Assert.True(columns.IsSuccess, columns.Error?.Message);
+                Assert.DoesNotContain(columns.Value, row => row.String("name") == "planned_date_utc");
+            }
+            // 旧库启动后 008 自动补齐，旧任务仍在列表里，且没有计划日期。
+            process = Start(root);
+            var legacy = await Until(() => Window(process) is { } w ? TaskRow(w, "升级前旧任务") : null, "Legacy task missing after 008 upgrade");
+            Select(legacy);
+            await WaitPlannedDate(process, null);
+            await CloseEditor(process);
+            Assert.False(process.HasExited, "Process exited after closing editor | " + DumpWindows(process));
+            await CloseMainWindow(process); process.Dispose(); process = null;
+            await using (var storage = new Mosaic.Storage.Sqlite.SqliteModule(new(path), new FloatingDiagnostics()))
+            {
+                await storage.ActivateAsync();
+                var columns = await storage.Session.QueryAsync(new SqlStatement("PRAGMA table_info(tasks)"));
+                Assert.True(columns.IsSuccess, columns.Error?.Message);
+                Assert.Contains(columns.Value, row => row.String("name") == "planned_date_utc");
+                var migrations = await storage.Session.QueryAsync(new SqlStatement("SELECT COUNT(*) FROM mosaic_migrations WHERE module_id='tasks-sqlite' AND version=8"));
+                Assert.True(migrations.IsSuccess, migrations.Error?.Message);
+                Assert.Equal(1, migrations.Value[0].Int64("COUNT(*)"));
+                var tasks = await storage.Session.QueryAsync(new SqlStatement("SELECT title, planned_date_utc FROM tasks WHERE id=$id", new Dictionary<string, object?> { ["$id"] = id.ToString() }));
+                Assert.True(tasks.IsSuccess, tasks.Error?.Message);
+                Assert.Single(tasks.Value);
+                Assert.Equal("升级前旧任务", tasks.Value[0].String("title"));
+                Assert.Null(tasks.Value[0].Value(1));
+            }
         }
         finally { Cleanup(process); }
     }

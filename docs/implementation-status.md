@@ -1,5 +1,37 @@
 # Mosaic：实施与验证记录
 
+## 日历革新集成验收与回归（N62，2026-12-15）
+
+### 根因位置
+
+- 本节点是 N56–N61 的集成验收节点，没有生产源码改动；验收缺口在 `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs`（N60/N61 后只有「切到月历再切回列表」的烟测，弹窗日期、格内加号、拖拽改期、清除日期、同步 payload 与 007→008 数据库升级都缺端到端用例）。
+- 验收中发现一处**既有缺陷**（不在本节点写入范围，由后续 N63 修复，提交 `7a523e2`）：列表视图保存任务成功后，保存提示浮层不出现在 UI Automation 树中。根因：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs` 的 `OnEditorPropertyChanged` 对 `Title/Notes/PlannedDate` 任何通知都调用 `ClearFeedback()`，而 `TaskEditorViewModel.Load`（`Internal/TaskEditorViewModel.cs:198-222`）重载时会无条件重发这些通知；`ShowMessage → LoadAsync → IsEditorOpen=false` 之后，后台同步变更再次 `Editor.Load` 当前记录即清空刚显示的提示。
+
+### 改动位置
+
+- `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:137-186`：新增日历/弹窗辅助器：按 `CalendarTask_` 前缀定位月历任务按钮、读取与等待 `EditorPlannedDatePicker`、按弹窗自身 `AutomationId=TaskEditorWindow` 关闭/等待编辑弹窗（编辑器是主窗口的 owned tool window，UIA 会把它的子树并入主窗口表面，按 `TaskTitle` 取首个表面会误关主窗口）、真实鼠标拖拽、主窗口 `WindowPattern.Close`。
+- `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:326-414`：新增 `Calendar_planned_date_flow_end_to_end`：普通新建无日期（日期选择器为空、无清除按钮、展开无日期区后出现）；格内加号预填日期；弹窗改期并重新打开确认；真实鼠标拖拽改期并重新打开确认；弹窗清除日期；关库后校验 `tasks.planned_date_utc` 为空且 `sync_outbox` 的 task `command_json` 不含 `planned` 字段。
+- `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:417-473`：新增 `Tasks_database_upgrade_from_007_keeps_legacy_task`：把任务库退回 007（删除 008 迁移记录与 `planned_date_utc` 列/索引）并写入旧任务，启动后断言旧任务仍在列表、无计划日期，关库后断言 `planned_date_utc` 列与 `mosaic_migrations(tasks-sqlite,8)` 已恢复。
+- `docs/implementation-status.md`：本节记录。
+- N63（提交 `7a523e2`，`fix(tasks): 后台刷新不再清空保存提示`）：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:70,1040-1061` 新增 `_suppressEditorFeedbackClear` 与 `LoadEditor` 助手（包住全部 20 处视图模型发起的 `Editor.Load`），`OnEditorPropertyChanged` 仅在 `Editor.IsDirty` 时清除反馈；`tests/Mosaic.Wpf.Tests/TaskCalendarTests.cs:341-382` 新增 `Saved_feedback_survives_editor_reload_after_the_dialog_closes` 与 `Editing_a_field_clears_the_old_feedback_while_the_editor_is_open` 两条回归测试。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：退出码 0，0 警告 / 0 错误（01:34.97）。
+- `tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.exe -noColor`：退出码 0，308/308 通过（0 失败，25.308s）。
+- `tests/Mosaic.Tasks.Core.Tests/bin/Release/net10.0/Mosaic.Tasks.Core.Tests.exe -noColor`：退出码 0，41/41 通过。
+- `tests/Mosaic.Tasks.Contract.Tests/bin/Release/net10.0/Mosaic.Tasks.Contract.Tests.exe -noColor`：退出码 0，14/14 通过。
+- `tests/Mosaic.Storage.Sqlite.Tests/bin/Release/net10.0/Mosaic.Storage.Sqlite.Tests.exe -noColor`：退出码 0，60/60 通过。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File build/publish.ps1`：退出码 0，输出 `Release content verified: 0.19.37, mosaic-0.19.37, 93 indexed releases.`；Smoke 前已确认无遗留 `Mosaic.Desktop` 进程。
+- `python scripts/release_content_verify.py`：退出码 0，输出同上（`Release content verified: 0.19.37`）。
+- `Mosaic.Desktop.SmokeTests.dll -noColor`（全量）：退出码 0，68/68 通过、0 失败（88.428s）；此前失败的 `Published_application_crud_reopen_and_single_instance` 现已通过。Smoke 结束后 `tasklist` 无 Mosaic 残留。**N62 终验通过。**
+- 历史对照（N62 首验时）：同一全量 Smoke 曾为 67/68、唯一失败 `Published_application_crud_reopen_and_single_instance`（`Missing message: 已保存`），已由 N63 修复。
+
+### 回滚
+
+- 回滚本节点提交即可：仅新增两个烟测用例与辅助器及本节文档，无生产源码、数据库结构或配置变更；删除 `Calendar_planned_date_flow_end_to_end`、`Tasks_database_upgrade_from_007_keeps_legacy_task` 及其专用辅助器即可恢复。
+- N63 修复的独立回滚：`git revert 7a523e2` 即可恢复旧的 `OnEditorPropertyChanged` 行为（会重新引入保存/切换提示被后台重载清空的回归）；无数据库结构或配置变更。
+
 ## 任务拖拽改期与弹窗日期编辑（N61，2026-12-15）
 
 ### 根因位置
