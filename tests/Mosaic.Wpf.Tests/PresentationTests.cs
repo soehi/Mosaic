@@ -1680,7 +1680,9 @@ public sealed class PresentationTests
             var list = Assert.IsType<ListBox>(page.View.FindName("TaskListBox"));
             var row = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
             var badge = Assert.Single(FindVisualChildren<Button>(row), button => button.Name == "CompletionBadge");
-            Assert.Equal(Visibility.Collapsed, badge.Visibility);
+            // 归档页只读展示完成状态：标识可见但不可点击。
+            Assert.Equal(Visibility.Visible, badge.Visibility);
+            Assert.False(badge.IsEnabled);
         }
         finally
         {

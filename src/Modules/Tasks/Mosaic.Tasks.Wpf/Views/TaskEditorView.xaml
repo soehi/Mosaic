@@ -1,4 +1,4 @@
-<UserControl x:Class="Mosaic.Tasks.Wpf.Views.TaskEditorView"
+﻿<UserControl x:Class="Mosaic.Tasks.Wpf.Views.TaskEditorView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:theme="clr-namespace:Mosaic.Presentation.Wpf;assembly=Mosaic.Presentation.Wpf"
@@ -40,7 +40,7 @@
 
             <ScrollViewer x:Name="FormScrollViewer"
                           Grid.Row="1"
-                          Padding="16,16,12,12"
+                          Padding="20,18,16,16"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           ClipToBounds="True"
@@ -62,7 +62,7 @@
                                    Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"/>
                     </DockPanel>
                     <TextBlock Text="{Binding Editor.Metadata}"
-                               Margin="0,7,0,18"
+                               Margin="0,7,0,20"
                                FontSize="12"
                                TextWrapping="Wrap"
                                TextTrimming="CharacterEllipsis"
@@ -105,7 +105,8 @@
                         </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource Tasks.TitleLabel}"
                                    FontSize="12"
-                                   FontWeight="SemiBold"/>
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
                         <TextBlock Grid.Column="1"
                                    Text="{Binding Editor.TitleHelpText}"
                                    FontSize="12"
@@ -146,7 +147,8 @@
                         </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource Tasks.NotesLabel}"
                                    FontSize="12"
-                                   FontWeight="SemiBold"/>
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
                         <TextBlock Grid.Column="1"
                                    Text="{Binding Editor.NotesHelpText}"
                                    FontSize="12"
@@ -201,6 +203,7 @@
                         <TextBlock Text="{DynamicResource Tasks.Editor.PlannedDateLabel}"
                                    FontSize="12"
                                    FontWeight="SemiBold"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
                                    VerticalAlignment="Center"/>
                         <DatePicker x:Name="PlannedDatePicker"
                                     Grid.Row="0"
@@ -451,7 +454,7 @@
 
             <Border x:Name="EditorActionBar"
                     Grid.Row="2"
-                    Padding="14,12"
+                    Padding="18,14"
                     Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
                     BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
                     BorderThickness="0,1,0,0">

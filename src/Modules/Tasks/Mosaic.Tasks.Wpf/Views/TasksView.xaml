@@ -1,4 +1,4 @@
-<UserControl x:Class="Mosaic.Tasks.Wpf.Views.TasksView"
+﻿<UserControl x:Class="Mosaic.Tasks.Wpf.Views.TasksView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:theme="clr-namespace:Mosaic.Presentation.Wpf;assembly=Mosaic.Presentation.Wpf"
@@ -285,7 +285,7 @@
                                             AutomationProperties.Name="{Binding CompletionLabel}"
                                             Command="{Binding DataContext.ToggleCompletedCommand, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
                                             CommandParameter="{Binding}"
-                                            Visibility="{Binding DataContext.ShowCompletionToggle, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}, Converter={StaticResource BoolVisibility}}">
+                                            IsEnabled="{Binding DataContext.ShowCompletionToggle, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
                                                 <!-- 未完成 = 主题表面色空方框；已完成 = 强调色实心方块 + 对勾。 -->
@@ -312,7 +312,7 @@
                                                         <Setter TargetName="Box" Property="Opacity" Value="0.85"/>
                                                     </Trigger>
                                                     <Trigger Property="IsEnabled" Value="False">
-                                                        <Setter TargetName="Box" Property="Opacity" Value="0.55"/>
+                                                        <Setter TargetName="Box" Property="Opacity" Value="0.75"/>
                                                     </Trigger>
                                                     <DataTrigger Binding="{Binding IsCompleted}" Value="True">
                                                         <Setter TargetName="Box" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonBackgroundBrushKey}}"/>
