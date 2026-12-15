@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.36",
+  "currentReleaseId": "mosaic-0.19.37",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1484,6 +1484,21 @@
       ],
       "fixed": [],
       "contentSha256": "48DCD1BA38F210FE1129DE9AD63C88A9D11BF162C8475600B7F58D6BEACADAE8"
+    },
+    {
+      "releaseId": "mosaic-0.19.37",
+      "version": "0.19.37",
+      "releasedOn": "2026-12-15",
+      "previousReleaseId": "mosaic-0.19.36",
+      "added": [],
+      "improved": [
+        "Windows 任务清单每行左侧新增完成框：未完成为白底空框、完成为强调色方块加对勾，点击直接切换完成状态，不再需要进入详情；配色跟随主题，样式与对齐全面优化。",
+        "Windows 任务速览「+」改为矢量图标并与筛选胶囊对齐；状态改动改为乐观更新，点击立即呈现、无加载遮罩，失败回滚提示，冲突自动对账。"
+      ],
+      "fixed": [
+        "修复 Windows 主窗口点 X 退出时任务清单短暂变灰的闪屏。"
+      ],
+      "contentSha256": "21B08EE72FFE0B6E45DBF6865963AEB9697DF45F20E10CD01B5210DECFB0B60C"
     }
   ]
 }
