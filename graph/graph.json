@@ -3070,6 +3070,167 @@
       "note": "N56 复核通过：退出不再灰化窗口",
       "parent": "N55",
       "context": ""
+    },
+    {
+      "id": "N57",
+      "title": "革新需求对齐：新建任务按需出现与日历编排",
+      "type": "task",
+      "status": "done",
+      "goal": "对齐新建任务面板按需出现、月历视图编排任意日期任务的边界，产出边界表与待确认事项",
+      "contract": "已完成调研并交付 .graph/docs/calendar-rework-boundaries.md；用户确认：任务页内列表/日历切换、可选日期且日历格内创建预填、日期暂仅桌面本地、独立弹窗、拖拽+弹窗改期。",
+      "files": [
+        ".graph/docs/calendar-rework-boundaries.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N56"
+      ],
+      "accept": ".graph/docs/calendar-rework-boundaries.md 存在且覆盖数据/UI/同步/测试边界，graph-lint.mjs 退出 0。",
+      "commit": "e07cb4f",
+      "note": "调研与边界对齐完成：用户四项决策已确认并写入 .graph/docs/calendar-rework-boundaries.md",
+      "parent": "N56",
+      "context": ""
+    },
+    {
+      "id": "N58",
+      "title": "任务本地计划日期字段与迁移",
+      "type": "task",
+      "status": "done",
+      "goal": "为桌面日历编排增加可选本地日期字段，含 SQLite 迁移与乐观并发改期接口，不进入同步 payload",
+      "contract": "1. TaskItemDto 追加可选本地日期字段（init 属性），不改位置构造参数。2. ITasksApi/TaskService 提供设置/清除日期的接口，携带 ExpectedRevision，并发冲突返回 Conflict，成功后 Revision 递增并发布变更。3. SQLite 新增 008 迁移加列与索引，旧迁移不改；Insert/Update/Replace/Query/备份恢复全部保留字段；同步写入不抹掉本地日期。4. 同步 outbox payload 与 ParseTask 不包含日期字段，Android/Server 契约不动。5. 测试覆盖本地日期往返、乐观并发、迁移后旧任务保留、同步 payload 不含日期。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskRequests.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Core/Internal/GuardedTasksApi.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Migrations/008_TaskPlannedDate.sql",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskRepository.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskSyncRepository.cs",
+        "src/Modules/Storage/Mosaic.Tasks.Sqlite/Internal/SqliteTaskTransferRepository.cs",
+        "tests/Shared/MemoryTaskRepository.cs",
+        "tests/Mosaic.Tasks.Contract.Tests/RepositoryContractTests.cs",
+        "tests/Mosaic.Storage.Sqlite.Tests/SyncV2PersistenceTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [
+        "mobile-android",
+        "server",
+        "website",
+        "src/Modules/Sync/Mosaic.Sync.Core/Internal/SyncService.cs",
+        "build/project-boundaries.json"
+      ],
+      "deps": [
+        "N57"
+      ],
+      "accept": "dotnet build Mosaic.sln -c Release -m:1 退出 0；dotnet test tests/Mosaic.Tasks.Contract.Tests/Mosaic.Tasks.Contract.Tests.csproj -c Release --no-build、tests/Mosaic.Storage.Sqlite.Tests、tests/Mosaic.Tasks.Core.Tests 三个项目均退出 0。",
+      "commit": "e59fb4152a4c594d58c7564e1da520b2481d6743",
+      "note": "N58 复核通过：本地计划日期与 008 迁移完成",
+      "parent": "N57",
+      "context": "",
+      "rework_count": 1
+    },
+    {
+      "id": "N59",
+      "title": "新建与编辑任务独立弹窗",
+      "type": "task",
+      "status": "todo",
+      "goal": "任务编辑器从右侧常驻面板改为独立弹窗，点击新建/编辑时出现，保存或关闭后回到主页面",
+      "contract": "1. 宽屏与窄屏都不再常驻 TaskEditorPane；点击新建任务或选中任务编辑时弹出独立窗口。2. 弹窗保存后关闭并刷新列表；取消/关闭走未保存三键确认，确认后关闭且不丢主页面状态。3. 主页面启动即可用列表与新建入口，不再依赖 TaskTitle/TaskNotes 常驻。4. 速览的添加行保持不变。5. 测试覆盖弹窗打开、保存后关闭、未保存取消、宽窄屏布局。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/en.xaml",
+        "tests/Mosaic.Wpf.Tests/ResponsiveLayoutTests.cs",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
+        "tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N58"
+      ],
+      "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 与 Mosaic.Wpf.Tests.exe -noColor 均退出 0；桌面 Smoke 测试退出 0。",
+      "commit": "",
+      "note": "编辑弹窗先于日历实现，便于日历格内加号复用。",
+      "parent": "N58",
+      "context": ".graph\\workorders\\N59.md"
+    },
+    {
+      "id": "N60",
+      "title": "任务页内列表与日历切换",
+      "type": "task",
+      "status": "align",
+      "goal": "任务页提供列表/日历切换，月历显示按日任务、今日高亮、翻月与格内新建入口",
+      "contract": "1. 任务页内提供列表/日历切换，用户可自选；不新增侧栏导航。2. 月历按周日起、今日高亮、左右翻月、格内显示该日任务条。3. 顶部提供无日期(N)与今天入口；无日期任务单独展示。4. 格内「+」打开完整新建弹窗并预填该格日期。5. 不引入第三方日历包，不改速览与浮窗。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/en.xaml",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N59"
+      ],
+      "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 与 Mosaic.Wpf.Tests.exe -noColor 均退出 0，新增日历交互测试通过。",
+      "commit": "",
+      "note": "视图切换由用户自选择；日历格内加号复用 N59 弹窗。",
+      "parent": "N59",
+      "context": ".graph\\workorders\\N60.md"
+    },
+    {
+      "id": "N61",
+      "title": "拖拽与弹窗改期",
+      "type": "task",
+      "status": "align",
+      "goal": "已有任务可拖拽到日历日期格，或在编辑弹窗里改期/清除日期",
+      "contract": "1. 任务可从列表拖到日历日期格，掉落即改期。2. 编辑弹窗内可选日期或清除日期。3. 均走 N58 的 SetPlannedDateAsync，乐观更新，失败回滚提示，Revision 冲突静默对账。4. 测试覆盖拖拽、弹窗改期、清除日期与冲突回滚。",
+      "files": [
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml.cs",
+        "src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs",
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N60"
+      ],
+      "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 与 Mosaic.Wpf.Tests.exe -noColor 均退出 0。",
+      "commit": "",
+      "note": "拖拽与弹窗两种入口都支持。",
+      "parent": "N60",
+      "context": ".graph\\workorders\\N61.md"
+    },
+    {
+      "id": "N62",
+      "title": "革新集成验收与回归",
+      "type": "task",
+      "status": "align",
+      "goal": "端到端验收新建弹窗、日历、改期、本地日期与同步隔离，并跑全链路测试",
+      "contract": "1. 端到端验收：普通新建无日期、格内加号带日期、拖拽改期、弹窗改期、同步 payload 不含日期、数据库 007→008 升级保留旧任务。2. 跑 WPF 测试、Smoke 测试、架构边界测试与受影响测试项目，全部退出 0。3. 记录根因、改动位置、验收与回滚到 implementation-status.md。",
+      "files": [
+        "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
+        "tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs",
+        "docs/implementation-status.md"
+      ],
+      "readonly": [],
+      "deps": [
+        "N61"
+      ],
+      "accept": "dotnet build Mosaic.sln -c Release -m:1 退出 0；WPF 测试、Smoke 测试、架构测试与受影响测试项目退出 0；实机流程验收通过。",
+      "commit": "",
+      "note": "最后统一验收，之前的节点各自定向验收。",
+      "parent": "N61",
+      "context": ".graph\\workorders\\N62.md"
     }
   ]
 }
