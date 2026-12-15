@@ -3201,7 +3201,7 @@
       "id": "N61",
       "title": "拖拽与弹窗改期",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "已有任务可拖拽到日历日期格，或在编辑弹窗里改期/清除日期",
       "contract": "1. 任务可从列表拖到日历日期格，掉落即改期。2. 编辑弹窗内可选日期或清除日期。3. 均走 N58 的 SetPlannedDateAsync，乐观更新，失败回滚提示，Revision 冲突静默对账。4. 测试覆盖拖拽、弹窗改期、清除日期与冲突回滚。",
       "files": [
@@ -3226,18 +3226,18 @@
         "N60"
       ],
       "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 与 Mosaic.Wpf.Tests.exe -noColor 均退出 0。",
-      "commit": "",
-      "note": "规划代理任命执行·N61（sonnet）",
+      "commit": "390b528",
+      "note": "验收通过：commit 390b528",
       "parent": "N60",
-      "context": ".graph\\workorders\\N61.md"
+      "context": ""
     },
     {
       "id": "N62",
       "title": "革新集成验收与回归",
       "type": "task",
-      "status": "align",
+      "status": "todo",
       "goal": "端到端验收新建弹窗、日历、改期、本地日期与同步隔离，并跑全链路测试",
-      "contract": "1. 端到端验收：普通新建无日期、格内加号带日期、拖拽改期、弹窗改期、同步 payload 不含日期、数据库 007→008 升级保留旧任务。2. 跑 WPF 测试、Smoke 测试、架构边界测试与受影响测试项目，全部退出 0。3. 记录根因、改动位置、验收与回滚到 implementation-status.md。",
+      "contract": "1. 桌面端验收：普通新建无日期、格内加号带日期、拖拽改期、弹窗改期/清除日期、同步 payload 不含日期、数据库 007→008 升级保留旧任务。2. 全 WPF 测试、Smoke 测试、构建器及受影响测试项目全部退出 0。3. 记录根因、改动位置、验收与回滚到 implementation-status.md。",
       "files": [
         "tests/Mosaic.Wpf.Tests/PresentationTests.cs",
         "tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs",
@@ -3247,7 +3247,7 @@
       "deps": [
         "N61"
       ],
-      "accept": "dotnet build Mosaic.sln -c Release -m:1 退出 0；WPF 测试、Smoke 测试、架构测试与受影响测试项目退出 0；实机流程验收通过。",
+      "accept": "dotnet build Mosaic.sln -c Release -m:1 退出 0；WPF 测试、Smoke 测试、构建器与受影响测试项目退出 0；实机验收流程通过。",
       "commit": "",
       "note": "最后统一验收，之前的节点各自定向验收。",
       "parent": "N61",
