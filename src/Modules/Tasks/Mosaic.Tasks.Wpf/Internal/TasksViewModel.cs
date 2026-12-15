@@ -50,6 +50,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private bool _autoSwitchToAllOnHidden = true;
     // 行内完成切换请求进行中的任务；用于防重入，不驱动忙碌遮罩。
     private readonly HashSet<Guid> _pendingCompletion = [];
+    // 拖拽改期在途的任务：与完成切换同样走乐观更新，只防重入、不置忙。
+    private readonly HashSet<Guid> _pendingPlannedDate = [];
     private bool _defaultFilterApplied;
     private readonly bool _archivedOnly;
     private TaskSortOrder _sortOrder = TaskSortOrder.CreatedDesc;
@@ -90,7 +92,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         _settings = settings;
         _settingsTarget = settingsTarget;
         Editor = new(attachments, dispatcher);
-        Calendar = new(item => _ = SelectFromListAsync(item), date => _ = NewOnDateAsync(date));
+        Calendar = new(item => _ = SelectFromListAsync(item), date => _ = NewOnDateAsync(date), MoveTaskToDateAsync);
         SelectListViewCommand = new RelayCommand(() => IsCalendarView = false);
         SelectCalendarViewCommand = new RelayCommand(() => IsCalendarView = true);
         LoadCommand = new AsyncRelayCommand(() => LoadAsync(), AsyncRelayCommandOptions.AllowConcurrentExecutions);
@@ -605,19 +607,13 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         EnterBusy(TasksFeedbackKind.Saving);
         try
         {
-            var result = Editor.Current is { } current
-                ? await _api.UpdateAsync(new(current.Id, Editor.Title, Editor.Notes, current.Revision), _lifetime.Token)
-                : await _api.CreateAsync(new(Editor.Title, Editor.Notes) { PlannedDateUtc = Editor.PlannedDate }, _lifetime.Token);
-            if (!result.IsSuccess)
-            {
-                if (!Editor.SetFieldError(result.Error!)) ShowError(result.Error!);
-                return false;
-            }
-            Editor.Load(result.Value, preservePendingAttachments: true);
+            var saved = await SaveContentAsync(Editor.Current);
+            if (saved is null) return false;
+            Editor.Load(saved, preservePendingAttachments: true);
             // 附件落库失败不回滚任务本体，但必须返回 false：CanLeaveAsync 的保存分支
             // 因此不离开窗口，失败附件留在暂存清单里并在 Message 显示明细。
-            var attachmentFailure = await Editor.FlushPendingAttachmentsAsync(result.Value, _lifetime.Token);
-            EnsureTaskVisible(Editor.Current ?? result.Value);
+            var attachmentFailure = await Editor.FlushPendingAttachmentsAsync(saved, _lifetime.Token);
+            EnsureTaskVisible(saved);
             if (attachmentFailure is not null)
             {
                 ShowMessage(attachmentFailure);
@@ -646,6 +642,52 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         {
             ExitBusy();
         }
+    }
+
+    // 新建走 CreateTaskRequest 一次写入（含预填日期）；编辑先提交内容，再按需单独提交日期。
+    // 日期另走 SetPlannedDateAsync 的原因：内容未变时不该推进 Revision，且日期接口负责冲突判定。
+    // 任一步失败返回 null 并保留弹窗，日期步骤失败先用已成功的内容结果回填基线。
+    private async Task<TaskItemDto?> SaveContentAsync(TaskItemDto? current)
+    {
+        if (current is null)
+        {
+            var created = await _api.CreateAsync(new(Editor.Title, Editor.Notes) { PlannedDateUtc = Editor.PlannedDate }, _lifetime.Token);
+            if (created.IsSuccess) return created.Value;
+            if (!Editor.SetFieldError(created.Error!)) ShowError(created.Error!);
+            if (created.Error!.Code == ErrorCodes.Conflict) await LoadAsync(silent: true);
+            return null;
+        }
+
+        var saved = current;
+        var contentDirty = Editor.Title != current.Title
+            || Editor.Notes != current.Notes
+            || Editor.PendingAttachments.Count > 0;
+        if (contentDirty)
+        {
+            var updated = await _api.UpdateAsync(new(current.Id, Editor.Title, Editor.Notes, current.Revision), _lifetime.Token);
+            if (!updated.IsSuccess)
+            {
+                if (!Editor.SetFieldError(updated.Error!)) ShowError(updated.Error!);
+                if (updated.Error!.Code == ErrorCodes.Conflict) await LoadAsync(silent: true);
+                return null;
+            }
+            saved = updated.Value;
+        }
+
+        if (Editor.PlannedDate != saved.PlannedDateUtc)
+        {
+            var dated = await _api.SetPlannedDateAsync(saved.Id, Editor.PlannedDate, saved.Revision, _lifetime.Token);
+            if (!dated.IsSuccess)
+            {
+                // 内容可能已落库：先回填到该结果，避免用户重试时把内容再提交一次或丢失。
+                Editor.Load(saved, preservePendingAttachments: true);
+                if (!Editor.SetFieldError(dated.Error!)) ShowError(dated.Error!);
+                if (dated.Error!.Code == ErrorCodes.Conflict) await LoadAsync(silent: true);
+                return null;
+            }
+            saved = dated.Value;
+        }
+        return saved;
     }
 
     private async Task ToggleAsync()
@@ -733,6 +775,60 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         {
             _pendingCompletion.Remove(item.Id);
             // 行内完成切换可能改变了当前筛选/日历归属，两种视图都按最新行快照重建。
+            Calendar.Refresh(Items);
+            NotifyCommands();
+        }
+    }
+    // 日历拖放改期：放置端只给任务 Id，这里按当前列表回查行再提交改期。
+    internal async Task<bool> MoveTaskToDateAsync(Guid taskId, DateOnly? date)
+    {
+        var item = Items.FirstOrDefault(entry => entry.Id == taskId);
+        return item is not null && await MoveTaskToDateAsync(item, date);
+    }
+
+    // 拖拽改期与行内完成切换共用乐观策略：先改行与日历，接口失败再回滚；
+    // 不置 IsBusy，避免整页遮罩闪屏。目标日期与原日期相同为 no-op。
+    internal async Task<bool> MoveTaskToDateAsync(TaskListItemViewModel item, DateOnly? date)
+    {
+        if (item is null || _archivedOnly) return false;
+        if (date == item.Item.PlannedDateUtc) return true;
+        if (!_pendingPlannedDate.Add(item.Id)) return false;
+        var previous = item.Item;
+        ClearFeedback();
+        item.Update(previous with { PlannedDateUtc = date }, _text.UntitledTask);
+        Calendar.Refresh(Items);
+        NotifyCommands();
+        try
+        {
+            var result = await _api.SetPlannedDateAsync(previous.Id, date, previous.Revision, _lifetime.Token);
+            if (result.IsSuccess)
+            {
+                item.Update(result.Value, _text.UntitledTask);
+                // 编辑器正显示同一任务且无未保存修改时同步回包，避免随后保存带上旧 Revision。
+                if (Editor.Current is { } current && current.Id == result.Value.Id && !Editor.IsDirty)
+                    Editor.Load(result.Value);
+                return true;
+            }
+            item.Update(previous, _text.UntitledTask);
+            ShowError(result.Error!);
+            if (result.Error!.Code == ErrorCodes.Conflict)
+                await LoadAsync(silent: true);
+            return false;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            item.Update(previous, _text.UntitledTask);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            item.Update(previous, _text.UntitledTask);
+            SetError(TasksFeedbackKind.ToggleFailed, null, Report(ex));
+            return false;
+        }
+        finally
+        {
+            _pendingPlannedDate.Remove(item.Id);
             Calendar.Refresh(Items);
             NotifyCommands();
         }
@@ -947,7 +1043,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             if (!Editor.HasTask && _archivedOnly && _archivedVersion is null) IsEditorOpen = false;
         }
         NotifyCommands();
-        if (e.PropertyName is nameof(TaskEditorViewModel.Title) or nameof(TaskEditorViewModel.Notes))
+        if (e.PropertyName is nameof(TaskEditorViewModel.Title) or nameof(TaskEditorViewModel.Notes) or nameof(TaskEditorViewModel.PlannedDate))
             ClearFeedback();
     }
 

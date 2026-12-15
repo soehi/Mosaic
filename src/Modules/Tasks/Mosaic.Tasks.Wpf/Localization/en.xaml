@@ -31,6 +31,10 @@
     <sys:String x:Key="Tasks.Calendar.Weekday.Fri">Fri</sys:String>
     <sys:String x:Key="Tasks.Calendar.Weekday.Sat">Sat</sys:String>
     <sys:String x:Key="Tasks.Editor.PlannedDate">Planned date: {0}</sys:String>
+    <sys:String x:Key="Tasks.Editor.PlannedDateLabel">Planned date</sys:String>
+    <sys:String x:Key="Tasks.Editor.NoPlannedDate">No date</sys:String>
+    <sys:String x:Key="Tasks.Editor.ClearPlannedDate">Clear date</sys:String>
+    <sys:String x:Key="Tasks.Calendar.DragHint">Drag onto a date cell or the no-date area to reschedule</sys:String>
     <sys:String x:Key="Tasks.FilterAll">All tasks</sys:String>
     <sys:String x:Key="Tasks.FilterOpen">Open</sys:String>
     <sys:String x:Key="Tasks.FilterCompleted">Completed</sys:String>

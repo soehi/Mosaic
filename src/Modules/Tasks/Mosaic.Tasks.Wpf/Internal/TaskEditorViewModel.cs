@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Mosaic.Contracts;
 using Mosaic.Tasks.Contracts;
 
@@ -17,8 +18,10 @@ internal sealed class TaskEditorViewModel : ObservableObject
     private string _titleError = "";
     private string _notesError = "";
     private TaskItemDto? _current;
-    // 弹窗只读展示计划日期：已有任务取 DTO 的值，新建时取格内「+」预填的日期。
+    // 弹窗内可改计划日期：_plannedDate 是当前编辑值，_loadedPlannedDate 是 Load 时的基线，
+    // 两者不同即视为未保存改动，关闭/切换要按未保存处理。
     private DateOnly? _plannedDate;
+    private DateOnly? _loadedPlannedDate;
     private TaskConstraintsDto _constraints = new(
         TaskConstraints.TitleMaxCharacters,
         TaskConstraints.NotesMaxCharacters,
@@ -34,6 +37,7 @@ internal sealed class TaskEditorViewModel : ObservableObject
     {
         _attachmentApi = attachmentApi;
         _dispatcher = dispatcher;
+        ClearPlannedDateCommand = new RelayCommand(() => PlannedDate = null, () => HasPlannedDate);
     }
 
     /// <summary>把后台线程的界面操作切回 UI 线程执行。</summary>
@@ -78,10 +82,12 @@ internal sealed class TaskEditorViewModel : ObservableObject
     }
     public bool HasAttachmentStatus => !string.IsNullOrEmpty(AttachmentStatus);
     // 待添加附件同样是未保存内容：新建任务时只暂存于内存，关闭/切换前必须按未保存处理。
-    public bool IsDirty => Title != (_current?.Title ?? "") || Notes != (_current?.Notes ?? "") || PendingAttachments.Count > 0;
+    public bool IsDirty => Title != (_current?.Title ?? "") || Notes != (_current?.Notes ?? "") || PendingAttachments.Count > 0 || PlannedDate != _loadedPlannedDate;
     public bool HasTask => _current is not null;
     public bool IsArchived => _current?.IsArchived == true;
     public bool CanManageAttachments => !IsArchived && _attachmentApi is not null;
+    // 归档任务只能查看计划日期：DatePicker 与清除按钮一并禁用。
+    public bool CanEditPlannedDate => !IsArchived;
     public string AttachmentLimitLabel => TaskLocalization.Format(
         "Tasks.Attachments.Limit", "最多 {0} 个 · 单个 ≤ {1} MB",
         _constraints.AttachmentMaxPerTask, _constraints.AttachmentMaxFileMegabytes);
@@ -100,8 +106,34 @@ internal sealed class TaskEditorViewModel : ObservableObject
             "Tasks.Editor.Created",
             "创建于 {0}",
             _current.CreatedAtUtc.ToLocalTime().ToString("MM-dd HH:mm"));
-    public DateOnly? PlannedDate => _plannedDate;
+    public DateOnly? PlannedDate
+    {
+        get => _plannedDate;
+        set
+        {
+            if (_plannedDate == value) return;
+            _plannedDate = value;
+            OnPropertyChanged(nameof(PlannedDate));
+            OnPropertyChanged(nameof(HasPlannedDate));
+            OnPropertyChanged(nameof(PlannedDateLabel));
+            OnPropertyChanged(nameof(PlannedDatePicker));
+            OnPropertyChanged(nameof(PlannedDateDisplay));
+            OnPropertyChanged(nameof(IsDirty));
+            ClearPlannedDateCommand.NotifyCanExecuteChanged();
+        }
+    }
     public bool HasPlannedDate => _plannedDate is not null;
+    // WPF DatePicker 只有 DateTime?：取日期部分做转换，时间一律按当天零点丢弃。
+    public DateTime? PlannedDatePicker
+    {
+        get => _plannedDate is { } date ? date.ToDateTime(TimeOnly.MinValue) : null;
+        set => PlannedDate = value is { } picked ? DateOnly.FromDateTime(picked) : null;
+    }
+    // 供空日期提示与已有日期文本共用；编辑中的值而非基线，保存后才会成为新基线。
+    public string PlannedDateDisplay => _plannedDate is { } date
+        ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+        : TaskLocalization.Localize("Tasks.Editor.NoPlannedDate", "无日期");
+    public IRelayCommand ClearPlannedDateCommand { get; }
     public string PlannedDateLabel => _plannedDate is { } date
         ? TaskLocalization.Format("Tasks.Editor.PlannedDate", "计划日期：{0}", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
         : "";
@@ -147,6 +179,7 @@ internal sealed class TaskEditorViewModel : ObservableObject
             nameof(ToggleLabel),
             nameof(Metadata),
             nameof(PlannedDateLabel),
+            nameof(PlannedDateDisplay),
             nameof(TitleHelpText),
             nameof(NotesHelpText),
             nameof(AttachmentLimitLabel),
@@ -161,6 +194,7 @@ internal sealed class TaskEditorViewModel : ObservableObject
         _current = task;
         // 已有任务以服务端/本地记录为准；新建任务沿用调用方预填的日期。
         _plannedDate = task?.PlannedDateUtc ?? plannedDate;
+        _loadedPlannedDate = _plannedDate;
         Title = task?.Title ?? "";
         Notes = task?.Notes ?? "";
         TitleError = "";
@@ -178,11 +212,15 @@ internal sealed class TaskEditorViewModel : ObservableObject
             nameof(PlannedDate),
             nameof(HasPlannedDate),
             nameof(PlannedDateLabel),
+            nameof(PlannedDatePicker),
+            nameof(PlannedDateDisplay),
             nameof(IsDirty),
             nameof(IsArchived),
-            nameof(CanManageAttachments)
+            nameof(CanManageAttachments),
+            nameof(CanEditPlannedDate)
         })
             OnPropertyChanged(name);
+        ClearPlannedDateCommand.NotifyCanExecuteChanged();
         _ = LoadAttachmentsAsync();
     }
 
@@ -194,6 +232,7 @@ internal sealed class TaskEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(IsArchived));
         OnPropertyChanged(nameof(CanManageAttachments));
+        OnPropertyChanged(nameof(CanEditPlannedDate));
     }
 
     /// <summary>

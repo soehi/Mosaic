@@ -552,9 +552,9 @@ public sealed class ResponsiveLayoutTests
             var field = typeof(TasksView).GetField("_editorWindow", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var window = Assert.IsType<TaskEditorWindow>(field.GetValue(view));
             var editor = Assert.IsType<TaskEditorView>(window.FindName("Editor"));
-            var planned = Assert.IsType<TextBlock>(editor.FindName("PlannedDateText"));
-            Assert.Equal(Visibility.Visible, planned.Visibility);
-            Assert.Contains(target.ToString("yyyy-MM-dd"), planned.Text);
+            var planned = Assert.IsType<DatePicker>(editor.FindName("PlannedDatePicker"));
+            Assert.Equal(target.ToDateTime(TimeOnly.MinValue), planned.SelectedDate);
+            Assert.Equal(Visibility.Visible, Assert.IsType<Grid>(editor.FindName("PlannedDateRow")).Visibility);
 
             listToggle.Command.Execute(null);
             view.UpdateLayout();

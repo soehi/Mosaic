@@ -12,14 +12,20 @@ internal sealed class TaskCalendarViewModel : ObservableObject
 
     private readonly Action<TaskListItemViewModel> _selectTask;
     private readonly Action<DateOnly> _addTask;
+    private readonly Func<Guid, DateOnly?, Task<bool>> _moveTask;
     private IReadOnlyList<TaskListItemViewModel> _items = [];
     private DateOnly _currentMonth;
     private bool _showNoDate;
 
-    internal TaskCalendarViewModel(Action<TaskListItemViewModel> selectTask, Action<DateOnly> addTask, Func<DateOnly>? today = null)
+    internal TaskCalendarViewModel(
+        Action<TaskListItemViewModel> selectTask,
+        Action<DateOnly> addTask,
+        Func<Guid, DateOnly?, Task<bool>> moveTask,
+        Func<DateOnly>? today = null)
     {
         _selectTask = selectTask;
         _addTask = addTask;
+        _moveTask = moveTask;
         Today = (today ?? (() => DateOnly.FromDateTime(DateTime.Now)))();
         _currentMonth = FirstOfMonth(Today);
         PreviousMonthCommand = new RelayCommand(() => MoveMonth(-1));
@@ -34,6 +40,8 @@ internal sealed class TaskCalendarViewModel : ObservableObject
         {
             if (date is { } value) _addTask(value);
         });
+        // 拖放要等改期接口回包，命令本身异步；期间由 TasksViewModel 的 pending 集合防重入。
+        MoveTaskCommand = new AsyncRelayCommand<CalendarTaskMoveRequest>(MoveTaskAsync);
         Rebuild();
     }
 
@@ -57,6 +65,15 @@ internal sealed class TaskCalendarViewModel : ObservableObject
     public IRelayCommand ToggleNoDateCommand { get; }
     public IRelayCommand<TaskListItemViewModel?> SelectTaskCommand { get; }
     public IRelayCommand<DateOnly?> AddTaskCommand { get; }
+    public IAsyncRelayCommand<CalendarTaskMoveRequest> MoveTaskCommand { get; }
+
+    // 放置端只带任务 Id：行对象按 Id 从当前快照回查，过期快照不会把旧 Revision 写回接口。
+    internal Task<bool> MoveTaskAsync(CalendarTaskMoveRequest? request)
+    {
+        if (request is null) return Task.FromResult(false);
+        var item = _items.FirstOrDefault(entry => entry.Id == request.TaskId);
+        return item is null ? Task.FromResult(false) : _moveTask(request.TaskId, request.Date);
+    }
 
     internal void Refresh(IEnumerable<TaskListItemViewModel> items)
     {
@@ -128,3 +145,6 @@ internal sealed class TaskCalendarViewModel : ObservableObject
 
     private static DateOnly FirstOfMonth(DateOnly date) => new(date.Year, date.Month, 1);
 }
+
+// 拖放参数：目标日期为 null 表示拖进「无日期」区，等同于清除计划日期。
+internal sealed record CalendarTaskMoveRequest(Guid TaskId, DateOnly? Date);

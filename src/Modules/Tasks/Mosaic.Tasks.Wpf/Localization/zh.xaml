@@ -31,6 +31,10 @@
     <sys:String x:Key="Tasks.Calendar.Weekday.Fri">五</sys:String>
     <sys:String x:Key="Tasks.Calendar.Weekday.Sat">六</sys:String>
     <sys:String x:Key="Tasks.Editor.PlannedDate">计划日期：{0}</sys:String>
+    <sys:String x:Key="Tasks.Editor.PlannedDateLabel">计划日期</sys:String>
+    <sys:String x:Key="Tasks.Editor.NoPlannedDate">无日期</sys:String>
+    <sys:String x:Key="Tasks.Editor.ClearPlannedDate">清除日期</sys:String>
+    <sys:String x:Key="Tasks.Calendar.DragHint">拖动到日期格或「无日期」区改期</sys:String>
     <sys:String x:Key="Tasks.FilterAll">全部任务</sys:String>
     <sys:String x:Key="Tasks.FilterOpen">未完成</sys:String>
     <sys:String x:Key="Tasks.FilterCompleted">已完成</sys:String>

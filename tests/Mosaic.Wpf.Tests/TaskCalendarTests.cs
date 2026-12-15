@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Threading;
 using Mosaic.Contracts;
 using Mosaic.Presentation.Contracts;
@@ -148,6 +149,222 @@ public sealed class TaskCalendarTests
         Assert.False(update.PlannedDateSpecified);
     });
 
+    [Fact]
+    public Task Calendar_drag_move_reschedules_the_task_to_the_dropped_day() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var target = today.AddDays(1);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("待改期", null));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+        var id = api.Tasks[0].Id;
+
+        await model.Calendar.MoveTaskCommand.ExecuteAsync(new CalendarTaskMoveRequest(id, target));
+
+        var call = Assert.Single(api.PlannedDates);
+        Assert.Equal((id, (DateOnly?)target, 1L), call);
+        Assert.Contains("待改期", Assert.Single(model.Calendar.Days, day => day.Date == target).Tasks.Select(task => task.Title));
+        Assert.Equal(0, model.Calendar.NoDateCount);
+        Assert.Equal(target, model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
+    });
+
+    [Fact]
+    public Task Editor_changes_the_planned_date_through_the_set_planned_date_api() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var target = today.AddDays(1);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("改期任务", today));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+        var id = api.Tasks[0].Id;
+
+        await model.SelectCommand.ExecuteAsync(api.Tasks[0]);
+        model.Editor.PlannedDatePicker = target.ToDateTime(TimeOnly.MinValue);
+        Assert.Equal(target, model.Editor.PlannedDate);
+        Assert.True(model.Editor.IsDirty);
+        await model.SaveCommand.ExecuteAsync(null);
+
+        // 内容没改，不应再走 UpdateTaskRequest；日期单独提交且带原 Revision。
+        Assert.Empty(api.Updated);
+        Assert.Equal((id, (DateOnly?)target, 1L), Assert.Single(api.PlannedDates));
+        Assert.Equal(target, model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
+        Assert.False(model.IsEditorOpen);
+    });
+
+    [Fact]
+    public Task Editor_clears_the_planned_date() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("清除日期", today));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+        var id = api.Tasks[0].Id;
+
+        await model.SelectCommand.ExecuteAsync(api.Tasks[0]);
+        Assert.True(model.Editor.ClearPlannedDateCommand.CanExecute(null));
+        model.Editor.ClearPlannedDateCommand.Execute(null);
+        Assert.Null(model.Editor.PlannedDate);
+        Assert.False(model.Editor.ClearPlannedDateCommand.CanExecute(null));
+        await model.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal((id, (DateOnly?)null, 1L), Assert.Single(api.PlannedDates));
+        Assert.Null(model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
+        Assert.Equal(1, model.Calendar.NoDateCount);
+        Assert.False(model.IsEditorOpen);
+    });
+
+    [Fact]
+    public Task Drag_move_conflict_rolls_back_the_row_and_reloads_silently() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("冲突任务", today));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+        var id = api.Tasks[0].Id;
+        var listCalls = api.ListCalls;
+        api.PlannedDateResult = (_, _, _) =>
+            OperationResult<TaskItemDto>.Failure(new OperationError(ErrorCodes.Conflict, "任务已被其他窗口修改", MessageKey: "Tasks.Error.Conflict"));
+
+        var moved = await model.MoveTaskToDateAsync(id, today.AddDays(2));
+
+        Assert.False(moved);
+        Assert.Single(api.PlannedDates);
+        // 乐观值已回滚到原日期，未写进本地行。
+        Assert.Equal(today, model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
+        // Revision 冲突静默重取列表对账，不再刷新出成功提示。
+        Assert.True(api.ListCalls > listCalls);
+        Assert.NotEqual("", model.Error);
+    });
+
+    [Fact]
+    public Task Drag_move_is_optimistic_before_the_api_replies() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var target = today.AddDays(1);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("乐观改期", today));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+        var id = api.Tasks[0].Id;
+        var gate = new TaskCompletionSource<OperationResult<TaskItemDto>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        api.PlannedDateGate = gate;
+
+        var move = model.MoveTaskToDateAsync(id, target);
+
+        // 回包前：行与日历已按目标日期展示，页面不进入忙碌态、不弹遮罩。
+        Assert.Equal(target, model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
+        Assert.Contains("乐观改期", Assert.Single(model.Calendar.Days, day => day.Date == target).Tasks.Select(task => task.Title));
+        Assert.False(model.IsBusy);
+        var reply = api.Tasks[0] with { PlannedDateUtc = target, Revision = 2 };
+        api.Tasks[0] = reply;
+        gate.SetResult(OperationResult<TaskItemDto>.Success(reply));
+
+        Assert.True(await move);
+        Assert.Equal(2, model.Items.Single(item => item.Id == id).Revision);
+    });
+
+    [Fact]
+    public Task Drag_move_to_the_same_date_is_a_no_op() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("同日不动", today));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+
+        var moved = await model.MoveTaskToDateAsync(api.Tasks[0].Id, today);
+
+        Assert.True(moved);
+        Assert.Empty(api.PlannedDates);
+    });
+
+    [Fact]
+    public Task Dragging_onto_the_no_date_area_clears_the_planned_date() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("清空日期", today));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+        var id = api.Tasks[0].Id;
+
+        var moved = await model.MoveTaskToDateAsync(id, null);
+
+        Assert.True(moved);
+        Assert.Equal((id, (DateOnly?)null, 1L), Assert.Single(api.PlannedDates));
+        Assert.Null(model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
+        Assert.Equal(1, model.Calendar.NoDateCount);
+    });
+
+    [Fact]
+    public Task Drag_data_round_trips_the_task_id_and_rejects_other_formats()
+    {
+        var row = new TaskListItemViewModel(MakeTask("拖拽数据", null), "无标题");
+        var data = TaskCalendarDrag.CreateData(row);
+
+        Assert.True(TaskCalendarDrag.TryReadTaskId(data, out var taskId));
+        Assert.Equal(row.Id, taskId);
+        Assert.False(TaskCalendarDrag.TryReadTaskId(new DataObject(), out _));
+        var foreign = new DataObject();
+        foreign.SetData(TaskAttachmentDrag.InternalFormatName, Guid.NewGuid().ToString());
+        Assert.False(TaskCalendarDrag.TryReadTaskId(foreign, out _));
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task Editor_saves_content_before_the_date_with_the_returned_revision() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var target = today.AddDays(3);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("原标题", today));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+        var id = api.Tasks[0].Id;
+
+        await model.SelectCommand.ExecuteAsync(api.Tasks[0]);
+        model.Editor.Title = "改标题并改期";
+        model.Editor.PlannedDatePicker = target.ToDateTime(TimeOnly.MinValue);
+        await model.SaveCommand.ExecuteAsync(null);
+
+        // 内容更新先落库（Revision 1→2），日期提交带更新后的 Revision 2。
+        Assert.Equal(1, Assert.Single(api.Updated).ExpectedRevision);
+        Assert.Equal((id, (DateOnly?)target, 2L), Assert.Single(api.PlannedDates));
+        Assert.Equal(target, model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
+        Assert.False(model.IsEditorOpen);
+    });
+
+    [Fact]
+    public Task Editor_date_conflict_keeps_the_dialog_open_and_reconciles_silently() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var target = today.AddDays(2);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("冲突编辑", today));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+        var listCalls = api.ListCalls;
+
+        await model.SelectCommand.ExecuteAsync(api.Tasks[0]);
+        model.Editor.Title = "改过标题";
+        model.Editor.PlannedDatePicker = target.ToDateTime(TimeOnly.MinValue);
+        api.PlannedDateResult = (_, _, _) =>
+            OperationResult<TaskItemDto>.Failure(new OperationError(ErrorCodes.Conflict, "任务已被其他窗口修改", MessageKey: "Tasks.Error.Conflict"));
+        await model.SaveCommand.ExecuteAsync(null);
+
+        // 日期失败不清掉已落库的内容，弹窗保留并按服务端日期回填基线。
+        Assert.True(model.IsEditorOpen);
+        Assert.Equal("改过标题", Assert.Single(api.Updated).Title.Trim());
+        Assert.Equal(today, model.Editor.PlannedDate);
+        Assert.Equal("改过标题", model.Editor.Title);
+        Assert.NotEqual("", model.Error);
+        Assert.True(api.ListCalls > listCalls);
+    });
+
     private static TaskItemDto MakeTask(string title, DateOnly? plannedDate)
     {
         var now = DateTimeOffset.UtcNow;
@@ -175,6 +392,11 @@ public sealed class TaskCalendarTests
         internal List<TaskItemDto> Tasks { get; } = [];
         internal List<CreateTaskRequest> Created { get; } = [];
         internal List<UpdateTaskRequest> Updated { get; } = [];
+        internal List<(Guid Id, DateOnly? Date, long Revision)> PlannedDates { get; } = [];
+        internal Func<Guid, DateOnly?, long, OperationResult<TaskItemDto>>? PlannedDateResult { get; set; }
+        // 非空时改期请求挂起到测试显式放行，用于检查回包前的乐观状态。
+        internal TaskCompletionSource<OperationResult<TaskItemDto>>? PlannedDateGate { get; set; }
+        internal int ListCalls { get; private set; }
 
         public Task<OperationResult<TaskItemDto>> CreateAsync(CreateTaskRequest request, CancellationToken cancellationToken = default)
         {
@@ -191,8 +413,11 @@ public sealed class TaskCalendarTests
         public Task<OperationResult<TaskItemDto>> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<TaskItemDto>.Success(Tasks.Single(task => task.Id == id)));
 
-        public Task<OperationResult<IReadOnlyList<TaskItemDto>>> ListAsync(TaskQuery query, CancellationToken cancellationToken = default) =>
-            Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success(Tasks.ToArray()));
+        public Task<OperationResult<IReadOnlyList<TaskItemDto>>> ListAsync(TaskQuery query, CancellationToken cancellationToken = default)
+        {
+            ListCalls++;
+            return Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success(Tasks.ToArray()));
+        }
 
         public Task<OperationResult<TaskItemDto>> UpdateAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default)
         {
@@ -208,6 +433,17 @@ public sealed class TaskCalendarTests
         {
             var index = Tasks.FindIndex(task => task.Id == request.Id);
             var updated = Tasks[index] with { IsCompleted = request.IsCompleted, Revision = request.ExpectedRevision + 1 };
+            Tasks[index] = updated;
+            return Task.FromResult(OperationResult<TaskItemDto>.Success(updated));
+        }
+
+        public Task<OperationResult<TaskItemDto>> SetPlannedDateAsync(Guid id, DateOnly? plannedDateUtc, long expectedRevision, CancellationToken cancellationToken = default)
+        {
+            PlannedDates.Add((id, plannedDateUtc, expectedRevision));
+            if (PlannedDateGate is { } gate) return gate.Task;
+            if (PlannedDateResult is { } handler) return Task.FromResult(handler(id, plannedDateUtc, expectedRevision));
+            var index = Tasks.FindIndex(task => task.Id == id);
+            var updated = Tasks[index] with { PlannedDateUtc = plannedDateUtc, Revision = expectedRevision + 1 };
             Tasks[index] = updated;
             return Task.FromResult(OperationResult<TaskItemDto>.Success(updated));
         }

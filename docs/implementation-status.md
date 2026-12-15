@@ -1,5 +1,42 @@
 # Mosaic：实施与验证记录
 
+## 任务拖拽改期与弹窗日期编辑（N61，2026-12-15）
+
+### 根因位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskCalendarViewModel.cs:13-38`（改动前）：构造只接收 `selectTask`/`addTask` 回调，日历没有把任务从一个日期格改到另一个日期的入口，拖放无处落地。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskCalendarView.xaml` / `.xaml.cs`（改动前）：格与无日期区没有 `AllowDrop` 与放置处理，任务按钮只有点击打开编辑器，无法发起拖拽。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs:17-20,78-81,103-107,156-182`（改动前）：`_plannedDate` 只由 `Load` 写入且 `PlannedDate` 无 setter，`IsDirty` 只比较标题/备注/待添加附件，弹窗只能只读展示日期，改期/清除既不生效也不触发未保存守卫。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:610-630`（改动前）：`SaveAsync` 只调用 `UpdateAsync` 或 `CreateAsync`，编辑场景没有任何调用 `SetPlannedDateAsync` 的路径；新建虽携带日期，编辑改期不会落库。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskCalendarDrag.cs`（新增，`TaskCalendarDrag`）：页面内拖放格式 `Mosaic.Tasks.CalendarTaskId`（只带任务 Id）、`CreateData`/`TryReadTaskId`/`Run`（`DragDropEffects.Move`），与附件拖拽格式互不识别。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskCalendarViewModel.cs:15-44,68-75,150`：构造新增 `Func<Guid, DateOnly?, Task<bool>> moveTask`；`MoveTaskCommand`（`AsyncRelayCommand<CalendarTaskMoveRequest>`）按 Id 在 `_items` 快照中回查行后转交回调；`CalendarTaskMoveRequest(TaskId, Date?)`，`Date == null` 表示清日期。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskCalendarView.xaml:121-124,178-184,242-247,280-286`：日期格 Border 与无日期区 `AllowDrop` + `DragOver`/`Drop`，格上 `Tag="{Binding Date}"`；格内与无日期区的任务按钮挂 `PreviewMouseLeftButtonDown/Move/Up` 发起拖拽并抑制拖拽后的 Click；`AutomationProperties.HelpText` 使用拖拽提示文案。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskCalendarView.xaml.cs:15-100`：超过 `SystemParameters.MinimumHorizontal/VerticalDragDistance` 才 `DoDragDrop`；只接受 `TaskCalendarDrag` 格式，拖拽结束的抬键置 `Handled`，不打开编辑弹窗；放置调 `Calendar.MoveTaskCommand`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:54,95,610-704,783-833,1083`：新增 `_pendingPlannedDate` 防重入集合；`MoveTaskToDateAsync(Guid)`/`MoveTaskToDateAsync(TaskListItemViewModel, DateOnly?)` 乐观改行 → `SetPlannedDateAsync(id, date, Revision)` → 成功以回包校准、失败回滚并提示、`CONFLICT` 时 `LoadAsync(silent: true)` 静默对账，全程不置 `IsBusy`；`SaveContentAsync` 拆分内容与日期：新建一次 `CreateAsync`（含 `PlannedDateUtc`），编辑仅在内容变化时 `UpdateAsync`，日期变化再以新 Revision 调 `SetPlannedDateAsync`，日期步骤失败先 `Editor.Load(saved)` 回填基线，冲突静默重取。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs:21-24,40,85,90,111-136,182,197,215-223,235`：`PlannedDate` 改为可写并通知 `HasPlannedDate`/`PlannedDateLabel`/`IsDirty`；新增基线 `_loadedPlannedDate`、`PlannedDatePicker`（`DateTime?` 转换）、`PlannedDateDisplay`、`ClearPlannedDateCommand`（`HasPlannedDate` 时可用）、`CanEditPlannedDate`（归档只读）；`Load` 记录基线并通知全部日期相关属性。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml:189-256`：只读日期文本替换为 `PlannedDateRow`：计划日期标签 + 原生 `DatePicker`（`SelectedDate` 双向绑定，`IsEnabled` 绑 `CanEditPlannedDate`）+ 「清除日期」按钮（无日期时隐藏）+ 空日期提示；按钮样式沿用 `QuietButtonKey`，日期控件套用主题画刷。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml:34-37`、`en.xaml:34-37`：`Tasks.Editor.PlannedDateLabel`、`Tasks.Editor.NoPlannedDate`、`Tasks.Editor.ClearPlannedDate`、`Tasks.Calendar.DragHint`。
+- `tests/Mosaic.Wpf.Tests/TaskCalendarTests.cs:151-330`：新增 10 个用例（日历拖拽改期、乐观回包前状态、同日期 no-op、拖进无日期区清日期、拖拽数据格式往返、弹窗改期只走 `SetPlannedDateAsync`、内容先于日期且带新 Revision、弹窗清日期、日期步骤冲突保留弹窗并回填基线、拖拽冲突回滚并静默重取）；测试假 API 记录 `PlannedDates`，支持 `PlannedDateResult`/`PlannedDateGate` 注入与 `ListCalls` 计数。
+- `tests/Mosaic.Wpf.Tests/ResponsiveLayoutTests.cs:554-557`：预填日期断言从只读 `PlannedDateText` 改为 `PlannedDatePicker.SelectedDate`。
+
+### 验收
+
+- `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1`：退出码 0，0 警告 / 0 错误。
+- `Mosaic.Wpf.Tests.exe -noColor`（Release）：退出码 0，306/306 通过。
+- 单类运行 `-class Mosaic.Wpf.Tests.TaskCalendarTests`：17/17 通过；`ResponsiveLayoutTests` 单类运行受既有 `TaskCalendarView.xaml:14` `StaticResource` 主题依赖影响（先于主题字典注入加载时失败），整套运行时通过，非本节点引入。
+
+### 旧数据与迁移
+
+- 无迁移：日期列与 008 迁移在 N58 已交付；本节点只调用既有 `SetPlannedDateAsync`，未改 `ITasksApi`、同步协议、服务端与 Android。旧任务无日期照常显示为「无日期」，拖放前行为不变。
+- 编辑器新增日期脏状态：仅在选择/清除日期后 `IsDirty` 才为真，关闭/切换按既有未保存三键确认处理；保存时内容未变不会额外推进 Revision。
+
+### 回滚
+
+- 回滚本节点提交即可；新增文件 `TaskCalendarDrag.cs` 可整体删除，其余文件恢复 N60 版本。无数据库结构或配置变更。
+
 ## 任务页内列表与日历切换（N60，2026-12-15）
 
 ### 根因位置
