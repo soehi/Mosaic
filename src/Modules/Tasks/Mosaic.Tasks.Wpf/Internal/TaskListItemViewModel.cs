@@ -29,6 +29,7 @@ internal sealed class TaskListItemViewModel : INotifyPropertyChanged
         IsCompleted ? "Tasks.FilterCompleted" : "Tasks.FilterOpen",
         IsCompleted ? "已完成" : "未完成");
     public string AttachmentLabel => TaskLocalization.AttachmentCountLabel(_item.AttachmentCount);
+    public string CalendarAutomationId => $"CalendarTask_{Id:D}";
     public string AccessibilityLabel => TaskLocalization.Format(
         "Tasks.List.Accessibility",
         "{0}，{1}，{2}",

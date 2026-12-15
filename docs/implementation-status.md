@@ -1,5 +1,49 @@
 # Mosaic：实施与验证记录
 
+## 任务页内列表与日历切换（N60，2026-12-15）
+
+### 根因位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:40-57`（改动前）：页头只有标题与 `NewTaskButton`，任务页没有视图切换；`UpdatePaneVisibility`（`TasksView.xaml.cs:295-314`，改动前）只处理多选与自适应，`TaskListPane` 永远占据列表区，计划日期无法按日查看。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:359-369,577-625`（改动前）：`NewAsync` 打开空编辑器、`SaveAsync` 新建只发送 `CreateTaskRequest(Title, Notes)`，没有携带计划日期的通道，日历格「+」无法预填日期。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs:150-175`（改动前）：`Load` 只接收任务与附件保留标志，弹窗没有计划日期字段可展示。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskRequests.cs:40-43`：`CreateTaskRequest` 新增 init 属性 `PlannedDateUtc`（位置构造参数不变，旧调用点零影响）。
+- `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskService.cs:39`：`TaskService.CreateAsync` 写入 `PlannedDateUtc = request.PlannedDateUtc`；`CreateOnceAsync` 与同步协议不变。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskCalendarViewModel.cs`（新增，`TaskCalendarViewModel`）：42 格（周日→周六）、今日高亮、翻月/今天、无日期分组与开关、最多 3 条 +N、`SelectTaskCommand`/`AddTaskCommand`；可注入 today。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/CalendarDayViewModel.cs`（新增，`CalendarDayViewModel`）：日期、本月/今日、任务快照、溢出计数与自动化标识。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskCalendarView.xaml(.cs)`（新增，`TaskCalendarView`）：月历网格、翻月/今天/无日期工具栏、格内「+」与任务按钮、无日期区；无第三方日历控件。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:47,93-95,120-133,379-395,610,687,736,1096-1115,1306`：`IsCalendarView`/`IsListView`/`SelectListViewCommand`/`SelectCalendarViewCommand`/`Calendar`；`NewOnDateAsync` 预填日期；新建请求携带 `Editor.PlannedDate`；`ApplyItems`、完成切换、清空列表与语言切换后刷新日历。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs:103-107,163,178-180`：`PlannedDate`/`HasPlannedDate`/`PlannedDateLabel`，`Load` 取 `task?.PlannedDateUtc ?? plannedDate`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskListItemViewModel.cs:41`：`CalendarAutomationId`（`CalendarTask_{Id}`）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:19-45,69-113,457-460`：页头「列表/日历」切换（AutomationId `ViewToggleList`/`ViewToggleCalendar`，选中态强调色底）；`CalendarPane` 绑定 `IsCalendarView` 与列表同格互斥。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs:270-273,297-300,322-323`：页头动作组随宽/窄屏重排；`TaskListPane` 在日历视图下隐藏，窄屏多选仍整页让位。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml:188-196`：备注框后新增只读计划日期（AutomationId `EditorPlannedDate`）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml:16-33`、`en.xaml:16-33`：视图/日历/星期/无日期/计划日期文案。
+- `tests/Mosaic.Tasks.Core.Tests/RepositoryContractTests.cs`（新增）：`CreateTask_with_planned_date_round_trips`。
+- `tests/Mosaic.Wpf.Tests/TaskCalendarTests.cs`（新增，7 个用例）：42 格与今日、按日分组与无日期、溢出 +N、翻月/今天、格内新建预填并保存日期、普通新建无日期、编辑不改写日期。
+- `tests/Mosaic.Wpf.Tests/ResponsiveLayoutTests.cs:490-600`：宽/窄屏切换可达、列表/日历互斥、弹窗只读日期、无第三方日历包引用。
+- `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs:235-240`：发布产物中切到日历可见月历标题后切回列表。
+
+### 验收
+
+- `dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1`：退出码 0，0 警告 / 0 错误。
+- `dotnet test tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release --no-build`：退出码 0，296/296 通过。
+- `dotnet build tests/Mosaic.Tasks.Core.Tests/Mosaic.Tasks.Core.Tests.csproj -c Release -m:1`：退出码 0，0 警告 / 0 错误。
+- `dotnet test tests/Mosaic.Tasks.Core.Tests/Mosaic.Tasks.Core.Tests.csproj -c Release --no-build`：退出码 0，41/41 通过。
+- `powershell -NoProfile -ExecutionPolicy Bypass -File build/publish.ps1`：退出码 0，Release content verified: 0.19.37。
+- `dotnet test tests/Mosaic.Desktop.SmokeTests/Mosaic.Desktop.SmokeTests.csproj -c Release --no-build --filter "FullyQualifiedName~Published_application_crud_reopen_and_single_instance"`：退出码 0，1/1 通过；结束后 `tasklist` 无 Mosaic 残留。
+
+### 旧数据与迁移
+
+- 无新迁移：计划日期列与 008 迁移已在 N58 交付。`CreateTaskRequest.PlannedDateUtc` 是 init 属性，默认 `null`，旧调用点创建的任务保持无日期；同步协议、服务端与 Android 未改动。
+
+### 回滚
+
+- 回滚本节点提交即可；无数据库结构变更需要回退。新增文件可整体删除，其余文件恢复 N59 版本。
+
 ## 新建与编辑任务独立弹窗（N59，2026-12-15）
 
 ### 根因位置

@@ -1,0 +1,281 @@
+<UserControl x:Class="Mosaic.Tasks.Wpf.Views.TaskCalendarView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:theme="clr-namespace:Mosaic.Presentation.Wpf;assembly=Mosaic.Presentation.Wpf"
+             Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"
+             FontSize="14"
+             ClipToBounds="True"
+             UseLayoutRounding="True"
+             SnapsToDevicePixels="True"
+             AutomationProperties.AutomationId="TaskCalendar">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+        <Style x:Key="CalendarNoDateStyle" TargetType="Button"
+               BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Calendar.ShowNoDate}" Value="True">
+                    <Setter Property="Background"
+                            Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonBackgroundBrushKey}}"/>
+                    <Setter Property="Foreground"
+                            Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonTextBrushKey}}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 月历工具栏：翻月、回到今天与「无日期」开关。 -->
+        <Grid Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="CalendarPreviousButton"
+                    Grid.Column="0"
+                    Content="‹"
+                    Padding="10,0"
+                    MinWidth="34"
+                    MinHeight="{Binding TaskButtonMinHeight}"
+                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                    Command="{Binding Calendar.PreviousMonthCommand}"
+                    AutomationProperties.Name="{DynamicResource Tasks.Calendar.PreviousMonth}"
+                    AutomationProperties.AutomationId="CalendarPreviousMonth"/>
+            <Button x:Name="CalendarNextButton"
+                    Grid.Column="1"
+                    Content="›"
+                    Padding="10,0"
+                    MinWidth="34"
+                    MinHeight="{Binding TaskButtonMinHeight}"
+                    Margin="4,0,0,0"
+                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                    Command="{Binding Calendar.NextMonthCommand}"
+                    AutomationProperties.Name="{DynamicResource Tasks.Calendar.NextMonth}"
+                    AutomationProperties.AutomationId="CalendarNextMonth"/>
+            <TextBlock x:Name="CalendarMonthTitle"
+                       Grid.Column="2"
+                       Margin="12,0,0,0"
+                       VerticalAlignment="Center"
+                       FontSize="16"
+                       FontWeight="SemiBold"
+                       Text="{Binding Calendar.MonthTitle}"
+                       AutomationProperties.AutomationId="CalendarMonthTitle"/>
+            <Button x:Name="CalendarTodayButton"
+                    Grid.Column="3"
+                    Content="{DynamicResource Tasks.Calendar.Today}"
+                    Padding="10,0"
+                    MinHeight="{Binding TaskButtonMinHeight}"
+                    Margin="12,0,0,0"
+                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                    Command="{Binding Calendar.TodayCommand}"
+                    AutomationProperties.AutomationId="CalendarToday"/>
+            <Button x:Name="CalendarNoDate"
+                          Grid.Column="5"
+                          Content="{Binding Calendar.NoDateLabel}"
+                          Padding="10,0"
+                          MinHeight="{Binding TaskButtonMinHeight}"
+                          Style="{StaticResource CalendarNoDateStyle}"
+                          Command="{Binding Calendar.ToggleNoDateCommand}"
+                          AutomationProperties.AutomationId="CalendarNoDate"/>
+        </Grid>
+
+        <!-- 周日→周六固定 7 列。 -->
+        <UniformGrid Grid.Row="1" Columns="7" Margin="0,0,0,4">
+            <TextBlock Text="{DynamicResource Tasks.Calendar.Weekday.Sun}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+            <TextBlock Text="{DynamicResource Tasks.Calendar.Weekday.Mon}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+            <TextBlock Text="{DynamicResource Tasks.Calendar.Weekday.Tue}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+            <TextBlock Text="{DynamicResource Tasks.Calendar.Weekday.Wed}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+            <TextBlock Text="{DynamicResource Tasks.Calendar.Weekday.Thu}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+            <TextBlock Text="{DynamicResource Tasks.Calendar.Weekday.Fri}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+            <TextBlock Text="{DynamicResource Tasks.Calendar.Weekday.Sat}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+        </UniformGrid>
+
+        <ItemsControl x:Name="CalendarDays"
+                      Grid.Row="2"
+                      ItemsSource="{Binding Calendar.Days}"
+                      AutomationProperties.AutomationId="CalendarGrid">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <UniformGrid Columns="7" Rows="6"/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Margin="2"
+                            Padding="4"
+                            CornerRadius="6"
+                            BorderThickness="1"
+                            ClipToBounds="True"
+                            Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
+                            BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
+                            AutomationProperties.AutomationId="{Binding DayAutomationId}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsCurrentMonth}" Value="False">
+                                        <Setter Property="Opacity" Value="0.5"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsToday}" Value="True">
+                                        <Setter Property="BorderThickness" Value="2"/>
+                                        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentBrushKey}}"/>
+                                        <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Day}"
+                                           VerticalAlignment="Center"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"/>
+                                <Button Grid.Column="1"
+                                        Content="+"
+                                        Width="20"
+                                        Height="20"
+                                        Padding="0"
+                                        FontSize="12"
+                                        Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                        Command="{Binding DataContext.Calendar.AddTaskCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                        CommandParameter="{Binding Date}"
+                                        AutomationProperties.Name="{Binding AddLabel}"
+                                        AutomationProperties.AutomationId="{Binding AddAutomationId}"/>
+                            </Grid>
+                            <ItemsControl Grid.Row="1"
+                                          Margin="0,2,0,0"
+                                          ItemsSource="{Binding VisibleTasks}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Margin="0,1,0,0"
+                                                Padding="4,0"
+                                                MinHeight="20"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Left"
+                                                Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                                Command="{Binding DataContext.Calendar.SelectTaskCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                                CommandParameter="{Binding}"
+                                                AutomationProperties.AutomationId="{Binding CalendarAutomationId}">
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="12"
+                                                       TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                                                                <Setter Property="TextDecorations" Value="Strikethrough"/>
+                                                                <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Grid.Row="2"
+                                       Text="{Binding OverflowLabel}"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                                       Visibility="{Binding HasOverflow, Converter={StaticResource BoolVisibility}}"/>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- 本月没有任何带日期的任务时的空状态；不拦截格内点击。 -->
+        <TextBlock Grid.Row="2"
+                   Text="{DynamicResource Tasks.Calendar.None}"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   FontSize="12"
+                   IsHitTestVisible="False"
+                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Calendar.MonthTaskCount}" Value="0">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+
+        <!-- 无日期任务区：默认收起，由工具栏开关展开。 -->
+        <Border x:Name="CalendarNoDateArea"
+                Grid.Row="3"
+                Margin="0,8,0,0"
+                Padding="10"
+                CornerRadius="8"
+                BorderThickness="1"
+                Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
+                BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
+                Visibility="{Binding Calendar.ShowNoDate, Converter={StaticResource BoolVisibility}}"
+                AutomationProperties.AutomationId="CalendarNoDateArea">
+            <StackPanel>
+                <TextBlock Text="{Binding Calendar.NoDateLabel}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                <TextBlock Text="{DynamicResource Tasks.Calendar.None}"
+                           Margin="0,4,0,0"
+                           FontSize="12"
+                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Calendar.NoDateCount}" Value="0">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
+                    <ItemsControl ItemsSource="{Binding Calendar.NoDateTasks}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Margin="0,0,8,4"
+                                        Padding="8,2"
+                                        Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                        Command="{Binding DataContext.Calendar.SelectTaskCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
+                                        CommandParameter="{Binding}"
+                                        AutomationProperties.AutomationId="{Binding CalendarAutomationId}">
+                                    <TextBlock Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

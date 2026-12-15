@@ -43,6 +43,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private bool _conflict;
     private TaskItemDto? _archivedVersion;
     private bool _showCharacterCount = true;
+    // 任务页内的列表/日历切换只影响本页布局，不进入侧栏导航。
+    private bool _calendarView;
     private bool _confirmDelete = true;
     private bool _confirmUnsaved = true;
     private bool _autoSwitchToAllOnHidden = true;
@@ -88,6 +90,9 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         _settings = settings;
         _settingsTarget = settingsTarget;
         Editor = new(attachments, dispatcher);
+        Calendar = new(item => _ = SelectFromListAsync(item), date => _ = NewOnDateAsync(date));
+        SelectListViewCommand = new RelayCommand(() => IsCalendarView = false);
+        SelectCalendarViewCommand = new RelayCommand(() => IsCalendarView = true);
         LoadCommand = new AsyncRelayCommand(() => LoadAsync(), AsyncRelayCommandOptions.AllowConcurrentExecutions);
         NewCommand = new AsyncRelayCommand(NewAsync, () => !IsBusy && !_archivedOnly);
         SelectCommand = new AsyncRelayCommand<TaskItemDto>(SelectFromCommandAsync, _ => !IsBusy);
@@ -111,6 +116,21 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     public ObservableCollection<TaskListItemViewModel> Items { get; } = [];
     public ObservableCollection<TaskListItemViewModel> SelectedTasks { get; } = [];
     public TaskEditorViewModel Editor { get; }
+    public TaskCalendarViewModel Calendar { get; }
+    public IRelayCommand SelectListViewCommand { get; }
+    public IRelayCommand SelectCalendarViewCommand { get; }
+    public bool IsCalendarView
+    {
+        get => _calendarView;
+        private set
+        {
+            if (!SetProperty(ref _calendarView, value)) return;
+            OnPropertyChanged(nameof(IsListView));
+        }
+    }
+    public bool IsListView => !_calendarView;
+    // 多选批量操作占满列表页时不需要视图切换；归档页也没有新建/日历入口。
+    public bool ShowViewToggle => !_archivedOnly && !HasMultiSelection;
     public IAsyncRelayCommand LoadCommand { get; }
     public IAsyncRelayCommand NewCommand { get; }
     public IAsyncRelayCommand<TaskItemDto> SelectCommand { get; }
@@ -356,12 +376,14 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         }
     }
 
-    private async Task NewAsync()
+    private Task NewAsync() => NewOnDateAsync(null);
+
+    private async Task NewOnDateAsync(DateOnly? plannedDate)
     {
         if (_archivedOnly) return;
         if (!await CanLeaveAsync()) return;
         if (FilterIndex != 0) SetFilter(0, load: false);
-        Editor.Load(null);
+        Editor.Load(null, plannedDate: plannedDate);
         SetSelectedItem(null);
         IsEditorOpen = true;
         ClearFeedback();
@@ -585,7 +607,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         {
             var result = Editor.Current is { } current
                 ? await _api.UpdateAsync(new(current.Id, Editor.Title, Editor.Notes, current.Revision), _lifetime.Token)
-                : await _api.CreateAsync(new(Editor.Title, Editor.Notes), _lifetime.Token);
+                : await _api.CreateAsync(new(Editor.Title, Editor.Notes) { PlannedDateUtc = Editor.PlannedDate }, _lifetime.Token);
             if (!result.IsSuccess)
             {
                 if (!Editor.SetFieldError(result.Error!)) ShowError(result.Error!);
@@ -662,10 +684,10 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         }
         finally
         {
+            Calendar.Refresh(Items);
             ExitBusy();
         }
     }
-
     // 任务清单行内完成切换：直接提交该行的 SetCompletedAsync（携带行 Revision），
     // 不经过选中/详情流程。点击即翻转、不进入忙碌态；成功以回包校准行并本地处理可见性，
     // 失败回滚；Revision 冲突时静默重取对账。
@@ -710,6 +732,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         finally
         {
             _pendingCompletion.Remove(item.Id);
+            // 行内完成切换可能改变了当前筛选/日历归属，两种视图都按最新行快照重建。
+            Calendar.Refresh(Items);
             NotifyCommands();
         }
     }
@@ -1069,9 +1093,11 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             {
                 Items.Clear();
                 foreach (var item in desired) Items.Add(item);
+                Calendar.Refresh(Items);
                 return;
             }
         }
+        Calendar.Refresh(Items);
     }
 
     private int IndexOf(TaskListItemViewModel item)
@@ -1086,6 +1112,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         Items.Clear();
         SetSelectedItem(null);
         ClearMultiSelection();
+        Calendar.Refresh(Items);
     }
 
     private void SetSelectedItem(TaskListItemViewModel? item) =>
@@ -1130,6 +1157,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private void NotifySelectionState()
     {
         OnPropertyChanged(nameof(HasMultiSelection));
+        OnPropertyChanged(nameof(ShowViewToggle));
         OnPropertyChanged(nameof(SelectionSummary));
         OnPropertyChanged(nameof(SelectionArchiveLabel));
         OnPropertyChanged(nameof(SelectionDeleteLabel));
@@ -1275,6 +1303,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         OnPropertyChanged(nameof(ConnectionRetryLabel));
         Editor.RefreshLocalizedText();
         RebuildListTitles();
+        Calendar.RefreshLocalizedText();
         NotifyListState();
     }
 

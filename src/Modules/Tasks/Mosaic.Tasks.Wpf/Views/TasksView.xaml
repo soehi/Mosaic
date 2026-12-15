@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:theme="clr-namespace:Mosaic.Presentation.Wpf;assembly=Mosaic.Presentation.Wpf"
+             xmlns:views="clr-namespace:Mosaic.Tasks.Wpf.Views"
              Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"
              FontSize="14"
              Background="{DynamicResource {x:Static theme:MosaicTheme.CanvasBrushKey}}"
@@ -14,6 +15,29 @@
                 <ResourceDictionary Source="/Mosaic.Tasks.Wpf;component/Themes/TaskRowIcons.xaml"/>
             </ResourceDictionary.MergedDictionaries>
             <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+            <!-- 视图切换的选中态：当前视图使用强调色底，另一侧保持安静按钮样式。 -->
+            <Style x:Key="ViewToggleListStyle" TargetType="Button"
+                   BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsListView}" Value="True">
+                        <Setter Property="Background"
+                                Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonBackgroundBrushKey}}"/>
+                        <Setter Property="Foreground"
+                                Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonTextBrushKey}}"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="ViewToggleCalendarStyle" TargetType="Button"
+                   BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsCalendarView}" Value="True">
+                        <Setter Property="Background"
+                                Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonBackgroundBrushKey}}"/>
+                        <Setter Property="Foreground"
+                                Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonTextBrushKey}}"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -42,18 +66,46 @@
                 <TextBlock Text="{Binding ListTitle}"
                            Style="{DynamicResource {x:Static theme:MosaicTheme.HeaderTextKey}}"/>
             </StackPanel>
-            <Button x:Name="NewTaskButton"
-                    MinWidth="{Binding TaskButtonMinWidth}"
-                    MinHeight="{Binding TaskButtonMinHeight}"
-                    Grid.Column="1"
-                    Content="{DynamicResource Tasks.NewTask}"
-                    Command="{Binding NewCommand}"
-                    Style="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonKey}}"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Center"
-                    Margin="24,0,0,0"
-                    Visibility="{Binding ShowNewTask, Converter={StaticResource BoolVisibility}}"
-                    AutomationProperties.AutomationId="NewTask"/>
+            <StackPanel x:Name="HeaderActions"
+                        Grid.Column="1"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="24,0,0,0">
+                <!-- 列表/日历切换只在任务页内生效，不进入侧栏导航；窄屏多选时隐藏。 -->
+                <StackPanel x:Name="ViewToggle"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="0,0,16,0"
+                            Visibility="{Binding ShowViewToggle, Converter={StaticResource BoolVisibility}}">
+                    <Button x:Name="ListViewButton"
+                            Content="{DynamicResource Tasks.View.List}"
+                            Command="{Binding SelectListViewCommand}"
+                            Style="{StaticResource ViewToggleListStyle}"
+                            MinHeight="{Binding TaskButtonMinHeight}"
+                            Padding="10,0"
+                            AutomationProperties.AutomationId="ViewToggleList"/>
+                    <Button x:Name="CalendarViewButton"
+                            Content="{DynamicResource Tasks.View.Calendar}"
+                            Command="{Binding SelectCalendarViewCommand}"
+                            Style="{StaticResource ViewToggleCalendarStyle}"
+                            MinHeight="{Binding TaskButtonMinHeight}"
+                            Padding="10,0"
+                            Margin="8,0,0,0"
+                            AutomationProperties.AutomationId="ViewToggleCalendar"/>
+                </StackPanel>
+                <Button x:Name="NewTaskButton"
+                        MinWidth="{Binding TaskButtonMinWidth}"
+                        MinHeight="{Binding TaskButtonMinHeight}"
+                        Content="{DynamicResource Tasks.NewTask}"
+                        Command="{Binding NewCommand}"
+                        Style="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonKey}}"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="0"
+                        Visibility="{Binding ShowNewTask, Converter={StaticResource BoolVisibility}}"
+                        AutomationProperties.AutomationId="NewTask"/>
+            </StackPanel>
         </Grid>
 
         <Border x:Name="ConnectionBanner"
@@ -400,6 +452,11 @@
                     </Border>
                 </Grid>
             </Grid>
+
+            <!-- 月历视图：与列表占用同一格，由页头切换控件互斥显示。 -->
+            <views:TaskCalendarView x:Name="CalendarPane"
+                                    MinWidth="0"
+                                    Visibility="{Binding IsCalendarView, Converter={StaticResource BoolVisibility}}"/>
 
             <!-- 多选操作面板：Ctrl 切换多选后显示。宽屏占用右侧列，窄屏替换整个页面；
                  新建/编辑已改为独立弹窗（TaskEditorWindow），不再占用页内列。 -->

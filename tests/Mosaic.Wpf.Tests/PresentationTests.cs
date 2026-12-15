@@ -50,7 +50,7 @@ public sealed class PresentationTests
         // Get 替身按 id 回查最近一次 List 结果：与真实服务行为一致，避免与 Query 各回一份。
         internal TaskItemDto Item = new(Guid.NewGuid(), "Existing", "", false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 1);
         private IReadOnlyList<TaskItemDto>? _lastList;
-        public Task<OperationResult<TaskItemDto>> CreateAsync(CreateTaskRequest request, CancellationToken cancellationToken = default) { Creates++; return Creator?.Invoke(request) ?? Task.FromResult(SaveError is null ? OperationResult<TaskItemDto>.Success(Item with { Title = request.Title, Notes = request.Notes }) : OperationResult<TaskItemDto>.Failure(SaveError)); }
+        public Task<OperationResult<TaskItemDto>> CreateAsync(CreateTaskRequest request, CancellationToken cancellationToken = default) { Creates++; return Creator?.Invoke(request) ?? Task.FromResult(SaveError is null ? OperationResult<TaskItemDto>.Success(Item with { Title = request.Title, Notes = request.Notes, PlannedDateUtc = request.PlannedDateUtc }) : OperationResult<TaskItemDto>.Failure(SaveError)); }
         public Task<OperationResult<TaskItemDto>> GetAsync(Guid id, CancellationToken cancellationToken = default)
         {
             Gets++;

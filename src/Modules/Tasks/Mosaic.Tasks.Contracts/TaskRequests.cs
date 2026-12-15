@@ -34,7 +34,11 @@ public sealed record TaskQuery(TaskFilter Filter = TaskFilter.All, TaskSortOrder
 public sealed record TaskCountsDto(int Total, int Open);
 public sealed record TaskConstraintsDto(int TitleMaxCharacters, int NotesMaxCharacters, bool TitleRequired, bool DefaultCompleted, long RevisionStart,
     int AttachmentMaxFileMegabytes, int AttachmentMaxPerTask);
-public sealed record CreateTaskRequest(string Title, string Notes, bool IsCompleted = false);
+public sealed record CreateTaskRequest(string Title, string Notes, bool IsCompleted = false)
+{
+    /// <summary>新建任务时写入的本地计划日期；null 表示无日期。</summary>
+    public DateOnly? PlannedDateUtc { get; init; }
+}
 public sealed record UpdateTaskRequest(Guid Id, string Title, string Notes, long ExpectedRevision)
 {
     /// <summary>本次更新要写入的本地计划日期；仅在 <see cref="PlannedDateSpecified"/> 为 true 时生效，避免普通编辑清掉日期。</summary>

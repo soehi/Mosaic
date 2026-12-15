@@ -76,6 +76,8 @@ public partial class TasksView : UserControl
             UpdatePaneVisibility();
             SyncListBoxSelection();
         }
+        else if (e.PropertyName == nameof(TasksViewModel.IsCalendarView))
+            UpdatePaneVisibility();
         else if (e.PropertyName == nameof(TasksViewModel.SelectedItem))
             SyncListBoxSelection();
         else if (e.PropertyName == nameof(TasksViewModel.ShowListMessage))
@@ -265,10 +267,10 @@ public partial class TasksView : UserControl
         HeaderTextColumn.Width = new GridLength(1, GridUnitType.Star);
         HeaderActionColumn.Width = GridLength.Auto;
         HeaderActionRow.Height = new GridLength(0);
-        Grid.SetColumn(NewTaskButton, 1);
-        Grid.SetRow(NewTaskButton, 0);
-        NewTaskButton.HorizontalAlignment = HorizontalAlignment.Right;
-        NewTaskButton.Margin = new Thickness(24, 0, 0, 0);
+        Grid.SetColumn(HeaderActions, 1);
+        Grid.SetRow(HeaderActions, 0);
+        HeaderActions.HorizontalAlignment = HorizontalAlignment.Right;
+        HeaderActions.Margin = new Thickness(24, 0, 0, 0);
 
         TaskListColumn.Width = new GridLength(1, GridUnitType.Star);
         TaskListColumn.MinWidth = _model?.ListMinColumnWidth ?? 300;
@@ -292,10 +294,10 @@ public partial class TasksView : UserControl
         HeaderTextColumn.Width = new GridLength(1, GridUnitType.Star);
         HeaderActionColumn.Width = new GridLength(0);
         HeaderActionRow.Height = GridLength.Auto;
-        Grid.SetColumn(NewTaskButton, 0);
-        Grid.SetRow(NewTaskButton, 1);
-        NewTaskButton.HorizontalAlignment = HorizontalAlignment.Left;
-        NewTaskButton.Margin = new Thickness(0, 16, 0, 0);
+        Grid.SetColumn(HeaderActions, 0);
+        Grid.SetRow(HeaderActions, 1);
+        HeaderActions.HorizontalAlignment = HorizontalAlignment.Left;
+        HeaderActions.Margin = new Thickness(0, 16, 0, 0);
 
         TaskListColumn.Width = new GridLength(1, GridUnitType.Star);
         TaskListColumn.MinWidth = 0;
@@ -316,7 +318,9 @@ public partial class TasksView : UserControl
         // 编辑/新建已改为独立弹窗：列表在宽窄两种布局下都不再被编辑器列挤占。
         // 窄屏多选仍沿用整页替换（列表与页头让位给多选面板），宽屏多选在右侧列显示。
         var multiSelectPaneOpen = compact && multiSelectActive;
-        TaskListPane.Visibility = multiSelectPaneOpen ? Visibility.Collapsed : Visibility.Visible;
+        // 列表与月历互斥；窄屏多选时整页让位给多选面板（列表行高归零，月历随行一起隐藏）。
+        var calendarView = _model?.IsCalendarView == true;
+        TaskListPane.Visibility = multiSelectPaneOpen || calendarView ? Visibility.Collapsed : Visibility.Visible;
         MultiSelectPane.Visibility = multiSelectActive ? Visibility.Visible : Visibility.Collapsed;
         HeaderPanel.Visibility = multiSelectPaneOpen ? Visibility.Collapsed : Visibility.Visible;
         HeaderContentGapRow.Height = multiSelectPaneOpen ? new GridLength(0) : new GridLength(16);

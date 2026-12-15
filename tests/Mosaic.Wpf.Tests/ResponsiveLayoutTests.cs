@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Xml.Linq;
 using CommunityToolkit.Mvvm.Input;
 using Mosaic.Contracts;
 using Mosaic.Presentation.Contracts;
@@ -507,6 +508,109 @@ public sealed class ResponsiveLayoutTests
         await shell.DisposeAsync();
     });
 
+    [Fact]
+    public Task View_toggle_switches_list_and_calendar_and_prefills_the_editor_date() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api();
+        var page = await CreateTaskPage(api, new Dialogs());
+        var view = page.View;
+        var host = new Window
+        {
+            Content = view,
+            Width = 1220,
+            Height = 780,
+            Left = -4000,
+            Top = -4000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        host.Resources.MergedDictionaries.Add(LoadTheme());
+        host.Show();
+        try
+        {
+            await page.Controller.InitializeAsync();
+            var model = (TasksViewModel)view.DataContext!;
+            var list = Assert.IsType<Grid>(view.FindName("TaskListPane"));
+            var calendar = Assert.IsAssignableFrom<FrameworkElement>(view.FindName("CalendarPane"));
+            var listToggle = Assert.IsType<Button>(view.FindName("ListViewButton"));
+            var calendarToggle = Assert.IsType<Button>(view.FindName("CalendarViewButton"));
+            Assert.Equal(Visibility.Visible, listToggle.Visibility);
+            Assert.Equal(Visibility.Visible, list.Visibility);
+            Assert.Equal(Visibility.Collapsed, calendar!.Visibility);
+
+            calendarToggle.Command.Execute(null);
+            view.UpdateLayout();
+            await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.Equal(Visibility.Collapsed, list.Visibility);
+            Assert.Equal(Visibility.Visible, calendar.Visibility);
+
+            var target = new DateOnly(DateTime.Now.Year, DateTime.Now.Month, 1);
+            model.Calendar.AddTaskCommand.Execute(target);
+            await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            var field = typeof(TasksView).GetField("_editorWindow", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var window = Assert.IsType<TaskEditorWindow>(field.GetValue(view));
+            var editor = Assert.IsType<TaskEditorView>(window.FindName("Editor"));
+            var planned = Assert.IsType<TextBlock>(editor.FindName("PlannedDateText"));
+            Assert.Equal(Visibility.Visible, planned.Visibility);
+            Assert.Contains(target.ToString("yyyy-MM-dd"), planned.Text);
+
+            listToggle.Command.Execute(null);
+            view.UpdateLayout();
+            Assert.Equal(Visibility.Visible, list.Visibility);
+            Assert.Equal(Visibility.Collapsed, calendar.Visibility);
+
+            await Get<IAsyncRelayCommand>(model, "BackToListCommand").ExecuteAsync(null);
+            await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
+        }
+        finally
+        {
+            await page.Controller.DisposeAsync();
+            host.Close();
+        }
+    });
+
+    [Fact]
+    public Task Compact_tasks_page_keeps_view_toggle_and_calendar_reachable() => Sta.Run(async () =>
+    {
+        var api = new Api();
+        var page = await CreateTaskPage(api, new Dialogs());
+        var view = page.View;
+        view.Resources.MergedDictionaries.Add(LoadTheme());
+        await page.Controller.InitializeAsync();
+        Arrange(view, 760, 620);
+
+        var calendarToggle = Assert.IsType<Button>(view.FindName("CalendarViewButton"));
+        var listToggle = Assert.IsType<Button>(view.FindName("ListViewButton"));
+        Assert.Equal(Visibility.Visible, calendarToggle.Visibility);
+        Assert.True(calendarToggle.ActualWidth > 0);
+        Assert.True(listToggle.ActualWidth > 0);
+
+        calendarToggle.Command.Execute(null);
+        view.UpdateLayout();
+        Assert.Equal(Visibility.Visible, Assert.IsAssignableFrom<FrameworkElement>(view.FindName("CalendarPane")).Visibility);
+
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
+    public void Tasks_wpf_project_references_no_third_party_calendar_package()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Mosaic.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        var project = Path.Combine(directory!.FullName, "src", "Modules", "Tasks", "Mosaic.Tasks.Wpf", "Mosaic.Tasks.Wpf.csproj");
+        Assert.True(File.Exists(project), project);
+        var packages = XDocument.Load(project).Descendants("PackageReference")
+            .Select(element => (string?)element.Attribute("Include"))
+            .Where(name => name is not null)
+            .ToArray();
+        Assert.All(packages, name => Assert.DoesNotContain("calendar", name!, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static void Arrange(FrameworkElement element, double width, double height)
     {
         var size = new Size(width, height);
@@ -602,7 +706,7 @@ public sealed class ResponsiveLayoutTests
         public int Updates { get; private set; }
 
         public Task<OperationResult<TaskItemDto>> CreateAsync(CreateTaskRequest request, CancellationToken cancellationToken = default) =>
-            Task.FromResult(OperationResult<TaskItemDto>.Success(Item with { Title = request.Title, Notes = request.Notes }));
+            Task.FromResult(OperationResult<TaskItemDto>.Success(Item with { Title = request.Title, Notes = request.Notes, PlannedDateUtc = request.PlannedDateUtc }));
 
         public Task<OperationResult<TaskItemDto>> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<TaskItemDto>.Success(Item));

@@ -233,6 +233,10 @@ public sealed partial class DesktopTests
         try
         {
             process = Start(root);
+            // N60：任务页内可在列表与月历之间切换；先确认月历可达，再切回列表继续 CRUD。
+            Click(await Control(process, "ViewToggleCalendar"));
+            await Control(process, "CalendarMonthTitle");
+            Click(await Control(process, "ViewToggleList"));
             // N59：编辑器改为独立弹窗，启动后不再有常驻 TaskTitle，先点「新建任务」再操作。
             Click(await Control(process, "NewTask"));
             var title = await EditorControl(process, "TaskTitle"); Text(title, "中文烟雾任务 😀");

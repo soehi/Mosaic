@@ -36,7 +36,7 @@ internal sealed class TaskService(
         var constraints = rules.Current;
         var complete = request.IsCompleted || constraints.DefaultCompleted;
         var task = new TaskItemDto(ids.NewId(), request.Title.Trim(), request.Notes, complete, now, now, constraints.RevisionStart)
-        { CompletedAtUtc = complete ? now : null };
+        { CompletedAtUtc = complete ? now : null, PlannedDateUtc = request.PlannedDateUtc };
         var saved = await repository.InsertAsync(task, ct).ConfigureAwait(false);
         if(saved.IsSuccess) changed(new(task.Id,task.Revision,TaskChangeKind.Created));
         return saved.IsSuccess ? OperationResult<TaskItemDto>.Success(task) : OperationResult<TaskItemDto>.Failure(saved.Error!);

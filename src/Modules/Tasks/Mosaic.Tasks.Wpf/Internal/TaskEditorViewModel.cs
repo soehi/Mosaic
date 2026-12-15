@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -16,6 +17,8 @@ internal sealed class TaskEditorViewModel : ObservableObject
     private string _titleError = "";
     private string _notesError = "";
     private TaskItemDto? _current;
+    // 弹窗只读展示计划日期：已有任务取 DTO 的值，新建时取格内「+」预填的日期。
+    private DateOnly? _plannedDate;
     private TaskConstraintsDto _constraints = new(
         TaskConstraints.TitleMaxCharacters,
         TaskConstraints.NotesMaxCharacters,
@@ -97,6 +100,11 @@ internal sealed class TaskEditorViewModel : ObservableObject
             "Tasks.Editor.Created",
             "创建于 {0}",
             _current.CreatedAtUtc.ToLocalTime().ToString("MM-dd HH:mm"));
+    public DateOnly? PlannedDate => _plannedDate;
+    public bool HasPlannedDate => _plannedDate is not null;
+    public string PlannedDateLabel => _plannedDate is { } date
+        ? TaskLocalization.Format("Tasks.Editor.PlannedDate", "计划日期：{0}", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+        : "";
     public string TitleHelpText => TaskLocalization.Format(
         "Tasks.Editor.Limit",
         "{0} · 最多 {1:N0} 个字符",
@@ -138,6 +146,7 @@ internal sealed class TaskEditorViewModel : ObservableObject
             nameof(StateLabel),
             nameof(ToggleLabel),
             nameof(Metadata),
+            nameof(PlannedDateLabel),
             nameof(TitleHelpText),
             nameof(NotesHelpText),
             nameof(AttachmentLimitLabel),
@@ -147,9 +156,11 @@ internal sealed class TaskEditorViewModel : ObservableObject
         if (_validationErrors) Validate();
     }
 
-    internal void Load(TaskItemDto? task, bool preservePendingAttachments = false)
+    internal void Load(TaskItemDto? task, bool preservePendingAttachments = false, DateOnly? plannedDate = null)
     {
         _current = task;
+        // 已有任务以服务端/本地记录为准；新建任务沿用调用方预填的日期。
+        _plannedDate = task?.PlannedDateUtc ?? plannedDate;
         Title = task?.Title ?? "";
         Notes = task?.Notes ?? "";
         TitleError = "";
@@ -164,6 +175,9 @@ internal sealed class TaskEditorViewModel : ObservableObject
             nameof(StateLabel),
             nameof(ToggleLabel),
             nameof(Metadata),
+            nameof(PlannedDate),
+            nameof(HasPlannedDate),
+            nameof(PlannedDateLabel),
             nameof(IsDirty),
             nameof(IsArchived),
             nameof(CanManageAttachments)

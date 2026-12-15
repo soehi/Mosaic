@@ -185,6 +185,15 @@
                         </TextBlock>
                     </Grid>
 
+                    <!-- 计划日期只读展示：日历格「+」新建时预填该格日期，编辑已有任务沿用其日期；改期入口归 N61。 -->
+                    <TextBlock x:Name="PlannedDateText"
+                               Text="{Binding Editor.PlannedDateLabel}"
+                               Margin="0,8,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                               Visibility="{Binding Editor.HasPlannedDate, Converter={StaticResource BoolVisibility}}"
+                               AutomationProperties.AutomationId="EditorPlannedDate"/>
+
                     <!-- 附件区块：新建（草稿）与编辑已有任务都可用 -->
                     <StackPanel Margin="0,16,0,0"
                                 Visibility="{Binding Editor.CanManageAttachments, Converter={StaticResource BoolVisibility}}">
