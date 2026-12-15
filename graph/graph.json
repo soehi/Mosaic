@@ -3258,7 +3258,7 @@
       "id": "N63",
       "title": "保存提示被后台刷新清空",
       "type": "task",
-      "status": "doing",
+      "status": "done",
       "goal": "修复保存成功浮层在编辑弹窗关闭后被同步变更刷新清空的问题，恢复 N62 全量 Smoke",
       "contract": "1. 编辑弹窗关闭后，后台同步变更触发的 Editor.Load 不得清空列表保存/操作浮层消息；2. 编辑器打开时用户修改 Title/Notes/PlannedDate 仍立即清除旧反馈；3. 新增回归测试：保存成功后关闭会话，再调用 Editor.Load(task) 不消失 ShowListMessage；4. N62 全量 Smoke 恢复 0 失败。",
       "files": [
@@ -3270,8 +3270,8 @@
         "N61"
       ],
       "accept": "dotnet build tests/Mosaic.Wpf.Tests/Mosaic.Wpf.Tests.csproj -c Release -m:1 与 Mosaic.Wpf.Tests.exe -noColor 退出 0；build/publish.ps1 后 dotnet tests/Mosaic.Desktop.SmokeTests/bin/Release/net10.0-windows/Mosaic.Desktop.SmokeTests.dll 退出 0。",
-      "commit": "",
-      "note": "规划代理任命执行·N63（sonnet）",
+      "commit": "7a523e2",
+      "note": "验收通过：commit 7a523e2",
       "parent": "N61"
     }
   ]
