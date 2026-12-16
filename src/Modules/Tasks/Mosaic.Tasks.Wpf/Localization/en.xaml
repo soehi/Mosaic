@@ -20,7 +20,6 @@
     <sys:String x:Key="Tasks.Calendar.NextMonth">Next month</sys:String>
     <sys:String x:Key="Tasks.Calendar.Today">Today</sys:String>
     <sys:String x:Key="Tasks.Calendar.NoDate">No date ({0})</sys:String>
-    <sys:String x:Key="Tasks.Calendar.None">No tasks without a date</sys:String>
     <sys:String x:Key="Tasks.Calendar.AddOnDate">Add a task on {0}</sys:String>
     <sys:String x:Key="Tasks.Calendar.More">+{0}</sys:String>
     <sys:String x:Key="Tasks.Calendar.Weekday.Sun">Sun</sys:String>

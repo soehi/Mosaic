@@ -50,6 +50,8 @@ internal sealed class TaskCalendarViewModel : ObservableObject
     public IReadOnlyList<CalendarDayViewModel> Days { get; private set; } = [];
     public IReadOnlyList<TaskListItemViewModel> NoDateTasks { get; private set; } = [];
     public int NoDateCount => NoDateTasks.Count;
+    // 没有无日期任务时日历页不显示「无日期」开关与区域，避免出现空的占位文案。
+    public bool HasNoDateTasks => NoDateCount > 0;
     public int MonthTaskCount { get; private set; }
     public string MonthTitle => TaskLocalization.Format("Tasks.Calendar.MonthTitle", "{0}年{1}月", _currentMonth.Year, _currentMonth.Month);
     public string NoDateLabel => TaskLocalization.Format("Tasks.Calendar.NoDate", "无日期 ({0})", NoDateCount);
@@ -135,9 +137,11 @@ internal sealed class TaskCalendarViewModel : ObservableObject
         Days = days;
         NoDateTasks = noDate;
         MonthTaskCount = byDate.Where(pair => pair.Key.Year == _currentMonth.Year && pair.Key.Month == _currentMonth.Month).Sum(pair => pair.Value.Count);
+        if (noDate.Count == 0 && _showNoDate) ShowNoDate = false;
         OnPropertyChanged(nameof(Days));
         OnPropertyChanged(nameof(NoDateTasks));
         OnPropertyChanged(nameof(NoDateCount));
+        OnPropertyChanged(nameof(HasNoDateTasks));
         OnPropertyChanged(nameof(NoDateLabel));
         OnPropertyChanged(nameof(MonthTaskCount));
         OnPropertyChanged(nameof(MonthTitle));

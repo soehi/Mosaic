@@ -107,13 +107,21 @@
 
         <Style x:Key="CalendarNoDateStyle" TargetType="Button"
                BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+            <Setter Property="Visibility" Value="Collapsed"/>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding Calendar.ShowNoDate}" Value="True">
+                <DataTrigger Binding="{Binding Calendar.HasNoDateTasks}" Value="True">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Calendar.ShowNoDate}" Value="True"/>
+                        <Condition Binding="{Binding Calendar.HasNoDateTasks}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
                     <Setter Property="Background"
                             Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonBackgroundBrushKey}}"/>
                     <Setter Property="Foreground"
                             Value="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonTextBrushKey}}"/>
-                </DataTrigger>
+                </MultiDataTrigger>
             </Style.Triggers>
         </Style>
     </UserControl.Resources>
@@ -319,27 +327,7 @@
             </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- 本月没有任何带日期的任务时的空状态；不拦截格内点击。 -->
-        <TextBlock Grid.Row="2"
-                   Text="{DynamicResource Tasks.Calendar.None}"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   FontSize="12"
-                   IsHitTestVisible="False"
-                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
-            <TextBlock.Style>
-                <Style TargetType="TextBlock">
-                    <Setter Property="Visibility" Value="Collapsed"/>
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding Calendar.MonthTaskCount}" Value="0">
-                            <Setter Property="Visibility" Value="Visible"/>
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </TextBlock.Style>
-        </TextBlock>
-
-        <!-- 无日期任务区：默认收起，由工具栏开关展开。 -->
+        <!-- 无日期任务区：仅存在无日期任务时显示，默认收起，由工具栏开关展开。 -->
         <Border x:Name="CalendarNoDateArea"
                 Grid.Row="3"
                 Margin="0,8,0,0"
@@ -348,31 +336,29 @@
                 BorderThickness="1"
                 Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                 BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-                Visibility="{Binding Calendar.ShowNoDate, Converter={StaticResource BoolVisibility}}"
                 AllowDrop="True"
                 DragOver="OnNoDateDragOver"
                 Drop="OnNoDateDrop"
                 AutomationProperties.AutomationId="CalendarNoDateArea">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding Calendar.ShowNoDate}" Value="True"/>
+                                <Condition Binding="{Binding Calendar.HasNoDateTasks}" Value="True"/>
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
             <StackPanel>
                 <TextBlock Text="{Binding Calendar.NoDateLabel}"
                            FontSize="12"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-                <TextBlock Text="{DynamicResource Tasks.Calendar.None}"
-                           Margin="0,4,0,0"
-                           FontSize="12"
-                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Calendar.NoDateCount}" Value="0">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
                 <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
                     <ItemsControl ItemsSource="{Binding Calendar.NoDateTasks}">
                         <ItemsControl.ItemsPanel>

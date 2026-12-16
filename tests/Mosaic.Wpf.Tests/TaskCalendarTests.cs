@@ -58,6 +58,34 @@ public sealed class TaskCalendarTests
 
         calendar.ShowNoDate = true;
         Assert.True(calendar.ShowNoDate);
+        Assert.True(calendar.HasNoDateTasks);
+    });
+
+    [Fact]
+    public Task Calendar_hides_the_no_date_area_when_no_undated_tasks_exist() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var api = new Api();
+        api.Tasks.Add(MakeTask("有日期任务", today));
+        await using (var onlyDated = Model(api))
+        {
+            await onlyDated.InitializeAsync();
+            Assert.Equal(0, onlyDated.Calendar.NoDateCount);
+            Assert.False(onlyDated.Calendar.HasNoDateTasks);
+        }
+
+        api.Tasks.Add(MakeTask("无日期任务", null));
+        await using var model = Model(api);
+        await model.InitializeAsync();
+        var calendar = model.Calendar;
+        Assert.True(calendar.HasNoDateTasks);
+        calendar.ShowNoDate = true;
+        var id = api.Tasks.Single(task => task.PlannedDateUtc is null).Id;
+        await model.MoveTaskToDateAsync(id, today.AddDays(1));
+
+        // 无日期任务改期后，展开状态同步复位，区域与开关一并隐藏。
+        Assert.False(calendar.HasNoDateTasks);
+        Assert.False(calendar.ShowNoDate);
     });
 
     [Fact]

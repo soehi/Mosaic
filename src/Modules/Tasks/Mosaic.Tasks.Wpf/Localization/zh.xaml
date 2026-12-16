@@ -20,7 +20,6 @@
     <sys:String x:Key="Tasks.Calendar.NextMonth">下一月</sys:String>
     <sys:String x:Key="Tasks.Calendar.Today">今天</sys:String>
     <sys:String x:Key="Tasks.Calendar.NoDate">无日期 ({0})</sys:String>
-    <sys:String x:Key="Tasks.Calendar.None">暂无无日期任务</sys:String>
     <sys:String x:Key="Tasks.Calendar.AddOnDate">在 {0} 新建任务</sys:String>
     <sys:String x:Key="Tasks.Calendar.More">+{0}</sys:String>
     <sys:String x:Key="Tasks.Calendar.Weekday.Sun">日</sys:String>
