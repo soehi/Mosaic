@@ -1397,8 +1397,9 @@ public sealed class PresentationTests
                 var state = Assert.Single(FindVisualChildren<Button>(row), button => button.Name == "CompletionBadge");
                 // 主列表每行始终显示完成框：34×34 命中区内的 20×20 方框；未完成为主题表面色空方框，已完成为强调色实心方块 + 对勾。
                 Assert.Equal(Visibility.Visible, state.Visibility);
-                Assert.Equal(34d, state.ActualWidth, 1);
-                Assert.Equal(34d, state.ActualHeight, 1);
+                // 34 DIP 命中区在 125% 等系统缩放下经像素取整会落在 33.6 DIP，按半个逻辑像素容差断言。
+                Assert.InRange(state.ActualWidth, 33.5, 34.5);
+                Assert.InRange(state.ActualHeight, 33.5, 34.5);
                 var box = Assert.Single(FindVisualChildren<Border>(state), border => border.Name == "Box");
                 var mark = Assert.Single(FindVisualChildren<System.Windows.Shapes.Path>(state), path => path.Name == "CompletionMark");
                 Assert.Equal(20d, box.ActualWidth, 1);

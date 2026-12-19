@@ -181,8 +181,14 @@ public sealed class ReleaseSummaryTests
         var result = ReleaseSummaryComposer.Compose(manifest.Value, ["mosaic-0.12.2"]);
         Assert.True(result.IsSuccess, result.Error?.Message);
         var latest = manifest.Value.Releases[^1];
-        Assert.Contains("[0.13.0]", result.Value.Notes);
-        Assert.Contains($"[{latest.Version}]", result.Value.Notes);
+        var notes = result.Value.Notes;
+        Assert.True(notes.EnumerateRunes().Count() <= TaskConstraints.NotesMaxCharacters);
+        // 发布历史超过默认备注上限后，最旧版本会被裁剪并用“更早版本”说明覆盖；0.13.0 必须逐条公告或被该说明覆盖。
+        var coveredByTrimNotice = notes.Contains("更早版本（0.13.0 至 ", StringComparison.Ordinal) ||
+            notes.Contains("更早版本 0.13.0 ", StringComparison.Ordinal);
+        Assert.True(coveredByTrimNotice || notes.Contains("[0.13.0]", StringComparison.Ordinal),
+            "0.13.0 既未逐条公告，也未被裁剪范围说明覆盖。");
+        Assert.Contains($"[{latest.Version}]", notes);
         Assert.Equal(latest.ReleaseId, result.Value.ReleaseId);
         Assert.Empty(ReleaseSummaryComposer.Compose(manifest.Value, [latest.ReleaseId]).Value.Notes);
     }

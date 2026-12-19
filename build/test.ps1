@@ -8,7 +8,7 @@ try {
         if ($LASTEXITCODE) { throw 'Build failed.' }
     }
     # The executable xUnit runner also works in restricted hosts without MTP named pipes.
-    foreach ($project in Get-ChildItem tests -Directory | Where-Object Name -Like 'Mosaic.*') {
+    foreach ($project in Get-ChildItem tests -Directory | Where-Object { $_.Name -like 'Mosaic.*' -and (Test-Path (Join-Path $_.FullName "$($_.Name).csproj")) }) {
         if ($SkipDesktop -and $project.Name -eq 'Mosaic.Desktop.SmokeTests') { continue }
         # Derive the target framework from the project so a new net10.0-windows suite is not skipped.
         $framework = if (Select-String -Path (Join-Path $project.FullName "$($project.Name).csproj") -Pattern '<TargetFramework>net10.0-windows</TargetFramework>' -Quiet) { 'net10.0-windows' } else { 'net10.0' }

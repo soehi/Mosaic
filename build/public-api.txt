@@ -255,6 +255,7 @@ Mosaic.Tasks.Contracts.TaskAttachmentTransferMode
 Mosaic.Tasks.Contracts.TaskChange
 Mosaic.Tasks.Contracts.TaskChangeKind
 Mosaic.Tasks.Contracts.TasksConnectionFailureReason
+Mosaic.Tasks.Contracts.TasksConnectionFailureWindow
 Mosaic.Tasks.Contracts.TasksConnectionStatus
 Mosaic.Tasks.Contracts.TasksConnectionStatusMapper
 Mosaic.Tasks.Contracts.TaskConstraints
@@ -283,5 +284,6 @@ Mosaic.Tasks.Persistence.Contracts.ITaskTransferRepository
 Mosaic.Tasks.Sqlite.TasksSqliteModule
 Mosaic.Tasks.Wpf.TasksUiDependencies
 Mosaic.Tasks.Wpf.TasksUiModule
+Mosaic.Tasks.Wpf.Views.TaskCalendarView
 Mosaic.Tasks.Wpf.Views.TaskEditorView
 Mosaic.Tasks.Wpf.Views.TasksView

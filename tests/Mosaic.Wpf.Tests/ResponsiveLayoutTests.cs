@@ -325,29 +325,32 @@ public sealed class ResponsiveLayoutTests
                 handle.RaiseEvent(new DragCompletedEventArgs(change, 0, cancel) { RoutedEvent = Thumb.DragCompletedEvent });
                 shell.UpdateLayout();
             }
+            // 拖拽起始宽度取自实际布局宽度，系统缩放下的像素取整可能带来半个逻辑像素内的偏差。
+            void AssertSidebarWidth(double expected) =>
+                Assert.InRange(column.Width.Value, expected - 0.5, expected + 0.5);
             AssertInside();
             Drag(70);
-            Assert.Equal(260, column.Width.Value);
+            AssertSidebarWidth(260);
             AssertInside();
             Drag(-1000);
-            Assert.Equal(160, column.Width.Value);
+            AssertSidebarWidth(160);
             AssertInside();
             Drag(1000);
-            Assert.Equal(320, column.Width.Value);
+            AssertSidebarWidth(320);
             AssertInside();
             Drag(-80, cancel: true);
-            Assert.Equal(320, column.Width.Value);
+            AssertSidebarWidth(320);
             ResizeShell(shell, 1100, 720);
             Assert.True(shell.IsSidebarCompact);
             AssertInside();
             Drag(150);
             Assert.False(shell.IsSidebarCompact);
-            Assert.Equal(214, column.Width.Value);
+            AssertSidebarWidth(214);
             AssertInside();
             ResizeShell(shell, 1179, 720);
             Assert.True(shell.IsSidebarCompact);
             ResizeShell(shell, 1220, 780);
-            Assert.Equal(214, column.Width.Value);
+            AssertSidebarWidth(214);
             AssertInside();
         }
         finally

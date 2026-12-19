@@ -1,5 +1,36 @@
 # Mosaic：实施与验证记录
 
+## 全量回归修复：公开 API 清单、发布简要、DPI 断言与测试入口（2026-12-20）
+
+### 根因位置
+
+- 公开 API 契约：`421f23d` 新增公开类型 `Mosaic.Tasks.Wpf.Views.TaskCalendarView`（`src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskCalendarView.xaml.cs:9`），`dd3bc10` 新增公开类型 `Mosaic.Tasks.Contracts.TasksConnectionFailureWindow`（`src/Modules/Tasks/Mosaic.Tasks.Contracts/TasksConnectionStatus.cs:50`），但未同步登记 `build/public-api.txt`，触发 `tests/Mosaic.Architecture.Tests/BoundaryTests.cs:86` 的 `Exported_types_match_reviewable_api_inventory` 失败（Extra：两个公开类型）。
+- 发布简要回归：`tests/Mosaic.ReleaseSummary.Tests/ReleaseSummaryTests.cs` 原第 184 行固定要求随包清单在 `mosaic-0.12.2` 之后逐条出现 `[0.13.0]`；但 `ReleaseSummaryComposer` 按既有契约在备注累计超过 `TaskConstraints.NotesMaxCharacters`（20,000 字符）时裁剪最旧版本并改用“更早版本（0.13.0 至 x.y.z）”说明。0.19.40 的发布历史已超过该阈值，断言误报。
+- WPF 布局断言：`tests/Mosaic.Wpf.Tests/PresentationTests.cs:1400-1401` 与 `tests/Mosaic.Wpf.Tests/ResponsiveLayoutTests.cs:330-352` 按整数 DIP 精确断言布局宽度；125% 系统缩放下 `src/Mosaic.Shell.Wpf/ShellWindow.xaml:16` 的 `UseLayoutRounding="True"` 将 34 DIP 取整为 42 px（实际 33.6 DIP），侧栏拖拽起始宽度取 `SidebarColumn.ActualWidth`（190.4 DIP）再加 70 得到 260.4 DIP，造成 4 条环境相关失败（Light/Dark/HighContrast 任务行与侧栏拖拽）。
+- 测试入口：`build/test.ps1` 原第 11 行只按目录名筛选 `tests/Mosaic.*`；`b803d3a` 回滚桌面内存链路后本机遗留了仅含 `bin/obj` 的 `tests/Mosaic.Desktop.MemoryBaseline`，脚本据此读取不存在的 `.csproj` 并中止，后续测试套件被跳过。
+
+### 改动位置
+
+- `build/public-api.txt:258` 新增 `Mosaic.Tasks.Contracts.TasksConnectionFailureWindow`；`:287` 新增 `Mosaic.Tasks.Wpf.Views.TaskCalendarView`。
+- `tests/Mosaic.ReleaseSummary.Tests/ReleaseSummaryTests.cs:184-191`：校验备注字符上限，并断言 0.13.0 要么逐条公告、要么被“更早版本（0.13.0 至 …）/更早版本 0.13.0”裁剪说明覆盖，同时保留最新版本公告断言。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs:1400-1402`：完成按钮命中区改为 33.5–34.5 DIP 容差；`tests/Mosaic.Wpf.Tests/ResponsiveLayoutTests.cs:328-353`：新增 `AssertSidebarWidth(expected)`（±0.5 DIP）替换 6 处拖拽宽度精确断言。
+- `build/test.ps1:11`：枚举测试项目时要求对应 `$name.csproj` 存在；本机删除已回滚项目的未跟踪 `tests/Mosaic.Desktop.MemoryBaseline` 目录。
+- 无生产源码、数据库、配置或模块装配改动，无用户可见行为变化，不需要发布说明或数据迁移。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：0 警告、0 错误。
+- 修复前全量 `build/test.ps1 -Configuration Release -NoBuild`：Architecture 1 败（公开 API 清单缺项）、ReleaseSummary 1 败（`[0.13.0]` 未找到）、Wpf 4 败（125% DPI 取整）；其余套件通过。
+- 修复后 `build/test.ps1 -Configuration Release -NoBuild`：16 个套件 831 项全部通过（Architecture 5、Auth.Core 44、Auth.Http 51、Desktop.Smoke 68、DesktopPresence.Core 20、FloatingWindows 12、Kernel 7、Maintenance 16、ReleaseSummary 22、Settings.Core 25、Settings.Sqlite 10、Storage.Sqlite 60、Sync.Core 119、Tasks.Contract 22、Tasks.Core 41、Wpf 309）。
+
+### 分支与工作树清理
+
+- `main` 快进至 `fix/review-rework-1208` 的提交（含 0.19.40 与本次修复），并推送 `origin`、`gitea`。
+- 删除 95 条本地已合并或已被后续实现替代的分支（`graph/N30` 已由 `b077436`、`graph/N33-rebase` 已由 `2fcbcd3` 合入，其余为 0.3.x/0.19.5 旧候选或 402/532 个提交前的遗留分支）及 9 个陈旧 worktree。
+- 保留 GitHub 仍开启的 PR #2（`claude/mobile-m25-widget`）与草稿 PR #3（`pr/android-0.3.17`）对应本地/远端分支和 `D:/Code/Mosaic-android-pr` worktree。
+- 删除远端已合并/过期分支：`origin` 与 `gitea` 的 `fix/peek-detach-0.18.8`、`release/0.19.27`、`release/0.19.28`、`fix/review-rework-1208`，以及 `gitea/feat/archived-navigation`。
+- `.claude/worktrees/agent-ab9fb4c13769a5bfd` 内未跟踪且与当前站点不同的旧 `website/` 已移到 `tmp/stale-worktree-website-20261220/` 备查后移除工作树。
+
 ## 日历革新集成验收与回归（N62，2026-12-15）
 
 ### 根因位置
