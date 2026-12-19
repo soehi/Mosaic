@@ -44,6 +44,75 @@ public interface ITasksConnectionStatus
 }
 
 /// <summary>
+/// 连接失败降噪：连续 5 次传输层失败才把服务器判为未连接，任何一次成功的同步尝试都会清零。
+/// 同一次同步尝试会多次发布状态（运行中、完成），按 LastAttemptAtUtc 去重，只统计完成的尝试。
+/// </summary>
+public sealed class TasksConnectionFailureWindow
+{
+    public const int DefaultFailureThreshold = 5;
+
+    private int _consecutiveFailures;
+    private DateTimeOffset? _lastAttemptAtUtc;
+    private bool _hasSeenAttempt;
+    private TasksConnectionFailureReason? _lastFailureReason;
+
+    public TasksConnectionFailureWindow(int failureThreshold = DefaultFailureThreshold)
+    {
+        if (failureThreshold < 1) throw new ArgumentOutOfRangeException(nameof(failureThreshold));
+        FailureThreshold = failureThreshold;
+    }
+
+    public int FailureThreshold { get; }
+
+    public int ConsecutiveFailures => _consecutiveFailures;
+
+    /// <summary>
+    /// 处理一次同步状态快照，返回是否已达到展示阈值。attemptRunning 为真的中间快照不计数也不清零。
+    /// </summary>
+    public bool Observe(TasksConnectionStatus observed, bool attemptRunning, DateTimeOffset? attemptAtUtc)
+    {
+        if (!attemptRunning && IsNewAttempt(attemptAtUtc))
+        {
+            _hasSeenAttempt = true;
+            _lastAttemptAtUtc = attemptAtUtc;
+            if (observed.IsDisconnected)
+            {
+                _consecutiveFailures++;
+                _lastFailureReason = observed.Reason;
+            }
+            else
+            {
+                _consecutiveFailures = 0;
+                _lastFailureReason = null;
+            }
+        }
+        return _consecutiveFailures >= FailureThreshold;
+    }
+
+    /// <summary>把原始观测状态收敛为 UI 状态：未达阈值一律视为已连接，达到阈值才保留断开与失败原因。</summary>
+    public TasksConnectionStatus Present(TasksConnectionStatus observed)
+    {
+        if (_consecutiveFailures < FailureThreshold) return TasksConnectionStatus.Connected(observed.LastSuccessAtUtc);
+        var reason = _lastFailureReason ?? observed.Reason;
+        return reason is { } value
+            ? TasksConnectionStatus.Disconnected(value, observed.LastSuccessAtUtc)
+            : TasksConnectionStatus.Connected(observed.LastSuccessAtUtc);
+    }
+
+    /// <summary>退出登录或切换账户时清零，避免把上一个账户的失败累计到新账户。</summary>
+    public void Reset()
+    {
+        _consecutiveFailures = 0;
+        _lastFailureReason = null;
+        _lastAttemptAtUtc = null;
+        _hasSeenAttempt = false;
+    }
+
+    private bool IsNewAttempt(DateTimeOffset? attemptAtUtc) =>
+        !_hasSeenAttempt || attemptAtUtc != _lastAttemptAtUtc;
+}
+
+/// <summary>
 /// 把同步结果的错误码映射为不依赖同步模块的连接状态，便于单独验证。
 /// </summary>
 public static class TasksConnectionStatusMapper

@@ -12,6 +12,7 @@ internal sealed class SyncConnectionStatusSource : ITasksConnectionStatus, IDisp
 {
     private readonly Func<IAuthApi?> _authAccessor;
     private readonly Func<ISyncApi?> _syncAccessor;
+    private readonly TasksConnectionFailureWindow _failureWindow = new();
     private readonly object _gate = new();
     private IAuthApi? _auth;
     private ISyncApi? _sync;
@@ -77,6 +78,7 @@ internal sealed class SyncConnectionStatusSource : ITasksConnectionStatus, IDisp
 
         if (auth is null)
         {
+            _failureWindow.Reset();
             Publish(TasksConnectionStatusMapper.Evaluate(false, null, Current.LastSuccessAtUtc));
             return;
         }
@@ -85,6 +87,7 @@ internal sealed class SyncConnectionStatusSource : ITasksConnectionStatus, IDisp
         if (!signedIn || sync is null)
         {
             // 未登录时不查询同步状态；Evaluate(false, ...) 保证即使保留旧错误码也视为已连接。
+            _failureWindow.Reset();
             Publish(TasksConnectionStatusMapper.Evaluate(false, null, Current.LastSuccessAtUtc));
             return;
         }
@@ -95,10 +98,13 @@ internal sealed class SyncConnectionStatusSource : ITasksConnectionStatus, IDisp
             // 读取失败（例如同步模块正在关闭）时保留上一状态，避免横幅无故消失。
             if (!result.IsSuccess) return;
 
-            Publish(TasksConnectionStatusMapper.Evaluate(
+            var observed = TasksConnectionStatusMapper.Evaluate(
                 true,
                 result.Value.LastError,
-                result.Value.LastSuccessAtUtc ?? Current.LastSuccessAtUtc));
+                result.Value.LastSuccessAtUtc ?? Current.LastSuccessAtUtc);
+            // 连续 5 次传输层失败才显示「服务器未连接」，避免偶发一次断网就弹横幅。
+            _failureWindow.Observe(observed, result.Value.IsRunning, result.Value.LastAttemptAtUtc);
+            Publish(_failureWindow.Present(observed));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception) { /* 读取状态是尽力而为，保留上一状态，等下一次事件再刷新。 */ }
