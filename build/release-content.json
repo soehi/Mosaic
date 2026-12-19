@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.39",
+  "currentReleaseId": "mosaic-0.19.40",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1535,6 +1535,21 @@
         "已归档任务的完成状态标识恢复显示（只读不可点），并提升禁用态对比度。"
       ],
       "contentSha256": "54E7D3EBABD7CC46C05718A0757B2A45763F5BEAF9DD7E8404AEDD7B49E1472A"
+    },
+    {
+      "releaseId": "mosaic-0.19.40",
+      "version": "0.19.40",
+      "releasedOn": "2026-12-19",
+      "previousReleaseId": "mosaic-0.19.39",
+      "added": [],
+      "improved": [
+        "网络连接失败横幅改为连续 5 次传输层失败后才显示；任何一次成功同步都会清零并立即隐藏。",
+        "同步运行中的中间状态不再把失败累计清零，也不再把一个同步尝试的多次状态发布重复计数。"
+      ],
+      "fixed": [
+        "修复偶发一次断网就弹出「服务器未连接」横幅的问题。"
+      ],
+      "contentSha256": "541C314EDAC5D240511AA6C0C79023119AE8C942B765B10E7EC3093766A27B42"
     }
   ]
 }
