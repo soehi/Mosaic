@@ -1,6 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <sys:String x:Key="Maintenance.Title">Maintenance</sys:String>
     <sys:String x:Key="Maintenance.Subtitle">Manage the database location, check the configuration, or repair and uninstall Mosaic. Actions that exit the app take effect on the next start.</sys:String>
     <sys:String x:Key="Maintenance.Busy">Working…</sys:String>
     <sys:String x:Key="Maintenance.Storage.Title">Storage location</sys:String>

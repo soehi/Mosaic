@@ -25,7 +25,7 @@ public sealed class PeekDetailsTests
         var view = CreateView();
         view.Render(Sample, loading: false, failed: false, missing: false);
 
-        Assert.Equal(10, view.Card.CornerRadius.TopLeft);
+        Assert.Equal(12, view.Card.CornerRadius.TopLeft);
         Assert.Equal(new Thickness(1), view.Card.BorderThickness);
         Assert.Equal(17, view.TitleText.FontSize);
         Assert.Equal(FontWeights.SemiBold, view.TitleText.FontWeight);

@@ -50,13 +50,14 @@
                     <DockPanel>
                         <Border DockPanel.Dock="Right"
                                 Margin="12,0,0,0"
-                                Padding="8,4"
-                                Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
+                                Padding="9,4"
+                                Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
                                 CornerRadius="8"
                                 Visibility="{Binding Editor.IsDirty, Converter={StaticResource BoolVisibility}}">
                             <TextBlock Text="{DynamicResource Tasks.NotSaved}"
                                        FontSize="12"
-                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
                         </Border>
                         <TextBlock Text="{Binding Editor.Heading}"
                                    Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"/>
@@ -114,6 +115,7 @@
                     </Grid>
                     <TextBox Text="{Binding Editor.Title, UpdateSourceTrigger=PropertyChanged}"
                              IsReadOnly="{Binding IsArchived}" IsEnabled="{Binding CanEdit}"
+                             FontSize="16" FontWeight="SemiBold" MinHeight="42" Padding="12,8"
                              TextWrapping="Wrap"
                              AutomationProperties.AutomationId="TaskTitle"/>
                     <Grid Margin="0,5,0,0">
@@ -450,7 +452,7 @@
             <Border x:Name="EditorActionBar"
                     Grid.Row="2"
                     Padding="18,14"
-                    Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
+                    Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                     BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
                     BorderThickness="0,1,0,0">
                 <StackPanel>

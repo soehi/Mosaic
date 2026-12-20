@@ -1492,7 +1492,7 @@ public sealed class PresentationTests
                 var mark = Assert.Single(FindVisualChildren<System.Windows.Shapes.Path>(state), path => path.Name == "CompletionMark");
                 Assert.Equal(20d, box.ActualWidth, 1);
                 Assert.Equal(20d, box.ActualHeight, 1);
-                Assert.Equal(new CornerRadius(5), box.CornerRadius);
+                Assert.Equal(new CornerRadius(10), box.CornerRadius);
                 Assert.Equal(12d, mark.Width, 1);
                 // 完成框与标题之间至少留 6 逻辑像素。
                 var stateX = state.TranslatePoint(new Point(0, 0), row).X;
@@ -2304,8 +2304,11 @@ public sealed class PresentationTests
             var modeBar = Assert.IsType<Border>(view.FindName("ModeBar"));
             var root = Assert.IsType<Grid>(modeBar.Parent);
             var sections = Assert.Single(root.Children.OfType<Grid>());
-            var navigation = Assert.Single(sections.Children.OfType<DockPanel>());
-            var content = Assert.Single(sections.Children.OfType<Border>());
+            // 分区导航外包一层圆角卡片（SettingsNavigationCard），内部仍是原来的 DockPanel 列表。
+            var navigationCard = Assert.IsType<Border>(page.View.FindName("SettingsNavigationCard"));
+            Assert.Contains(navigationCard, sections.Children.OfType<Border>());
+            var navigation = Assert.Single(FindVisualChildren<DockPanel>(navigationCard));
+            var content = Assert.Single(sections.Children.OfType<Border>(), border => !ReferenceEquals(border, navigationCard));
 
             async Task Select(string section, bool hasPage)
             {

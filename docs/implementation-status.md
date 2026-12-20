@@ -1,5 +1,29 @@
 # Mosaic：实施与验证记录
 
+## UI 现代化第三轮：内容页、编辑器与浮窗统一润色（2026-12-20，分支 feat/ui-modern-refresh）
+
+### 现状缺口（根因位置）
+
+- 顶部导航壳层与色板更新后，各内容页仍保留旧版视觉层级：任务页视图切换是两个裸按钮、筛选工具条无容器；日历月标题偏小、今天按钮与普通按钮无异；编辑器窗口标题无图标锚点、标题输入与新视觉不匹配；设置页行间以 hairline 分隔且无悬停反馈；维护页缺少统一页面标题、内容多一层 16px 外边距；速览/浮动按钮/常驻弹窗仍用 4–8px 旧圆角。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml`：视图切换包进 `ViewToggleSurface` 胶囊分段容器（`SurfaceMuted` 底 + 边框 + 10 圆角），选中态补悬停/按下色；筛选工具条包进 `ListToolbar` 卡片；多选面板圆角统一 12。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskCalendarView.xaml`：新增 `CalendarTodayStyle`（`AccentSoft`/`AccentText` 胶囊），月标题 17→21 Bold。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorWindow.xaml`：标题栏增加强调色圆角图标块，标题 17→18，内边距 20,14。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml`：标题输入 16px SemiBold、最小高度 42；「未保存」徽标改用 `AccentSoft`/`AccentText` 强调色；底部操作栏改为 `SurfaceBrush` 表面色。
+- `src/Modules/Settings/Mosaic.Settings.Wpf/Views/SettingsView.xaml`：设置行改为 10px 圆角条目并带 `IsMouseOver` 悬停底色；卡片头内边距 18,14。
+- `src/Modules/Settings/Mosaic.Settings.Wpf/Views/SettingsView.xaml`：左侧分区导航包进 `SettingsNavigationCard` 圆角卡片，分区按钮最小高度 34→38。
+- `src/Modules/Maintenance/Mosaic.Maintenance.Wpf/Views/MaintenanceView.xaml` 与 `Localization/zh.xaml`、`en.xaml`：补充 `Maintenance.Title` 页面标题并移除多余外边距，卡片内边距 16→20。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskPeekView.xaml`、`Themes/Peek.xaml`、`Themes/Floating.xaml`、`src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresencePopupView.xaml`：速览筛选胶囊与卡片、浮动按钮、常驻弹窗统一圆角（4→8、8→14 等）与标题字重。
+- 测试：`tests/Mosaic.Wpf.Tests/PeekDetailsTests.cs:28` 同步速览卡片圆角断言 10→12；`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 设置页导航查找改为经 `SettingsNavigationCard` 取内部 `DockPanel` 并排除导航卡片后的内容 `Border`；其余测试保持通过。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：0 警告、0 错误。
+- `dotnet tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.dll -noColor`：298 项全部通过（含预览截图重新生成）。
+- `build/test.ps1 -Configuration Release -NoBuild`：16 个套件 846 项全部通过。
+
 ## UI 现代化第二轮：顶部导航 Shell 重构（2026-12-20，分支 feat/ui-modern-refresh）
 
 ### 现状缺口（根因位置）

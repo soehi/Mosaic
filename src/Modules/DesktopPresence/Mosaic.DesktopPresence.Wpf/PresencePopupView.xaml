@@ -4,14 +4,14 @@
              xmlns:theme="clr-namespace:Mosaic.Presentation.Wpf;assembly=Mosaic.Presentation.Wpf"
              FontFamily="{DynamicResource {x:Static theme:MosaicTheme.FontFamilyKey}}" FontSize="14" UseLayoutRounding="True"
              Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}">
-    <Border x:Name="Frame" Margin="6" CornerRadius="8" BorderThickness="1" Padding="16"
+    <Border x:Name="Frame" Margin="6" CornerRadius="14" BorderThickness="1" Padding="18"
             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
             BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">
         <Grid>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Grid x:Name="HeaderFrame" Margin="0,0,0,8">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock Text="{DynamicResource Presence.Title}" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Text="{DynamicResource Presence.Title}" FontSize="19" FontWeight="Bold" VerticalAlignment="Center"/>
                 <Button Grid.Column="1" Content="×" FontSize="20" MinWidth="32" MinHeight="32" Padding="0" Margin="8,0,0,0"
                         Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}" Click="Dismiss"
                         ToolTip="{DynamicResource Presence.Dismiss}" AutomationProperties.Name="{DynamicResource Presence.Dismiss}"

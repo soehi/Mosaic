@@ -124,6 +124,13 @@
                 </MultiDataTrigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="CalendarTodayStyle" TargetType="Button"
+               BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+            <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="theme:MosaicTheme.HoverBackground" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"/>
+        </Style>
     </UserControl.Resources>
 
     <Grid>
@@ -169,8 +176,8 @@
                        Grid.Column="2"
                        Margin="12,0,0,0"
                        VerticalAlignment="Center"
-                       FontSize="17"
-                       FontWeight="SemiBold"
+                       FontSize="21"
+                       FontWeight="Bold"
                        Text="{Binding Calendar.MonthTitle}"
                        AutomationProperties.AutomationId="CalendarMonthTitle"/>
             <Button x:Name="CalendarTodayButton"
@@ -179,7 +186,7 @@
                     Padding="10,0"
                     MinHeight="{Binding TaskButtonMinHeight}"
                     Margin="12,0,0,0"
-                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                    Style="{StaticResource CalendarTodayStyle}"
                     Command="{Binding Calendar.TodayCommand}"
                     AutomationProperties.AutomationId="CalendarToday"/>
             <Button x:Name="CalendarNoDate"

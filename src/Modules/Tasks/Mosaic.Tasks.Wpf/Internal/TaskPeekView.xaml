@@ -29,7 +29,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="RadioButton">
-                            <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                             </Border>
                             <ControlTemplate.Triggers>
@@ -85,7 +85,7 @@
                           StrokeThickness="1.6"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 </Button>
-                <Border x:Name="Filters" Grid.Column="1" Margin="10,0,0,0" Padding="1" CornerRadius="8" BorderThickness="1"
+                <Border x:Name="Filters" Grid.Column="1" Margin="10,0,0,0" Padding="2" CornerRadius="10" BorderThickness="1"
                         Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
                         BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">
                     <StackPanel x:Name="FilterOptions" Orientation="Horizontal">

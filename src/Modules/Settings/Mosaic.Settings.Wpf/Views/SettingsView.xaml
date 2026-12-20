@@ -123,6 +123,12 @@
                 <ColumnDefinition Width="16"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
+            <Border x:Name="SettingsNavigationCard"
+                    Padding="10,12"
+                    Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
+                    BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
+                    BorderThickness="1"
+                    CornerRadius="12">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,16,0,0"
                             Visibility="{Binding HasSettingsSectionContent, Converter={StaticResource BoolVisibility}}">
@@ -137,7 +143,7 @@
                         <DataTemplate>
                             <Button Command="{Binding DataContext.SelectSectionCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                     CommandParameter="{Binding}"
-                                    HorizontalContentAlignment="Left" Margin="0,0,0,4" Padding="12,0" MinHeight="34">
+                                    HorizontalContentAlignment="Left" Margin="0,0,0,4" Padding="12,0" MinHeight="38">
                                 <Button.Style>
                                     <Style TargetType="Button" BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
                                         <Style.Triggers>
@@ -162,11 +168,12 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </DockPanel>
+            </Border>
 
             <Border Grid.Column="2" Style="{DynamicResource {x:Static theme:MosaicTheme.GroupSurfaceKey}}">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <Border Padding="16,12" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">
+                    <Border Padding="18,14" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Right" Text="{Binding VisibleCountLabel}" FontSize="12" VerticalAlignment="Center"
                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"
@@ -180,8 +187,17 @@
                             <ItemsControl ItemsSource="{Binding VisibleRows}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Padding="0,12" BorderThickness="0,0,0,1"
-                                                BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">
+                                        <Border Margin="0,2" Padding="10,12" CornerRadius="10">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="Transparent"/>
+                                                    <Style.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"/>
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
                                             <Grid>
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="ValueColumn" Width="250"/></Grid.ColumnDefinitions>
                                                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
