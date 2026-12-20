@@ -1,4 +1,5 @@
 using Mosaic.Auth.Contracts;
+using Mosaic.Contracts;
 using Mosaic.Sync.Contracts;
 using Mosaic.Tasks.Contracts;
 
@@ -12,6 +13,7 @@ internal sealed class SyncConnectionStatusSource : ITasksConnectionStatus, IDisp
 {
     private readonly Func<IAuthApi?> _authAccessor;
     private readonly Func<ISyncApi?> _syncAccessor;
+    private readonly IDiagnosticSink? _diagnostics;
     private readonly TasksConnectionFailureWindow _failureWindow = new();
     private readonly object _gate = new();
     private IAuthApi? _auth;
@@ -21,10 +23,11 @@ internal sealed class SyncConnectionStatusSource : ITasksConnectionStatus, IDisp
     private int _refreshPending;
     private bool _disposed;
 
-    internal SyncConnectionStatusSource(Func<IAuthApi?> authAccessor, Func<ISyncApi?> syncAccessor)
+    internal SyncConnectionStatusSource(Func<IAuthApi?> authAccessor, Func<ISyncApi?> syncAccessor, IDiagnosticSink? diagnostics = null)
     {
         _authAccessor = authAccessor;
         _syncAccessor = syncAccessor;
+        _diagnostics = diagnostics;
     }
 
     public event EventHandler? Changed;
@@ -64,7 +67,11 @@ internal sealed class SyncConnectionStatusSource : ITasksConnectionStatus, IDisp
         {
             try { await sync.SynchronizeAsync(cancellationToken).ConfigureAwait(false); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-            catch (Exception) { /* 同步失败会由 SyncStatus.LastError 呈现，连接状态只负责映射。 */ }
+            catch (Exception ex)
+            {
+                // 同步失败会由 SyncStatus.LastError 呈现，连接状态只负责映射；异常本身仍要留诊断。
+                Report("desktop.connection.retry", ex);
+            }
         }
         await RefreshAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -107,7 +114,17 @@ internal sealed class SyncConnectionStatusSource : ITasksConnectionStatus, IDisp
             Publish(_failureWindow.Present(observed));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-        catch (Exception) { /* 读取状态是尽力而为，保留上一状态，等下一次事件再刷新。 */ }
+        catch (Exception ex)
+        {
+            // 读取状态是尽力而为，保留上一状态，等下一次事件再刷新；异常必须留诊断，避免静默失败。
+            Report("desktop.connection.refresh", ex);
+        }
+    }
+
+    private void Report(string correlationId, Exception exception)
+    {
+        // 诊断本身失败不能影响连接状态刷新。
+        try { _diagnostics?.Report(correlationId, exception); } catch { }
     }
 
     private void Attach()
@@ -119,7 +136,12 @@ internal sealed class SyncConnectionStatusSource : ITasksConnectionStatus, IDisp
             auth = _authAccessor();
             sync = _syncAccessor();
         }
-        catch (Exception) { return; }
+        catch (Exception ex)
+        {
+            // 账户/同步模块尚未装配或正在关闭：保持上一次绑定，但要记录原因。
+            Report("desktop.connection.attach", ex);
+            return;
+        }
 
         lock (_gate)
         {

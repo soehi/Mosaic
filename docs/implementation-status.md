@@ -1,5 +1,26 @@
 # Mosaic：实施与验证记录
 
+## 修复：连接状态刷新静默吞异常（2026-12-20）
+
+### 根因位置
+
+- `src/Mosaic.Desktop/SyncConnectionStatusSource.cs` 把账户与同步状态收敛为任务页连接状态，但三处异常路径都没有任何诊断输出：`RetryAsync` 原 :66-67 捕获所有异常后直接忽略、`RefreshCoreAsync` 原 :110 捕获后只保留上一状态、`Attach` 原 :122 访问器失败直接 `return`。
+- 触发条件：账户/同步模块尚未装配或正在关闭、同步状态查询抛异常时，连接横幅不出现或长期停在旧状态，日志中没有对应记录，无法区分“确实已连接”和“读取失败”。
+
+### 改动位置
+
+- `src/Mosaic.Desktop/SyncConnectionStatusSource.cs:15,25`：构造函数新增可选 `IDiagnosticSink? diagnostics`（不传时行为不变）。
+- `src/Mosaic.Desktop/SyncConnectionStatusSource.cs:123-127`：新增 `Report`，诊断实现自身抛错不影响刷新。
+- `src/Mosaic.Desktop/SyncConnectionStatusSource.cs:72`（`desktop.connection.retry`）、`:119`（`desktop.connection.refresh`）、`:141`（`desktop.connection.attach`）：三处 catch 保留原有降级行为并记录异常。
+- `src/Mosaic.Desktop/BuiltInModuleCatalog.cs:119-122`：装配时传入 `context.Diagnostics`。
+- 测试：`tests/Mosaic.Desktop.SmokeTests/TasksConnectionStatusPolicyTests.cs` 新增 `SyncConnectionStatusSourceTests` 两条用例（访问器异常被上报且状态保持已连接、诊断实现抛错不影响刷新）。
+- 无用户可见行为变化，仅补齐诊断；无数据、配置、安装或模块装配变更。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：0 警告、0 错误。
+- `build/test.ps1 -Configuration Release -NoBuild`：16 个套件 843 项全部通过（Desktop.Smoke 101、Wpf 295，其余同上一记录）。
+
 ## 修复：编辑器未保存修改与日历改期/行内完成切换的保存冲突（2026-12-20）
 
 ### 根因位置

@@ -185,3 +185,48 @@ public sealed class TasksConnectionFailureWindowTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new TasksConnectionFailureWindow(threshold));
     }
 }
+
+public sealed class SyncConnectionStatusSourceTests
+{
+    [Fact]
+    public async Task Accessor_failure_is_reported_and_keeps_last_status()
+    {
+        var sink = new Sink();
+        using var source = new SyncConnectionStatusSource(
+            () => throw new InvalidOperationException("auth not assembled"),
+            () => null,
+            sink);
+
+        await source.RefreshAsync();
+
+        var report = Assert.Single(sink.Reports);
+        Assert.Equal("desktop.connection.attach", report.CorrelationId);
+        Assert.IsType<InvalidOperationException>(report.Exception);
+        Assert.False(source.Current.IsDisconnected);
+    }
+
+    [Fact]
+    public async Task Failing_diagnostic_sink_does_not_break_refresh()
+    {
+        using var source = new SyncConnectionStatusSource(
+            () => throw new InvalidOperationException("auth not assembled"),
+            () => null,
+            new Sink { Throws = true });
+
+        await source.RefreshAsync();
+
+        Assert.False(source.Current.IsDisconnected);
+    }
+
+    private sealed class Sink : IDiagnosticSink
+    {
+        internal List<(string CorrelationId, Exception Exception)> Reports { get; } = [];
+        internal bool Throws { get; init; }
+
+        public void Report(string correlationId, Exception exception)
+        {
+            if (Throws) throw new InvalidOperationException("diagnostics down");
+            Reports.Add((correlationId, exception));
+        }
+    }
+}

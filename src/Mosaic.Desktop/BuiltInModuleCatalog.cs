@@ -118,7 +118,8 @@ internal static class BuiltInModuleCatalog
             // 账户与同步模块在任务 UI 之后装配，访问器在首次读取时才解析。
             var connectionStatus = new SyncConnectionStatusSource(
                 () => context.Auth?.Api,
-                () => context.Sync?.Api);
+                () => context.Sync?.Api,
+                context.Diagnostics);
             context.ConnectionStatus = connectionStatus;
             var module = new TasksUiModule(new(
                 context.Tasks?.Api ?? throw new InvalidOperationException("Task API was not assembled before task UI."),
