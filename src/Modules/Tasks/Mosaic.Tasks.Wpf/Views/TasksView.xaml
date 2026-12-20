@@ -346,11 +346,53 @@
                                                 </Style>
                                             </TextBlock.Style>
                                         </TextBlock>
-                                        <TextBlock Text="{Binding CreatedLabel}"
-                                                   Margin="0,7,0,0"
-                                                   FontSize="12"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                                            <!-- 计划日期徽标：今天/明天/逾期用主题语义色区分，其余为安静描边标签。 -->
+                                            <Border x:Name="PlannedDateChip"
+                                                    VerticalAlignment="Center"
+                                                    CornerRadius="4"
+                                                    Padding="6,1"
+                                                    BorderThickness="1"
+                                                    Visibility="{Binding HasPlannedDate, Converter={StaticResource BoolVisibility}}">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="Transparent"/>
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsPlannedDateToday}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"/>
+                                                                <Setter Property="BorderBrush" Value="Transparent"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsPlannedDateOverdue}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.DangerSoftBrushKey}}"/>
+                                                                <Setter Property="BorderBrush" Value="Transparent"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding PlannedDateLabel}" FontSize="11">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsPlannedDateToday}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsPlannedDateOverdue}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+                                            <TextBlock Text="{Binding CreatedLabel}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="8,0,0,0"
+                                                       FontSize="12"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+                                        </StackPanel>
                                     </StackPanel>
                                     <Border x:Name="AttachmentBadge" Grid.Column="2" Style="{StaticResource TaskAttachmentBadge}">
                                         <Path Style="{StaticResource TaskPaperclip}"/>
@@ -366,14 +408,22 @@
                             BorderThickness="1"
                             CornerRadius="8"
                             Panel.ZIndex="0"
-                            IsHitTestVisible="False"
                             Visibility="{Binding IsListEmpty, Converter={StaticResource BoolVisibility}}">
                         <StackPanel MaxWidth="340"
                                     Margin="24"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center">
+                            <Grid Width="44" Height="44" Margin="0,0,0,12" HorizontalAlignment="Center" Opacity="0.6"
+                                  IsHitTestVisible="False">
+                                <Path Data="M 6,8 H 38 V 34 A 3,3 0 0 1 35,37 H 9 A 3,3 0 0 1 6,34 Z M 14,16 H 30 M 14,23 H 26 M 14,30 H 22"
+                                      Stretch="Uniform"
+                                      Stroke="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"
+                                      StrokeThickness="1.6"
+                                      StrokeLineJoin="Round"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Grid>
                             <TextBlock Text="{Binding EmptyTitle}"
-                                       Margin="0,16,0,7"
+                                       Margin="0,0,0,7"
                                        HorizontalAlignment="Center"
                                        FontSize="18"
                                        FontWeight="SemiBold"/>
@@ -382,6 +432,14 @@
                                        TextWrapping="Wrap"
                                        TextAlignment="Center"
                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                            <Button x:Name="EmptyNewTaskButton"
+                                    Content="{DynamicResource Tasks.NewTask}"
+                                    Command="{Binding NewCommand}"
+                                    Style="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonKey}}"
+                                    HorizontalAlignment="Center"
+                                    Margin="0,18,0,0"
+                                    Visibility="{Binding ShowNewTask, Converter={StaticResource BoolVisibility}}"
+                                    AutomationProperties.AutomationId="EmptyNewTask"/>
                         </StackPanel>
                     </Border>
 

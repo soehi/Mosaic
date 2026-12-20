@@ -1,5 +1,27 @@
 # Mosaic：实施与验证记录
 
+## UI 更新：任务列表计划日期徽标与空状态主操作（2026-12-20）
+
+### 现状缺口（根因位置）
+
+- 任务列表行只显示创建时间（`src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml` 原第二行文本），计划日期在列表中完全不可见，用户必须切到日历或打开编辑窗口才能确认任务安排在哪天。
+- 空状态 `TaskEmptyOverlay` 只有标题和说明、`IsHitTestVisible="False"` 且没有图标与直接新建入口，列表为空时用户需要回到页头找“新建任务”。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskListItemViewModel.cs:33-71`：新增 `HasPlannedDate`、`IsPlannedDateToday`、`IsPlannedDateOverdue`、`PlannedDateLabel`、`PlannedDateAccessibilityLabel`；相对日期显示今天/明天/逾期 N 天，其余按界面语言与不变文化格式化同年月日或跨年日期；`AccessibilityLabel` 在有计划日期时改用四段式（含“计划 …”）；`Update` 时同步通知这些属性。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:344-398`：行内第二行改为横向 `StackPanel`，`PlannedDateChip` 徽标（今日用 `AccentSoft`/`AccentText`，逾期用 `DangerSoft`/`Danger`，其余为描边安静标签，无日期隐藏）加原创建时间。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml:405-443`：空状态增加清单图标与 `EmptyNewTaskButton`（绑定 `NewCommand`、按 `ShowNewTask` 显隐），并启用空状态命中测试使按钮可点。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml:82-88`、`en.xaml:82-88`：新增 `Tasks.List.AccessibilityPlanned`、`PlannedToday`、`PlannedTomorrow`、`PlannedOverdue`、`PlannedDate`、`PlannedDateWithYear`、`PlannedAccessibility` 七个键。
+- 测试：新增 `tests/Mosaic.Wpf.Tests/TaskListPlannedDateTests.cs`（中英文相对日期/跨年/无日期与属性通知，2 条）；`tests/Mosaic.Wpf.Tests/PresentationTests.cs:1293,1320` 新增渲染断言（空状态按钮可见且绑定新建命令；今日/逾期/未来/无日期四种行的徽标可见性与主题画刷）。
+- 不影响数据、配置、安装升级或模块装配。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：0 警告、0 错误。
+- `build/test.ps1 -Configuration Release -NoBuild`：16 个套件 847 项全部通过（Wpf 299，其余同上一记录）。
+- `artifacts/ui-preview/` 截图由 WPF 套件重新生成。
+
 ## 修复：连接状态刷新静默吞异常（2026-12-20）
 
 ### 根因位置

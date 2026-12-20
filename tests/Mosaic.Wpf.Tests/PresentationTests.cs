@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -1288,6 +1288,94 @@ public sealed class PresentationTests
         Assert.Same(page.View.FindResource(MosaicTheme.SelectedSurfaceBrushKey), rowBorder.Background);
         Assert.Same(page.View.FindResource(MosaicTheme.SelectionIndicatorBrushKey), selection.Background);
         await page.Controller.DisposeAsync();
+    });
+    [Fact]
+    public Task Empty_state_offers_a_working_new_task_action() => Sta.Run(async () =>
+    {
+        UiTestApplication.EnsureTheme();
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var api = new Api();
+        var page = await Page(api, new());
+        await page.Controller.InitializeAsync();
+        try
+        {
+            Arrange(page.View, 900, 650);
+            var overlay = Assert.IsType<Border>(page.View.FindName("TaskEmptyOverlay"));
+            Assert.Equal(Visibility.Visible, overlay.Visibility);
+            Assert.True(overlay.IsHitTestVisible);
+            var button = Assert.IsType<Button>(page.View.FindName("EmptyNewTaskButton"));
+            Assert.Equal(Visibility.Visible, button.Visibility);
+            Assert.True(button.IsEnabled);
+            var model = page.View.DataContext!;
+            Assert.Same(Get<object>(model, "NewCommand"), button.Command);
+            Assert.True(Get<IAsyncRelayCommand>(model, "NewCommand").CanExecute(null));
+            Assert.False(Get<bool>(model, "ShowNewTask") is false);
+        }
+        finally
+        {
+            await page.Controller.DisposeAsync();
+        }
+    });
+    [Fact]
+    public Task Planned_date_chip_marks_today_overdue_and_hides_when_undated() => Sta.Run(async () =>
+    {
+        UiTestApplication.EnsureTheme();
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var now = DateTimeOffset.UtcNow;
+        var todayTask = new TaskItemDto(Guid.NewGuid(), "今天任务", "", false, now, now, 1) { PlannedDateUtc = today };
+        var overdueTask = new TaskItemDto(Guid.NewGuid(), "逾期任务", "", false, now, now, 1) { PlannedDateUtc = today.AddDays(-3) };
+        var futureTask = new TaskItemDto(Guid.NewGuid(), "以后任务", "", false, now, now, 1) { PlannedDateUtc = today.AddDays(10) };
+        var undatedTask = new TaskItemDto(Guid.NewGuid(), "无日期任务", "", false, now, now, 1);
+        var api = new Api
+        {
+            Query = _ => Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success([todayTask, overdueTask, futureTask, undatedTask]))
+        };
+        var page = await Page(api, new());
+        await page.Controller.InitializeAsync();
+        try
+        {
+            var theme = LoadTheme();
+            var dark = new ResourceDictionary
+            {
+                Source = new Uri("/Mosaic.Presentation.Wpf;component/Themes/Palettes/Dark.xaml", UriKind.Relative)
+            };
+            theme.MergedDictionaries.Add(dark);
+            page.View.Resources.MergedDictionaries.Add(theme);
+            Arrange(page.View, 900, 800);
+            var list = Assert.IsType<ListBox>(page.View.FindName("TaskListBox"));
+            var expectedBackgrounds = new Dictionary<Guid, object?>
+            {
+                [todayTask.Id] = dark[MosaicTheme.AccentSoftBrushKey],
+                [overdueTask.Id] = dark[MosaicTheme.DangerSoftBrushKey],
+                [futureTask.Id] = Brushes.Transparent
+            };
+            foreach (var task in new[] { todayTask, overdueTask, futureTask, undatedTask })
+            {
+                var title = Assert.Single(FindVisualChildren<TextBlock>(list), text => text.Text == task.Title);
+                var row = Assert.IsType<ListBoxItem>(ItemsControl.ContainerFromElement(list, title));
+                var chip = Assert.Single(FindVisualChildren<Border>(row), border => border.Name == "PlannedDateChip");
+                if (task.PlannedDateUtc is null)
+                {
+                    Assert.Equal(Visibility.Collapsed, chip.Visibility);
+                    continue;
+                }
+                Assert.Equal(Visibility.Visible, chip.Visibility);
+                var label = Assert.Single(FindVisualChildren<TextBlock>(chip));
+                Assert.NotEqual("", label.Text);
+                Assert.Equal(expectedBackgrounds[task.Id], chip.Background);
+                if (task.Id == todayTask.Id) Assert.Equal("今天", label.Text);
+                if (task.Id == overdueTask.Id)
+                {
+                    Assert.Contains("3", label.Text);
+                    Assert.Contains("逾期", label.Text);
+                }
+            }
+        }
+        finally
+        {
+            await page.Controller.DisposeAsync();
+        }
     });
     [Theory]
     [InlineData(MosaicThemeVariant.Light)]

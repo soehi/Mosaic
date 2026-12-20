@@ -30,12 +30,44 @@ internal sealed class TaskListItemViewModel : INotifyPropertyChanged
         IsCompleted ? "已完成" : "未完成");
     public string AttachmentLabel => TaskLocalization.AttachmentCountLabel(_item.AttachmentCount);
     public string CalendarAutomationId => $"CalendarTask_{Id:D}";
-    public string AccessibilityLabel => TaskLocalization.Format(
-        "Tasks.List.Accessibility",
-        "{0}，{1}，{2}",
-        Title,
-        CompletionLabel,
-        HasAttachments ? AttachmentLabel : CreatedLabel);
+    public bool HasPlannedDate => _item.PlannedDateUtc is not null;
+    public bool IsPlannedDateToday => _item.PlannedDateUtc is { } date && date == DateOnly.FromDateTime(DateTime.Now);
+    public bool IsPlannedDateOverdue => _item.PlannedDateUtc is { } date && date < DateOnly.FromDateTime(DateTime.Now);
+    // 列表行直接展示计划日期：今天/明天用相对词，逾期标出天数，其余按界面语言格式化日期。
+    public string PlannedDateLabel => FormatPlannedDate(DateOnly.FromDateTime(DateTime.Now));
+    public string PlannedDateAccessibilityLabel => HasPlannedDate
+        ? TaskLocalization.Format("Tasks.List.PlannedAccessibility", "计划 {0}", PlannedDateLabel)
+        : "";
+    public string AccessibilityLabel
+    {
+        get
+        {
+            var detail = HasAttachments ? AttachmentLabel : CreatedLabel;
+            return HasPlannedDate
+                ? TaskLocalization.Format(
+                    "Tasks.List.AccessibilityPlanned",
+                    "{0}，{1}，{2}，{3}",
+                    Title,
+                    CompletionLabel,
+                    PlannedDateAccessibilityLabel,
+                    detail)
+                : TaskLocalization.Format("Tasks.List.Accessibility", "{0}，{1}，{2}", Title, CompletionLabel, detail);
+        }
+    }
+
+    private string FormatPlannedDate(DateOnly today)
+    {
+        if (_item.PlannedDateUtc is not { } date) return "";
+        var offset = date.DayNumber - today.DayNumber;
+        if (offset == 0) return TaskLocalization.Localize("Tasks.List.PlannedToday", "今天");
+        if (offset == 1) return TaskLocalization.Localize("Tasks.List.PlannedTomorrow", "明天");
+        if (offset < 0) return TaskLocalization.Format("Tasks.List.PlannedOverdue", "逾期 {0} 天", -offset);
+        // 日期格式串固定按不变文化格式化，避免英文 "MMM d" 在中文系统区域下输出混合文本。
+        var pattern = date.Year == today.Year
+            ? TaskLocalization.Localize("Tasks.List.PlannedDate", "{0:M月d日}")
+            : TaskLocalization.Localize("Tasks.List.PlannedDateWithYear", "{0:yyyy年M月d日}");
+        return string.Format(System.Globalization.CultureInfo.InvariantCulture, pattern, date);
+    }
 
     internal void Update(TaskItemDto item, string untitledTitle)
     {
@@ -62,6 +94,11 @@ internal sealed class TaskListItemViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(CreatedLabel));
         OnPropertyChanged(nameof(CompletionLabel));
         OnPropertyChanged(nameof(AttachmentLabel));
+        OnPropertyChanged(nameof(HasPlannedDate));
+        OnPropertyChanged(nameof(IsPlannedDateToday));
+        OnPropertyChanged(nameof(IsPlannedDateOverdue));
+        OnPropertyChanged(nameof(PlannedDateLabel));
+        OnPropertyChanged(nameof(PlannedDateAccessibilityLabel));
         OnPropertyChanged(nameof(AccessibilityLabel));
     }
 

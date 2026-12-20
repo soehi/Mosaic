@@ -79,6 +79,13 @@
     <sys:String x:Key="Tasks.Optional">Optional</sys:String>
     <sys:String x:Key="Tasks.List.Created">Created {0}</sys:String>
     <sys:String x:Key="Tasks.List.Accessibility">{0}, {1}, {2}</sys:String>
+    <sys:String x:Key="Tasks.List.AccessibilityPlanned">{0}, {1}, {2}, {3}</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedToday">Today</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedTomorrow">Tomorrow</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedOverdue">{0} days overdue</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedDate">{0:MMM d}</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedDateWithYear">{0:MMM d, yyyy}</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedAccessibility">Planned {0}</sys:String>
     <sys:String x:Key="Tasks.Count.All">{0} tasks</sys:String>
     <sys:String x:Key="Tasks.Count.All.One">1 task</sys:String>
     <sys:String x:Key="Tasks.Count.Open">{0} open</sys:String>

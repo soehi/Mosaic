@@ -79,6 +79,13 @@
     <sys:String x:Key="Tasks.Optional">可选</sys:String>
     <sys:String x:Key="Tasks.List.Created">创建于 {0}</sys:String>
     <sys:String x:Key="Tasks.List.Accessibility">{0}，{1}，{2}</sys:String>
+    <sys:String x:Key="Tasks.List.AccessibilityPlanned">{0}，{1}，{2}，{3}</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedToday">今天</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedTomorrow">明天</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedOverdue">逾期 {0} 天</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedDate">{0:M月d日}</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedDateWithYear">{0:yyyy年M月d日}</sys:String>
+    <sys:String x:Key="Tasks.List.PlannedAccessibility">计划 {0}</sys:String>
     <sys:String x:Key="Tasks.Count.All">{0} 项任务</sys:String>
     <sys:String x:Key="Tasks.Count.All.One">1 项任务</sys:String>
     <sys:String x:Key="Tasks.Count.Open">{0} 项未完成</sys:String>
