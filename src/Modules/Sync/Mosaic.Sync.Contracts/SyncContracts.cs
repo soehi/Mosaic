@@ -9,7 +9,7 @@ public static class SyncErrorCodes
     public const string NotSignedIn = "SYNC_NOT_SIGNED_IN";
     public const string Disabled = "SYNC_DISABLED";
     public const string Conflict = "SYNC_CONFLICT";
-    public const string NetworkUnavailable = "SYNC_NETWORK";
+    public const string NetworkUnavailable = TransportErrorCodes.NetworkUnavailable;
     public const string ServerUntrusted = "SYNC_SERVER_UNTRUSTED";
     /// <summary>快照不可用于恢复；与移动端（mobile-android SyncEngine.kt:351）使用同一码值。</summary>
     public const string SnapshotInvalid = "sync.snapshot_invalid";
@@ -18,9 +18,9 @@ public static class SyncErrorCodes
     public const string CursorInvalid = "sync.cursor_invalid";
     public const string ClientUpdateRequired = "SYNC_CLIENT_UPDATE_REQUIRED";
     /// <summary>请求超时：结果未知，必须按 operationId 对账而不是直接重发。</summary>
-    public const string RequestTimeout = "SYNC_TIMEOUT";
+    public const string RequestTimeout = TransportErrorCodes.RequestTimeout;
     /// <summary>服务端 5xx：结果未知，必须按 operationId 对账而不是直接重发。</summary>
-    public const string ServerUnavailable = "SYNC_SERVER_ERROR";
+    public const string ServerUnavailable = TransportErrorCodes.ServerUnavailable;
     /// <summary>GET /v1/sync/commands/{operationId} 的 404：服务端确实没有该 operationId 的回执。</summary>
     public const string CommandNotFound = "sync.command_not_found";
     public const string InvalidResponse = "SYNC_INVALID_RESPONSE";
@@ -164,6 +164,6 @@ public sealed record RestoreSummary(int TaskCount, int SettingCount, int Attachm
 public sealed record SyncState(bool IsBusy, BackupSnapshotDto? LatestSnapshot, RestoreSummary? LastRestore, int PendingOperations = 0, int ConflictCount = 0);
 public static class SyncErrorCodeCompatibility
 {
-    public const string NetworkUnavailable = "SYNC_NETWORK";
+    public const string NetworkUnavailable = TransportErrorCodes.NetworkUnavailable;
     public const string ServerUntrusted = "SYNC_SERVER_UNTRUSTED";
 }

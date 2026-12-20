@@ -1,5 +1,29 @@
 # Mosaic：实施与验证记录
 
+## 回归修复：跨午夜日历、改期提示与连接状态契约收敛（2026-12-20）
+
+### 根因位置
+
+- 月历“今天”固化：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskCalendarViewModel.cs` 在构造时把 `Today` 固定为当天日期（原 :29），应用跨午夜保持打开时，今日高亮和“今天”命令仍停留在前一天，直到视图模型重建。
+- 改期异常提示错位：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs` 的 `MoveTaskToDateAsync`（原 :827）捕获异常后复用 `TasksFeedbackKind.ToggleFailed`，界面把拖动改期失败显示成“状态修改未完成”，与实际操作不符。
+- 连接状态策略越层：`src/Modules/Tasks/Mosaic.Tasks.Contracts/TasksConnectionStatus.cs`（原 :50、:118）把有状态降噪窗口 `TasksConnectionFailureWindow` 和错误码映射器 `TasksConnectionStatusMapper` 作为公开类型放在任务契约中，迫使任务契约硬编码同步/认证模块的错误码字符串（`SYNC_NETWORK`、`SYNC_TIMEOUT`、`SYNC_SERVER_ERROR`、`AUTH_NETWORK_UNAVAILABLE`，其中 `AUTH_TIMEOUT` 原 :130 无任何生产者）；`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskErrorLocalizer.cs`（原 :17、:64）又单独硬编码一次 `SYNC_NETWORK`。这违反 `docs/architecture-principles.md` 的“每项职责只有一个所有者”“跨模块只能提出公开调用申请”“模块公开什么”“宿主装配与最小接口”。
+- 公开 API 清单排序规则失守：`build/public-api.txt` 未按 `docs/plugins/boundary-declaration.md` 要求的字母序排列（`TasksConnectionStatusMapper` 排在 `TaskConstraints` 之前），`tests/Mosaic.Architecture.Tests/BoundaryTests.cs` 原 :62 先排序再比较，无法发现顺序与重复项漂移。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskCalendarViewModel.cs:16,30,49,110,135`：保存本机日期提供器 `_today`，`Today` 按访问/重建时读取，`Rebuild` 捕获一次当前日期再标注今日。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:827,1441,1471`；`src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/zh.xaml:95`、`en.xaml:95`：新增 `DateMoveFailed` 反馈与本地化文案，改期异常回滚后显示“改期未完成，请重新加载确认。”。
+- `src/Mosaic.Contracts/OperationResult.cs:26-33`：新增 `TransportErrorCodes` 作为跨模块传输层错误码唯一来源；`src/Modules/Sync/Mosaic.Sync.Contracts/SyncContracts.cs:12,21,23,167`、`src/Modules/Auth/Mosaic.Auth.Contracts/AuthContracts.cs:79-80` 沿用同一常量；`src/Modules/Auth/Mosaic.Auth.Http/HttpAuthTransport.cs:398` 使用 `AuthErrorCodes.ServerError`；`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskErrorLocalizer.cs:17,64` 使用 `TransportErrorCodes.NetworkUnavailable`。
+- `src/Modules/Tasks/Mosaic.Tasks.Contracts/TasksConnectionStatus.cs`：仅保留中立的 `TasksConnectionFailureReason`、`TasksConnectionStatus`、`ITasksConnectionStatus`；降噪窗口与映射器移到宿主内部 `src/Mosaic.Desktop/TasksConnectionStatusPolicy.cs:13,82`，直接引用同步/认证模块公开错误码常量，旧版点分错误码仅作边界兼容保留。
+- `build/public-api.txt`：移除 `Mosaic.Tasks.Contracts.TasksConnectionFailureWindow`、`Mosaic.Tasks.Contracts.TasksConnectionStatusMapper`，新增 `Mosaic.Contracts.TransportErrorCodes`，并按序号重排；`tests/Mosaic.Architecture.Tests/BoundaryTests.cs:91` 新增 `Public_api_inventory_is_sorted_and_unique` 门禁。
+- 测试：新增 `tests/Mosaic.Desktop.SmokeTests/TasksConnectionStatusPolicyTests.cs`（承载降噪窗口与映射器用例，含契约常量别名和不存在的 `AUTH_TIMEOUT` 回归）；删除 `tests/Mosaic.Tasks.Contract.Tests/TasksConnectionFailureWindowTests.cs`；`tests/Mosaic.Wpf.Tests/TasksConnectionBannerTests.cs` 只保留 UI 横幅用例；`tests/Mosaic.Wpf.Tests/TaskCalendarTests.cs` 新增跨午夜日历与改期异常文案用例。
+- 无生产数据、配置、安装升级或模块装配变更；连接状态判定与用户可见行为保持不变，仅错误文案与跨午夜显示修正。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：0 警告、0 错误。
+- `build/test.ps1 -Configuration Release -NoBuild`：16 个套件 838 项全部通过（Architecture 6、Auth.Core 44、Auth.Http 51、Desktop.Smoke 99、DesktopPresence.Core 20、FloatingWindows 12、Kernel 7、Maintenance 16、ReleaseSummary 22、Settings.Core 25、Settings.Sqlite 10、Storage.Sqlite 60、Sync.Core 119、Tasks.Contract 14、Tasks.Core 41、Wpf 292）。
+
 ## 全量回归修复：公开 API 清单、发布简要、DPI 断言与测试入口（2026-12-20）
 
 ### 根因位置

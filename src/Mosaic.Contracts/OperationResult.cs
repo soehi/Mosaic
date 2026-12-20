@@ -19,6 +19,19 @@ public static class ErrorCodes
     public const string InternalError = "INTERNAL_ERROR";
 }
 
+/// <summary>
+/// 跨模块传输层失败码的唯一来源：认证与同步模块在各自契约中引用这里的常量，
+/// 任务等功能只按这些中立值做错误呈现，不再各自硬编码字符串。
+/// </summary>
+public static class TransportErrorCodes
+{
+    public const string NetworkUnavailable = "SYNC_NETWORK";
+    public const string RequestTimeout = "SYNC_TIMEOUT";
+    public const string ServerUnavailable = "SYNC_SERVER_ERROR";
+    public const string AuthNetworkUnavailable = "AUTH_NETWORK_UNAVAILABLE";
+    public const string ServerError = "SERVER_ERROR";
+}
+
 public sealed class OperationResult
 {
     private OperationResult(OperationError? error) => Error = error;

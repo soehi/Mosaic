@@ -17,63 +17,12 @@ namespace Mosaic.Wpf.Tests;
 [Collection(UiLocalizationCollection.Name)]
 public sealed class TasksConnectionBannerTests
 {
-    [Theory]
-    [InlineData("SYNC_NETWORK", TasksConnectionFailureReason.NetworkUnavailable)]
-    [InlineData("AUTH_NETWORK_UNAVAILABLE", TasksConnectionFailureReason.NetworkUnavailable)]
-    [InlineData("network.unavailable", TasksConnectionFailureReason.NetworkUnavailable)]
-    [InlineData("SYNC_TIMEOUT", TasksConnectionFailureReason.RequestTimeout)]
-    [InlineData("request.timeout", TasksConnectionFailureReason.RequestTimeout)]
-    [InlineData("SYNC_SERVER_ERROR", TasksConnectionFailureReason.ServerUnavailable)]
-    [InlineData("SERVER_ERROR", TasksConnectionFailureReason.ServerUnavailable)]
-    public void Transport_failures_map_to_disconnected(string code, TasksConnectionFailureReason expected)
-    {
-        Assert.Equal(expected, TasksConnectionStatusMapper.Classify(code));
-        var status = TasksConnectionStatusMapper.Evaluate(true, code, null);
-        Assert.True(status.IsDisconnected);
-        Assert.Equal(expected, status.Reason);
-    }
-
-    [Theory]
-    [InlineData("SYNC_CONFLICT")]
-    [InlineData("sync.attachment_quota_exceeded")]
-    [InlineData("AUTH_TOKEN_INVALID")]
-    [InlineData("TOKEN_EXPIRED")]
-    [InlineData("SYNC_CANCELED")]
-    [InlineData("AUTH_SERVER_UNTRUSTED")]
-    public void Non_transport_failures_stay_connected(string code)
-    {
-        Assert.Null(TasksConnectionStatusMapper.Classify(code));
-        Assert.False(TasksConnectionStatusMapper.Evaluate(true, code, null).IsDisconnected);
-    }
-
-    [Fact]
-    public void Signed_out_and_successful_status_are_connected()
-    {
-        var lastSuccess = DateTimeOffset.UtcNow.AddMinutes(-5);
-        Assert.False(TasksConnectionStatusMapper.Evaluate(false, "SYNC_NETWORK", lastSuccess).IsDisconnected);
-        var success = TasksConnectionStatusMapper.Evaluate(true, null, lastSuccess);
-        Assert.False(success.IsDisconnected);
-        Assert.Equal(lastSuccess, success.LastSuccessAtUtc);
-        Assert.False(TasksConnectionStatusMapper.Evaluate(true, "", lastSuccess).IsDisconnected);
-    }
-
-    [Theory]
-    [InlineData(false, "SYNC_NETWORK", false)]
-    [InlineData(true, "SYNC_NETWORK", true)]
-    [InlineData(true, "SYNC_TIMEOUT", true)]
-    [InlineData(true, "SYNC_SERVER_ERROR", true)]
-    [InlineData(true, null, false)]
-    public void Evaluate_combines_sign_in_gate_and_transport_errors(bool signedIn, string? code, bool expected)
-    {
-        Assert.Equal(expected, TasksConnectionStatusMapper.Evaluate(signedIn, code, null).IsDisconnected);
-    }
-
     [Fact]
     public Task Signed_out_keeps_banner_hidden() => Sta.Run(async () =>
     {
         var status = new Status
         {
-            Current = TasksConnectionStatusMapper.Evaluate(false, "SYNC_NETWORK", null)
+            Current = TasksConnectionStatus.Connected()
         };
         await using var model = CreateModel(status);
         await model.InitializeAsync();

@@ -824,7 +824,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         catch (Exception ex)
         {
             item.Update(previous, _text.UntitledTask);
-            SetError(TasksFeedbackKind.ToggleFailed, null, Report(ex));
+            SetError(TasksFeedbackKind.DateMoveFailed, null, Report(ex));
             return false;
         }
         finally
@@ -1438,6 +1438,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             TasksFeedbackKind.OpenFailed => TaskLocalization.Localize("Tasks.Error.OpenFailed", "任务加载失败，请重试。"),
             TasksFeedbackKind.SaveFailed => TaskLocalization.Localize("Tasks.Error.SaveFailed", "保存未完成。请刷新列表确认后再试。"),
             TasksFeedbackKind.ToggleFailed => TaskLocalization.Localize("Tasks.Error.ToggleFailed", "状态修改未完成，请重新加载确认。"),
+            TasksFeedbackKind.DateMoveFailed => TaskLocalization.Localize("Tasks.Error.DateMoveFailed", "改期未完成，请重新加载确认。"),
             TasksFeedbackKind.DeleteFailed => TaskLocalization.Localize("Tasks.Error.DeleteFailed", "删除未完成，请刷新列表确认。"),
             TasksFeedbackKind.ReloadFailed => TaskLocalization.Localize("Tasks.Error.ReloadFailed", "重新加载失败，编辑内容已保留。"),
             _ => string.Empty
@@ -1467,6 +1468,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         OpenFailed,
         SaveFailed,
         ToggleFailed,
+        DateMoveFailed,
         DeleteFailed,
         ReloadFailed,
         Reloaded,

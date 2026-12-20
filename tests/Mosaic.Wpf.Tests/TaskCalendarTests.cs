@@ -13,6 +13,44 @@ namespace Mosaic.Wpf.Tests;
 public sealed class TaskCalendarTests
 {
     [Fact]
+    public void Calendar_today_follows_the_local_date_after_midnight()
+    {
+        var current = new DateOnly(2026, 12, 31);
+        var calendar = new TaskCalendarViewModel(_ => { }, _ => { }, (_, _) => Task.FromResult(true), () => current);
+        Assert.Equal(current, calendar.Today);
+        Assert.Equal(current, Assert.Single(calendar.Days, day => day.IsToday).Date);
+
+        current = new DateOnly(2027, 1, 1);
+        Assert.Equal(current, calendar.Today);
+        calendar.Refresh([]);
+        Assert.Equal(current, Assert.Single(calendar.Days, day => day.IsToday).Date);
+
+        calendar.PreviousMonthCommand.Execute(null);
+        Assert.Equal(new DateOnly(2026, 11, 1), calendar.CurrentMonth);
+        calendar.TodayCommand.Execute(null);
+        Assert.Equal(new DateOnly(2027, 1, 1), calendar.CurrentMonth);
+    }
+
+    [Fact]
+    public Task Drag_move_exception_rolls_back_and_uses_reschedule_message() => Sta.Run(async () =>
+    {
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var task = MakeTask("改期失败", today);
+        var api = new Api();
+        api.Tasks.Add(task);
+        api.PlannedDateException = new InvalidOperationException("boom");
+        await using var model = Model(api);
+        await model.InitializeAsync();
+
+        var moved = await model.MoveTaskToDateAsync(task.Id, today.AddDays(1));
+
+        Assert.False(moved);
+        Assert.Contains("改期未完成", model.Error);
+        Assert.Equal(today, model.Items.Single(item => item.Id == task.Id).Item.PlannedDateUtc);
+    });
+
+    [Fact]
     public Task Calendar_grid_has_six_weeks_from_sunday_and_marks_today() => Sta.Run(async () =>
     {
         MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
@@ -467,6 +505,7 @@ public sealed class TaskCalendarTests
         internal Func<Guid, DateOnly?, long, OperationResult<TaskItemDto>>? PlannedDateResult { get; set; }
         // 非空时改期请求挂起到测试显式放行，用于检查回包前的乐观状态。
         internal TaskCompletionSource<OperationResult<TaskItemDto>>? PlannedDateGate { get; set; }
+        internal Exception? PlannedDateException { get; set; }
         internal int ListCalls { get; private set; }
 
         public Task<OperationResult<TaskItemDto>> CreateAsync(CreateTaskRequest request, CancellationToken cancellationToken = default)
@@ -511,6 +550,7 @@ public sealed class TaskCalendarTests
         public Task<OperationResult<TaskItemDto>> SetPlannedDateAsync(Guid id, DateOnly? plannedDateUtc, long expectedRevision, CancellationToken cancellationToken = default)
         {
             PlannedDates.Add((id, plannedDateUtc, expectedRevision));
+            if (PlannedDateException is { } exception) return Task.FromException<OperationResult<TaskItemDto>>(exception);
             if (PlannedDateGate is { } gate) return gate.Task;
             if (PlannedDateResult is { } handler) return Task.FromResult(handler(id, plannedDateUtc, expectedRevision));
             var index = Tasks.FindIndex(task => task.Id == id);

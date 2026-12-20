@@ -13,6 +13,7 @@ internal sealed class TaskCalendarViewModel : ObservableObject
     private readonly Action<TaskListItemViewModel> _selectTask;
     private readonly Action<DateOnly> _addTask;
     private readonly Func<Guid, DateOnly?, Task<bool>> _moveTask;
+    private readonly Func<DateOnly> _today;
     private IReadOnlyList<TaskListItemViewModel> _items = [];
     private DateOnly _currentMonth;
     private bool _showNoDate;
@@ -26,7 +27,7 @@ internal sealed class TaskCalendarViewModel : ObservableObject
         _selectTask = selectTask;
         _addTask = addTask;
         _moveTask = moveTask;
-        Today = (today ?? (() => DateOnly.FromDateTime(DateTime.Now)))();
+        _today = today ?? (() => DateOnly.FromDateTime(DateTime.Now));
         _currentMonth = FirstOfMonth(Today);
         PreviousMonthCommand = new RelayCommand(() => MoveMonth(-1));
         NextMonthCommand = new RelayCommand(() => MoveMonth(1));
@@ -45,7 +46,7 @@ internal sealed class TaskCalendarViewModel : ObservableObject
         Rebuild();
     }
 
-    public DateOnly Today { get; }
+    public DateOnly Today => _today();
     public DateOnly CurrentMonth => _currentMonth;
     public IReadOnlyList<CalendarDayViewModel> Days { get; private set; } = [];
     public IReadOnlyList<TaskListItemViewModel> NoDateTasks { get; private set; } = [];
@@ -106,6 +107,7 @@ internal sealed class TaskCalendarViewModel : ObservableObject
 
     private void Rebuild()
     {
+        var today = Today;
         var noDate = new List<TaskListItemViewModel>();
         var byDate = new Dictionary<DateOnly, List<TaskListItemViewModel>>();
         foreach (var item in _items)
@@ -130,7 +132,7 @@ internal sealed class TaskCalendarViewModel : ObservableObject
             days[index] = new CalendarDayViewModel(
                 date,
                 date.Year == _currentMonth.Year && date.Month == _currentMonth.Month,
-                date == Today,
+                date == today,
                 tasks);
         }
 

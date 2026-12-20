@@ -47,6 +47,7 @@ Mosaic.Contracts.ModuleManifest
 Mosaic.Contracts.OperationError
 Mosaic.Contracts.OperationResult
 Mosaic.Contracts.OperationResult`1
+Mosaic.Contracts.TransportErrorCodes
 Mosaic.Desktop.App
 Mosaic.DesktopPresence.Contracts.DesktopCloseBehavior
 Mosaic.DesktopPresence.Contracts.DesktopPresenceState
@@ -254,10 +255,6 @@ Mosaic.Tasks.Contracts.TaskAttachmentExportDto
 Mosaic.Tasks.Contracts.TaskAttachmentTransferMode
 Mosaic.Tasks.Contracts.TaskChange
 Mosaic.Tasks.Contracts.TaskChangeKind
-Mosaic.Tasks.Contracts.TasksConnectionFailureReason
-Mosaic.Tasks.Contracts.TasksConnectionFailureWindow
-Mosaic.Tasks.Contracts.TasksConnectionStatus
-Mosaic.Tasks.Contracts.TasksConnectionStatusMapper
 Mosaic.Tasks.Contracts.TaskConstraints
 Mosaic.Tasks.Contracts.TaskConstraintsDto
 Mosaic.Tasks.Contracts.TaskCountsDto
@@ -271,6 +268,8 @@ Mosaic.Tasks.Contracts.TaskSortOrder
 Mosaic.Tasks.Contracts.TaskSyncAttachment
 Mosaic.Tasks.Contracts.TaskSyncPending
 Mosaic.Tasks.Contracts.TaskSyncRecord
+Mosaic.Tasks.Contracts.TasksConnectionFailureReason
+Mosaic.Tasks.Contracts.TasksConnectionStatus
 Mosaic.Tasks.Contracts.UpdateTaskRequest
 Mosaic.Tasks.Core.TasksDependencies
 Mosaic.Tasks.Core.TasksModule

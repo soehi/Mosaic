@@ -88,6 +88,13 @@ public sealed class BoundaryTests
             "Extra: " + string.Join(", ", extra));
     }
     [Fact]
+    public void Public_api_inventory_is_sorted_and_unique()
+    {
+        var lines = File.ReadAllLines(Path.Combine(Root, "build/public-api.txt")).Where(l => !string.IsNullOrWhiteSpace(l)).ToArray();
+        Assert.Equal(lines.Order(StringComparer.Ordinal).ToArray(), lines);
+        Assert.Equal(lines.Distinct(StringComparer.Ordinal).Count(), lines.Length);
+    }
+    [Fact]
     public void Source_has_no_service_locator_reflection_bypass_or_cross_module_sql()
     {
         foreach (var file in Directory.GetFiles(Path.Combine(Root, "src"), "*.cs", SearchOption.AllDirectories).Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)))

@@ -92,6 +92,7 @@
     <sys:String x:Key="Tasks.Error.OpenFailed">Could not open the task. Try again.</sys:String>
     <sys:String x:Key="Tasks.Error.SaveFailed">Save incomplete. Refresh the list to confirm, then try again.</sys:String>
     <sys:String x:Key="Tasks.Error.ToggleFailed">State change incomplete. Reload to confirm.</sys:String>
+    <sys:String x:Key="Tasks.Error.DateMoveFailed">Reschedule incomplete. Reload to confirm.</sys:String>
     <sys:String x:Key="Tasks.Error.DeleteFailed">Delete incomplete. Refresh the list to confirm.</sys:String>
     <sys:String x:Key="Tasks.Error.ReloadFailed">Reload failed. Your edits are preserved.</sys:String>
     <sys:String x:Key="Tasks.Error.NotFound">The task no longer exists. It may have been deleted.</sys:String>

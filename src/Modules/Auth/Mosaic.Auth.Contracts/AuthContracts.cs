@@ -76,7 +76,8 @@ public static class AuthErrorCodes
 {
     public const string ServerRequired = "AUTH_SERVER_REQUIRED";
     public const string ServerUntrusted = "AUTH_SERVER_UNTRUSTED";
-    public const string NetworkUnavailable = "AUTH_NETWORK_UNAVAILABLE";
+    public const string NetworkUnavailable = TransportErrorCodes.AuthNetworkUnavailable;
+    public const string ServerError = TransportErrorCodes.ServerError;
     public const string InvalidCredentials = "INVALID_CREDENTIALS";
     public const string EmailTaken = "EMAIL_TAKEN";
     public const string CodeInvalid = "CODE_INVALID";

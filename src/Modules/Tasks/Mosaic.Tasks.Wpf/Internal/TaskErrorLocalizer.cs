@@ -14,7 +14,7 @@ internal static class TaskErrorLocalizer
                 "Tasks.Error.NetworkDeferred", "网络不可用，暂无法核对最新版本；修改未保存，请恢复网络后重试。");
         // 同步失败不是任务写盘失败：本机已保存，仅后台同步未完成，必须给出明确、非惊恐的提示，
         // 不能落到 Tasks.Error.Internal（“任务操作失败，请重试。”）误导用户以为是保存失败。
-        if (error.Code == "SYNC_NETWORK")
+        if (error.Code == TransportErrorCodes.NetworkUnavailable)
             return TaskLocalization.Localize(
                 "Tasks.Error.NetworkQueued", "网络不可用，修改已保存在本机，联网后自动同步。");
         return error.MessageKey switch
@@ -61,7 +61,7 @@ internal static class TaskErrorLocalizer
             ErrorCodes.CapabilityUnavailable => "Tasks.Error.CapabilityUnavailable",
             ErrorCodes.Canceled => "Tasks.Error.Canceled",
             ErrorCodes.InternalError => "Tasks.Error.Internal",
-            "SYNC_NETWORK" => "Tasks.Error.NetworkQueued",
+            TransportErrorCodes.NetworkUnavailable => "Tasks.Error.NetworkQueued",
             _ => "Tasks.Error.Internal"
         };
         return TaskLocalization.Localize(key, error.Message);

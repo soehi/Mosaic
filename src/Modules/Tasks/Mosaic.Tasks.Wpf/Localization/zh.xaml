@@ -92,6 +92,7 @@
     <sys:String x:Key="Tasks.Error.OpenFailed">任务加载失败，请重试。</sys:String>
     <sys:String x:Key="Tasks.Error.SaveFailed">保存未完成。请刷新列表确认后再试。</sys:String>
     <sys:String x:Key="Tasks.Error.ToggleFailed">状态修改未完成，请重新加载确认。</sys:String>
+    <sys:String x:Key="Tasks.Error.DateMoveFailed">改期未完成，请重新加载确认。</sys:String>
     <sys:String x:Key="Tasks.Error.DeleteFailed">删除未完成，请刷新列表确认。</sys:String>
     <sys:String x:Key="Tasks.Error.ReloadFailed">重新加载失败，编辑内容已保留。</sys:String>
     <sys:String x:Key="Tasks.Error.NotFound">任务不存在，可能已被删除。</sys:String>

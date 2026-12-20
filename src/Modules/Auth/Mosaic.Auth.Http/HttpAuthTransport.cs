@@ -395,7 +395,7 @@ public sealed class HttpAuthTransport : IAuthTransport
         "auth.session_revoked" => AuthErrorCodes.SessionRevoked,
         "device.invalid_code" => AuthErrorCodes.DeviceCodeInvalid,
         null when status == HttpStatusCode.TooManyRequests => AuthErrorCodes.RateLimited,
-        null => "SERVER_ERROR",
+        null => AuthErrorCodes.ServerError,
         _ => code
     };
 
