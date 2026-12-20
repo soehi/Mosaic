@@ -224,6 +224,35 @@ internal sealed class TaskEditorViewModel : ObservableObject
         _ = LoadAttachmentsAsync();
     }
 
+    /// <summary>
+    /// 同一任务被本进程的其他入口（日历改期、行内完成切换）推进 Revision 后，同步记录与基线，
+    /// 保留用户尚未保存的标题/备注/暂存附件：不重载附件清单，也不重置输入。
+    /// 日期仅在用户没改过时跟随新记录；用户改过则保留其输入，保存时再单独提交。
+    /// </summary>
+    internal void Rebase(TaskItemDto updated)
+    {
+        if (_current is null || updated.Id != _current.Id) return;
+        _current = updated;
+        if (_plannedDate == _loadedPlannedDate && _plannedDate != updated.PlannedDateUtc)
+        {
+            _plannedDate = updated.PlannedDateUtc;
+            _loadedPlannedDate = updated.PlannedDateUtc;
+            foreach (var name in new[]
+            {
+                nameof(PlannedDate),
+                nameof(HasPlannedDate),
+                nameof(PlannedDateLabel),
+                nameof(PlannedDatePicker),
+                nameof(PlannedDateDisplay)
+            })
+                OnPropertyChanged(name);
+            ClearPlannedDateCommand.NotifyCanExecuteChanged();
+        }
+        OnCurrentChanged();
+        OnPropertyChanged(nameof(StateLabel));
+        OnPropertyChanged(nameof(ToggleLabel));
+    }
+
     /// <summary>附件操作会推进任务 Revision；只重通知依赖当前记录的属性，不重置标题/备注输入。</summary>
     private void OnCurrentChanged()
     {

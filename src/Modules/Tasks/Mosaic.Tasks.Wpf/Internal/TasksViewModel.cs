@@ -748,9 +748,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             if (result.IsSuccess)
             {
                 item.Update(result.Value, _text.UntitledTask);
-                // 编辑器正显示同一任务且无未保存修改时同步回包，避免后续切换读到旧 Revision。
-                if (Editor.Current is { } current && current.Id == result.Value.Id && !Editor.IsDirty)
-                    LoadEditor(result.Value);
+                // 编辑器正显示同一任务时同步回包，避免随后保存带上旧 Revision。
+                RebaseEditor(result.Value);
                 if (ApplyCompletionVisibility(item, result.Value))
                     await LoadAsync(silent: true);
                 ShowMessage(result.Value.IsCompleted ? _text.CompletedSuccess : _text.RestoredSuccess);
@@ -805,9 +804,8 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             if (result.IsSuccess)
             {
                 item.Update(result.Value, _text.UntitledTask);
-                // 编辑器正显示同一任务且无未保存修改时同步回包，避免随后保存带上旧 Revision。
-                if (Editor.Current is { } current && current.Id == result.Value.Id && !Editor.IsDirty)
-                    LoadEditor(result.Value);
+                // 编辑器正显示同一任务时同步回包，避免随后保存带上旧 Revision。
+                RebaseEditor(result.Value);
                 return true;
             }
             item.Update(previous, _text.UntitledTask);
@@ -1052,6 +1050,21 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             && Editor.IsDirty
             && e.PropertyName is nameof(TaskEditorViewModel.Title) or nameof(TaskEditorViewModel.Notes) or nameof(TaskEditorViewModel.PlannedDate))
             ClearFeedback();
+    }
+
+    // 同一任务被本进程其他入口（日历改期、行内完成切换）推进后同步编辑器基线：
+    // 无未保存修改直接重载；有则只推进 Revision 与未被编辑的日期，保留用户输入，避免保存撞旧 Revision。
+    private void RebaseEditor(TaskItemDto task)
+    {
+        if (Editor.Current is not { } current || current.Id != task.Id) return;
+        if (!Editor.IsDirty)
+        {
+            LoadEditor(task);
+            return;
+        }
+        _suppressEditorFeedbackClear = true;
+        try { Editor.Rebase(task); }
+        finally { _suppressEditorFeedbackClear = false; }
     }
 
     // 所有由视图模型发起的编辑会话重载都走这里：Load 内部会重发字段通知，

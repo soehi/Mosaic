@@ -1,5 +1,25 @@
 # Mosaic：实施与验证记录
 
+## 修复：编辑器未保存修改与日历改期/行内完成切换的保存冲突（2026-12-20）
+
+### 根因位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs` 的 `MoveTaskToDateAsync`（原 :807-810）与 `ToggleCompletedFromListAsync`（原 :751-753）在接口成功后，仅在 `!Editor.IsDirty` 时用回包重载编辑器；用户有未保存修改时编辑器仍持有旧 `TaskItemDto.Revision`，随后 `SaveContentAsync`（:651-668，`new UpdateTaskRequest(current.Id, ..., current.Revision)`）必然与已推进的记录冲突，界面提示“任务已被其他窗口修改”，而实际是同一窗口的两个入口。
+- 触发条件：非模态编辑器打开并修改了标题/备注（`IsDirty=true`），同时把同一任务在日历上拖到别的日期，或用列表行内圆点切换完成状态；之后点保存。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TaskEditorViewModel.cs:232-259`：新增 `Rebase(TaskItemDto)`，同步 `_current` 与 Revision，保留标题/备注/暂存附件，不重载附件清单；日期仅在用户未修改（`_plannedDate == _loadedPlannedDate`）时跟随新记录，并重发日期与状态相关属性通知。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs:1057-1074`：新增 `RebaseEditor(TaskItemDto)`：无未保存修改走原 `LoadEditor` 全量重载；有修改则在屏蔽“改字段清反馈”的窗口内调用 `Editor.Rebase`。
+- 调用点改为统一走 `RebaseEditor`：`TasksViewModel.cs:752`（行内完成/恢复）、`:808`（日历改期）。
+- 测试：`tests/Mosaic.Wpf.Tests/TaskCalendarTests.cs:451-544` 新增 3 条用例（改期后保存携带新 Revision 且保留标题、行内切换后保存携带新 Revision、编辑器已修改的日期优先于拖放并在保存时提交）；`:624-654` 测试桩按 `ExpectedRevision` 返回 `CONFLICT`，使用例可真实复现旧行为（已验证撤掉修复时 3 条用例分别失败）。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：0 警告、0 错误。
+- `build/test.ps1 -Configuration Release -NoBuild`：16 个套件 841 项全部通过（Architecture 6、Auth.Core 44、Auth.Http 51、Desktop.Smoke 99、DesktopPresence.Core 20、FloatingWindows 12、Kernel 7、Maintenance 16、ReleaseSummary 22、Settings.Core 25、Settings.Sqlite 10、Storage.Sqlite 60、Sync.Core 119、Tasks.Contract 14、Tasks.Core 41、Wpf 295）。
+- 仅修正同进程内的 Revision 基线同步，不改变跨设备冲突语义；无数据、配置、安装或模块装配变更。
+
 ## 回归修复：跨午夜日历、改期提示与连接状态契约收敛（2026-12-20）
 
 ### 根因位置

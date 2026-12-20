@@ -448,6 +448,94 @@ public sealed class TaskCalendarTests
     });
 
     [Fact]
+    public Task Drag_date_with_dirty_editor_rebases_revision_and_keeps_input() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var target = today.AddDays(3);
+        var task = MakeTask("拖期编辑", today);
+        var api = new Api();
+        api.Tasks.Add(task);
+        await using var model = Model(api);
+        await model.InitializeAsync();
+
+        await model.SelectCommand.ExecuteAsync(api.Tasks[0]);
+        model.Editor.Title = "拖期后保存";
+        Assert.True(model.Editor.IsDirty);
+
+        Assert.True(await model.MoveTaskToDateAsync(task.Id, target));
+
+        // 改期已推进 Revision：编辑器跟随新日期与基线，但保留未保存的标题。
+        Assert.Equal(2, api.Tasks[0].Revision);
+        Assert.Equal(target, model.Editor.PlannedDate);
+        Assert.Equal("拖期后保存", model.Editor.Title);
+        Assert.True(model.Editor.IsDirty);
+
+        await model.SaveCommand.ExecuteAsync(null);
+
+        // 保存带的是改期后的 Revision，不应再撞冲突。
+        var saved = Assert.Single(api.Tasks);
+        Assert.Equal("拖期后保存", saved.Title);
+        Assert.Equal(target, saved.PlannedDateUtc);
+        Assert.Equal(3, saved.Revision);
+        Assert.Equal("", model.Error);
+        Assert.False(model.Editor.IsDirty);
+    });
+
+    [Fact]
+    public Task List_toggle_with_dirty_editor_rebases_revision_before_save() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var task = MakeTask("切换后保存", today);
+        var api = new Api();
+        api.Tasks.Add(task);
+        await using var model = Model(api);
+        await model.InitializeAsync();
+
+        await model.SelectCommand.ExecuteAsync(api.Tasks[0]);
+        model.Editor.Title = "切换后保存（改）";
+        await model.ToggleCompletedCommand.ExecuteAsync(Assert.Single(model.Items));
+
+        Assert.Equal(2, api.Tasks[0].Revision);
+        Assert.True(model.Editor.Current!.IsCompleted);
+        Assert.Equal("切换后保存（改）", model.Editor.Title);
+
+        await model.SaveCommand.ExecuteAsync(null);
+
+        var saved = Assert.Single(api.Tasks);
+        Assert.Equal("切换后保存（改）", saved.Title);
+        Assert.True(saved.IsCompleted);
+        Assert.Equal(3, saved.Revision);
+        Assert.Equal("", model.Error);
+    });
+
+    [Fact]
+    public Task Editor_pending_date_wins_over_drag_and_saves_last() => Sta.Run(async () =>
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var dragged = today.AddDays(1);
+        var picked = today.AddDays(5);
+        var task = MakeTask("改期待保存", today);
+        var api = new Api();
+        api.Tasks.Add(task);
+        await using var model = Model(api);
+        await model.InitializeAsync();
+
+        await model.SelectCommand.ExecuteAsync(api.Tasks[0]);
+        model.Editor.PlannedDatePicker = picked.ToDateTime(TimeOnly.MinValue);
+
+        Assert.True(await model.MoveTaskToDateAsync(task.Id, dragged));
+
+        // 用户已改的日期不被拖放覆盖，但 Revision 仍跟随记录推进。
+        Assert.Equal(dragged, api.Tasks[0].PlannedDateUtc);
+        Assert.Equal(picked, model.Editor.PlannedDate);
+
+        await model.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(picked, Assert.Single(api.Tasks).PlannedDateUtc);
+        Assert.Equal("", model.Error);
+    });
+
+    [Fact]
     public Task Editor_date_conflict_keeps_the_dialog_open_and_reconciles_silently() => Sta.Run(async () =>
     {
         var today = DateOnly.FromDateTime(DateTime.Now);
@@ -533,6 +621,7 @@ public sealed class TaskCalendarTests
         {
             Updated.Add(request);
             var index = Tasks.FindIndex(task => task.Id == request.Id);
+            if (request.ExpectedRevision != Tasks[index].Revision) return Task.FromResult(Conflict());
             var updated = Tasks[index] with { Title = request.Title.Trim(), Notes = request.Notes, Revision = request.ExpectedRevision + 1 };
             if (request.PlannedDateSpecified) updated = updated with { PlannedDateUtc = request.PlannedDateUtc };
             Tasks[index] = updated;
@@ -542,6 +631,7 @@ public sealed class TaskCalendarTests
         public Task<OperationResult<TaskItemDto>> SetCompletedAsync(SetTaskCompletedRequest request, CancellationToken cancellationToken = default)
         {
             var index = Tasks.FindIndex(task => task.Id == request.Id);
+            if (request.ExpectedRevision != Tasks[index].Revision) return Task.FromResult(Conflict());
             var updated = Tasks[index] with { IsCompleted = request.IsCompleted, Revision = request.ExpectedRevision + 1 };
             Tasks[index] = updated;
             return Task.FromResult(OperationResult<TaskItemDto>.Success(updated));
@@ -554,10 +644,14 @@ public sealed class TaskCalendarTests
             if (PlannedDateGate is { } gate) return gate.Task;
             if (PlannedDateResult is { } handler) return Task.FromResult(handler(id, plannedDateUtc, expectedRevision));
             var index = Tasks.FindIndex(task => task.Id == id);
+            if (expectedRevision != Tasks[index].Revision) return Task.FromResult(Conflict());
             var updated = Tasks[index] with { PlannedDateUtc = plannedDateUtc, Revision = expectedRevision + 1 };
             Tasks[index] = updated;
             return Task.FromResult(OperationResult<TaskItemDto>.Success(updated));
         }
+
+        private static OperationResult<TaskItemDto> Conflict() =>
+            OperationResult<TaskItemDto>.Failure(new OperationError(ErrorCodes.Conflict, "任务已被其他窗口修改", MessageKey: "Tasks.Error.Conflict"));
 
         public Task<OperationResult<TaskItemDto>> SetArchivedAsync(SetTaskArchivedRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<TaskItemDto>.Success(Tasks.Single(task => task.Id == request.Id)));
