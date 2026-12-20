@@ -105,7 +105,7 @@
             <TextBlock x:Name="SubtitleText" Text="{DynamicResource Settings.Subtitle}" Margin="0,8,0,0" TextWrapping="Wrap"
                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
         </StackPanel>
-        <Border x:Name="ModeBar" Grid.Row="1" Padding="12,8" Margin="0,0,0,12" CornerRadius="8"
+        <Border x:Name="ModeBar" Grid.Row="1" Padding="12,8" Margin="0,0,0,12" CornerRadius="10"
                 Visibility="{Binding ModeBarVisibility}"
                 Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}">
             <DockPanel LastChildFill="True">
@@ -199,13 +199,13 @@
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </WrapPanel.Style>
-                                                        <Border Padding="6,2" Margin="0,0,6,0" CornerRadius="4"
+                                                        <Border Padding="6,2" Margin="0,0,6,0" CornerRadius="6"
                                                                 Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
                                                                 Visibility="{Binding RequiresRestart, Converter={StaticResource BoolVisibility}}">
                                                             <TextBlock Text="{DynamicResource Settings.RequiresRestart}" FontSize="12"
                                                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
                                                         </Border>
-                                                        <Border Padding="6,2" CornerRadius="4"
+                                                        <Border Padding="6,2" CornerRadius="6"
                                                                 Background="{DynamicResource {x:Static theme:MosaicTheme.DangerSoftBrushKey}}"
                                                                 Visibility="{Binding HasWarning, Converter={StaticResource BoolVisibility}}">
                                                             <TextBlock Text="{DynamicResource Settings.Risk}" FontSize="12"
@@ -287,7 +287,7 @@
             </Border>
         </Grid>
 
-        <Border x:Name="SettingsActionBar" Grid.Row="3" Margin="0,16,0,0" Padding="16,12" CornerRadius="8"
+        <Border x:Name="SettingsActionBar" Grid.Row="3" Margin="0,16,0,0" Padding="16,12" CornerRadius="12"
                 Visibility="{Binding ShowActionBar, Converter={StaticResource BoolVisibility}}"
                 Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                 BorderThickness="1" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}">

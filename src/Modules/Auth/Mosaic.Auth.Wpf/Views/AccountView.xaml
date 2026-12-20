@@ -287,7 +287,7 @@
                         <ItemsControl ItemsSource="{Binding VisibleSessions}" Visibility="{Binding HasSessions, Converter={StaticResource BoolVisibility}}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Padding="12,8" Margin="0,0,0,6" CornerRadius="4"
+                                    <Border Padding="12,8" Margin="0,0,0,6" CornerRadius="8"
                                             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -345,7 +345,7 @@
                                 Padding="12,7" MinHeight="36" HorizontalAlignment="Left"
                                 AutomationProperties.AutomationId="DeleteAccountButton"/>
                         <Border Visibility="{Binding DeleteDialogVisible, Converter={StaticResource BoolVisibility}}"
-                                Margin="0,12,0,0" Padding="14" CornerRadius="4"
+                                Margin="0,12,0,0" Padding="14" CornerRadius="10"
                                 Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}">
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource Auth.Delete.Verify}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,10"/>

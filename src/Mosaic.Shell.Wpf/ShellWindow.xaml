@@ -15,8 +15,7 @@
         FontSize="14"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
-        Loaded="OnLoaded"
-        SizeChanged="OnSizeChanged">
+        Loaded="OnLoaded">
     <Window.Resources>
         <local:NullToVisibilityConverter x:Key="NullToVisibility"/>
         <local:NavigationIconConverter x:Key="NavigationIcon"/>
@@ -25,164 +24,214 @@
         <local:StatusActionHiddenConverter x:Key="StatusActionHidden"/>
     </Window.Resources>
 
-    <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="SidebarColumn" Width="190"/>
-            <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
 
-        <Border x:Name="Sidebar"
-                ClipToBounds="True"
-                Background="{DynamicResource {x:Static theme:MosaicTheme.SidebarBrushKey}}"
+    <Grid x:Name="ShellRoot">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Border x:Name="TopBar"
+                Grid.Row="0"
+                MinHeight="66"
+                Padding="24,0,24,0"
+                Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                 BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-                BorderThickness="0,0,1,0">
-            <DockPanel x:Name="SidebarContent" Margin="20,28,16,22">
-                <StackPanel x:Name="BrandPanel" DockPanel.Dock="Top" Margin="2,0,0,24">
-                    <DockPanel x:Name="BrandLockup">
-                        <Border x:Name="BrandMark"
-                                DockPanel.Dock="Left"
-                                Width="30"
-                                Height="30"
-                                Margin="0,0,9,0"
-                                Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
-                                CornerRadius="8">
-                            <TextBlock Text="▦"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       FontSize="18"
-                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-                        </Border>
-                        <TextBlock x:Name="BrandText"
-                                   Text="Mosaic"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center"
-                                   FontSize="20"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
-                    </DockPanel>
-                </StackPanel>
+                BorderThickness="0,0,0,1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-                <StackPanel x:Name="StatusPanel" DockPanel.Dock="Bottom">
-                    <ItemsControl x:Name="SidebarStatusItems" ItemsSource="{Binding SidebarStatusItems}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
-                                        BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-                                        BorderThickness="1"
-                                        CornerRadius="8"
-                                        Padding="8,4"
-                                        Margin="0,0,0,10"
-                                        ToolTip="{Binding ToolTip}"
-                                        AutomationProperties.AutomationId="SidebarStatusItem"
-                                        AutomationProperties.Name="{Binding Text}">
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right"
-                                                Command="{Binding DataContext.StatusActionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{Binding}"
-                                                ToolTip="{Binding ActionToolTip}"
-                                                AutomationProperties.AutomationId="SidebarStatusAction"
-                                                AutomationProperties.Name="{Binding ActionToolTip}"
-                                                Style="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                                                MinHeight="28"
-                                                MinWidth="28"
-                                                Padding="6,2"
-                                                VerticalAlignment="Center">
-                                            <Button.Visibility>
-                                                <MultiBinding Converter="{StaticResource StatusActionAvailable}">
-                                                    <Binding Path="CanAct"/>
-                                                    <Binding Path="ActionLabel"/>
-                                                    <Binding Path="ActionGlyph"/>
-                                                </MultiBinding>
-                                            </Button.Visibility>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding ActionGlyph}"
-                                                           FontFamily="Segoe MDL2 Assets"
-                                                           FontSize="12"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-                                                <TextBlock Text="{Binding ActionLabel}"
-                                                           FontSize="12"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Margin" Value="6,0,0,0"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding ActionLabel}" Value="">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding ActionLabel}" Value="{x:Null}">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding IsSidebarCompact, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                             Value="True">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </StackPanel>
-                                        </Button>
-                                        <Button Command="{Binding DataContext.NavigateToViewCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{Binding TargetViewId}"
-                                                ToolTip="{Binding ToolTip}"
-                                                AutomationProperties.Name="{Binding ToolTip}"
-                                                Style="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                                                HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Left"
-                                                MinHeight="28"
-                                                Padding="0,2">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Glyph}"
-                                                           FontFamily="Segoe MDL2 Assets"
-                                                           FontSize="12"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-                                                <TextBlock x:Name="SidebarStatusText"
-                                                           Text="{Binding Text}"
-                                                           Margin="8,0,0,0"
-                                                           FontSize="12"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-                                                <TextBlock x:Name="SidebarStatusDetail"
-                                                           Text="{Binding Detail}"
-                                                           FontSize="11"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Margin" Value="7,0,0,0"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding Detail}" Value="">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding Detail}" Value="{x:Null}">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding IsSidebarCompact, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                             Value="True">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </StackPanel>
-                                        </Button>
-                                    </DockPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                <DockPanel x:Name="BrandLockup" Grid.Column="0" VerticalAlignment="Center" Margin="0,0,30,0">
+                    <Border x:Name="BrandMark"
+                            DockPanel.Dock="Left"
+                            Width="34"
+                            Height="34"
+                            Background="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonBackgroundBrushKey}}"
+                            CornerRadius="11">
+                        <TextBlock Text="▦"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   FontSize="18"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonTextBrushKey}}"/>
+                    </Border>
+                    <TextBlock x:Name="BrandText"
+                               Text="Mosaic"
+                               VerticalAlignment="Center"
+                               Margin="10,0,0,0"
+                               FontSize="19"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
+                </DockPanel>
+
+                <ItemsControl x:Name="NavigationItems"
+                              Grid.Column="1"
+                              VerticalAlignment="Center"
+                              ItemsSource="{Binding Navigation}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    CommandParameter="{Binding}"
+                                    ToolTip="{Binding Label}"
+                                    AutomationProperties.Name="{Binding Label}">
+                                <Button.Style>
+                                    <Style TargetType="Button"
+                                           BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+                                        <Setter Property="MinHeight" Value="38"/>
+                                        <Setter Property="Padding" Value="14,0"/>
+                                        <Setter Property="Margin" Value="0,0,6,0"/>
+                                        <Setter Property="FontSize" Value="14"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Value="True">
+                                                <DataTrigger.Binding>
+                                                    <MultiBinding Converter="{StaticResource NavigationItemEquals}">
+                                                        <Binding Path="Id"/>
+                                                        <Binding Path="DataContext.CurrentNavigationId"
+                                                                 RelativeSource="{RelativeSource AncestorType=Window}"/>
+                                                    </MultiBinding>
+                                                </DataTrigger.Binding>
+                                                <Setter Property="Background"
+                                                        Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionBrushKey}}"/>
+                                                <Setter Property="Foreground"
+                                                        Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionTextBrushKey}}"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="NavigationGlyph"
+                                               VerticalAlignment="Center"
+                                               FontFamily="Segoe MDL2 Assets"
+                                               FontSize="15"
+                                               TextAlignment="Center">
+                                        <TextBlock.Text>
+                                            <MultiBinding Converter="{StaticResource NavigationIcon}">
+                                                <Binding Path="IconKey"/>
+                                                <Binding Path="Label"/>
+                                            </MultiBinding>
+                                        </TextBlock.Text>
+                                    </TextBlock>
+                                    <TextBlock x:Name="NavigationLabel"
+                                               Text="{Binding Label}"
+                                               Margin="7,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <ItemsControl x:Name="SidebarStatusItems"
+                              Grid.Column="2"
+                              HorizontalAlignment="Right"
+                              VerticalAlignment="Center"
+                              ItemsSource="{Binding SidebarStatusItems}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
+                                    BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
+                                    BorderThickness="1"
+                                    CornerRadius="16"
+                                    Padding="4,2"
+                                    Margin="0,0,8,0"
+                                    MaxWidth="280"
+                                    ToolTip="{Binding ToolTip}"
+                                    AutomationProperties.AutomationId="SidebarStatusItem"
+                                    AutomationProperties.Name="{Binding Text}">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right"
+                                            Command="{Binding DataContext.StatusActionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}"
+                                            ToolTip="{Binding ActionToolTip}"
+                                            AutomationProperties.AutomationId="SidebarStatusAction"
+                                            AutomationProperties.Name="{Binding ActionToolTip}"
+                                            Style="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                            MinHeight="26"
+                                            MinWidth="26"
+                                            Padding="6,2"
+                                            VerticalAlignment="Center">
+                                        <Button.Visibility>
+                                            <MultiBinding Converter="{StaticResource StatusActionAvailable}">
+                                                <Binding Path="CanAct"/>
+                                                <Binding Path="ActionLabel"/>
+                                                <Binding Path="ActionGlyph"/>
+                                            </MultiBinding>
+                                        </Button.Visibility>
+                                        <TextBlock Text="{Binding ActionGlyph}"
+                                                   FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                                    </Button>
+                                    <Button Command="{Binding DataContext.NavigateToViewCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding TargetViewId}"
+                                            ToolTip="{Binding ToolTip}"
+                                            AutomationProperties.Name="{Binding ToolTip}"
+                                            Style="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                            MinHeight="26"
+                                            Padding="8,2"
+                                            VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Glyph}"
+                                                       FontFamily="Segoe MDL2 Assets"
+                                                       FontSize="12"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                                            <TextBlock x:Name="SidebarStatusText"
+                                                       Text="{Binding Text}"
+                                                       Margin="6,0,0,0"
+                                                       FontSize="12"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                                            <TextBlock x:Name="SidebarStatusDetail"
+                                                       Text="{Binding Detail}"
+                                                       FontSize="11"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Margin" Value="6,0,0,0"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Detail}" Value="">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Detail}" Value="{x:Null}">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Button>
+                                </DockPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                     <Border x:Name="WorkspaceStatusCard"
                             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
-                            BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="8,4"
+                            CornerRadius="16"
+                            Padding="12,6"
                             ToolTip="{DynamicResource Shell.WorkspaceStatusDetail}"
                             AutomationProperties.Name="{DynamicResource Shell.WorkspaceStatusAccessibility}">
                         <DockPanel>
@@ -193,7 +242,7 @@
                                      VerticalAlignment="Center"
                                      ToolTip="{DynamicResource Shell.WorkspaceStatusDetail}"
                                      AutomationProperties.Name="{DynamicResource Shell.WorkspaceStatusAccessibility}"
-                                     Fill="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                                     Fill="{DynamicResource {x:Static theme:MosaicTheme.AccentBrushKey}}"/>
                             <TextBlock x:Name="StatusText"
                                        Text="{DynamicResource Shell.WorkspaceStatus}"
                                        TextTrimming="CharacterEllipsis"
@@ -201,136 +250,18 @@
                                        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
                         </DockPanel>
                     </Border>
-                    <TextBlock x:Name="StatusDetail"
-                               Text="{DynamicResource Shell.WorkspaceStatusDetail}"
-                               Margin="4,8,0,0"
-                               FontSize="12"
-                               TextWrapping="Wrap"
-                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
                     <TextBlock x:Name="VersionText"
                                Text="v0.0.0"
-                               Margin="4,6,0,0"
+                               Margin="12,0,0,0"
+                               VerticalAlignment="Center"
                                FontSize="12"
                                Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"
                                AutomationProperties.AutomationId="AppVersion"/>
                 </StackPanel>
-
-                <ItemsControl x:Name="NavigationItems" ItemsSource="{Binding Navigation}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Grid>
-                                <Button Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                        CommandParameter="{Binding}"
-                                        ToolTip="{Binding Label}"
-                                        AutomationProperties.Name="{Binding Label}">
-                                    <Button.Style>
-                                        <Style TargetType="Button"
-                                               BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
-                                            <Setter Property="HorizontalAlignment" Value="Stretch"/>
-                                            <Setter Property="MinHeight" Value="36"/>
-                                            <Setter Property="Padding" Value="12,0"/>
-                                            <Setter Property="HorizontalContentAlignment" Value="Left"/>
-                                            <Setter Property="Margin" Value="0,0,0,4"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsSidebarCompact, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                             Value="True">
-                                                    <Setter Property="Width" Value="44"/>
-                                                    <Setter Property="Padding" Value="0"/>
-                                                    <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                                                </DataTrigger>
-                                                <DataTrigger Value="True">
-                                                    <DataTrigger.Binding>
-                                                        <MultiBinding Converter="{StaticResource NavigationItemEquals}">
-                                                            <Binding Path="Id"/>
-                                                            <Binding Path="DataContext.CurrentNavigationId"
-                                                                     RelativeSource="{RelativeSource AncestorType=Window}"/>
-                                                        </MultiBinding>
-                                                    </DataTrigger.Binding>
-                                                    <Setter Property="Background"
-                                                            Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionBrushKey}}"/>
-                                                    <Setter Property="Foreground"
-                                                            Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionTextBrushKey}}"/>
-                                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                                    <Setter Property="theme:MosaicTheme.HoverBackground" Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionBrushKey}}"/>
-                                                    <Setter Property="theme:MosaicTheme.PressedBackground" Value="{DynamicResource {x:Static theme:MosaicTheme.NavigationSelectionBrushKey}}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock x:Name="NavigationGlyph" Width="22"
-                                                   VerticalAlignment="Center"
-                                                   FontFamily="Segoe MDL2 Assets"
-                                                   FontSize="16"
-                                                   TextAlignment="Center">
-                                            <TextBlock.Text>
-                                                <MultiBinding Converter="{StaticResource NavigationIcon}">
-                                                    <Binding Path="IconKey"/>
-                                                    <Binding Path="Label"/>
-                                                </MultiBinding>
-                                            </TextBlock.Text>
-                                        </TextBlock>
-                                        <TextBlock x:Name="NavigationLabel"
-                                                   Text="{Binding Label}"
-                                                   Margin="6,0,0,0"
-                                                   VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Button>
-                                <Border x:Name="NavigationIndicator" Width="3" Height="16" CornerRadius="1.5"
-                                        Margin="0,0,0,4" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                        Visibility="Collapsed" IsHitTestVisible="False" Background="{DynamicResource {x:Static theme:MosaicTheme.NavigationIndicatorBrushKey}}"/>
-                            </Grid>
-                            <DataTemplate.Triggers>
-                                <DataTrigger Value="True">
-                                    <DataTrigger.Binding>
-                                        <MultiBinding Converter="{StaticResource NavigationItemEquals}">
-                                            <Binding Path="Id"/>
-                                            <Binding Path="DataContext.CurrentNavigationId" RelativeSource="{RelativeSource AncestorType=Window}"/>
-                                        </MultiBinding>
-                                    </DataTrigger.Binding>
-                                    <Setter TargetName="NavigationIndicator" Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding IsSidebarCompact, RelativeSource={RelativeSource AncestorType=Window}}"
-                                             Value="True">
-                                    <Setter TargetName="NavigationLabel"
-                                            Property="Visibility"
-                                            Value="Collapsed"/>
-                                </DataTrigger>
-                            </DataTemplate.Triggers>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </DockPanel>
+            </Grid>
         </Border>
 
-        <Thumb x:Name="SidebarResizeHandle" Width="6" HorizontalAlignment="Right"
-               Panel.ZIndex="3" Cursor="SizeWE" Focusable="True"
-               DragStarted="OnSidebarResizeStarted" DragDelta="OnSidebarResizeDelta" DragCompleted="OnSidebarResizeCompleted"
-               PreviewKeyDown="OnSidebarResizeKeyDown" MouseDoubleClick="OnSidebarResizeReset"
-               ToolTip="{DynamicResource Shell.ResizeSidebar}"
-               AutomationProperties.Name="{DynamicResource Shell.ResizeSidebar}"
-               AutomationProperties.AutomationId="SidebarResizeHandle">
-            <Thumb.Template>
-                <ControlTemplate TargetType="Thumb">
-                    <Border Background="Transparent">
-                        <Border x:Name="ResizeLine" Width="2" HorizontalAlignment="Right" Background="Transparent"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="ResizeLine" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
-                        </Trigger>
-                        <Trigger Property="IsDragging" Value="True">
-                            <Setter TargetName="ResizeLine" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="ResizeLine" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Thumb.Template>
-        </Thumb>
-
-        <Grid Grid.Column="1">
+                <Grid Grid.Row="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>

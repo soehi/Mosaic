@@ -118,14 +118,6 @@
     <sys:String x:Key="Settings.Setting.DefaultCompleted.Description">Mark new tasks as completed</sys:String>
     <sys:String x:Key="Settings.Setting.RevisionStart">Revision start</sys:String>
     <sys:String x:Key="Settings.Setting.RevisionStart.Description">Initial revision number for new tasks</sys:String>
-    <sys:String x:Key="Settings.Setting.SidebarCollapseWidth">Sidebar collapse width</sys:String>
-    <sys:String x:Key="Settings.Setting.SidebarCollapseWidth.Description">Collapse the sidebar below this width</sys:String>
-    <sys:String x:Key="Settings.Setting.SidebarExpandWidth">Sidebar expand width</sys:String>
-    <sys:String x:Key="Settings.Setting.SidebarExpandWidth.Description">Expand the sidebar at this width</sys:String>
-    <sys:String x:Key="Settings.Setting.SidebarFullWidth">Full sidebar width</sys:String>
-    <sys:String x:Key="Settings.Setting.SidebarFullWidth.Description">Expanded sidebar width</sys:String>
-    <sys:String x:Key="Settings.Setting.SidebarRailWidth">Rail sidebar width</sys:String>
-    <sys:String x:Key="Settings.Setting.SidebarRailWidth.Description">Collapsed sidebar width</sys:String>
     <sys:String x:Key="Settings.Setting.WindowMinWidth">Minimum window width</sys:String>
     <sys:String x:Key="Settings.Setting.WindowMinWidth.Description">Smallest allowed window width</sys:String>
     <sys:String x:Key="Settings.Setting.WindowMinHeight">Minimum window height</sys:String>

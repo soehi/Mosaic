@@ -112,7 +112,7 @@
                 Grid.Row="2"
                 Margin="0,0,0,16"
                 Padding="14,10"
-                CornerRadius="8"
+                CornerRadius="12"
                 BorderThickness="1"
                 Background="{DynamicResource {x:Static theme:MosaicTheme.DangerSoftBrushKey}}"
                 BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.DangerBorderBrushKey}}"
@@ -236,14 +236,14 @@
                                                         Background="{TemplateBinding Background}"
                                                         BorderBrush="{TemplateBinding BorderBrush}"
                                                         BorderThickness="{TemplateBinding BorderThickness}"
-                                                        CornerRadius="4" Padding="12,8">
+                                                        CornerRadius="10" Padding="12,10">
                                                     <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                                                       VerticalAlignment="Center"/>
                                                 </Border>
                                                 <Border x:Name="TaskSelectionIndicator" Width="3" Height="24" CornerRadius="1.5"
                                                         HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"
                                                         Visibility="Collapsed" Background="{DynamicResource {x:Static theme:MosaicTheme.SelectionIndicatorBrushKey}}"/>
-                                                <Border x:Name="TaskKeyboardFocus" BorderThickness="2" CornerRadius="4"
+                                                <Border x:Name="TaskKeyboardFocus" BorderThickness="2" CornerRadius="10"
                                                         IsHitTestVisible="False" Visibility="Collapsed" BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.FocusBrushKey}}"/>
                                             </Grid>
                                             <ControlTemplate.Triggers>
@@ -406,7 +406,7 @@
                             Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
                             BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
                             BorderThickness="1"
-                            CornerRadius="8"
+                            CornerRadius="12"
                             Panel.ZIndex="0"
                             Visibility="{Binding IsListEmpty, Converter={StaticResource BoolVisibility}}">
                         <StackPanel MaxWidth="340"

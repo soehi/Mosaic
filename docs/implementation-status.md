@@ -1,5 +1,51 @@
 # Mosaic：实施与验证记录
 
+## UI 现代化第二轮：顶部导航 Shell 重构（2026-12-20，分支 feat/ui-modern-refresh）
+
+### 现状缺口（根因位置）
+
+- `src/Mosaic.Shell.Wpf/ShellWindow.xaml` 与 `ShellWindow.xaml.cs` 原布局为左侧可拖拽/可折叠侧栏（`SidebarColumn` 190/64、`SidebarResizeHandle`、`IsSidebarCompact` 滞回状态机），导航、品牌、账户状态与版本号全部堆在左栏；窗口内容区被侧栏占用，整体仍是传统后台管理布局。
+- `src/Mosaic.Shell.Wpf/ShellSettingSource.cs` 暴露 4 项 `shell.sidebar.*` 宽度设置，与新布局耦合。
+
+### 改动位置
+
+- `src/Mosaic.Shell.Wpf/ShellWindow.xaml`（整体重写，444 行）：改为**顶部横向导航栏 + 全宽内容区 + 底部状态条**。
+  - `TopBar`（高 66）：`BrandMark` 强调色圆角方块 + `BrandText`、横向 `NavigationItems`（胶囊导航按钮：`AccentSoft`/`NavigationSelectionBrush` 选中底与强调文字、15px MDL2 图标）、右侧 `SidebarStatusItems` 状态胶囊、`WorkspaceStatusCard`（状态点 + 状态文字）、`VersionText`。
+  - 移除 `Sidebar`、`SidebarColumn`、`SidebarContent`、`SidebarResizeHandle` 及全部侧栏折叠触发器；保留 `EmptyWorkspace`、`PageContent`、`StatusBar`/`StatusItemsControl`。
+- `src/Mosaic.Shell.Wpf/ShellWindow.xaml.cs`（249→92 行）：删除 `ShellSidebarMode`、`IsSidebarCompact`、`UpdateSidebarLayout`/`ApplySidebarLayout`、侧栏拖拽与重置处理；保留启动窗口尺寸、`ClampToVirtualScreen`、页边距 `shell.page.margin*` 应用、设置应用与关闭流程。
+- `src/Mosaic.Shell.Wpf/ShellSettingSource.cs`：移除 4 项 `shell.sidebar.*` 设置定义与折叠宽度校验；`ValidateAsync` 恒成功。旧配置文件中残留的 `shell.sidebar.*` 键不会进入新定义列表、读取时忽略，无需迁移。
+- `src/Modules/Settings/Mosaic.Settings.Wpf/Localization/zh.xaml`、`en.xaml`：移除 8 个不再使用的侧栏设置文案键；旧键的兼容忽略行为由 `ResponsiveLayoutTests` 覆盖。
+- 测试：`tests/Mosaic.Wpf.Tests/ResponsiveLayoutTests.cs` 用 `Shell_uses_top_navigation_bar_with_all_labels_visible` 与 `Shell_consumes_window_and_page_margin_settings_and_ignores_legacy_sidebar_keys` 取代原侧栏滞回/拖拽测试；`PresentationTests.cs` 同步图标字号（16→15）、设置高级项数量（10→6）、脏输入用例改用 `shell.page.marginLeft` 并断言侧栏设置不再出现。
+- 无数据或数据库迁移；旧配置键兼容忽略。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：0 警告、0 错误。
+- `build/test.ps1 -Configuration Release -NoBuild`：16 个套件 846 项全部通过（Wpf 298，其余 15 个套件同前）。
+- `artifacts/ui-preview/` 重新生成，`Mosaic.Desktop.exe` 本地启动供目视确认。
+
+## UI 现代化第一轮：冷中性色板、青绿强调色与统一圆角（2026-12-20，分支 feat/ui-modern-refresh）
+
+### 现状缺口（根因位置）
+
+- `src/Mosaic.Presentation.Wpf/Themes/Palettes/Light.xaml`、`Dark.xaml` 原色板为暖灰底（`#F3F5F4`/`#202522`）配深草绿强调色，整体偏旧，卡片、输入框与按钮层次主要靠 1px 边框区分。
+- `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml` 圆角不统一：按钮、输入框、下拉框、日期选择器用 4px，分组卡片 8px，弹出层 8-9px，滚动条 4px；`ShellWindow.xaml` 品牌标为浅灰底，缺少视觉锚点。
+
+### 改动位置
+
+- `src/Mosaic.Presentation.Wpf/Themes/Palettes/Light.xaml`、`Dark.xaml`（全部 32 个色键）：换成冷中性灰阶 + 青绿强调色（Light 主色 `#0F766E`、Dark 主色 `#5EEAD4`），背景/表面/边框层次重新拉开，危险色、焦点环、滚动条、导航选中态同步调整；HighContrast 未改。
+- `src/Mosaic.Presentation.Wpf/Themes/Theme.xaml`：`GroupSurface` 圆角 8→12；`HeaderText` 字号 28→30、字重 Bold；按钮/输入框/下拉框/日期选择器/弹出层/滚动条/工具提示圆角统一放大（4→8、6/9→8-10、滚动条 4→5 并收窄边距、Tooltip 8→10）。
+- `src/Mosaic.Shell.Wpf/ShellWindow.xaml`：`BrandMark` 改为强调色底 32×32/圆角 10，`WorkspaceStatusCard` 表面色 + 圆角 10。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml`、`TaskCalendarView.xaml`、`src/Modules/Settings/Mosaic.Settings.Wpf/Views/SettingsView.xaml`、`src/Modules/Auth/Mosaic.Auth.Wpf/Views/AccountView.xaml`：列表行、空态/加载/错误遮罩、操作栏、设置模式栏、会话卡片圆角统一到 8-12。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs:765-768,1796`：同步更新与新色板绑定的精确颜色断言（仍校验明/暗画布、主文本、禁用文本与滚动条颜色来源一致）。
+- 不涉及数据、配置、安装升级或模块装配；HighContrast 配色与所有对比度断言保持不变。
+
+### 验收
+
+- `dotnet build Mosaic.sln -c Release -m:1`：0 警告、0 错误。
+- `dotnet tests/Mosaic.Wpf.Tests/bin/Release/net10.0-windows/Mosaic.Wpf.Tests.dll -noColor`：299 项全部通过（含对比度目标与三套主题加载测试）。
+- `artifacts/ui-preview/` 已用新主题重新生成截图；本地 `Mosaic.Desktop.exe` 已启动供目视确认。
+
 ## UI 更新：任务列表计划日期徽标与空状态主操作（2026-12-20）
 
 ### 现状缺口（根因位置）

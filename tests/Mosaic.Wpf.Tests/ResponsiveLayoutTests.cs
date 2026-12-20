@@ -228,7 +228,7 @@ public sealed class ResponsiveLayoutTests
     });
 
     [Fact]
-    public Task Shell_sidebar_uses_the_1180_rail_and_1200_expand_hysteresis() => Sta.Run(async () =>
+    public Task Shell_uses_top_navigation_bar_with_all_labels_visible() => Sta.Run(async () =>
     {
         var registry = new ContributionRegistry();
         var dialogs = new Dialogs();
@@ -247,111 +247,36 @@ public sealed class ResponsiveLayoutTests
         shell.Resources.MergedDictionaries.Add(LoadTheme());
         await shell.InitializeAsync();
         shell.Show();
-
-        ResizeShell(shell, 1220, 780);
-        Assert.False(shell.IsSidebarCompact);
-        Assert.Equal(190, Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn")).Width.Value);
-
-        ResizeShell(shell, 1180, 780);
-        Assert.False(shell.IsSidebarCompact);
-
-        ResizeShell(shell, 1179, 780);
-        Assert.True(shell.IsSidebarCompact);
-        Assert.Equal(64, Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn")).Width.Value);
-        await shell.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-        shell.UpdateLayout();
-
-        var navigationButtons = FindVisualChildren<Button>(Assert.IsType<ItemsControl>(shell.FindName("NavigationItems"))).ToArray();
-        var navigationButton = Assert.Single(navigationButtons, button => Equals(button.ToolTip, "任务"));
-        Assert.Equal("任务", navigationButton.ToolTip);
-        Assert.Equal("任务", System.Windows.Automation.AutomationProperties.GetName(navigationButton));
-        var navigationLabels = FindVisualChildren<TextBlock>(shell)
-            .Where(text => text.Name == "NavigationLabel" && text.Text is "任务" or "已归档任务").ToArray();
-        Assert.Equal(2, navigationLabels.Length);
-        Assert.All(navigationLabels, text => Assert.Equal(Visibility.Collapsed, text.Visibility));
-
-        ResizeShell(shell, 839, 620);
-        Assert.True(shell.IsSidebarCompact);
-        Assert.Equal(64, Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn")).Width.Value);
-
-        ResizeShell(shell, 1199, 780);
-        Assert.True(shell.IsSidebarCompact);
-
-        ResizeShell(shell, 1200, 780);
-        Assert.False(shell.IsSidebarCompact);
-        Assert.Equal(190, Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn")).Width.Value);
-
-        ResizeShell(shell, 760, 620);
-        Assert.True(shell.IsSidebarCompact);
-        Assert.Equal(64, Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn")).Width.Value);
-
-        await shell.DisposeAsync();
-        shell.Close();
-    });
-
-    [Fact]
-    public Task Sidebar_drag_resizes_with_limits_and_navigation_borders_remain_inside_the_sidebar() => Sta.Run(async () =>
-    {
-        var registry = new ContributionRegistry();
-        var dialogs = new Dialogs();
-        var module = new TasksUiModule(new(new Api(), new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, new Diagnostics()));
-        await module.ActivateAsync();
-        using var registration = registry.Register(module.Navigation, module.Views);
-        var shell = new ShellWindow(registry, dialogs) { ShowInTaskbar = false, ShowActivated = false };
-        shell.Resources.MergedDictionaries.Add(LoadTheme());
         try
         {
-            await shell.InitializeAsync();
-            shell.Show();
-            ResizeShell(shell, 1220, 780);
-            var column = Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn"));
-            var handle = Assert.IsType<Thumb>(shell.FindName("SidebarResizeHandle"));
-            var sidebar = Assert.IsType<Border>(shell.FindName("Sidebar"));
-            var navigation = Assert.IsType<ItemsControl>(shell.FindName("NavigationItems"));
-            void AssertInside()
-            {
-                shell.UpdateLayout();
-                foreach (var button in FindVisualChildren<Button>(navigation))
-                {
-                    var position = button.TranslatePoint(new Point(), sidebar);
-                    Assert.True(position.X >= 0);
-                    Assert.True(position.X + button.ActualWidth <= sidebar.ActualWidth - 1 + 0.5);
-                }
-            }
-            void Drag(double change, bool cancel = false)
-            {
-                handle.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
-                handle.RaiseEvent(new DragDeltaEventArgs(change, 0) { RoutedEvent = Thumb.DragDeltaEvent });
-                handle.RaiseEvent(new DragCompletedEventArgs(change, 0, cancel) { RoutedEvent = Thumb.DragCompletedEvent });
-                shell.UpdateLayout();
-            }
-            // 拖拽起始宽度取自实际布局宽度，系统缩放下的像素取整可能带来半个逻辑像素内的偏差。
-            void AssertSidebarWidth(double expected) =>
-                Assert.InRange(column.Width.Value, expected - 0.5, expected + 0.5);
-            AssertInside();
-            Drag(70);
-            AssertSidebarWidth(260);
-            AssertInside();
-            Drag(-1000);
-            AssertSidebarWidth(160);
-            AssertInside();
-            Drag(1000);
-            AssertSidebarWidth(320);
-            AssertInside();
-            Drag(-80, cancel: true);
-            AssertSidebarWidth(320);
             ResizeShell(shell, 1100, 720);
-            Assert.True(shell.IsSidebarCompact);
-            AssertInside();
-            Drag(150);
-            Assert.False(shell.IsSidebarCompact);
-            AssertSidebarWidth(214);
-            AssertInside();
-            ResizeShell(shell, 1179, 720);
-            Assert.True(shell.IsSidebarCompact);
-            ResizeShell(shell, 1220, 780);
-            AssertSidebarWidth(214);
-            AssertInside();
+            Assert.Null(shell.FindName("SidebarColumn"));
+            Assert.Null(shell.FindName("Sidebar"));
+            var topBar = Assert.IsType<Border>(shell.FindName("TopBar"));
+            Assert.True(topBar.ActualHeight >= 60);
+            var navigation = Assert.IsType<ItemsControl>(shell.FindName("NavigationItems"));
+            var panel = Assert.IsType<StackPanel>(navigation.ItemsPanel.LoadContent());
+            Assert.Equal(Orientation.Horizontal, panel.Orientation);
+            await shell.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            shell.UpdateLayout();
+            var buttons = FindVisualChildren<Button>(navigation).ToArray();
+            Assert.Equal(2, buttons.Length);
+            foreach (var button in buttons)
+            {
+                Assert.True(button.ActualWidth > 70);
+                var label = Assert.Single(FindVisualChildren<TextBlock>(button), text => text.Name == "NavigationLabel");
+                Assert.Equal(Visibility.Visible, label.Visibility);
+                var position = button.TranslatePoint(new Point(), shell);
+                Assert.True(position.X >= 0 && position.X + button.ActualWidth <= shell.ActualWidth + 0.5);
+            }
+            var version = Assert.IsType<TextBlock>(shell.FindName("VersionText"));
+            Assert.Equal(Visibility.Visible, version.Visibility);
+            var versionRight = version.TranslatePoint(new Point(version.ActualWidth, 0), shell);
+            Assert.True(versionRight.X <= shell.ActualWidth + 0.5);
+
+            ResizeShell(shell, 1504, 1012);
+            Assert.All(FindVisualChildren<TextBlock>(shell).Where(text => text.Name == "NavigationLabel"),
+                text => Assert.Equal(Visibility.Visible, text.Visibility));
         }
         finally
         {
@@ -362,7 +287,7 @@ public sealed class ResponsiveLayoutTests
     });
 
     [Fact]
-    public Task Shell_consumes_window_and_layout_settings_from_the_settings_api() => Sta.Run(async () =>
+    public Task Shell_consumes_window_and_page_margin_settings_and_ignores_legacy_sidebar_keys() => Sta.Run(async () =>
     {
         var registry = new ContributionRegistry();
         var dialogs = new Dialogs();
@@ -388,22 +313,7 @@ public sealed class ResponsiveLayoutTests
         Assert.Equal(600, shell.MinHeight);
         var pageContent = Assert.IsType<ContentControl>(shell.FindName("PageContent"));
         Assert.Equal(new Thickness(40, 36, 32, 32), pageContent.Margin);
-
-        ResizeShell(shell, 950, 700);
-        Assert.False(shell.IsSidebarCompact);
-        Assert.Equal(200, Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn")).Width.Value);
-
-        ResizeShell(shell, 899, 700);
-        Assert.True(shell.IsSidebarCompact);
-        Assert.Equal(56, Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn")).Width.Value);
-
-        ResizeShell(shell, 919, 700);
-        Assert.True(shell.IsSidebarCompact);
-        Assert.Equal(56, Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn")).Width.Value);
-
-        ResizeShell(shell, 920, 700);
-        Assert.False(shell.IsSidebarCompact);
-        Assert.Equal(200, Assert.IsType<ColumnDefinition>(shell.FindName("SidebarColumn")).Width.Value);
+        Assert.Null(shell.FindName("SidebarColumn"));
 
         await shell.DisposeAsync();
         shell.Close();
@@ -475,12 +385,6 @@ public sealed class ResponsiveLayoutTests
     {
         shell.Width = width;
         shell.Height = height;
-        shell.Dispatcher.Invoke(() =>
-        {
-            typeof(ShellWindow)
-                .GetMethod("UpdateSidebarLayout", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(shell, [width]);
-        });
         shell.UpdateLayout();
     }
 

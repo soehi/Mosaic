@@ -762,10 +762,10 @@ public sealed class PresentationTests
         var root = new ResourceDictionary();
         root.MergedDictionaries.Add(LoadTheme());
         MosaicThemeManager.Apply(root, MosaicThemeVariant.Dark);
-        Assert.Equal(Color.FromRgb(0x20, 0x25, 0x22), Assert.IsType<SolidColorBrush>(root[MosaicTheme.CanvasBrushKey]).Color);
-        Assert.Equal(Color.FromRgb(0xED, 0xF2, 0xEE), Assert.IsType<SolidColorBrush>(root[MosaicTheme.TextPrimaryBrushKey]).Color);
+        Assert.Equal(Color.FromRgb(0x0E, 0x11, 0x16), Assert.IsType<SolidColorBrush>(root[MosaicTheme.CanvasBrushKey]).Color);
+        Assert.Equal(Color.FromRgb(0xE6, 0xED, 0xF3), Assert.IsType<SolidColorBrush>(root[MosaicTheme.TextPrimaryBrushKey]).Color);
         MosaicThemeManager.Apply(root, MosaicThemeVariant.Light);
-        Assert.Equal(Color.FromRgb(0xF3, 0xF5, 0xF4), Assert.IsType<SolidColorBrush>(root[MosaicTheme.CanvasBrushKey]).Color);
+        Assert.Equal(Color.FromRgb(0xF4, 0xF6, 0xF9), Assert.IsType<SolidColorBrush>(root[MosaicTheme.CanvasBrushKey]).Color);
         return Task.CompletedTask;
     });
     [Fact]
@@ -810,7 +810,7 @@ public sealed class PresentationTests
             .Where(text => text.Name == "NavigationGlyph")
             .ToArray();
         Assert.All(glyphs, glyph => Assert.Equal("Segoe MDL2 Assets", glyph.FontFamily.Source));
-        Assert.All(glyphs, glyph => Assert.Equal(16, glyph.FontSize));
+        Assert.All(glyphs, glyph => Assert.Equal(15, glyph.FontSize));
         Assert.Contains(glyphs, glyph => glyph.Text == "\uE9D5");
         Assert.Contains(glyphs, glyph => glyph.Text == "\uE8B7");
 
@@ -1793,7 +1793,7 @@ public sealed class PresentationTests
 
         Assert.Equal(Color.FromRgb(255, 255, 255), Assert.IsType<SolidColorBrush>(label.Foreground).Color);
         button.IsEnabled = false; host.UpdateLayout();
-        Assert.Equal(Color.FromRgb(0x71, 0x80, 0x77), Assert.IsType<SolidColorBrush>(label.Foreground).Color);
+        Assert.Equal(Color.FromRgb(0x6B, 0x7A, 0x8C), Assert.IsType<SolidColorBrush>(label.Foreground).Color);
         return Task.CompletedTask;
     });
     [Fact]
@@ -2118,15 +2118,15 @@ public sealed class PresentationTests
         var api = new SettingsApi { Definitions = new ShellSettingSource().Definitions.ToArray() };
         var model = CreateSettingsViewModel(api, dialogs); await Initialize(model);
         Set(model, "ShowAdvanced", true);
-        var row = VisibleRows(model).Cast<object>().Single(item => Get<string>(item, "Id") == "shell.sidebar.fullWidth");
-        Set(row, "TextValue", "200"); Set(model, "ShowAdvanced", false);
+        var row = VisibleRows(model).Cast<object>().Single(item => Get<string>(item, "Id") == "shell.page.marginLeft");
+        Set(row, "TextValue", "48"); Set(model, "ShowAdvanced", false);
         Assert.False(Get<bool>(model, "ShowAdvanced")); Assert.Equal(0, dialogs.UnsavedPrompts);
         Assert.True(Get<bool>(model, "HasChanges"));
         Set(model, "ShowAdvanced", true);
         var appearance = Enum.Parse(Get<object>(model, "SelectedSection").GetType(), "Appearance");
         await Get<IAsyncRelayCommand>(model, "SelectSectionCommand").ExecuteAsync(appearance);
         Assert.Equal("Appearance", Get<object>(model, "SelectedSection").ToString());
-        Assert.Equal("200", Get<string>(row, "TextValue")); Assert.Equal(0, dialogs.UnsavedPrompts);
+        Assert.Equal("48", Get<string>(row, "TextValue")); Assert.Equal(0, dialogs.UnsavedPrompts);
         Assert.Contains("1", Get<string>(model, "ChangesLabel"));
         await ((IPageController)model).DisposeAsync();
     });
@@ -2157,10 +2157,11 @@ public sealed class PresentationTests
         SetProperty(model, "ShowAdvanced", true);
         SetProperty(model, "SelectedSection", Enum.Parse(Get<object>(model, "SelectedSection").GetType(), "Appearance"));
         var ids = RowIds(model);
-        Assert.Equal(10, ids.Count);
+        Assert.Equal(6, ids.Count);
         Assert.Contains("appearance.theme", ids);
         Assert.Contains("ui.language", ids);
-        Assert.Contains("shell.sidebar.fullWidth", ids);
+        Assert.Contains("shell.page.marginLeft", ids);
+        Assert.DoesNotContain("shell.sidebar.fullWidth", ids);
         Assert.DoesNotContain("shell.window.minWidth", ids);
         Assert.DoesNotContain("tasks.confirmDelete", ids);
         Assert.DoesNotContain("startup.width", ids);
@@ -2212,7 +2213,7 @@ public sealed class PresentationTests
 
         SetProperty(model, "SelectedSection", Enum.Parse(Get<object>(model, "SelectedSection").GetType(), "Appearance"));
         SetProperty(model, "ShowAdvanced", true);
-        Assert.Equal(10, RowIds(model).Count);
+        Assert.Equal(6, RowIds(model).Count);
         Assert.Contains("HasVisibleRows", notified);
         Assert.Contains("HasRows", notified);
         Assert.Contains("EmptyMessage", notified);
