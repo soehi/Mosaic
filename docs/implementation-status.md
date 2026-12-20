@@ -20,7 +20,7 @@
 
 - `dotnet build Mosaic.sln -c Release -m:1`：0 警告、0 错误。
 - `build/test.ps1 -Configuration Release -NoBuild`：16 个套件 847 项全部通过（Wpf 299，其余同上一记录）。
-- `artifacts/ui-preview/` 截图由 WPF 套件重新生成。
+- `artifacts/ui-preview/` 截图由 WPF 套件重新生成：`tests/Mosaic.Wpf.Tests/PreviewCaptureTests.cs` 预览任务补上计划日期（今天）并新增 `tasks-empty.png` 空状态预览。
 
 ## 修复：连接状态刷新静默吞异常（2026-12-20）
 

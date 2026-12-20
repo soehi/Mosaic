@@ -41,6 +41,7 @@ public sealed class PreviewCaptureTests
         await CaptureTasksOnly(output, 480, 480, "tasks-list-480.png", selectTask: false);
         await CaptureTasksOnly(output, 460, 640, "tasks-list-narrow.png", selectTask: false);
         await CaptureTasksOnly(output, 460, 640, "tasks-list-narrow-dark.png", selectTask: false, MosaicThemeVariant.Dark);
+        await CaptureTasksOnly(output, 460, 640, "tasks-empty.png", selectTask: false, empty: true);
         await CaptureSettings(output, 1220, 780, "settings-wide.png");
         await CaptureSettings(output, 760, 620, "settings-760.png");
         await CaptureSettings(output, 1100, 720, "settings-dark.png", variant: MosaicThemeVariant.Dark);
@@ -122,10 +123,11 @@ public sealed class PreviewCaptureTests
         double height,
         string fileName,
         bool selectTask,
-        MosaicThemeVariant variant = MosaicThemeVariant.Light)
+        MosaicThemeVariant variant = MosaicThemeVariant.Light,
+        bool empty = false)
     {
         var dialogs = new Dialogs();
-        await using var module = new TasksUiModule(new(new Api(), new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, new Diagnostics()));
+        await using var module = new TasksUiModule(new(new Api { Empty = empty }, new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, new Diagnostics()));
         await module.ActivateAsync();
         var page = Assert.Single(module.Views, view => view.Id == "tasks.list").Factory.Create();
         await page.Controller.InitializeAsync();
@@ -305,7 +307,11 @@ public sealed class PreviewCaptureTests
             false,
             DateTimeOffset.UtcNow.AddDays(-2),
             DateTimeOffset.UtcNow.AddDays(-1),
-            3) { AttachmentCount = 2 };
+            3)
+        {
+            AttachmentCount = 2,
+            PlannedDateUtc = DateOnly.FromDateTime(DateTime.Now)
+        };
         private static readonly TaskItemDto Second = new(
             Guid.NewGuid(),
             "给任务页补上窄窗口布局",
@@ -318,8 +324,9 @@ public sealed class PreviewCaptureTests
             Task.FromResult(OperationResult<TaskItemDto>.Success(First with { Title = request.Title, Notes = request.Notes }));
         public Task<OperationResult<TaskItemDto>> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<TaskItemDto>.Success(id == First.Id ? First : Second));
+        public bool Empty { get; init; }
         public Task<OperationResult<IReadOnlyList<TaskItemDto>>> ListAsync(TaskQuery query, CancellationToken cancellationToken = default) =>
-            Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success(new[] { First, Second }));
+            Task.FromResult(OperationResult<IReadOnlyList<TaskItemDto>>.Success(Empty ? [] : new[] { First, Second }));
         public Task<OperationResult<TaskItemDto>> UpdateAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<TaskItemDto>.Success(First with { Title = request.Title, Notes = request.Notes }));
         public Task<OperationResult<TaskItemDto>> SetCompletedAsync(SetTaskCompletedRequest request, CancellationToken cancellationToken = default) =>
