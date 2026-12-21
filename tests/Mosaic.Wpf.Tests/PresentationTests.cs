@@ -750,6 +750,19 @@ public sealed class PresentationTests
     });
 
     [Fact]
+    public Task Task_view_exposes_import_entry_with_split_and_merge_modes() => Sta.Run(async () =>
+    {
+        UiTestApplication.EnsureTheme();
+        var page = await Page(new Api(), new Dialogs());
+        var button = Assert.IsType<Button>(page.View.FindName("ImportTasksButton"));
+        Assert.Equal("ImportTasks", AutomationProperties.GetAutomationId(button));
+        var menu = Assert.IsType<ContextMenu>(button.ContextMenu);
+        var items = menu.Items.Cast<MenuItem>().ToArray();
+        Assert.Equal(["ImportSplit", "ImportMerge"], items.Select(item => AutomationProperties.GetAutomationId(item)).ToArray());
+        await page.Controller.DisposeAsync();
+    });
+
+    [Fact]
     public Task Editor_inline_inputs_keep_theme_foreground_and_transparent_chrome() => Sta.Run(async () =>
     {
         UiTestApplication.EnsureTheme();

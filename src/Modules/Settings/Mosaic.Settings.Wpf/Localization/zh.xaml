@@ -288,4 +288,8 @@
     <sys:String x:Key="Settings.Setting.SyncAutoEnabled.Description">保持登录时在任务变更后及每间隔自动上传本机任务并拉取远端变更，缺失的附件字节随之下载；用户设置不在自动上传范围内。关闭后自动上传与拉取都会停止，只能从账户页手动同步</sys:String>
     <sys:String x:Key="Settings.Setting.SyncAutoIntervalSeconds">自动备份间隔（秒）</sys:String>
     <sys:String x:Key="Settings.Setting.SyncAutoIntervalSeconds.Description">两次自动备份之间的秒数，范围 15 到 86400；账号未登录或备份功能关闭时不会自动同步。间隔改小会增加网络与数据库读取频率</sys:String>
+    <sys:String x:Key="Settings.Setting.McpServerEnabled">启用本地 MCP 服务</sys:String>
+    <sys:String x:Key="Settings.Setting.McpServerEnabled.Description">允许 AI 客户端连接本机 MCP 端点（127.0.0.1，路径 /mcp），读取 Word/Markdown 文件并导入任务（重启生效）</sys:String>
+    <sys:String x:Key="Settings.Setting.McpServerPort">MCP 服务端口</sys:String>
+    <sys:String x:Key="Settings.Setting.McpServerPort.Description">本地 MCP 端点监听的端口（仅监听 127.0.0.1，重启生效）</sys:String>
 </ResourceDictionary>

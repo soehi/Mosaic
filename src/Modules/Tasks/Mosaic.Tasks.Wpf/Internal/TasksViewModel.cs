@@ -599,6 +599,43 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         }
     }
 
+    // 文件导入：从 Word/Markdown 解析出任务草稿，逐条走 CreateAsync 落库（与新建同一条路径，含同步外发）。
+    // 拆分模式一份文档可生成多条任务；合并模式整篇文档生成一条任务（备注为全文）。
+    public async Task<int> ImportFilesAsync(IReadOnlyList<string> paths, TaskImportMode mode)
+    {
+        if (IsBusy || _disposed || _archivedOnly || paths.Count == 0) return 0;
+        ClearFeedback();
+        EnterBusy(TasksFeedbackKind.Saving);
+        var imported = 0;
+        var skipped = 0;
+        try
+        {
+            foreach (var path in paths)
+            {
+                TaskImportDocument document;
+                try { document = TaskDocumentImport.Read(path, mode); }
+                catch (Exception ex) { skipped++; Report(ex); continue; }
+                foreach (var draft in document.Drafts)
+                {
+                    var title = draft.Title.Trim();
+                    if (title.Length == 0) { skipped++; continue; }
+                    var created = await _api.CreateAsync(new(title, draft.Notes.Trim()), _lifetime.Token);
+                    if (created.IsSuccess) imported++; else skipped++;
+                }
+            }
+            await LoadAsync();
+            if (imported > 0 && skipped == 0)
+                ShowMessage(TaskLocalization.Format("Tasks.Import.Success", "已导入 {0} 条任务", imported));
+            else if (imported > 0)
+                ShowMessage(TaskLocalization.Format("Tasks.Import.Partial", "已导入 {0} 条任务，{1} 条未导入", imported, skipped));
+            else ShowMessage(TaskLocalization.Localize("Tasks.Import.None", "没有可导入的任务"));
+            return imported;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return imported; }
+        catch (Exception ex) { SetError(TasksFeedbackKind.SaveFailed, null, Report(ex)); return imported; }
+        finally { ExitBusy(); }
+    }
+
     private async Task<bool> SaveAsync()
     {
         if (IsBusy || _disposed || IsArchived) return false;

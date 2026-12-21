@@ -110,6 +110,28 @@
                             AutomationProperties.AutomationId="ViewToggleCalendar"/>
                 </StackPanel>
                 </Border>
+                <Button x:Name="ImportTasksButton"
+                        MinWidth="{Binding TaskButtonMinWidth}"
+                        MinHeight="{Binding TaskButtonMinHeight}"
+                        Content="{DynamicResource Tasks.Import}"
+                        Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="0,0,8,0"
+                        Click="OnImportTasksClick"
+                        Visibility="{Binding ShowNewTask, Converter={StaticResource BoolVisibility}}"
+                        AutomationProperties.AutomationId="ImportTasks">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="{DynamicResource Tasks.Import.Split}"
+                                      Click="OnImportSplitClick"
+                                      AutomationProperties.AutomationId="ImportSplit"/>
+                            <MenuItem Header="{DynamicResource Tasks.Import.Merge}"
+                                      Click="OnImportMergeClick"
+                                      AutomationProperties.AutomationId="ImportMerge"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
                 <Button x:Name="NewTaskButton"
                         MinWidth="{Binding TaskButtonMinWidth}"
                         MinHeight="{Binding TaskButtonMinHeight}"

@@ -9,6 +9,7 @@ using Mosaic.Shell.Wpf;
 using Mosaic.DesktopPresence.Contracts;
 using Mosaic.Maintenance.Contracts;
 using Mosaic.Auth.Contracts;
+using Mosaic.Desktop.Mcp;
 
 namespace Mosaic.Desktop;
 
@@ -25,6 +26,7 @@ internal sealed class Bootstrapper : IAsyncDisposable
     internal Mosaic.FloatingWindows.Wpf.FloatingWindowsModule? Floating {get;private set;}
     internal IDesktopPresenceApi? Presence { get; private set; }
     internal IAuthApi? Auth { get; private set; }
+    internal TaskMcpServer? Mcp { get; private set; }
     internal Bootstrapper()
     {
         _runtime.ModuleStarted += OnModuleStarted;
@@ -57,6 +59,7 @@ internal sealed class Bootstrapper : IAsyncDisposable
             Presence = context.Presence;
             Floating=context.Floating;
             Auth = context.Auth?.Api;
+            Mcp = StartMcp(hostSettings, context.Tasks, diagnostics);
             _connectionStatus = context.ConnectionStatus;
             if (context.ReleaseSummary is { } summary) await summary.RequestStartupReadyAsync();
             if (Floating is {} floating) await floating.RestoreAsync();
@@ -150,6 +153,12 @@ internal sealed class Bootstrapper : IAsyncDisposable
         _contributions.Clear();
         _connectionStatus?.Dispose();
         _connectionStatus = null;
+        if (Mcp is { } mcp)
+        {
+            Mcp = null;
+            try { await mcp.DisposeAsync(); }
+            catch { }
+        }
         try { await _runtime.DisposeAsync(); }
         finally
         {
@@ -168,6 +177,15 @@ internal sealed class Bootstrapper : IAsyncDisposable
     {
         if (_uiRegistrations.Remove(module, out var registration)) registration.Dispose();
     }
+    // 本地 MCP 端点：默认开启，仅监听 127.0.0.1；端口占用等失败只记诊断，不阻止应用启动。
+    private static TaskMcpServer? StartMcp(IHostSettingSource hostSettings, Mosaic.Tasks.Core.TasksModule? tasks, IDiagnosticSink diagnostics)
+    {
+        if (tasks is null || hostSettings.GetValue("mcp.server.enabled") is false) return null;
+        var port = hostSettings.GetValue("mcp.server.port") is int configured && configured is >= 1024 and <= 65535 ? configured : 39217;
+        var server = new TaskMcpServer(tasks.Api, diagnostics, port);
+        return server.Start() ? server : null;
+    }
+
     private static LogLevel ResolveLogLevel(IHostSettingSource hostSettings) =>
         (hostSettings.GetValue("logging.level") as string) switch
         {

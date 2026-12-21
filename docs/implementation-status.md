@@ -1,5 +1,31 @@
 # Mosaic：实施与验证记录
 
+## 任务文件导入（Word/Markdown）与本地 MCP 让 AI 导入任务（2026-12-21）
+
+### 现状缺口（根因位置）
+
+- 任务模块原本没有任何导入入口：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml` 的 `HeaderActions` 只有「新建任务」，`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs` 只有新建/保存/归档/删除等单条操作，没有从文件批量生成任务的路径；任务契约 `src/Modules/Tasks/Mosaic.Tasks.Contracts/` 里也没有文档解析能力。
+- 仓库没有面向 AI 客户端的连接入口（无 MCP 端点、无相关设置项）：`src/Mosaic.Desktop/Bootstrapper.cs` 的 `StartAsync` 只装配模块并启动主窗口，`src/Mosaic.Desktop/HostSettingsCatalog.cs` 也没有可配置的本机端点。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Contracts/TaskDocumentImport.cs`（新增）：`TaskDocumentImport` 解析 `.docx`（解压读取 `word/document.xml` 与 `docProps/core.xml`，按 `Heading*`/`Title` 段落拆节，文档标题取文档属性标题或首个标题）与 `.md/.markdown`（`#` 标题、列表项）；`TaskImportMode.Split` 一个文件多条任务、`TaskImportMode.Merge` 整篇合并一条；无标题时回退文件名；`ReadPlainText` 供 AI 读取全文。`build/public-api.txt` 登记 4 个新公开类型。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs`：新增 `ImportFilesAsync(paths, mode)`，逐条 `CreateAsync`（与新建同路径，含同步外发），完成后刷新列表并提示成功/部分成功/无可导入。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml` / `TasksView.xaml.cs`：`HeaderActions` 新增「导入」按钮（`ImportTasks`），按钮菜单两项「拆分为多条任务…」「合并为单个任务」（`ImportSplit`/`ImportMerge`），点击后弹出文件选择（`.docx;.md;.markdown`）并调用 `ImportFilesAsync`。`Localization/zh.xaml`、`en.xaml` 补文案。
+- `src/Mosaic.Desktop/Mcp/TaskMcpHandler.cs`（新增）：MCP JSON-RPC 2.0 处理（`initialize`/`tools/list`/`tools/call`/`ping`/通知），工具 `list_tasks`、`read_document`、`import_document`（split/merge）、`import_tasks`（AI 分析后的任务，可拆多条或合并单条）。
+- `src/Mosaic.Desktop/Mcp/TaskMcpServer.cs`（新增）：仅监听 `127.0.0.1` 的 TcpListener 极简 HTTP（`POST /mcp`），提供 `initialize`/`tools/list`/`tools/call`，随宿主释放。
+- `src/Mosaic.Desktop/Bootstrapper.cs`：`StartAsync` 依设置启动 MCP（默认开启，端口 39217；端口占用等失败只记诊断不阻止启动），`DisposeAsync` 停止监听。
+- `src/Mosaic.Desktop/HostSettingsCatalog.cs` 与 `src/Modules/Settings/Mosaic.Settings.Wpf/Localization/{zh,en}.xaml`：新增 `mcp.server.enabled`（默认 true）与 `mcp.server.port`（默认 39217，范围 1024–65535），设置页「高级」可见，重启生效。
+- 测试：`tests/Mosaic.Tasks.Contract.Tests/TaskDocumentImportTests.cs`（9 项：md/docx 拆分与合并、标题回退、纯文本）；`tests/Mosaic.Desktop.SmokeTests/TaskMcpTests.cs`（7 项：JSON-RPC 协议、四个工具、真实回环 HTTP）；`tests/Mosaic.Wpf.Tests/TaskImportTests.cs`（4 项：视图模型拆分/合并/跳过/空结果）；`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 新增 `Task_view_exposes_import_entry_with_split_and_merge_modes`。
+
+### 迁移与验收
+
+- 新设置项都带默认值（MCP 默认开启），旧配置无需迁移；`HostSettingSource.GetValue` 对未保存项返回 null，宿主按默认值处理。
+- 无数据库或契约外数据迁移，既有用户任务数据不变。
+- AI 客户端（Claude Desktop / Cursor 等）MCP 配置示例：`{"mcpServers":{"mosaic":{"type":"http","url":"http://127.0.0.1:39217/mcp"}}}`。
+- 发布版实测：`artifacts/local-run/Mosaic.Desktop.exe --data-root <临时目录>` 启动后 `initialize` 返回 `mosaic-tasks` 0.19.40，`tools/list` 列出 4 个工具，`import_document` split 生成 2 条、merge 生成 1 条（任务名为文档标题），`list_tasks` 可读回。
+- 测试：全量 16 套件 875 项通过（Wpf 309、Desktop.SmokeTests 109、Tasks.Contract 23，含本次新增 21 项）。
+
 ## 默认窗口收紧、信息密度提高，编辑/新建内嵌到任务页（2026-12-21）
 
 ### 现状缺口（根因位置）

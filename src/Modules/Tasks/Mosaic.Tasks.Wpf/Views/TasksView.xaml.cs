@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using Mosaic.Tasks.Contracts;
 using Mosaic.Tasks.Wpf.Internal;
 
 namespace Mosaic.Tasks.Wpf.Views;
@@ -123,6 +124,32 @@ public partial class TasksView : UserControl
     // 可多行并存（0.17.11 用 Single 时多选高亮互清），原生 Ctrl/Shift 组合手势被
     // e.Handled 拦截不会触发；多选集合托管的选中项不经 SelectedItem，
     // 见 TasksViewModel.HasMultiSelection。按住 Ctrl 切换多选、否则单选。
+    // 导入文件：先弹菜单选“拆分为多条任务”还是“合并为单个任务”，选完再挑文件。
+    private void OnImportTasksClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { ContextMenu: { } menu } button) return;
+        menu.PlacementTarget = button;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private async void OnImportSplitClick(object sender, RoutedEventArgs e) => await PickImportFilesAsync(TaskImportMode.Split);
+
+    private async void OnImportMergeClick(object sender, RoutedEventArgs e) => await PickImportFilesAsync(TaskImportMode.Merge);
+
+    private async Task PickImportFilesAsync(TaskImportMode mode)
+    {
+        if (_model is null) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Multiselect = true,
+            Title = TaskLocalization.Localize("Tasks.Import.PickTitle", "选择要导入的 Word 或 Markdown 文件"),
+            Filter = TaskLocalization.Localize("Tasks.Import.Filter", "Word 与 Markdown (*.docx;*.md;*.markdown)|*.docx;*.md;*.markdown")
+        };
+        if (dialog.ShowDialog() != true) return;
+        await _model.ImportFilesAsync(dialog.FileNames, mode);
+    }
+
     private void OnTaskListPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_model is null) return;

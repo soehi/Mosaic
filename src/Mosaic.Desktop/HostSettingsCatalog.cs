@@ -47,7 +47,14 @@ internal static class HostSettingsCatalog
             Integer("logging.retentionDays", "Settings.Setting.LogRetention", 0, 0, 365,
                 "Settings.Setting.LogRetention.Description"),
             Integer("diagnostics.singleInstanceRetryMilliseconds", "Settings.Setting.SingleInstanceRetry", 250, 50, 2000,
-                "Settings.Setting.SingleInstanceRetry.Description")
+                "Settings.Setting.SingleInstanceRetry.Description"),
+            new SettingDefinition("mcp.server.enabled", ModuleId, "启用本地 MCP 服务", "允许 AI 客户端通过本机 MCP 端点读取文件并导入任务",
+                SettingValueKind.Boolean, true, null, null, null,
+                SettingsGroup.StorageSystem, SettingCategory.Advanced, SettingApplyMode.Restart,
+                SettingPersistence.HostConfig,
+                DisplayNameKey: "Settings.Setting.McpServerEnabled", DescriptionKey: "Settings.Setting.McpServerEnabled.Description"),
+            Integer("mcp.server.port", "Settings.Setting.McpServerPort", 39217, 1024, 65535,
+                "Settings.Setting.McpServerPort.Description")
         };
         return definitions;
     }

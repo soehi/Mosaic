@@ -218,4 +218,10 @@
     <sys:String x:Key="Tasks.Attachments.SaveFailed">有 {0} 个附件未保存</sys:String>
     <sys:String x:Key="Settings.Setting.AttachmentArchiveCleanupDays">归档附件清除天数</sys:String>
     <sys:String x:Key="Settings.Setting.AttachmentArchiveCleanupDays.Description">任务归档后超过 N 天自动删除其附件文件；0 表示不自动清除。</sys:String>
+    <sys:String x:Key="Tasks.Import">导入</sys:String>
+    <sys:String x:Key="Tasks.Import.Split">拆分为多条任务…</sys:String>
+    <sys:String x:Key="Tasks.Import.Merge">合并为单个任务</sys:String>
+    <sys:String x:Key="Tasks.Import.Success">已导入 {0} 条任务</sys:String>
+    <sys:String x:Key="Tasks.Import.Partial">已导入 {0} 条任务，{1} 条未导入</sys:String>
+    <sys:String x:Key="Tasks.Import.None">没有可导入的任务</sys:String>
 </ResourceDictionary>

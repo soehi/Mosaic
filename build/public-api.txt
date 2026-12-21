@@ -261,7 +261,11 @@ Mosaic.Tasks.Contracts.TaskCountsDto
 Mosaic.Tasks.Contracts.TaskCreateOnceDisposition
 Mosaic.Tasks.Contracts.TaskCreateOnceResult
 Mosaic.Tasks.Contracts.TaskCreationReceiptDto
+Mosaic.Tasks.Contracts.TaskDocumentImport
 Mosaic.Tasks.Contracts.TaskFilter
+Mosaic.Tasks.Contracts.TaskImportDocument
+Mosaic.Tasks.Contracts.TaskImportDraft
+Mosaic.Tasks.Contracts.TaskImportMode
 Mosaic.Tasks.Contracts.TaskItemDto
 Mosaic.Tasks.Contracts.TaskQuery
 Mosaic.Tasks.Contracts.TaskSortOrder

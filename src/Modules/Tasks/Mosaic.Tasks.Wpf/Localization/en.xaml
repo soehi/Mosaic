@@ -218,4 +218,10 @@
     <sys:String x:Key="Tasks.Attachments.SaveFailed">{0} attachment(s) were not saved</sys:String>
     <sys:String x:Key="Settings.Setting.AttachmentArchiveCleanupDays">Archived attachment cleanup days</sys:String>
     <sys:String x:Key="Settings.Setting.AttachmentArchiveCleanupDays.Description">Automatically delete attachment files N days after a task is archived; 0 disables automatic cleanup.</sys:String>
+    <sys:String x:Key="Tasks.Import">Import</sys:String>
+    <sys:String x:Key="Tasks.Import.Split">Split into multiple tasks…</sys:String>
+    <sys:String x:Key="Tasks.Import.Merge">Merge into one task</sys:String>
+    <sys:String x:Key="Tasks.Import.Success">Imported {0} task(s)</sys:String>
+    <sys:String x:Key="Tasks.Import.Partial">Imported {0} task(s), {1} skipped</sys:String>
+    <sys:String x:Key="Tasks.Import.None">Nothing to import</sys:String>
 </ResourceDictionary>
