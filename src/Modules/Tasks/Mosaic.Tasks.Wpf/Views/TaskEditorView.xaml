@@ -11,6 +11,45 @@
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
         <internal:AttachmentTypeConverter x:Key="AttachmentType"/>
+        <!-- 查看优先：字段放进柔和卡片，输入框默认无描边像正文，悬停/聚焦时才显示边框（由主题模板触发器负责）。 -->
+        <Style x:Key="FieldCard" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="12,10"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+        </Style>
+        <Style x:Key="FieldHelp" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+        </Style>
+        <!-- 必须 BasedOn 主题里的隐式 TextBox 样式，否则会退回系统模板（深色主题下文字变黑）。 -->
+        <Style x:Key="InlineInput" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,5"/>
+        </Style>
+        <Style x:Key="FieldError" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"/>
+        </Style>
+        <Style x:Key="FieldCount" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Editor.TitleExceedsLimit}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
 
     <Border Style="{DynamicResource {x:Static theme:MosaicTheme.GroupSurfaceKey}}"
@@ -40,41 +79,53 @@
 
             <ScrollViewer x:Name="FormScrollViewer"
                           Grid.Row="1"
-                          Padding="20,18,16,16"
+                          Padding="20,16,16,12"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           ClipToBounds="True"
                           UseLayoutRounding="True"
                           SnapsToDevicePixels="True">
                 <StackPanel>
-                    <DockPanel>
-                        <Border DockPanel.Dock="Right"
-                                Margin="12,0,0,0"
-                                Padding="9,4"
-                                Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
-                                CornerRadius="8"
-                                Visibility="{Binding Editor.IsDirty, Converter={StaticResource BoolVisibility}}">
-                            <TextBlock Text="{DynamicResource Tasks.NotSaved}"
-                                       FontSize="12"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
-                        </Border>
-                        <TextBlock Text="{Binding Editor.Heading}"
-                                   Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"/>
+                    <!-- 查看态摘要：创建/更新时间 + 状态 + 未保存标记 -->
+                    <DockPanel Margin="0,0,0,10">
+                        <StackPanel DockPanel.Dock="Right"
+                                    Orientation="Horizontal"
+                                    Margin="10,0,0,0"
+                                    VerticalAlignment="Center">
+                            <Border Margin="0,0,6,0"
+                                    Padding="9,3"
+                                    Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
+                                    CornerRadius="8"
+                                    Visibility="{Binding Editor.IsDirty, Converter={StaticResource BoolVisibility}}">
+                                <TextBlock Text="{DynamicResource Tasks.NotSaved}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                            </Border>
+                            <Border Padding="9,3"
+                                    Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
+                                    CornerRadius="8"
+                                    Visibility="{Binding Editor.HasTask, Converter={StaticResource BoolVisibility}}">
+                                <TextBlock Text="{Binding Editor.StateLabel}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding Editor.Metadata}"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
                     </DockPanel>
-                    <TextBlock Text="{Binding Editor.Metadata}"
-                               Margin="0,7,0,20"
-                               FontSize="12"
-                               TextWrapping="Wrap"
-                               TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
 
-                    <Border Margin="0,0,0,16"
+                    <Border Margin="0,0,0,12"
                             Padding="12,11"
                             Background="{DynamicResource {x:Static theme:MosaicTheme.DangerSoftBrushKey}}"
                             BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"
                             BorderThickness="1"
-                            CornerRadius="9"
+                            CornerRadius="10"
                             Visibility="{Binding HasConflict, Converter={StaticResource BoolVisibility}}"
                             AutomationProperties.AutomationId="TaskConflict">
                         <StackPanel>
@@ -99,254 +150,246 @@
                         </StackPanel>
                     </Border>
 
-                    <Grid Margin="0,0,0,7">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Tasks.TitleLabel}"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-                        <TextBlock Grid.Column="1"
-                                   Text="{Binding Editor.TitleHelpText}"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
-                    </Grid>
-                    <TextBox Text="{Binding Editor.Title, UpdateSourceTrigger=PropertyChanged}"
-                             IsReadOnly="{Binding IsArchived}" IsEnabled="{Binding CanEdit}"
-                             FontSize="16" FontWeight="SemiBold" MinHeight="42" Padding="12,8"
-                             TextWrapping="Wrap"
-                             AutomationProperties.AutomationId="TaskTitle"/>
-                    <Grid Margin="0,5,0,0">
-                        <TextBlock Text="{Binding Editor.TitleError}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"
-                                   Visibility="{Binding Editor.HasTitleError, Converter={StaticResource BoolVisibility}}"/>
-                        <TextBlock Text="{Binding Editor.TitleCountLabel}"
-                                   HorizontalAlignment="Right"
-                                   FontSize="12"
-                                   Visibility="{Binding ShowCharacterCount, Converter={StaticResource BoolVisibility}}">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Editor.TitleExceedsLimit}" Value="True">
-                                            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"/>
-                                            <Setter Property="FontWeight" Value="SemiBold"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
+                    <!-- 标题：默认像正文一样无描边，点进去直接改 -->
+                    <Border Style="{StaticResource FieldCard}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource Tasks.TitleLabel}" Style="{StaticResource FieldLabel}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Editor.TitleHelpText}" Style="{StaticResource FieldHelp}"/>
+                            </Grid>
+                            <TextBox Text="{Binding Editor.Title, UpdateSourceTrigger=PropertyChanged}"
+                                     IsReadOnly="{Binding IsArchived}" IsEnabled="{Binding CanEdit}"
+                                     Style="{StaticResource InlineInput}"
+                                     FontSize="19" FontWeight="SemiBold" MinHeight="40"
+                                     TextWrapping="Wrap"
+                                     AutomationProperties.AutomationId="TaskTitle"/>
+                            <Grid Margin="0,4,0,0">
+                                <TextBlock Text="{Binding Editor.TitleError}"
+                                           Style="{StaticResource FieldError}"
+                                           Visibility="{Binding Editor.HasTitleError, Converter={StaticResource BoolVisibility}}"/>
+                                <TextBlock Text="{Binding Editor.TitleCountLabel}"
+                                           HorizontalAlignment="Right"
+                                           FontSize="12"
+                                           Visibility="{Binding ShowCharacterCount, Converter={StaticResource BoolVisibility}}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Editor.TitleExceedsLimit}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"/>
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
 
-                    <Grid Margin="0,16,0,7">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Tasks.NotesLabel}"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-                        <TextBlock Grid.Column="1"
-                                   Text="{Binding Editor.NotesHelpText}"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
-                    </Grid>
-                    <TextBox x:Name="NotesTextBox"
-                             Text="{Binding Editor.Notes, UpdateSourceTrigger=PropertyChanged}"
-                             IsReadOnly="{Binding IsArchived}" IsEnabled="{Binding CanEdit}"
-                             MinHeight="{Binding NotesMinHeight}"
-                             TextWrapping="Wrap"
-                             AcceptsReturn="True"
-                             VerticalContentAlignment="Top"
-                             VerticalScrollBarVisibility="Auto"
-                             AutomationProperties.AutomationId="TaskNotes"/>
-                    <Grid Margin="0,5,0,2">
-                        <TextBlock Text="{Binding Editor.NotesError}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"
-                                   Visibility="{Binding Editor.HasNotesError, Converter={StaticResource BoolVisibility}}"/>
-                        <TextBlock Text="{Binding Editor.NotesCountLabel}"
-                                   HorizontalAlignment="Right"
-                                   FontSize="12"
-                                   Visibility="{Binding ShowCharacterCount, Converter={StaticResource BoolVisibility}}">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Editor.NotesExceedsLimit}" Value="True">
-                                            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"/>
-                                            <Setter Property="FontWeight" Value="SemiBold"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
+                    <!-- 备注：内联多行编辑，高度随内容增长 -->
+                    <Border Style="{StaticResource FieldCard}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource Tasks.NotesLabel}" Style="{StaticResource FieldLabel}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Editor.NotesHelpText}" Style="{StaticResource FieldHelp}"/>
+                            </Grid>
+                            <TextBox x:Name="NotesTextBox"
+                                     Text="{Binding Editor.Notes, UpdateSourceTrigger=PropertyChanged}"
+                                     IsReadOnly="{Binding IsArchived}" IsEnabled="{Binding CanEdit}"
+                                     Style="{StaticResource InlineInput}"
+                                     MinHeight="{Binding NotesMinHeight}"
+                                     TextWrapping="Wrap"
+                                     AcceptsReturn="True"
+                                     VerticalContentAlignment="Top"
+                                     VerticalScrollBarVisibility="Auto"
+                                     AutomationProperties.AutomationId="TaskNotes"/>
+                            <Grid Margin="0,4,0,0">
+                                <TextBlock Text="{Binding Editor.NotesError}"
+                                           Style="{StaticResource FieldError}"
+                                           Visibility="{Binding Editor.HasNotesError, Converter={StaticResource BoolVisibility}}"/>
+                                <TextBlock Text="{Binding Editor.NotesCountLabel}"
+                                           HorizontalAlignment="Right"
+                                           FontSize="12"
+                                           Visibility="{Binding ShowCharacterCount, Converter={StaticResource BoolVisibility}}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Editor.NotesExceedsLimit}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"/>
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
 
                     <!-- 计划日期可编辑：日历格「+」新建时预填该格日期；编辑已有任务可改期或清除。 -->
-                    <Grid x:Name="PlannedDateRow"
-                          Margin="0,18,0,0"
-                          AutomationProperties.AutomationId="EditorPlannedDate">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Margin="0,0,0,7">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Tasks.Editor.PlannedDateLabel}"
+                    <Border Style="{StaticResource FieldCard}">
+                        <Grid x:Name="PlannedDateRow"
+                              AutomationProperties.AutomationId="EditorPlannedDate">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0" Margin="0,0,0,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource Tasks.Editor.PlannedDateLabel}"
+                                           Style="{StaticResource FieldLabel}"
+                                           VerticalAlignment="Center"/>
+                                <Grid Grid.Column="1">
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Editor.HasPlannedDate}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
+                                    <Button x:Name="ClearPlannedDateButton"
+                                            Content="{DynamicResource Tasks.Editor.ClearPlannedDate}"
+                                            Command="{Binding Editor.ClearPlannedDateCommand}"
+                                            MinHeight="26"
+                                            Padding="8,2"
+                                            FontSize="12"
+                                            Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                            AutomationProperties.AutomationId="EditorClearPlannedDate"/>
+                                </Grid>
+                            </Grid>
+                            <DatePicker x:Name="PlannedDatePicker"
+                                        Grid.Row="1"
+                                        MinHeight="{Binding TaskButtonMinHeight}"
+                                        SelectedDateFormat="Short"
+                                        SelectedDate="{Binding Editor.PlannedDatePicker, UpdateSourceTrigger=PropertyChanged}"
+                                        IsEnabled="{Binding Editor.CanEditPlannedDate}"
+                                        AutomationProperties.AutomationId="EditorPlannedDatePicker"/>
+                            <TextBlock x:Name="PlannedDateHint"
+                                       Grid.Row="2"
+                                       Margin="2,6,0,0"
                                        FontSize="12"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
-                                       VerticalAlignment="Center"/>
-                            <Grid Grid.Column="1">
-                                <Grid.Style>
-                                    <Style TargetType="Grid">
+                                       Text="{Binding Editor.PlannedDateDisplay}"
+                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
                                         <Setter Property="Visibility" Value="Collapsed"/>
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Editor.HasPlannedDate}" Value="True">
+                                            <DataTrigger Binding="{Binding Editor.HasPlannedDate}" Value="False">
                                                 <Setter Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
-                                </Grid.Style>
-                                <Button x:Name="ClearPlannedDateButton"
-                                        Content="{DynamicResource Tasks.Editor.ClearPlannedDate}"
-                                        Command="{Binding Editor.ClearPlannedDateCommand}"
-                                        MinHeight="26"
-                                        Padding="8,2"
-                                        FontSize="12"
-                                        Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                                        AutomationProperties.AutomationId="EditorClearPlannedDate"/>
-                            </Grid>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </Grid>
-                        <DatePicker x:Name="PlannedDatePicker"
-                                    Grid.Row="1"
-                                    MinHeight="{Binding TaskButtonMinHeight}"
-                                    SelectedDateFormat="Short"
-                                    SelectedDate="{Binding Editor.PlannedDatePicker, UpdateSourceTrigger=PropertyChanged}"
-                                    IsEnabled="{Binding Editor.CanEditPlannedDate}"
-                                    AutomationProperties.AutomationId="EditorPlannedDatePicker"/>
-                        <TextBlock x:Name="PlannedDateHint"
-                                   Grid.Row="2"
-                                   Margin="2,6,0,0"
-                                   FontSize="12"
-                                   Text="{Binding Editor.PlannedDateDisplay}"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Editor.HasPlannedDate}" Value="False">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
+                    </Border>
 
                     <!-- 附件区块：新建（草稿）与编辑已有任务都可用 -->
-                    <StackPanel Margin="0,16,0,0"
-                                Visibility="{Binding Editor.CanManageAttachments, Converter={StaticResource BoolVisibility}}">
-                        <Grid Margin="0,0,0,7">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Tasks.Attachments.Label}"
-                                       FontSize="12" FontWeight="SemiBold"/>
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding Editor.AttachmentLimitLabel}"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
-                        </Grid>
+                    <Border Style="{StaticResource FieldCard}"
+                            Visibility="{Binding Editor.CanManageAttachments, Converter={StaticResource BoolVisibility}}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource Tasks.Attachments.Label}" Style="{StaticResource FieldLabel}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Editor.AttachmentLimitLabel}" Style="{StaticResource FieldHelp}"/>
+                            </Grid>
 
-                        <!-- 拖放区域 -->
-                        <Border x:Name="AttachmentDropZone"
-                                AllowDrop="{Binding Editor.CanManageAttachments}"
-                                Padding="10,8"
-                                Margin="0,0,0,6"
-                                BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
-                                DragOver="AttachmentDropZone_DragOver"
-                                Drop="AttachmentDropZone_Drop"
-                                DragLeave="AttachmentDropZone_DragLeave"
-                                Cursor="Hand"
-                                MouseLeftButtonUp="AttachmentDropZone_Click">
-                            <TextBlock Text="{DynamicResource Tasks.Attachments.DropHint}"
-                                       FontSize="12"
-                                       HorizontalAlignment="Center"
-                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
-                        </Border>
+                            <!-- 拖放区域 -->
+                            <Border x:Name="AttachmentDropZone"
+                                    AllowDrop="{Binding Editor.CanManageAttachments}"
+                                    Padding="10,8"
+                                    Margin="0,0,0,6"
+                                    BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
+                                    DragOver="AttachmentDropZone_DragOver"
+                                    Drop="AttachmentDropZone_Drop"
+                                    DragLeave="AttachmentDropZone_DragLeave"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="AttachmentDropZone_Click">
+                                <TextBlock Text="{DynamicResource Tasks.Attachments.DropHint}"
+                                           FontSize="12"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+                            </Border>
 
-                        <!-- 草稿暂存附件（新建任务，保存后落库） -->
-                        <ItemsControl ItemsSource="{Binding Editor.PendingAttachments}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Padding="8,4"
-                                            Margin="0,0,0,4"
-                                            CornerRadius="6"
-                                            Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
-                                            BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-                                            BorderThickness="1">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <Border MinWidth="26" Height="18"
-                                                    Padding="3,0"
-                                                    CornerRadius="4"
-                                                    VerticalAlignment="Center"
-                                                    Background="{Binding FileName, Converter={StaticResource AttachmentType}, ConverterParameter=background}">
-                                                <TextBlock Text="{Binding FileName, Converter={StaticResource AttachmentType}, ConverterParameter=label}"
-                                                           FontSize="8.5"
-                                                           FontWeight="Bold"
-                                                           HorizontalAlignment="Center"
+                            <!-- 草稿暂存附件（新建任务，保存后落库） -->
+                            <ItemsControl ItemsSource="{Binding Editor.PendingAttachments}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="8,4"
+                                                Margin="0,0,0,4"
+                                                CornerRadius="6"
+                                                Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
+                                                BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
+                                                BorderThickness="1">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border MinWidth="26" Height="18"
+                                                        Padding="3,0"
+                                                        CornerRadius="4"
+                                                        VerticalAlignment="Center"
+                                                        Background="{Binding FileName, Converter={StaticResource AttachmentType}, ConverterParameter=background}">
+                                                    <TextBlock Text="{Binding FileName, Converter={StaticResource AttachmentType}, ConverterParameter=label}"
+                                                               FontSize="8.5"
+                                                               FontWeight="Bold"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center"
+                                                               Foreground="{Binding FileName, Converter={StaticResource AttachmentType}, ConverterParameter=foreground}"/>
+                                                </Border>
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding FileName}"
+                                                           Margin="7,0,0,0"
+                                                           FontSize="13"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Column="2"
+                                                           Text="{DynamicResource Tasks.Attachments.PendingHint}"
+                                                           Margin="8,0,0,0"
+                                                           FontSize="11"
                                                            VerticalAlignment="Center"
-                                                           Foreground="{Binding FileName, Converter={StaticResource AttachmentType}, ConverterParameter=foreground}"/>
-                                            </Border>
-                                            <TextBlock Grid.Column="1"
-                                                       Text="{Binding FileName}"
-                                                       Margin="7,0,0,0"
-                                                       FontSize="13"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       VerticalAlignment="Center"/>
-                                            <TextBlock Grid.Column="2"
-                                                       Text="{DynamicResource Tasks.Attachments.PendingHint}"
-                                                       Margin="8,0,0,0"
-                                                       FontSize="11"
-                                                       VerticalAlignment="Center"
-                                                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
-                                            <Button Grid.Column="3"
-                                                    Content="✕"
-                                                    Padding="4,0"
-                                                    FontSize="11"
-                                                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                                                    ToolTip="{DynamicResource Tasks.Attachments.Remove}"
-                                                    IsEnabled="{Binding DataContext.Editor.CanManageAttachments, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    AutomationProperties.AutomationId="RemovePendingAttachment"
-                                                    Click="PendingAttachmentRemove_Click"
-                                                    Tag="{Binding}"/>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+                                                <Button Grid.Column="3"
+                                                        Content="✕"
+                                                        Padding="4,0"
+                                                        FontSize="11"
+                                                        Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                                        ToolTip="{DynamicResource Tasks.Attachments.Remove}"
+                                                        IsEnabled="{Binding DataContext.Editor.CanManageAttachments, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        AutomationProperties.AutomationId="RemovePendingAttachment"
+                                                        Click="PendingAttachmentRemove_Click"
+                                                        Tag="{Binding}"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
 
                         <!-- 附件列表 -->
                         <ItemsControl ItemsSource="{Binding Editor.Attachments}">
@@ -414,7 +457,8 @@
                                    TextWrapping="Wrap"
                                    Margin="0,2,0,0"
                                    Foreground="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"/>
-                    </StackPanel>
+                        </StackPanel>
+                    </Border>
 
                     <Border Margin="0,10,0,0"
                             Padding="11,9"
@@ -441,11 +485,6 @@
                                    AutomationProperties.AutomationId="TaskMessage"/>
                     </Border>
 
-                    <TextBlock Text="{Binding Editor.StateLabel}"
-                               Margin="0,14,0,0"
-                               FontSize="12"
-                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"
-                               Visibility="{Binding Editor.HasTask, Converter={StaticResource BoolVisibility}}"/>
                 </StackPanel>
             </ScrollViewer>
 
@@ -470,13 +509,27 @@
 
                     <TextBlock Text="{DynamicResource Tasks.Archived.ReadOnly}" Margin="0,0,0,8" TextWrapping="Wrap"
                                Visibility="{Binding IsArchived, Converter={StaticResource BoolVisibility}}"/>
-                    <Button Content="{DynamicResource Tasks.Save}"
-                            Command="{Binding SaveCommand}"
-                            MinWidth="{Binding TaskButtonMinWidth}"
-                            MinHeight="{Binding TaskButtonMinHeight}"
-                            Style="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonKey}}"
-                            ToolTip="{DynamicResource Tasks.SaveHint}"
-                            AutomationProperties.AutomationId="SaveTask"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Content="{DynamicResource Tasks.Save}"
+                                Command="{Binding SaveCommand}"
+                                MinWidth="{Binding TaskButtonMinWidth}"
+                                MinHeight="{Binding TaskButtonMinHeight}"
+                                Style="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonKey}}"
+                                ToolTip="{DynamicResource Tasks.SaveHint}"
+                                AutomationProperties.AutomationId="SaveTask"/>
+                        <Button Grid.Column="1"
+                                Content="{Binding ArchiveLabel}"
+                                Command="{Binding ArchiveCommand}"
+                                Margin="8,0,0,0"
+                                Padding="14,6"
+                                MinHeight="{Binding TaskButtonMinHeight}"
+                                Visibility="{Binding Editor.HasTask, Converter={StaticResource BoolVisibility}}"
+                                AutomationProperties.AutomationId="ArchiveTask"/>
+                    </Grid>
                     <TextBlock Text="{DynamicResource Tasks.SaveHint}"
                                Margin="0,5,0,0"
                                HorizontalAlignment="Center"
@@ -493,13 +546,8 @@
                         </TextBlock.Style>
                     </TextBlock>
 
-                    <Button Content="{Binding ArchiveLabel}" Command="{Binding ArchiveCommand}"
-                            Margin="0,9,0,0" MinHeight="{Binding TaskButtonMinHeight}"
-                            Visibility="{Binding Editor.HasTask, Converter={StaticResource BoolVisibility}}"
-                            Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                            AutomationProperties.AutomationId="ArchiveTask"/>
                     <Grid x:Name="EditorActionGrid"
-                          Margin="0,9,0,0"
+                          Margin="0,8,0,0"
                           Visibility="{Binding Editor.HasTask, Converter={StaticResource BoolVisibility}}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>

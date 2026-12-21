@@ -6,7 +6,7 @@
         x:ClassModifier="internal"
         Title="{DynamicResource Tasks.Window.Title.New}"
         Width="560"
-        Height="720"
+        Height="760"
         MinWidth="440"
         MinHeight="480"
         ShowInTaskbar="False"

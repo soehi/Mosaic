@@ -748,6 +748,27 @@ public sealed class PresentationTests
         Assert.True(double.IsPositiveInfinity(notes.MaxHeight));
         await page.Controller.DisposeAsync();
     });
+
+    [Fact]
+    public Task Editor_inline_inputs_keep_theme_foreground_and_transparent_chrome() => Sta.Run(async () =>
+    {
+        UiTestApplication.EnsureTheme();
+        var page = await Page(new Api(), new Dialogs());
+        var window = new TaskEditorWindow((TasksViewModel)page.View.DataContext!);
+        window.Resources.MergedDictionaries.Add(LoadTheme());
+        var editor = Assert.IsType<Mosaic.Tasks.Wpf.Views.TaskEditorView>(window.FindName("Editor"));
+        Arrange(editor, 520, 640);
+        // 回归：带键的 InlineInput 样式必须 BasedOn 主题隐式 TextBox，否则退回系统模板，深色主题下文字变黑。
+        var notes = Assert.IsType<TextBox>(editor.FindName("NotesTextBox"));
+        Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(notes.Background).Color);
+        Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(notes.BorderBrush).Color);
+        Assert.Equal(Color.FromRgb(0x10, 0x18, 0x28), Assert.IsType<SolidColorBrush>(notes.Foreground).Color);
+        var title = Assert.Single(FindVisualChildren<TextBox>(editor),
+            box => System.Windows.Automation.AutomationProperties.GetAutomationId(box) == "TaskTitle");
+        Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(title.Background).Color);
+        Assert.Equal(Color.FromRgb(0x10, 0x18, 0x28), Assert.IsType<SolidColorBrush>(title.Foreground).Color);
+        await page.Controller.DisposeAsync();
+    });
     [Fact]
     public Task Muted_text_meets_readability_targets_and_all_system_palettes_load() => Sta.Run(() =>
     {

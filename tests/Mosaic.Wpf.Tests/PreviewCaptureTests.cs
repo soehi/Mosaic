@@ -117,6 +117,51 @@ public sealed class PreviewCaptureTests
         await tasks.DisposeAsync();
     }
 
+    [Fact]
+    public Task Write_task_editor_previews_to_artifacts() => Sta.Run(async () =>
+    {
+        var output = Path.Combine(FindRepositoryRoot(), "artifacts", "ui-preview");
+        Directory.CreateDirectory(output);
+        UiTestApplication.EnsureTheme();
+        foreach (var variant in new[] { MosaicThemeVariant.Light, MosaicThemeVariant.Dark })
+        {
+            await CaptureTaskEditor(output, variant == MosaicThemeVariant.Dark ? "task-editor-dark.png" : "task-editor-light.png", variant);
+        }
+    });
+
+    private static async Task CaptureTaskEditor(string output, string fileName, MosaicThemeVariant variant)
+    {
+        var dialogs = new Dialogs();
+        await using var module = new TasksUiModule(new(new Api(), new UiDispatcher(Dispatcher.CurrentDispatcher), dialogs, new Diagnostics()));
+        await module.ActivateAsync();
+        var page = Assert.Single(module.Views, view => view.Id == "tasks.list").Factory.Create();
+        await page.Controller.InitializeAsync();
+        var model = page.View.DataContext!;
+        var select = Assert.IsAssignableFrom<IAsyncRelayCommand<TaskItemDto>>(
+            model.GetType().GetProperty("SelectCommand")!.GetValue(model));
+        await select.ExecuteAsync(Api.First);
+        var window = new Mosaic.Tasks.Wpf.Views.TaskEditorWindow((Mosaic.Tasks.Wpf.Internal.TasksViewModel)model)
+        {
+            Left = -4000,
+            Top = -4000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        var resources = LoadTheme();
+        AddLanguage(resources, "Mosaic.Tasks.Wpf");
+        resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri($"/Mosaic.Presentation.Wpf;component/Themes/Palettes/{variant}.xaml", UriKind.Relative)
+        });
+        window.Resources.MergedDictionaries.Add(resources);
+        var root = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+        Arrange(root, 560, 760);
+        Render(root, 560, 760, Path.Combine(output, fileName));
+        window.CloseWithoutPrompt();
+        await page.Controller.DisposeAsync();
+    }
+
     private static async Task CaptureTasksOnly(
         string output,
         double width,

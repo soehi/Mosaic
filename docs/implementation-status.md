@@ -1,5 +1,31 @@
 # Mosaic：实施与验证记录
 
+## 任务编辑窗口改为查看优先与内联编辑（2026-12-21）
+
+### 现状缺口（根因位置）
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml` 原布局把标题、备注、日期当表单堆叠：标题 16px 输入框、备注大号空白框，整窗更像“填表”；标题/备注输入框自带描边与白底，在卡片里视觉噪音大；操作栏把保存、归档、标记完成、重新加载、删除竖排成五段，占去约三分之一高度。
+- 内联输入若用带键 `Style TargetType="TextBox"` 而不 `BasedOn` 主题隐式样式，会退回系统模板：深色主题下文字变黑（在预览图里发现）。
+
+### 改动位置
+
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml`：改为“查看优先 + 卡片式内联编辑”。
+  - 顶部摘要行合并元数据（创建/更新时间）、未保存徽标与状态徽标（未完成/已完成）。
+  - 标题、备注、计划日期各自放进 `SurfaceMuted` 圆角卡片（`FieldCard` 12px 标签 + 右侧帮助文案）；`InlineInput` 样式（`BasedOn` 主题隐式 TextBox）让输入框默认透明无描边，悬停/聚焦时才出现主题边框；标题 19px SemiBold，备注仍随内容增长。
+  - 计划日期卡内“清除日期”移到卡片标题右侧，日期选择器独占一行。
+  - 操作栏改为两行：第一行「保存任务」（主按钮，等宽）与「归档/恢复」并排；第二行「标记完成 / 重新加载 / 删除」，窄/矮窗口下按原响应式规则把删除换到第二行整行。`EditorActionBar`、`EditorActionGrid`、`EditorActionSecondRow`、`DeleteButton`、`ToggleButton`、`ReloadButton` 命名与响应式代码保持兼容。
+  - 保留全部 `AutomationId`（`TaskTitle`、`TaskNotes`、`SaveTask`、`ArchiveTask`、`ToggleTask`、`ReloadTask`、`DeleteTask`、`EditorPlannedDatePicker`、`EditorClearPlannedDate`、`EditorPlannedDate` 等）与事件处理器。
+  - 移除与窗口标题栏重复的 `Editor.Heading` 文本块（`Heading` 属性仍在，供测试与本地化使用）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorWindow.xaml`：默认高度 720 → 760，让查看态内容与两行操作栏在默认尺寸下无需滚动。
+- `tests/Mosaic.Wpf.Tests/PreviewCaptureTests.cs`：新增 `Write_task_editor_previews_to_artifacts`，渲染浅色/深色 `artifacts/ui-preview/task-editor-{light,dark}.png`。
+- `tests/Mosaic.Wpf.Tests/PresentationTests.cs`：新增 `Editor_inline_inputs_keep_theme_foreground_and_transparent_chrome`，回归内联输入框必须继承主题前景色（浅色 `#101828`）且背景/边框透明。
+
+### 迁移与验收
+
+- 无数据/配置变更；窗口默认高度是纯界面默认值，不写入设置。
+- 测试：`Mosaic.Wpf.Tests` 303 项通过；全量 16 个套件通过（`Desktop.SmokeTests` 102 项中 `Calendar_planned_date_flow_end_to_end` 单独重跑通过，属已知悬停指针抖动）。
+- 手动验收：打开任务编辑窗口，标题/备注可直接点进去改且默认无边框；点「保存任务」；「归档」「标记完成」「重新加载」「删除」均在底部两行内可达；切换深色主题文字保持浅色。
+
 ## 启动恢复上次所在页面（2026-12-21）
 
 ### 现状缺口（根因位置）
