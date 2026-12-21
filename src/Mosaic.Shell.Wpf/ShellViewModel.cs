@@ -23,6 +23,7 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
     private string? _currentNavigationLabelKey;
     private IDisposable? _localizationRegistration;
     private Mosaic.Settings.Contracts.ISettingsApi? _settings;
+    private const string LastViewSettingId = "shell.navigation.lastView";
     private readonly ObservableCollection<NavigationItem> _navigationItems = [];
     private readonly ObservableCollection<IStatusContribution> _statusItems = [];
     // Contributions that opt into the sidebar's bottom area; the same items stay in the
@@ -82,10 +83,23 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
                 await ShellSettingsApplier.ApplyAsync(current);
             }
         }
-        // 启动页由导航贡献显式声明（IsDefault），不再依赖加载顺序或首次运行状态。
-        if ((Navigation.FirstOrDefault(candidate => candidate.IsDefault) ?? Navigation.FirstOrDefault()) is { } item)
+        // 启动页优先恢复上一次点击的页面（导航项或直达页），保存的页面已不可用时才退回
+        // 导航贡献显式声明的默认页（IsDefault），不依赖加载顺序或首次运行状态。
+        var savedView = InitialValues is { } initial ? ReadString(initial, LastViewSettingId) : null;
+        var restoredView = savedView is not null && _registry.Find(savedView) is not null ? savedView : null;
+        if (restoredView is not null &&
+            Navigation.FirstOrDefault(candidate => string.Equals(candidate.ViewId, restoredView, StringComparison.Ordinal)) is { } restoredItem)
+        {
+            await NavigateAsync(restoredItem);
+        }
+        else if (restoredView is not null && !await NavigateDirectAsync(restoredView))
+        {
+            if ((Navigation.FirstOrDefault(candidate => candidate.IsDefault) ?? Navigation.FirstOrDefault()) is { } fallback)
+                await NavigateAsync(fallback);
+        }
+        else if (restoredView is null && (Navigation.FirstOrDefault(candidate => candidate.IsDefault) ?? Navigation.FirstOrDefault()) is { } item)
             await NavigateAsync(item);
-        else
+        else if (restoredView is null)
             PageError = ShellLocalization.Localize("Shell.Error.PageLoad", "页面加载失败，请重新启动应用。");
     }
     internal static string? ReadString(IReadOnlyDictionary<string, object?> values, string id) =>
@@ -108,6 +122,28 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
         {
             PageError = ShellLocalization.Localize("Shell.Error.PageLoad", "页面加载失败，请重新启动应用。");
             await _dialogs.ShowErrorAsync(PageError);
+            return;
+        }
+        await SaveLastViewAsync(item.ViewId);
+    }
+
+    // 记住最近一次成功显示的页面（本机偏好，不进入设置页）；写入失败不影响页面导航。
+    private async Task SaveLastViewAsync(string viewId)
+    {
+        if (_settings is not Mosaic.Settings.Contracts.ISettingsCore core) return;
+        if (InitialValues is { } values && string.Equals(ReadString(values, LastViewSettingId), viewId, StringComparison.Ordinal)) return;
+        try
+        {
+            var result = await core.SaveModulePreferenceAsync("shell", LastViewSettingId, viewId);
+            if (!result.IsSuccess) return;
+            InitialValues = new Dictionary<string, object?>(InitialValues ?? new Dictionary<string, object?>(StringComparer.Ordinal), StringComparer.Ordinal)
+            {
+                [LastViewSettingId] = viewId
+            };
+        }
+        catch (Exception)
+        {
+            // 本机偏好属于体验增强，读写异常不得打断导航。
         }
     }
     private async Task NavigateToViewAsync(string? viewId)
@@ -120,11 +156,11 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
 
     // Opens a view that has no navigation entry (e.g. the account page). The page content swaps
     // in without a navigation highlight; the title falls back to the shell default.
-    private async Task NavigateDirectAsync(string viewId)
+    private async Task<bool> NavigateDirectAsync(string viewId)
     {
         try
         {
-            if (!await _navigation.NavigateAsync(viewId)) return;
+            if (!await _navigation.NavigateAsync(viewId)) return false;
             Content = _navigation.Current!.View;
             PageError = null;
             _currentViewId = viewId;
@@ -137,7 +173,10 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
         {
             PageError = ShellLocalization.Localize("Shell.Error.PageLoad", "页面加载失败，请重新启动应用。");
             await _dialogs.ShowErrorAsync(PageError);
+            return false;
         }
+        await SaveLastViewAsync(viewId);
+        return true;
     }
     private void OnContributionsChanged(object? sender, EventArgs e)
     {

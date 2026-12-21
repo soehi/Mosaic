@@ -122,7 +122,15 @@ public sealed class PresentationTests
     private sealed class SettingsCore : ISettingsCore
     {
         internal Dictionary<string, object?> Values { get; } = new(StringComparer.Ordinal);
+        internal List<(string ModuleId, string SettingId, object? Value)> Preferences { get; } = [];
         public List<ISettingSource> Sources { get; } = [];
+        public Task<OperationResult> SaveModulePreferenceAsync(string moduleId, string settingId, object? value,
+            CancellationToken cancellationToken = default)
+        {
+            Preferences.Add((moduleId, settingId, value));
+            Values[settingId] = value;
+            return Task.FromResult(OperationResult.Success());
+        }
         public Task<OperationResult<IReadOnlyList<SettingDefinition>>> ListDefinitionsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<IReadOnlyList<SettingDefinition>>.Success([]));
         public Task<OperationResult<IReadOnlyDictionary<string, object?>>> GetValuesAsync(CancellationToken cancellationToken = default) =>
@@ -2982,6 +2990,81 @@ public sealed class PresentationTests
             await shell.DisposeAsync();
             shell.Close();
         }
+    });
+
+    [Fact]
+    public Task Shell_restores_last_clicked_navigation_page_and_persists_changes() => Sta.Run(async () =>
+    {
+        var registry = new ContributionRegistry();
+        using var registration = registry.Register(
+            [
+                new NavigationItem("tasks.navigation", "任务", "check-square", "tasks.list", 100, "Tasks.Navigation", IsDefault: true),
+                new NavigationItem("settings.navigation", "设置", "settings", "settings.home", 900, "Settings.Navigation")
+            ],
+            [
+                new ViewContribution("tasks.list", new InlinePageFactory(() => new ViewPage(new UserControl(), new StubPageController()))),
+                new ViewContribution("settings.home", new InlinePageFactory(() => new ViewPage(new UserControl(), new StubPageController())))
+            ]);
+        var settings = new SettingsCore();
+        // 上次点击的是设置页：启动直接恢复设置页而不是默认任务页，且恢复本身不重复写偏好。
+        settings.Values["shell.navigation.lastView"] = "settings.home";
+        var shell = new ShellWindow(registry, new Dialogs(), settings);
+        shell.Resources.MergedDictionaries.Add(LoadTheme());
+        await shell.InitializeAsync();
+        Assert.Equal("settings.navigation", Get<string?>(shell.DataContext, "CurrentNavigationId"));
+        Assert.NotNull(Get<FrameworkElement?>(shell.DataContext, "Content"));
+        Assert.Empty(settings.Preferences);
+
+        // 点击任务页后记录新的页面，下一次启动恢复到任务页。
+        var model = shell.DataContext;
+        await Get<IAsyncRelayCommand<NavigationItem>>(model, "NavigateCommand")
+            .ExecuteAsync(Get<IReadOnlyList<NavigationItem>>(model, "Navigation")[0]);
+        Assert.Equal(("shell", "shell.navigation.lastView", (object?)"tasks.list"), Assert.Single(settings.Preferences));
+        Assert.Equal("tasks.list", settings.Values["shell.navigation.lastView"]);
+        Assert.Equal("tasks.navigation", Get<string?>(model, "CurrentNavigationId"));
+        await shell.DisposeAsync(); shell.Close();
+
+        var restarted = new ShellWindow(registry, new Dialogs(), settings);
+        restarted.Resources.MergedDictionaries.Add(LoadTheme());
+        await restarted.InitializeAsync();
+        Assert.Equal("tasks.navigation", Get<string?>(restarted.DataContext, "CurrentNavigationId"));
+        Assert.NotNull(Get<FrameworkElement?>(restarted.DataContext, "Content"));
+        // 启动恢复命中已保存值，不再产生新的写入。
+        Assert.Single(settings.Preferences);
+        await restarted.DisposeAsync(); restarted.Close();
+    });
+
+    [Fact]
+    public Task Shell_restores_direct_view_and_falls_back_when_saved_view_is_unavailable() => Sta.Run(async () =>
+    {
+        var registry = new ContributionRegistry();
+        using var registration = registry.Register(
+            [new NavigationItem("tasks.navigation", "任务", "check-square", "tasks.list", 100, "Tasks.Navigation", IsDefault: true)],
+            [
+                new ViewContribution("tasks.list", new InlinePageFactory(() => new ViewPage(new UserControl(), new StubPageController()))),
+                new ViewContribution("account.page", new InlinePageFactory(() => new ViewPage(new UserControl(), new StubPageController())))
+            ]);
+        var settings = new SettingsCore();
+        // 直达页（无导航项，例如账户页）同样可以恢复，导航高亮保持为空。
+        settings.Values["shell.navigation.lastView"] = "account.page";
+        var direct = new ShellWindow(registry, new Dialogs(), settings);
+        direct.Resources.MergedDictionaries.Add(LoadTheme());
+        await direct.InitializeAsync();
+        Assert.Null(Get<string?>(direct.DataContext, "CurrentNavigationId"));
+        Assert.NotNull(Get<FrameworkElement?>(direct.DataContext, "Content"));
+        await direct.DisposeAsync(); direct.Close();
+
+        // 上次页面已不存在（模块被移除）时退回显式默认页。
+        settings.Values["shell.navigation.lastView"] = "removed.page";
+        var fallback = new ShellWindow(registry, new Dialogs(), settings);
+        fallback.Resources.MergedDictionaries.Add(LoadTheme());
+        await fallback.InitializeAsync();
+        Assert.Equal("tasks.navigation", Get<string?>(fallback.DataContext, "CurrentNavigationId"));
+        Assert.NotNull(Get<FrameworkElement?>(fallback.DataContext, "Content"));
+        // 失效页面被默认页覆盖落地，下次启动不再重复回退。
+        Assert.Equal(("shell", "shell.navigation.lastView", (object?)"tasks.list"), Assert.Single(settings.Preferences));
+        Assert.Equal("tasks.list", settings.Values["shell.navigation.lastView"]);
+        await fallback.DisposeAsync(); fallback.Close();
     });
 
     private sealed class InlinePageFactory(Func<ViewPage> create) : IViewFactory

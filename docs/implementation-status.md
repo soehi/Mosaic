@@ -1,5 +1,23 @@
 # Mosaic：实施与验证记录
 
+## 启动恢复上次所在页面（2026-12-21）
+
+### 现状缺口（根因位置）
+
+- `src/Mosaic.Shell.Wpf/ShellViewModel.cs` `InitializeAsync` 只按 `NavigationItem.IsDefault` 选择启动页，没有任何持久化，用户上次点击停留在设置页、已归档任务或直达页（如账户页）后重启总是回到任务页。
+
+### 改动位置
+
+- `src/Mosaic.Shell.Wpf/ShellSettingSource.cs`：新增隐藏本机偏好 `shell.navigation.lastView`（`SettingValueKind.String`，默认空串，`ShowInSettings = false`，不进入设置页输入项）。
+- `src/Mosaic.Shell.Wpf/ShellViewModel.cs`：`InitializeAsync` 优先按保存的 ViewId 恢复页面——命中导航项走 `NavigateAsync`，命中直达页（无导航高亮）走 `NavigateDirectAsync`；页面已不存在或加载失败时退回 `IsDefault` 默认页并把回退结果写回。`NavigateAsync` 与 `NavigateDirectAsync` 成功后调用 `SaveLastViewAsync`，通过 `ISettingsCore.SaveModulePreferenceAsync("shell", "shell.navigation.lastView", viewId)` 写回；与已加载值相同则跳过写入，写入失败或异常只在内存中保持现状、不打断导航。`NavigateDirectAsync` 改为返回 `Task<bool>` 以支持回退判断。
+
+### 迁移与验收
+
+- 存储：新增一个隐藏设置键（`settings` 表新行），无 schema 变更；旧库缺省为空串时行为与之前一致，直接进入默认页。该键随设置库备份/还原一起迁移。
+- 单测：`PresentationTests.Shell_restores_last_clicked_navigation_page_and_persists_changes`（恢复设置页、恢复时不重复写偏好、切换任务页写入偏好、重启恢复任务页）；`PresentationTests.Shell_restores_direct_view_and_falls_back_when_saved_view_is_unavailable`（直达页恢复且无导航高亮、失效页面回退默认页并覆盖保存）。
+- 手动验收：停在设置页关掉应用再打开直接回到设置页；切回任务页后重启回到任务页。
+- 测试：全量 16 个套件 852 项全部通过（`Mosaic.Wpf.Tests` 302、`Mosaic.Desktop.SmokeTests` 102）。
+
 ## 修复关闭主窗口驻留旧默认值与日历「今天」徽标（2026-12-21）
 
 ### 现状缺口（根因位置）

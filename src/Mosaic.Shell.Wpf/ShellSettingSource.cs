@@ -16,7 +16,9 @@ public sealed class ShellSettingSource : ISettingSource
         new("shell.page.marginLeft", "shell", "页面左边距", "任务等内容页左侧边距", SettingValueKind.Integer, 32, 8, 64, null, SettingsGroup.Appearance, SettingCategory.Advanced, SettingApplyMode.Immediate, SettingPersistence.UserSettings, PreviewMode: SettingPreviewMode.Reversible),
         new("shell.page.marginTop", "shell", "页面上边距", "任务等内容页顶部边距", SettingValueKind.Integer, 30, 8, 64, null, SettingsGroup.Appearance, SettingCategory.Advanced, SettingApplyMode.Immediate, SettingPersistence.UserSettings, PreviewMode: SettingPreviewMode.Reversible),
         new("shell.page.marginRight", "shell", "页面右边距", "任务等内容页右侧边距", SettingValueKind.Integer, 28, 8, 64, null, SettingsGroup.Appearance, SettingCategory.Advanced, SettingApplyMode.Immediate, SettingPersistence.UserSettings, PreviewMode: SettingPreviewMode.Reversible),
-        new("shell.page.marginBottom", "shell", "页面下边距", "任务等内容页底部边距", SettingValueKind.Integer, 28, 8, 64, null, SettingsGroup.Appearance, SettingCategory.Advanced, SettingApplyMode.Immediate, SettingPersistence.UserSettings, PreviewMode: SettingPreviewMode.Reversible)
+        new("shell.page.marginBottom", "shell", "页面下边距", "任务等内容页底部边距", SettingValueKind.Integer, 28, 8, 64, null, SettingsGroup.Appearance, SettingCategory.Advanced, SettingApplyMode.Immediate, SettingPersistence.UserSettings, PreviewMode: SettingPreviewMode.Reversible),
+        // 本机偏好：只用于启动时恢复上次所在页面，不在设置页生成输入项。
+        new("shell.navigation.lastView", "shell", "上次所在页面", "启动时恢复上一次点击的导航页面或直达页", SettingValueKind.String, "", null, null, null, SettingsGroup.Appearance, SettingCategory.Advanced, SettingApplyMode.Immediate, SettingPersistence.UserSettings, ShowInSettings: false)
     ]);
 
     private static IReadOnlyList<SettingDefinition> Localize(IEnumerable<SettingDefinition> definitions)
