@@ -224,4 +224,13 @@
     <sys:String x:Key="Tasks.Import.Success">已导入 {0} 条任务</sys:String>
     <sys:String x:Key="Tasks.Import.Partial">已导入 {0} 条任务，{1} 条未导入</sys:String>
     <sys:String x:Key="Tasks.Import.None">没有可导入的任务</sys:String>
+    <sys:String x:Key="Tasks.Import.PreviewTitle">导入预览</sys:String>
+    <sys:String x:Key="Tasks.Import.ModeSplit">拆分为多条任务</sys:String>
+    <sys:String x:Key="Tasks.Import.ModeMerge">合并为一条任务</sys:String>
+    <sys:String x:Key="Tasks.Import.Confirm">确认导入</sys:String>
+    <sys:String x:Key="Tasks.Import.Cancel">取消</sys:String>
+    <sys:String x:Key="Tasks.Import.AiListed">AI 已列出 {0} 条任务</sys:String>
+    <sys:String x:Key="Tasks.Import.LocalListed">本地解析列出 {0} 条任务（未配置 AI API）</sys:String>
+    <sys:String x:Key="Tasks.Import.AiFallback">AI 分析失败（{0}），已改用本地解析列出 {1} 条任务</sys:String>
+    <sys:String x:Key="Tasks.Import.MergedTitle">导入的任务</sys:String>
 </ResourceDictionary>

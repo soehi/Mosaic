@@ -30,6 +30,7 @@
     <sys:String x:Key="Settings.Section.Appearance">Appearance and layout</sys:String>
     <sys:String x:Key="Settings.Section.Storage">Storage and system</sys:String>
     <sys:String x:Key="Settings.Section.Text">Text</sys:String>
+    <sys:String x:Key="Settings.Section.Ai">AI &amp; MCP</sys:String>
     <sys:String x:Key="Settings.Section.Maintenance">Maintenance</sys:String>
     <sys:String x:Key="Settings.Navigation">Settings</sys:String>
     <sys:String x:Key="Settings.ResetSection.Detail">Restore this section to its defaults. This cannot be undone.</sys:String>
@@ -288,6 +289,14 @@
     <sys:String x:Key="Settings.Setting.SyncAutoEnabled.Description">While signed in, upload local tasks and pull remote changes after task edits and on the interval below; missing attachment bytes are downloaded as well. User settings are not part of automatic uploads. When off, both automatic upload and pull stop, and syncing is only available manually from the account page</sys:String>
     <sys:String x:Key="Settings.Setting.SyncAutoIntervalSeconds">Automatic backup interval (seconds)</sys:String>
     <sys:String x:Key="Settings.Setting.SyncAutoIntervalSeconds.Description">Seconds between automatic backups, 15 to 86400; no automatic sync runs while signed out or when backups are off. Shorter intervals increase network traffic and database reads</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiBaseUrl">AI API address</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiBaseUrl.Description">Base address of an OpenAI-compatible API, e.g. https://api.openai.com/v1</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiKey">AI API key</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiKey.Description">Key for the AI API; may be left empty for local model servers</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiModel">AI model</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiModel.Description">Model used for chat, e.g. gpt-4o-mini</sys:String>
+    <sys:String x:Key="Settings.Setting.AiSystemPrompt">AI system prompt</sys:String>
+    <sys:String x:Key="Settings.Setting.AiSystemPrompt.Description">System prompt sent before every conversation</sys:String>
     <sys:String x:Key="Settings.Setting.McpServerEnabled">Enable local MCP server</sys:String>
     <sys:String x:Key="Settings.Setting.McpServerEnabled.Description">Lets AI clients connect to the local MCP endpoint (127.0.0.1, path /mcp) to read Word/Markdown files and import tasks (restart required)</sys:String>
     <sys:String x:Key="Settings.Setting.McpServerPort">MCP server port</sys:String>

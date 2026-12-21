@@ -1,0 +1,23 @@
+using Mosaic.Presentation.Contracts;
+
+namespace Mosaic.Ai.Wpf.Internal;
+
+internal sealed class AiChatViewFactory(AiUiDependencies dependencies) : IViewFactory
+{
+    public ViewPage Create()
+    {
+        var model = new AiChatViewModel(dependencies.Chat, dependencies.Diagnostics);
+        var view = new Views.AiChatView { DataContext = model };
+        return new ViewPage(view, model);
+    }
+}
+
+internal sealed class AiSettingsViewFactory(AiUiDependencies dependencies) : IViewFactory
+{
+    public ViewPage Create()
+    {
+        var model = new AiSettingsViewModel(dependencies.Settings, dependencies.Chat, dependencies.Mcp, dependencies.Diagnostics);
+        var view = new Views.AiSettingsView { DataContext = model };
+        return new ViewPage(view, model);
+    }
+}

@@ -1,3 +1,4 @@
+using Mosaic.Ai.Contracts;
 using Mosaic.Settings.Contracts;
 
 namespace Mosaic.Desktop;
@@ -48,13 +49,21 @@ internal static class HostSettingsCatalog
                 "Settings.Setting.LogRetention.Description"),
             Integer("diagnostics.singleInstanceRetryMilliseconds", "Settings.Setting.SingleInstanceRetry", 250, 50, 2000,
                 "Settings.Setting.SingleInstanceRetry.Description"),
+            AiText("ai.api.baseUrl", "Settings.Setting.AiApiBaseUrl", AiDefaults.BaseUrl, "AI API 地址",
+                "OpenAI 兼容接口的基础地址，例如 https://api.openai.com/v1", "Settings.Setting.AiApiBaseUrl.Description"),
+            AiText("ai.api.key", "Settings.Setting.AiApiKey", string.Empty, "AI API Key",
+                "访问 AI API 的密钥；本地模型服务可留空", "Settings.Setting.AiApiKey.Description"),
+            AiText("ai.api.model", "Settings.Setting.AiApiModel", AiDefaults.Model, "AI 模型",
+                "对话使用的模型名称，例如 gpt-4o-mini", "Settings.Setting.AiApiModel.Description"),
+            AiText("ai.chat.systemPrompt", "Settings.Setting.AiSystemPrompt", AiDefaults.SystemPrompt, "AI 系统提示词",
+                "每次对话前发送给 AI 的系统提示词", "Settings.Setting.AiSystemPrompt.Description"),
             new SettingDefinition("mcp.server.enabled", ModuleId, "启用本地 MCP 服务", "允许 AI 客户端通过本机 MCP 端点读取文件并导入任务",
                 SettingValueKind.Boolean, true, null, null, null,
-                SettingsGroup.StorageSystem, SettingCategory.Advanced, SettingApplyMode.Restart,
+                SettingsGroup.Ai, SettingCategory.Normal, SettingApplyMode.Restart,
                 SettingPersistence.HostConfig,
                 DisplayNameKey: "Settings.Setting.McpServerEnabled", DescriptionKey: "Settings.Setting.McpServerEnabled.Description"),
-            Integer("mcp.server.port", "Settings.Setting.McpServerPort", 39217, 1024, 65535,
-                "Settings.Setting.McpServerPort.Description")
+            Integer("mcp.server.port", "Settings.Setting.McpServerPort", AiDefaults.McpPort, 1024, 65535,
+                "Settings.Setting.McpServerPort.Description", SettingsGroup.Ai)
         };
         return definitions;
     }
@@ -65,9 +74,23 @@ internal static class HostSettingsCatalog
         int defaultValue,
         int minimum,
         int maximum,
-        string descriptionKey) =>
+        string descriptionKey,
+        SettingsGroup group = SettingsGroup.StorageSystem,
+        SettingCategory category = SettingCategory.Advanced) =>
         new(id, ModuleId, id, id, SettingValueKind.Integer, defaultValue, minimum, maximum, null,
-            SettingsGroup.StorageSystem, SettingCategory.Advanced, SettingApplyMode.Restart,
+            group, category, SettingApplyMode.Restart,
+            SettingPersistence.HostConfig, DisplayNameKey: displayNameKey, DescriptionKey: descriptionKey);
+
+    // AI 设置即时生效（每次请求都读取当前值），默认放在「AI 与 MCP」设置页里编辑。
+    private static SettingDefinition AiText(
+        string id,
+        string displayNameKey,
+        string defaultValue,
+        string displayName,
+        string description,
+        string descriptionKey) =>
+        new(id, ModuleId, displayName, description, SettingValueKind.String, defaultValue, null, null, null,
+            SettingsGroup.Ai, SettingCategory.Normal, SettingApplyMode.Immediate,
             SettingPersistence.HostConfig, DisplayNameKey: displayNameKey, DescriptionKey: descriptionKey);
 
     private static SettingDefinition Text(

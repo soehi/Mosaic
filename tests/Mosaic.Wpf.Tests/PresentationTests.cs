@@ -10,6 +10,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.Input;
+using Mosaic.Ai.Contracts;
 using Mosaic.Contracts;
 using Mosaic.Presentation.Contracts;
 using Mosaic.Presentation.Wpf;
@@ -750,15 +751,17 @@ public sealed class PresentationTests
     });
 
     [Fact]
-    public Task Task_view_exposes_import_entry_with_split_and_merge_modes() => Sta.Run(async () =>
+    public Task Task_view_import_entry_lists_tasks_before_choosing_split_or_merge() => Sta.Run(async () =>
     {
         UiTestApplication.EnsureTheme();
         var page = await Page(new Api(), new Dialogs());
         var button = Assert.IsType<Button>(page.View.FindName("ImportTasksButton"));
         Assert.Equal("ImportTasks", AutomationProperties.GetAutomationId(button));
-        var menu = Assert.IsType<ContextMenu>(button.ContextMenu);
-        var items = menu.Items.Cast<MenuItem>().ToArray();
-        Assert.Equal(["ImportSplit", "ImportMerge"], items.Select(item => AutomationProperties.GetAutomationId(item)).ToArray());
+        Assert.Null(button.ContextMenu);
+        var overlay = Assert.IsType<Border>(page.View.FindName("ImportPreviewOverlay"));
+        Assert.Equal("ImportPreview", AutomationProperties.GetAutomationId(overlay));
+        foreach (var id in new[] { "ImportPreviewList", "ImportModeSplit", "ImportModeMerge", "ImportConfirm", "ImportCancel" })
+            Assert.NotNull(page.View.FindName(id));
         await page.Controller.DisposeAsync();
     });
 
@@ -3123,5 +3126,111 @@ public sealed class PresentationTests
         public async Task InitializeAsync() { Started.TrySetResult(); await gate; }
         public Task<bool> CanLeaveAsync() => Task.FromResult(true);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public Task Import_preview_lists_tasks_then_merge_creates_one_task() => Sta.Run(async () =>
+    {
+        var api = new Api();
+        var created = new List<CreateTaskRequest>();
+        api.Creator = request =>
+        {
+            created.Add(request);
+            return Task.FromResult(OperationResult<TaskItemDto>.Success(new(Guid.NewGuid(), request.Title, request.Notes, false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 1)));
+        };
+        var ai = new ImportAi(new AiImportPlan("发布计划", [new("任务一", "备注一"), new("任务二", "备注二")], true));
+        var model = new TasksViewModel(api, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics(), aiImport: () => ai);
+        try
+        {
+            var count = await model.PrepareImportAsync(@"C:\docs\发布计划.docx");
+
+            Assert.Equal(2, count);
+            Assert.True(model.HasImportPreview);
+            Assert.True(model.ShowImportModeChoice);
+            Assert.Contains("AI 已列出 2 条任务", model.ImportAnalysisNote);
+            Assert.Empty(created);
+
+            model.IsImportMerge = true;
+            Assert.Equal(TaskImportMode.Merge, model.ImportMode);
+            var imported = await model.ConfirmImportAsync();
+
+            Assert.Equal(1, imported);
+            Assert.Equal(1, api.Creates);
+            var request = Assert.Single(created);
+            Assert.Equal("发布计划", request.Title);
+            Assert.Contains("任务一", request.Notes);
+            Assert.Contains("备注二", request.Notes);
+            Assert.False(model.HasImportPreview);
+        }
+        finally { await model.DisposeAsync(); }
+    });
+
+    [Fact]
+    public Task Import_preview_splits_multiple_tasks_and_hides_mode_choice_for_single() => Sta.Run(async () =>
+    {
+        var api = new Api();
+        var created = new List<CreateTaskRequest>();
+        api.Creator = request =>
+        {
+            created.Add(request);
+            return Task.FromResult(OperationResult<TaskItemDto>.Success(new(Guid.NewGuid(), request.Title, request.Notes, false, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 1)));
+        };
+        var ai = new ImportAi(new AiImportPlan("计划", [new("任务一", "备注一"), new("任务二", "备注二")], true));
+        var model = new TasksViewModel(api, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics(), aiImport: () => ai);
+        try
+        {
+            await model.PrepareImportAsync(@"C:\docs\计划.md");
+            Assert.True(model.IsImportSplit);
+            var imported = await model.ConfirmImportAsync();
+            Assert.Equal(2, imported);
+            Assert.Equal(["任务一", "任务二"], created.Select(request => request.Title).ToArray());
+
+            var single = new ImportAi(new AiImportPlan("单条", [new("唯一任务", "")], true));
+            var singleModel = new TasksViewModel(api, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics(), aiImport: () => single);
+            await singleModel.PrepareImportAsync(@"C:\docs\单条.md");
+            Assert.True(singleModel.HasImportPreview);
+            Assert.False(singleModel.ShowImportModeChoice);
+            Assert.Equal(1, await singleModel.ConfirmImportAsync());
+            await singleModel.DisposeAsync();
+        }
+        finally { await model.DisposeAsync(); }
+    });
+
+    [Fact]
+    public Task Import_preview_falls_back_to_local_parse_and_can_be_cancelled() => Sta.Run(async () =>
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mosaic-import-" + Guid.NewGuid().ToString("N") + ".md");
+        await File.WriteAllTextAsync(path, "# 标题\n- 第一条\n- 第二条\n");
+        try
+        {
+            var api = new Api();
+            var model = new TasksViewModel(api, new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics(),
+                aiImport: () => new ImportAi(null, new(ErrorCodes.ValidationFailed, "HTTP 401")));
+            try
+            {
+                var count = await model.PrepareImportAsync(path);
+                Assert.True(count >= 1);
+                Assert.True(model.HasImportPreview);
+                Assert.Contains("本地解析", model.ImportAnalysisNote);
+                Assert.Contains("HTTP 401", model.ImportAnalysisNote);
+                model.CancelImport();
+                Assert.False(model.HasImportPreview);
+                Assert.Equal(0, api.Creates);
+            }
+            finally { await model.DisposeAsync(); }
+        }
+        finally { File.Delete(path); }
+    });
+
+    private sealed class ImportAi(AiImportPlan? plan, OperationError? error = null) : IAiImportApi
+    {
+        public int Calls { get; private set; }
+        public Task<OperationResult<AiImportPlan>> AnalyzeAsync(string path, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(error is { } failure
+                ? OperationResult<AiImportPlan>.Failure(failure)
+                : OperationResult<AiImportPlan>.Success(plan!));
+        }
     }
 }

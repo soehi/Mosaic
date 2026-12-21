@@ -34,7 +34,8 @@
     "Mosaic.Presentation.Contracts",
     "Mosaic.Presentation.Wpf",
     "Mosaic.Settings.Contracts",
-    "Mosaic.FloatingWindows.Contracts"
+    "Mosaic.FloatingWindows.Contracts",
+    "Mosaic.Ai.Contracts"
   ],
   "Mosaic.Storage.Contracts": [
     "Mosaic.Contracts"
@@ -103,7 +104,10 @@
     "Mosaic.Sync.Http",
     "Mosaic.Maintenance.Contracts",
     "Mosaic.Maintenance.Windows",
-    "Mosaic.Maintenance.Wpf"
+    "Mosaic.Maintenance.Wpf",
+    "Mosaic.Ai.Contracts",
+    "Mosaic.Ai.Core",
+    "Mosaic.Ai.Wpf"
   ],
   "Mosaic.DesktopPresence.Contracts": [
     "Mosaic.Contracts"
@@ -202,6 +206,22 @@
     "Mosaic.Contracts",
     "Mosaic.Maintenance.Contracts",
     "Mosaic.Storage.Contracts",
+    "Mosaic.Settings.Contracts",
+    "Mosaic.Presentation.Contracts",
+    "Mosaic.Presentation.Wpf"
+  ],
+  "Mosaic.Ai.Contracts": [
+    "Mosaic.Contracts"
+  ],
+  "Mosaic.Ai.Core": [
+    "Mosaic.Contracts",
+    "Mosaic.Ai.Contracts",
+    "Mosaic.Settings.Contracts",
+    "Mosaic.Tasks.Contracts"
+  ],
+  "Mosaic.Ai.Wpf": [
+    "Mosaic.Contracts",
+    "Mosaic.Ai.Contracts",
     "Mosaic.Settings.Contracts",
     "Mosaic.Presentation.Contracts",
     "Mosaic.Presentation.Wpf"

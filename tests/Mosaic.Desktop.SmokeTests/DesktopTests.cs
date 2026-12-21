@@ -734,6 +734,37 @@ public sealed partial class DesktopTests
         finally { Cleanup(process); }
     }
 
+    [Fact]
+    public async Task Published_ai_chat_and_ai_mcp_settings_pages_render()
+    {
+        var root = NewRoot(); Process? process = null;
+        try
+        {
+            process = Start(root);
+            var window = await Until(() => Window(process), "Main window not found");
+            Click(await Until(() => window.FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.NameProperty, "AI 聊天"))), "Missing AI chat navigation"));
+            await Control(process, "AiChatInput");
+            await Control(process, "AiChatSend");
+            Click(await Until(() => Window(process)!.FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.NameProperty, "设置"))), "Missing settings navigation"));
+            var section = await Until(() => Window(process)!.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+                .Cast<AutomationElement>()
+                .FirstOrDefault(button => (button.Current.Name ?? string.Empty).Contains("AI 与 MCP", StringComparison.Ordinal)),
+                "Missing AI settings section");
+            Click(section);
+            await Control(process, "AiBaseUrlBox");
+            var endpoint = await Control(process, "AiMcpEndpointBox");
+            var value = ((ValuePattern)endpoint.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+            Assert.Contains("/mcp", value);
+            Assert.StartsWith("http://127.0.0.1:", value);
+        }
+        finally { Cleanup(process); }
+    }
+
     [Theory]
     [InlineData("top")]
     [InlineData("both")]
@@ -971,7 +1002,7 @@ public sealed partial class DesktopTests
         config["modules"]=JsonSerializer.SerializeToElement(scenario=="empty"?Array.Empty<string>():modules);
         config["providers"]=JsonSerializer.SerializeToElement(scenario=="empty"?new Dictionary<string,string>():providers);
         // "disabled" 验证 floating 已迁移且模块被禁用时文件不再被改写，因此其余迁移标记也必须全部就绪。
-        config["appliedMigrations"]=JsonSerializer.SerializeToElement(scenario=="disabled"?new[]{"desktop-presence-v1","release-summary-v1","floating-windows-v1","auth-sync-v1","maintenance-v1","task-sync-store-v1"}:new[]{"desktop-presence-v1","release-summary-v1"});
+        config["appliedMigrations"]=JsonSerializer.SerializeToElement(scenario=="disabled"?new[]{"desktop-presence-v1","release-summary-v1","floating-windows-v1","auth-sync-v1","maintenance-v1","task-sync-store-v1","ai-assistant-v1"}:new[]{"desktop-presence-v1","release-summary-v1"});
         if(scenario=="disabled") {providers["tasks.changes@1"]="tasks-core";providers["floating.task-content@1"]="tasks-ui";providers["floating.detach-source@1"]="tasks-ui";config["providers"]=JsonSerializer.SerializeToElement(providers);}
         var settings=new Dictionary<string,object>();
         if(scenario is "both" or "modules")settings["host.modules"]=modules;

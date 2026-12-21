@@ -224,4 +224,13 @@
     <sys:String x:Key="Tasks.Import.Success">Imported {0} task(s)</sys:String>
     <sys:String x:Key="Tasks.Import.Partial">Imported {0} task(s), {1} skipped</sys:String>
     <sys:String x:Key="Tasks.Import.None">Nothing to import</sys:String>
+    <sys:String x:Key="Tasks.Import.PreviewTitle">Import preview</sys:String>
+    <sys:String x:Key="Tasks.Import.ModeSplit">Split into multiple tasks</sys:String>
+    <sys:String x:Key="Tasks.Import.ModeMerge">Merge into one task</sys:String>
+    <sys:String x:Key="Tasks.Import.Confirm">Import</sys:String>
+    <sys:String x:Key="Tasks.Import.Cancel">Cancel</sys:String>
+    <sys:String x:Key="Tasks.Import.AiListed">AI listed {0} task(s)</sys:String>
+    <sys:String x:Key="Tasks.Import.LocalListed">Local parsing listed {0} task(s) (AI API not configured)</sys:String>
+    <sys:String x:Key="Tasks.Import.AiFallback">AI analysis failed ({0}); local parsing listed {1} task(s)</sys:String>
+    <sys:String x:Key="Tasks.Import.MergedTitle">Imported tasks</sys:String>
 </ResourceDictionary>

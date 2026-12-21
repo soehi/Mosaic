@@ -120,18 +120,7 @@
                         Margin="0,0,8,0"
                         Click="OnImportTasksClick"
                         Visibility="{Binding ShowNewTask, Converter={StaticResource BoolVisibility}}"
-                        AutomationProperties.AutomationId="ImportTasks">
-                    <Button.ContextMenu>
-                        <ContextMenu>
-                            <MenuItem Header="{DynamicResource Tasks.Import.Split}"
-                                      Click="OnImportSplitClick"
-                                      AutomationProperties.AutomationId="ImportSplit"/>
-                            <MenuItem Header="{DynamicResource Tasks.Import.Merge}"
-                                      Click="OnImportMergeClick"
-                                      AutomationProperties.AutomationId="ImportMerge"/>
-                        </ContextMenu>
-                    </Button.ContextMenu>
-                </Button>
+                        AutomationProperties.AutomationId="ImportTasks"/>
                 <Button x:Name="NewTaskButton"
                         MinWidth="{Binding TaskButtonMinWidth}"
                         MinHeight="{Binding TaskButtonMinHeight}"
@@ -608,5 +597,66 @@
                 </Grid>
             </Border>
         </Grid>
+        <!-- 导入预览：AI（或本地兜底）列出任务后，多条时由用户选择拆分或合并，再确认导入。 -->
+        <Border x:Name="ImportPreviewOverlay"
+                Grid.RowSpan="4"
+                Panel.ZIndex="20"
+                Background="#99000000"
+                Visibility="{Binding HasImportPreview, Converter={StaticResource BoolVisibility}}"
+                AutomationProperties.AutomationId="ImportPreview">
+            <Border MaxWidth="560" MaxHeight="520" Margin="24" Padding="20" CornerRadius="12"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{DynamicResource {x:Static theme:MosaicTheme.CanvasBrushKey}}"
+                    BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
+                    BorderThickness="1">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock FontSize="17" FontWeight="SemiBold" Text="{DynamicResource Tasks.Import.PreviewTitle}"/>
+                    <TextBlock Grid.Row="1" Margin="0,6,0,10" TextWrapping="Wrap"
+                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"
+                               Text="{Binding ImportAnalysisNote}"/>
+                    <ListBox Grid.Row="2" ItemsSource="{Binding ImportPreview}" MinHeight="120"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             x:Name="ImportPreviewList" AutomationProperties.AutomationId="ImportPreviewList">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,4">
+                                    <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Margin="0,2,0,0" FontSize="12" MaxHeight="36" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"
+                                               Text="{Binding Notes}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <StackPanel Grid.Row="3" Margin="0,14,0,0">
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding ShowImportModeChoice, Converter={StaticResource BoolVisibility}}">
+                            <RadioButton GroupName="ImportMode" Content="{DynamicResource Tasks.Import.ModeSplit}"
+                                         IsChecked="{Binding IsImportSplit, Mode=TwoWay}" Margin="0,0,18,0"
+                                         x:Name="ImportModeSplit" AutomationProperties.AutomationId="ImportModeSplit"/>
+                            <RadioButton GroupName="ImportMode" Content="{DynamicResource Tasks.Import.ModeMerge}"
+                                         IsChecked="{Binding IsImportMerge, Mode=TwoWay}"
+                                         x:Name="ImportModeMerge" AutomationProperties.AutomationId="ImportModeMerge"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                            <Button Content="{DynamicResource Tasks.Import.Cancel}" Margin="0,0,10,0"
+                                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                    Click="OnImportCancelClick"
+                                    x:Name="ImportCancel" AutomationProperties.AutomationId="ImportCancel"/>
+                            <Button Content="{DynamicResource Tasks.Import.Confirm}"
+                                    Style="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonKey}}"
+                                    Click="OnImportConfirmClick"
+                                    x:Name="ImportConfirm" AutomationProperties.AutomationId="ImportConfirm"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Border>
     </Grid>
 </UserControl>

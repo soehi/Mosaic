@@ -1,3 +1,6 @@
+using Mosaic.Ai.Contracts;
+using Mosaic.Ai.Core;
+using Mosaic.Ai.Wpf;
 using Mosaic.Auth.Contracts;
 using Mosaic.Auth.Core;
 using Mosaic.Auth.Http;
@@ -26,6 +29,7 @@ using Mosaic.Tasks.Sqlite;
 using Mosaic.Tasks.Wpf;
 using Mosaic.DesktopPresence.Contracts;
 using Mosaic.DesktopPresence.Wpf;
+using Mosaic.Desktop.Mcp;
 
 namespace Mosaic.Desktop;
 
@@ -69,6 +73,9 @@ internal sealed class ModuleRuntimeContext(
     internal SyncModule? Sync { get; set; }
     internal SyncConnectionStatusSource? ConnectionStatus { get; set; }
     internal WindowsMaintenanceService? Maintenance { get; set; }
+    internal AiChatModule? Ai { get; set; }
+    internal IMcpServerInfo? McpInfo { get; set; }
+    internal Func<TaskMcpServer?>? McpServerAccessor { get; init; }
     internal IApplicationLifecycle? Lifecycle { get; init; }
 }
 
@@ -127,7 +134,7 @@ internal static class BuiltInModuleCatalog
                 context.Dialogs,
                 context.Diagnostics,
                 context.Settings?.Api, context.Tasks?.Changes, Attachments: context.Tasks?.Attachments,
-                ConnectionStatus: connectionStatus));
+                ConnectionStatus: connectionStatus, AiImport: () => context.Ai));
             context.FloatingFactory=module.FloatingFactory;
             context.DetachSource=module.DetachSource;
             context.CompanionFactory = module.CompanionFactory;
@@ -259,6 +266,25 @@ internal static class BuiltInModuleCatalog
                 context.Diagnostics,
                 context.SettingsPages,
                 new DesktopConfigurationHealthCheck(context.Paths)));
+        }),
+        [AiChatModule.Definition.Id] = new(AiChatModule.Definition, context =>
+        {
+            context.Ai = new(new(
+                context.Settings?.Api ?? throw new InvalidOperationException("Settings API was not assembled before AI chat core."),
+                context.Diagnostics));
+            return context.Ai;
+        }),
+        [AiUiModule.Definition.Id] = new(AiUiModule.Definition, context =>
+        {
+            context.McpInfo ??= new Mosaic.Desktop.Mcp.HostMcpServerInfo(
+                () => context.McpServerAccessor?.Invoke(),
+                context.HostSettings ?? throw new InvalidOperationException("Host settings were not supplied to AI UI."));
+            return new AiUiModule(new(
+                context.Ai ?? throw new InvalidOperationException("AI chat API was not assembled before AI UI."),
+                context.Settings?.Api ?? throw new InvalidOperationException("Settings API was not assembled before AI UI."),
+                context.McpInfo,
+                context.Diagnostics,
+                context.SettingsPages));
         })
     };
 

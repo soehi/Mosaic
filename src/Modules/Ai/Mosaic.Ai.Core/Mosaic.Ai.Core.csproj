@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Mosaic.Contracts\Mosaic.Contracts.csproj" />
+    <ProjectReference Include="..\Mosaic.Ai.Contracts\Mosaic.Ai.Contracts.csproj" />
+    <ProjectReference Include="..\..\Settings\Mosaic.Settings.Contracts\Mosaic.Settings.Contracts.csproj" />
+    <ProjectReference Include="..\..\Tasks\Mosaic.Tasks.Contracts\Mosaic.Tasks.Contracts.csproj" />
+    <InternalsVisibleTo Include="Mosaic.Ai.Core.Tests" />
+  </ItemGroup>
+</Project>

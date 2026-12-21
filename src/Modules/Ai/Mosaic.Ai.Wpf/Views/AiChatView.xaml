@@ -1,0 +1,116 @@
+<UserControl x:Class="Mosaic.Ai.Wpf.Views.AiChatView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:theme="clr-namespace:Mosaic.Presentation.Wpf;assembly=Mosaic.Presentation.Wpf"
+             Background="Transparent"
+             Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"
+             FontSize="14" ClipToBounds="True" UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+        <Style x:Key="Card" TargetType="Border" BasedOn="{StaticResource {x:Static theme:MosaicTheme.GroupSurfaceKey}}">
+            <Setter Property="Padding" Value="14"/>
+        </Style>
+        <Style x:Key="Banner" TargetType="Border">
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Margin" Value="0,10,0,0"/>
+            <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"/>
+        </Style>
+        <DataTemplate x:Key="BubbleTemplate">
+            <Border x:Name="Bubble" Margin="0,0,0,10" Padding="12,8" CornerRadius="10" MaxWidth="720"
+                    HorizontalAlignment="Left"
+                    Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
+                    BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}" BorderThickness="1">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <TextBlock x:Name="RoleLabel" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                        <TextBlock Text="{Binding Meta}" Margin="8,0,0,0" FontSize="12"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"
+                                   Visibility="{Binding HasMeta, Converter={StaticResource BoolVisibility}}"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsUser}" Value="True">
+                    <Setter TargetName="Bubble" Property="HorizontalAlignment" Value="Right"/>
+                    <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"/>
+                    <Setter TargetName="RoleLabel" Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="{DynamicResource Ai.Chat.Title}" Style="{DynamicResource {x:Static theme:MosaicTheme.HeaderTextKey}}"/>
+            <TextBlock Text="{Binding ConfigurationSummary}" Margin="0,4,0,0"
+                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}" FontSize="13"
+                       Visibility="{Binding IsConfigured, Converter={StaticResource BoolVisibility}}"/>
+        </StackPanel>
+        <Border Grid.Row="1" Style="{StaticResource Card}" MinHeight="180">
+            <ScrollViewer x:Name="TranscriptScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Ai.Chat.Welcome}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                               Visibility="{Binding ShowWelcome, Converter={StaticResource BoolVisibility}}"/>
+                    <ItemsControl ItemsSource="{Binding Messages}" ItemTemplate="{StaticResource BubbleTemplate}"
+                                  AutomationProperties.AutomationId="AiChatTranscript"/>
+                    <TextBlock Text="{DynamicResource Ai.Chat.Thinking}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                               Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+        <StackPanel Grid.Row="2">
+            <Border Style="{StaticResource Banner}" Visibility="{Binding ShowConfigurationHint, Converter={StaticResource BoolVisibility}}"
+                    AutomationProperties.AutomationId="AiChatNotConfigured">
+                <TextBlock Text="{DynamicResource Ai.Chat.NotConfiguredHint}" TextWrapping="Wrap"/>
+            </Border>
+            <Border Style="{StaticResource Banner}" Background="{DynamicResource {x:Static theme:MosaicTheme.DangerSoftBrushKey}}"
+                    BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.DangerBorderBrushKey}}"
+                    Visibility="{Binding HasError, Converter={StaticResource BoolVisibility}}">
+                <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.DangerBrushKey}}"
+                           AutomationProperties.AutomationId="AiChatError"/>
+            </Border>
+            <Border Style="{StaticResource Banner}" Visibility="{Binding HasStatus, Converter={StaticResource BoolVisibility}}">
+                <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+            </Border>
+        </StackPanel>
+        <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,10,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="InputBox" Text="{Binding Input, UpdateSourceTrigger=PropertyChanged}"
+                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="140"
+                         VerticalScrollBarVisibility="Auto" Padding="10,8" IsEnabled="{Binding IsConfigured}"
+                         Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
+                         Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"
+                         BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBorderBrushKey}}"
+                         AutomationProperties.AutomationId="AiChatInput" KeyDown="OnInputKeyDown"/>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Bottom">
+                    <Button Content="{DynamicResource Ai.Chat.Send}" Command="{Binding SendCommand}"
+                            MinHeight="38" Padding="14,6"
+                            Style="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonKey}}"
+                            AutomationProperties.AutomationId="AiChatSend"/>
+                    <Button Content="{DynamicResource Ai.Chat.Clear}" Command="{Binding ClearCommand}"
+                            MinHeight="34" Margin="0,8,0,0" Padding="10,4"
+                            Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                            AutomationProperties.AutomationId="AiChatClear"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

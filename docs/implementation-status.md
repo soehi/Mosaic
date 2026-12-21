@@ -1,5 +1,33 @@
 # Mosaic：实施与验证记录
 
+## AI 聊天与 MCP / AI API 入口，导入只选文件由 AI 列出任务后再选拆分或合并（2026-12-21，未发布）
+
+### 根因与缺口
+
+- 缺口 1：设置里只有宿主级 `mcp.server.enabled`/`mcp.server.port`（`src/Mosaic.Desktop/HostSettingsCatalog.cs`），没有 AI API（地址/密钥/模型/系统提示词）设置入口，也没有调用 AI 的契约与实现；本地 MCP 仅能被外部客户端探测，界面看不到端点、配置片段与工具清单。
+- 缺口 2：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml` 的导入按钮只弹「拆分为多条任务…/合并为单个任务」菜单，`Views/TasksView.xaml.cs` 的 `OnImportSplitClick/OnImportMergeClick` → `TasksViewModel.ImportFilesAsync(paths, mode)`（`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs`）在选文件前就定死模式，且只做本地结构解析，没有 AI 参与。
+- 缺口 3：AI 页面需要 MCP 状态，但模块不能引用宿主；`src/Mosaic.Desktop/BuiltInModuleCatalog.cs` 里 `tasks-ui` 先于 AI 模块装配，无法在构造时直接取 AI 服务。
+
+### 改动位置
+
+- 新增 `src/Modules/Ai/Mosaic.Ai.Contracts/AiChatContracts.cs`：`AiChatRole/AiChatMessage/AiChatReply/AiChatConfiguration`、`McpToolInfo/McpServerInfo/IMcpServerInfo`、`IAiChatApi`、`AiSettingIds`、`AiDefaults`（含 `ImportSystemPrompt/ImportPrompt`）；`AiImportContracts.cs`：`AiImportTask/AiImportPlan/IAiImportApi`。
+- 新增 `src/Modules/Ai/Mosaic.Ai.Core/AiChatModule.cs`：模块 `ai-core`（提供 `ai.chat@1`、`ai.import@1`），OpenAI 兼容 `chat/completions`（错误映射、超时/网络诊断）；`AnalyzeAsync` 读取 Word/Markdown 正文交 AI 列出任务（解析代码块/JSON 数组，最多 50 条、16000 字），未配置 AI 时返回 `TaskDocumentImport.Read(path, Split)` 本地结果。
+- 新增 `src/Modules/Ai/Mosaic.Ai.Wpf/`（`AiUiModule.cs`、`Internal/AiChatViewModel.cs`、`Internal/AiSettingsViewModel.cs`、`Views/AiChatView.xaml`、`Views/AiSettingsView.xaml`、`Localization/{zh,en}.xaml`）：导航「AI 聊天」（图标 `ai`，`src/Mosaic.Shell.Wpf/NavigationConverters.cs`），设置分区「AI 与 MCP」（`src/Modules/Settings/Mosaic.Settings.Contracts/SettingsContracts.cs` 新增 `SettingsGroup.Ai`、`SettingsSection.Ai`，`SettingsViewModel.SectionFor` 映射；`Mosaic.Settings.Wpf/Localization/{zh,en}.xaml` 新增分区与四条 AI 设置文案）；显示 MCP 状态/端点、`mcpServers` 配置片段、工具清单与复制按钮。
+- `src/Mosaic.Desktop/HostSettingsCatalog.cs`：新增 `ai.api.baseUrl/ai.api.key/ai.api.model/ai.chat.systemPrompt`（`SettingsGroup.Ai`，即时生效）；`mcp.server.enabled/mcp.server.port` 从 `StorageSystem/Advanced` 移到 `Ai/Normal`。
+- `src/Mosaic.Desktop/Mcp/HostMcpServerInfo.cs`：宿主实现 `IMcpServerInfo`，延迟读取 `TaskMcpServer` 与配置端口；`BuiltInModuleCatalog.cs` 注册 `ai-core`/`ai-ui` 并给 `tasks-ui` 传 `AiImport: () => context.Ai`；`Bootstrapper.cs` 提供 `McpServerAccessor`。
+- `src/Mosaic.Desktop/AppConfiguration.cs`：迁移 `ai-assistant-v1`（`ApplyAiAssistantMigration`，已有安装追加 `ai-core`/`ai-ui` 与 `ai.chat@1`/`ai.import@1`/`ai.ui@1` 绑定，尊重 `host.modules`/`host.providers` 覆盖）；`src/Mosaic.Desktop/appsettings.json` 模板同步。
+- 导入改造：`src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs` 新增 `PrepareImportAsync`（AI 列出，失败/未配置回退本地解析并标注原因）、`ConfirmImportAsync`（拆分逐条 `CreateAsync`；合并为一条，标题取来源名，备注按 `## 标题` 拼接）、`CancelImport`、预览/模式属性；`Views/TasksView.xaml(.cs)` 去掉导入菜单，点「导入」直接选文件，预览浮层（`ImportPreviewOverlay`、`ImportPreviewList`、`ImportModeSplit/ImportModeMerge`、`ImportConfirm/ImportCancel`）在列出多条时才显示拆分/合并选择；`Localization/{zh,en}.xaml` 新增对应文案。
+- 清单：`Mosaic.sln`、`build/project-boundaries.json`（`Mosaic.Ai.Core`→`Mosaic.Tasks.Contracts`，`Mosaic.Tasks.Wpf`→`Mosaic.Ai.Contracts`）、`build/public-api.txt`、`tests/Mosaic.Architecture.Tests/BoundaryTests.cs`、各项目引用与 `packages.lock.json`。
+
+### 测试与验收
+
+- `dotnet build Mosaic.sln -c Release --no-restore`：0 警告 0 错误。
+- 新增 `tests/Mosaic.Ai.Core.Tests/AiImportTests.cs`（4 项）与既有 `AiChatModuleTests`（14 项）→ `Mosaic.Ai.Core.Tests` 18/18。
+- `tests/Mosaic.Wpf.Tests/AiViewModelTests.cs` 12 项、`PresentationTests` 新增导入预览 3 项 + 更新 `Task_view_import_entry_lists_tasks_before_choosing_split_or_merge` → `Mosaic.Wpf.Tests` 324/324。
+- `tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs` 新增 `Published_ai_chat_and_ai_mcp_settings_pages_render`（发布版验证 AI 聊天页与「AI 与 MCP」设置页、MCP 端点 `http://127.0.0.1:<port>/mcp`）；`Floating_configuration_migration_updates_effective_layer_once` 夹具补 `ai-assistant-v1` → 冒烟 110/110。
+- 其余非桌面套件全通过（Architecture 6、Tasks.Contract 23、Tasks.Core 41、Settings.Core 25、Settings.Sqlite 11、Storage.Sqlite 60、Sync.Core 119 等）。
+- 回滚：移除 `ai-core`/`ai-ui` 与 `ai-*` 设置即可回到 0.19.41 行为；数据库无结构变更。
+
 ## 0.19.41 发布与官网托管 Windows 安装包（2026-12-21）
 
 ### 现状缺口（根因位置）

@@ -30,6 +30,7 @@
     <sys:String x:Key="Settings.Section.Appearance">外观与布局</sys:String>
     <sys:String x:Key="Settings.Section.Storage">存储与系统</sys:String>
     <sys:String x:Key="Settings.Section.Text">文案</sys:String>
+    <sys:String x:Key="Settings.Section.Ai">AI 与 MCP</sys:String>
     <sys:String x:Key="Settings.Section.Maintenance">维护</sys:String>
     <sys:String x:Key="Settings.Navigation">设置</sys:String>
     <sys:String x:Key="Settings.ResetSection.Detail">将把当前分区的设置恢复为默认值，且不可撤销。</sys:String>
@@ -288,6 +289,14 @@
     <sys:String x:Key="Settings.Setting.SyncAutoEnabled.Description">保持登录时在任务变更后及每间隔自动上传本机任务并拉取远端变更，缺失的附件字节随之下载；用户设置不在自动上传范围内。关闭后自动上传与拉取都会停止，只能从账户页手动同步</sys:String>
     <sys:String x:Key="Settings.Setting.SyncAutoIntervalSeconds">自动备份间隔（秒）</sys:String>
     <sys:String x:Key="Settings.Setting.SyncAutoIntervalSeconds.Description">两次自动备份之间的秒数，范围 15 到 86400；账号未登录或备份功能关闭时不会自动同步。间隔改小会增加网络与数据库读取频率</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiBaseUrl">AI API 地址</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiBaseUrl.Description">OpenAI 兼容接口的基础地址，例如 https://api.openai.com/v1</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiKey">AI API Key</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiKey.Description">访问 AI API 的密钥；本地模型服务可留空</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiModel">AI 模型</sys:String>
+    <sys:String x:Key="Settings.Setting.AiApiModel.Description">对话使用的模型名称，例如 gpt-4o-mini</sys:String>
+    <sys:String x:Key="Settings.Setting.AiSystemPrompt">AI 系统提示词</sys:String>
+    <sys:String x:Key="Settings.Setting.AiSystemPrompt.Description">每次对话前发送给 AI 的系统提示词</sys:String>
     <sys:String x:Key="Settings.Setting.McpServerEnabled">启用本地 MCP 服务</sys:String>
     <sys:String x:Key="Settings.Setting.McpServerEnabled.Description">允许 AI 客户端连接本机 MCP 端点（127.0.0.1，路径 /mcp），读取 Word/Markdown 文件并导入任务（重启生效）</sys:String>
     <sys:String x:Key="Settings.Setting.McpServerPort">MCP 服务端口</sys:String>

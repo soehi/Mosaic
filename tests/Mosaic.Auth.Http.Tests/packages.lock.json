@@ -166,14 +166,14 @@
       "mosaic.auth.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.15.3, )"
+          "Mosaic.Contracts": "[0.19.41, )"
         }
       },
       "mosaic.auth.http": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Auth.Contracts": "[0.15.3, )",
-          "Mosaic.Contracts": "[0.15.3, )"
+          "Mosaic.Auth.Contracts": "[0.19.41, )",
+          "Mosaic.Contracts": "[0.19.41, )"
         }
       },
       "mosaic.contracts": {
@@ -182,14 +182,14 @@
       "mosaic.sync.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.15.3, )"
+          "Mosaic.Contracts": "[0.19.41, )"
         }
       },
       "mosaic.sync.http": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.15.3, )",
-          "Mosaic.Sync.Contracts": "[0.15.3, )"
+          "Mosaic.Contracts": "[0.19.41, )",
+          "Mosaic.Sync.Contracts": "[0.19.41, )"
         }
       }
     }

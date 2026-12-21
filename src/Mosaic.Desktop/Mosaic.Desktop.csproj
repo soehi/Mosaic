@@ -41,5 +41,8 @@
 <ProjectReference Include="../Modules/Maintenance/Mosaic.Maintenance.Contracts/Mosaic.Maintenance.Contracts.csproj" />
 <ProjectReference Include="../Modules/Maintenance/Mosaic.Maintenance.Windows/Mosaic.Maintenance.Windows.csproj" />
 <ProjectReference Include="../Modules/Maintenance/Mosaic.Maintenance.Wpf/Mosaic.Maintenance.Wpf.csproj" />
+    <ProjectReference Include="../Modules/Ai/Mosaic.Ai.Contracts/Mosaic.Ai.Contracts.csproj" />
+    <ProjectReference Include="../Modules/Ai/Mosaic.Ai.Core/Mosaic.Ai.Core.csproj" />
+    <ProjectReference Include="../Modules/Ai/Mosaic.Ai.Wpf/Mosaic.Ai.Wpf.csproj" />
 </ItemGroup>
 </Project>

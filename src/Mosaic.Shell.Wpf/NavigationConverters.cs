@@ -19,6 +19,7 @@ internal sealed class NavigationIconConverter : IMultiValueConverter
             "calendar" => "\uE787", // Calendar
             "settings" => "\uE713", // Settings
             "account" => "\uE77B", // Contact
+            "ai" => "\uE99A", // Robot
             _ => DefaultGlyph
         };
     }

@@ -51,7 +51,8 @@ internal sealed class Bootstrapper : IAsyncDisposable
             HostSettings = hostSettings,
             ConfigurationExisted = configurationExisted,
             WindowHost = windowHost,
-            Lifecycle = lifecycle
+            Lifecycle = lifecycle,
+            McpServerAccessor = () => Mcp
         };
         try
         {

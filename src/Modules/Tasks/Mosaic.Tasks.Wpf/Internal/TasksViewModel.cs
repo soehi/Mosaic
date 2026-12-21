@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Collections.Specialized;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Mosaic.Ai.Contracts;
 using Mosaic.Contracts;
 using Mosaic.Presentation.Contracts;
 using Mosaic.Presentation.Wpf;
@@ -21,6 +23,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
     private readonly Mosaic.Settings.Contracts.ISettingsApi? _settings;
     private readonly TaskUiSettingsTarget? _settingsTarget;
     private readonly ITasksConnectionStatus? _connectionStatus;
+    private readonly Func<IAiImportApi?>? _aiImport;
     private readonly CancellationTokenSource _lifetime = new();
     private TasksConnectionStatus? _connectionState;
     private bool _connectionSubscribed;
@@ -76,9 +79,11 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         IDiagnosticSink diagnostics,
         Mosaic.Settings.Contracts.ISettingsApi? settings = null,
         TaskUiSettingsTarget? settingsTarget = null, ITaskChangeSource? changes = null, bool archivedOnly = false,
-        ITaskAttachmentApi? attachments = null, ITasksConnectionStatus? connectionStatus = null)
+        ITaskAttachmentApi? attachments = null, ITasksConnectionStatus? connectionStatus = null,
+        Func<IAiImportApi?>? aiImport = null)
     {
         _archivedOnly = archivedOnly;
+        _aiImport = aiImport;
         if (archivedOnly) _filter = 3;
         _api = api;
         _connectionStatus = connectionStatus;
@@ -599,8 +604,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         }
     }
 
-    // 文件导入：从 Word/Markdown 解析出任务草稿，逐条走 CreateAsync 落库（与新建同一条路径，含同步外发）。
-    // 拆分模式一份文档可生成多条任务；合并模式整篇文档生成一条任务（备注为全文）。
+    // 旧导入路径：按指定模式直接把文档草稿逐条走 CreateAsync 落库，保留给批量/无 UI 调用；界面走 PrepareImportAsync → ConfirmImportAsync。
     public async Task<int> ImportFilesAsync(IReadOnlyList<string> paths, TaskImportMode mode)
     {
         if (IsBusy || _disposed || _archivedOnly || paths.Count == 0) return 0;
@@ -634,6 +638,155 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return imported; }
         catch (Exception ex) { SetError(TasksFeedbackKind.SaveFailed, null, Report(ex)); return imported; }
         finally { ExitBusy(); }
+    }
+
+    private IReadOnlyList<TaskImportDraft> _importPreview = [];
+    private string _importSourceName = string.Empty;
+    private TaskImportMode _importMode = TaskImportMode.Split;
+    private string _importAnalysisNote = string.Empty;
+
+    public IReadOnlyList<TaskImportDraft> ImportPreview => _importPreview;
+    public bool HasImportPreview => _importPreview.Count > 0;
+    public bool ShowImportModeChoice => _importPreview.Count > 1;
+    public string ImportSourceName => _importSourceName;
+    public string ImportAnalysisNote => _importAnalysisNote;
+
+    public TaskImportMode ImportMode
+    {
+        get => _importMode;
+        set
+        {
+            if (!SetProperty(ref _importMode, value)) return;
+            OnPropertyChanged(nameof(IsImportSplit));
+            OnPropertyChanged(nameof(IsImportMerge));
+        }
+    }
+
+    public bool IsImportSplit { get => _importMode == TaskImportMode.Split; set { if (value) ImportMode = TaskImportMode.Split; } }
+    public bool IsImportMerge { get => _importMode == TaskImportMode.Merge; set { if (value) ImportMode = TaskImportMode.Merge; } }
+
+    // 导入第一步：只选文件，由 AI 列出任务；未配置 AI 或 AI 失败时改用本地解析列出。列出来后由用户决定拆分或合并。
+    public async Task<int> PrepareImportAsync(string path)
+    {
+        if (IsBusy || _disposed || _archivedOnly || string.IsNullOrWhiteSpace(path)) return 0;
+        ClearFeedback();
+        EnterBusy(TasksFeedbackKind.Saving);
+        try
+        {
+            AiImportPlan? plan = null;
+            var failure = string.Empty;
+            var ai = _aiImport?.Invoke();
+            if (ai is not null)
+            {
+                try
+                {
+                    var result = await ai.AnalyzeAsync(path, _lifetime.Token);
+                    if (result.IsSuccess) plan = result.Value;
+                    else failure = result.Error?.Message ?? string.Empty;
+                }
+                catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return 0; }
+                catch (Exception ex) { failure = ex.Message; Report(ex); }
+            }
+            if (plan is null)
+            {
+                TaskImportDocument document;
+                try { document = TaskDocumentImport.Read(path, TaskImportMode.Split); }
+                catch (Exception ex) { SetError(TasksFeedbackKind.SaveFailed, null, Report(ex)); return 0; }
+                plan = new AiImportPlan(Path.GetFileNameWithoutExtension(path),
+                    document.Drafts.Select(draft => new AiImportTask(draft.Title, draft.Notes)).ToArray(), false);
+            }
+            var drafts = plan.Tasks
+                .Select(task => new TaskImportDraft(task.Title.Trim(), task.Notes.Trim()))
+                .Where(draft => draft.Title.Length > 0)
+                .ToArray();
+            if (drafts.Length == 0)
+            {
+                ClearImportPreview();
+                ShowMessage(TaskLocalization.Localize("Tasks.Import.None", "没有可导入的任务"));
+                return 0;
+            }
+            _importSourceName = string.IsNullOrWhiteSpace(plan.SourceName) ? Path.GetFileNameWithoutExtension(path) : plan.SourceName;
+            _importPreview = drafts;
+            _importMode = TaskImportMode.Split;
+            _importAnalysisNote = failure.Length > 0
+                ? TaskLocalization.Format("Tasks.Import.AiFallback", "AI 分析失败（{0}），已改用本地解析列出 {1} 条任务", failure, drafts.Length)
+                : plan.AnalyzedByAi
+                    ? TaskLocalization.Format("Tasks.Import.AiListed", "AI 已列出 {0} 条任务", drafts.Length)
+                    : TaskLocalization.Format("Tasks.Import.LocalListed", "本地解析列出 {0} 条任务（未配置 AI API）", drafts.Length);
+            RaiseImportChanged();
+            return drafts.Length;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return 0; }
+        catch (Exception ex) { SetError(TasksFeedbackKind.SaveFailed, null, Report(ex)); return 0; }
+        finally { ExitBusy(); }
+    }
+
+    // 导入第二步：按用户选择的拆分/合并把预览列表落库（与新建同一条 CreateAsync 路径，含同步外发）。
+    public async Task<int> ConfirmImportAsync()
+    {
+        if (IsBusy || _disposed || _archivedOnly || _importPreview.Count == 0) return 0;
+        var merged = _importPreview.Count > 1 && _importMode == TaskImportMode.Merge;
+        var drafts = merged
+            ? new TaskImportDraft[]
+            {
+                new(_importSourceName.Length > 0 ? _importSourceName : TaskLocalization.Localize("Tasks.Import.MergedTitle", "导入的任务"),
+                    BuildMergedNotes(_importPreview))
+            }
+            : _importPreview.ToArray();
+        ClearImportPreview();
+        ClearFeedback();
+        EnterBusy(TasksFeedbackKind.Saving);
+        var imported = 0;
+        var skipped = 0;
+        try
+        {
+            foreach (var draft in drafts)
+            {
+                var title = draft.Title.Trim();
+                if (title.Length == 0) { skipped++; continue; }
+                var created = await _api.CreateAsync(new(title, draft.Notes.Trim()), _lifetime.Token);
+                if (created.IsSuccess) imported++; else skipped++;
+            }
+            await LoadAsync();
+            if (imported > 0 && skipped == 0)
+                ShowMessage(TaskLocalization.Format("Tasks.Import.Success", "已导入 {0} 条任务", imported));
+            else if (imported > 0)
+                ShowMessage(TaskLocalization.Format("Tasks.Import.Partial", "已导入 {0} 条任务，{1} 条未导入", imported, skipped));
+            else ShowMessage(TaskLocalization.Localize("Tasks.Import.None", "没有可导入的任务"));
+            return imported;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return imported; }
+        catch (Exception ex) { SetError(TasksFeedbackKind.SaveFailed, null, Report(ex)); return imported; }
+        finally { ExitBusy(); }
+    }
+
+    public void CancelImport()
+    {
+        if (_importPreview.Count == 0) return;
+        ClearImportPreview();
+    }
+
+    private static string BuildMergedNotes(IReadOnlyList<TaskImportDraft> drafts) =>
+        string.Join("\n\n", drafts.Select(draft => draft.Notes.Length > 0 ? "## " + draft.Title + "\n" + draft.Notes : "## " + draft.Title));
+
+    private void ClearImportPreview()
+    {
+        _importPreview = [];
+        _importSourceName = string.Empty;
+        _importAnalysisNote = string.Empty;
+        RaiseImportChanged();
+    }
+
+    private void RaiseImportChanged()
+    {
+        OnPropertyChanged(nameof(ImportPreview));
+        OnPropertyChanged(nameof(HasImportPreview));
+        OnPropertyChanged(nameof(ShowImportModeChoice));
+        OnPropertyChanged(nameof(ImportSourceName));
+        OnPropertyChanged(nameof(ImportAnalysisNote));
+        OnPropertyChanged(nameof(ImportMode));
+        OnPropertyChanged(nameof(IsImportSplit));
+        OnPropertyChanged(nameof(IsImportMerge));
     }
 
     private async Task<bool> SaveAsync()

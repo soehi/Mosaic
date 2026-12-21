@@ -20,7 +20,8 @@ internal sealed record AppConfiguration(
     private const string AuthSyncMigration = "auth-sync-v1";
     private const string MaintenanceMigration = "maintenance-v1";
     private const string TaskSyncStoreMigration = "task-sync-store-v1";
-    private static readonly string[] KnownMigrations = [PresenceMigration, ReleaseSummaryMigration,FloatingMigration,AuthSyncMigration,MaintenanceMigration,TaskSyncStoreMigration];
+    private const string AiAssistantMigration = "ai-assistant-v1";
+    private static readonly string[] KnownMigrations = [PresenceMigration, ReleaseSummaryMigration,FloatingMigration,AuthSyncMigration,MaintenanceMigration,TaskSyncStoreMigration,AiAssistantMigration];
 
     internal static AppConfiguration Load(AppPaths paths)
     {
@@ -65,6 +66,10 @@ internal sealed record AppConfiguration(
         // would stay missing and ModuleGraph.Resolve would refuse to start.
         if (!appliedMigrations.Contains(TaskSyncStoreMigration, StringComparer.Ordinal))
             configuration = ApplyTaskSyncStoreMigration(configuration);
+
+        // 0.19.42 added the AI assistant modules (AI chat core + chat/settings UI).
+        if (!appliedMigrations.Contains(AiAssistantMigration, StringComparer.Ordinal))
+            configuration = ApplyAiAssistantMigration(configuration);
 
         if (configuration != original)
         {
@@ -387,6 +392,36 @@ internal sealed record AppConfiguration(
             Providers = overrideModules || overrideProviders ? configuration.Providers : providers,
             Settings = settings,
             AppliedMigrations = MarkMigration(configuration, MaintenanceMigration)
+        };
+    }
+
+    // Adds the AI assistant modules (AI chat core + chat/settings UI) to existing installations.
+    // They only become active once the user configures an AI API; nothing leaves the machine otherwise.
+    private static AppConfiguration ApplyAiAssistantMigration(AppConfiguration configuration)
+    {
+        var settings = configuration.Settings is null
+            ? new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            : new Dictionary<string, JsonElement>(configuration.Settings, StringComparer.Ordinal);
+        var overrideModules = settings.ContainsKey("host.modules");
+        var overrideProviders = settings.ContainsKey("host.providers");
+        var modules = (ReadModuleOverride(configuration) ?? configuration.Modules).ToList();
+        var providers = new Dictionary<string, string>(ReadProviderOverride(configuration) ?? configuration.Providers, StringComparer.Ordinal);
+        if (modules.Contains("tasks-ui", StringComparer.Ordinal) && modules.Contains("settings-ui", StringComparer.Ordinal))
+        {
+            foreach (var id in new[] { "ai-core", "ai-ui" })
+                if (!modules.Contains(id, StringComparer.Ordinal)) modules.Add(id);
+            providers.TryAdd("ai.chat@1", "ai-core");
+            providers.TryAdd("ai.import@1", "ai-core");
+            providers.TryAdd("ai.ui@1", "ai-ui");
+        }
+        if (overrideModules) settings["host.modules"] = JsonSerializer.SerializeToElement(modules.ToArray());
+        if (overrideModules || overrideProviders) settings["host.providers"] = JsonSerializer.SerializeToElement(providers);
+        return configuration with
+        {
+            Modules = overrideModules ? configuration.Modules : modules.ToArray(),
+            Providers = overrideModules || overrideProviders ? configuration.Providers : providers,
+            Settings = settings,
+            AppliedMigrations = MarkMigration(configuration, AiAssistantMigration)
         };
     }
 

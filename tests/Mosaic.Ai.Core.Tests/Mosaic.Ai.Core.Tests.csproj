@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Modules/Ai/Mosaic.Ai.Contracts/Mosaic.Ai.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Ai/Mosaic.Ai.Core/Mosaic.Ai.Core.csproj" />
+    <ProjectReference Include="../../src/Modules/Settings/Mosaic.Settings.Contracts/Mosaic.Settings.Contracts.csproj" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

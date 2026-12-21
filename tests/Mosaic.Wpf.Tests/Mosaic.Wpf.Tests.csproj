@@ -27,4 +27,6 @@
 <ProjectReference Include="..\..\src\Modules\Storage\Mosaic.Storage.Contracts\Mosaic.Storage.Contracts.csproj" />
 <ProjectReference Include="..\..\src\Modules\Maintenance\Mosaic.Maintenance.Contracts\Mosaic.Maintenance.Contracts.csproj" />
 <ProjectReference Include="..\..\src\Modules\Maintenance\Mosaic.Maintenance.Wpf\Mosaic.Maintenance.Wpf.csproj" />
+    <ProjectReference Include="../../src/Modules/Ai/Mosaic.Ai.Contracts/Mosaic.Ai.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Ai/Mosaic.Ai.Wpf/Mosaic.Ai.Wpf.csproj" />
 </ItemGroup></Project>

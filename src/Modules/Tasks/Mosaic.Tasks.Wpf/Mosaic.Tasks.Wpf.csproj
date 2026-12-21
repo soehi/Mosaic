@@ -3,6 +3,7 @@
 <ItemGroup>
 <ProjectReference Include="..\..\..\Mosaic.Contracts\Mosaic.Contracts.csproj" />
 <ProjectReference Include="..\Mosaic.Tasks.Contracts\Mosaic.Tasks.Contracts.csproj" />
+    <ProjectReference Include="../../Ai/Mosaic.Ai.Contracts/Mosaic.Ai.Contracts.csproj" />
 <ProjectReference Include="..\..\..\Mosaic.Presentation.Contracts\Mosaic.Presentation.Contracts.csproj" />
 <ProjectReference Include="..\..\..\Mosaic.Presentation.Wpf\Mosaic.Presentation.Wpf.csproj" />
 <ProjectReference Include="..\..\Settings\Mosaic.Settings.Contracts\Mosaic.Settings.Contracts.csproj" />
