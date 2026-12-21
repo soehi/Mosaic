@@ -1,5 +1,27 @@
 # Mosaic：实施与验证记录
 
+## 修复关闭主窗口驻留旧默认值与日历「今天」徽标（2026-12-21）
+
+### 现状缺口（根因位置）
+
+- 0.19.36 把「关闭主窗口」默认值由 `Reside` 改为 `Exit`（`PresenceSettings.cs:18` 定义），但更早版本保存设置时会把默认值一并落库，用户 `settings` 表里仍持久化着 `desktop.closeBehavior = "Reside"`（无迁移标记可区分）。`src/Mosaic.Desktop/ShutdownCoordinator.cs:31` `RequestExitAsync` 读到 `Reside` 后走 `presence.RequestParkAsync()` 分支：主窗口隐藏、只留 32×32 的右上角边缘入口，表现为主窗口点 X“关不掉”。
+- 日历日格 `DayCell` 在 `Border` 元素上本地设置了 `BorderThickness="1"`、`Background`、`BorderBrush`，本地值优先级高于样式触发器，导致 `IsToday` 的强调描边/底色和 `IsMouseOver` 悬停底色两条触发器从未生效——今天在月历里与普通日期完全一样，不够醒目。
+
+### 改动位置
+
+- `src/Modules/Settings/Mosaic.Settings.Contracts/SettingsContracts.cs`：`SettingInitialization` 新增可选参数 `Overwrite = false`，默认仍保持“已有值不覆盖”的一次性初始化语义。
+- `src/Modules/Settings/Mosaic.Settings.Sqlite/Internal/SettingsRepository.cs`：`Overwrite = true` 时改用 `INSERT ... ON CONFLICT(setting_id) DO UPDATE SET value_json=excluded.value_json`，同一迁移标记只执行一次。
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/DesktopPresenceModule.cs`：模块激活注册后执行一次性迁移 `desktop.closeBehavior.exit-default.v1`，把旧库里的 `Reside` 归位为 `Exit`；迁移失败上报诊断事件 `desktop.presence.closeBehavior.migrate` 且不阻断启动。标记写入 `settings_initializations` 后不再执行，用户之后在设置页显式改回 `Reside` 不会被覆盖。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskCalendarView.xaml`：`DayCell` 的默认 `BorderThickness`/`Background`/`BorderBrush` 从元素本地值移入 `Style` setter，使 `IsToday`（2px 强调描边 + `AccentSoft` 底色）与悬停触发器恢复生效；今日单元格新增实心强调色胶囊 `TodayBadge`（文案 `Tasks.Calendar.Today`，非今天隐藏），今日数字改为 `AccentText` + Bold。
+
+### 迁移与验收
+
+- 数据迁移：一次性、单键（`settings` 表 `desktop.closeBehavior`），无 schema 变更；迁移标记 `desktop.closeBehavior.exit-default.v1` 存入既有 `settings_initializations` 表。回退：用户在设置页显式选择「驻留后台」即可，迁移不会再次覆盖。
+- 单测：`PresenceTests.Persisted_legacy_reside_default_migrates_to_exit_only_once`（迁移一次 + 迁移后显式 Reside 保持）；`SettingsRepositoryTests.Overwrite_initialization_replaces_a_persisted_value_while_default_initialization_does_not`；`PresentationTests.Calendar_marks_today_with_a_prominent_badge`（42 个日格中唯一可见的今日徽标、文案「今天」、强调色底、今日单元格 2px 强调描边 + 强调描边色）。
+- 烟雾：`DesktopTests.Legacy_persisted_reside_default_closes_app_instead_of_parking`（未标记旧库写 `Reside`，启动后点 X 进程退出）；`SeedCloseBehavior` 写入 `Reside` 前先记录迁移标记，模拟用户显式选择驻留，原驻留烟雾用例照旧。烟雾运行前需刷新 `artifacts/local-run` 发布产物。
+- 手动验收：对真实数据目录启动，`settings.desktop.closeBehavior` 由 `Reside` 归位为 `Exit` 并写入迁移标记，点主窗口 X 后进程退出。
+- 测试：全量 16 个套件 850 项全部通过（`Mosaic.Wpf.Tests` 300、`Mosaic.Desktop.SmokeTests` 102、`Mosaic.Settings.Sqlite.Tests` 11）。烟雾测试运行前需把最新构建发布到 `artifacts/local-run`。
+
 ## UI 现代化第三轮：内容页、编辑器与浮窗统一润色（2026-12-20，分支 feat/ui-modern-refresh）
 
 ### 现状缺口（根因位置）

@@ -46,6 +46,30 @@ public sealed class SettingsRepositoryTests
     }
 
     [Fact]
+    public async Task Overwrite_initialization_replaces_a_persisted_value_while_default_initialization_does_not()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "Mosaic-tests", Guid.NewGuid() + ".sqlite");
+        try
+        {
+            await using var storage = new SqliteModule(new(path), new Diagnostics());
+            await storage.ActivateAsync();
+            await using var settings = new SettingsSqliteModule(new(storage.Session));
+            await settings.ActivateAsync();
+            Assert.True((await settings.Repository.SaveAsync(new Dictionary<string, object?> { ["desktop.closeBehavior"] = "Reside" })).IsSuccess);
+            // 默认语义：迁移 ID 只生效一次，已有值不被覆盖。
+            Assert.True((await settings.Repository.InitializeAsync(new("keep-existing-value-v1", "desktop.closeBehavior", "Exit"))).IsSuccess);
+            Assert.Equal("Reside", (await settings.Repository.LoadAsync()).Value["desktop.closeBehavior"]);
+            // Overwrite：未记录过的迁移 ID 可以一次性覆写旧默认值，重复执行不再改动。
+            Assert.True((await settings.Repository.InitializeAsync(new("desktop.closeBehavior.exit-default.v1", "desktop.closeBehavior", "Exit", Overwrite: true))).IsSuccess);
+            Assert.Equal("Exit", (await settings.Repository.LoadAsync()).Value["desktop.closeBehavior"]);
+            Assert.True((await settings.Repository.SaveAsync(new Dictionary<string, object?> { ["desktop.closeBehavior"] = "Reside" })).IsSuccess);
+            Assert.True((await settings.Repository.InitializeAsync(new("desktop.closeBehavior.exit-default.v1", "desktop.closeBehavior", "Exit", Overwrite: true))).IsSuccess);
+            Assert.Equal("Reside", (await settings.Repository.LoadAsync()).Value["desktop.closeBehavior"]);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task Removed_account_choice_setting_is_deleted_and_other_settings_survive()
     {
         var path = Path.Combine(Path.GetTempPath(), "Mosaic-tests", Guid.NewGuid() + ".sqlite");

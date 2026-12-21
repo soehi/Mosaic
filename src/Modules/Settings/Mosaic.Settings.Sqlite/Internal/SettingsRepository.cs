@@ -61,8 +61,10 @@ internal sealed class SettingsRepository(IDatabaseSession database) : ISettingRe
             transaction.Execute(new("CREATE TABLE IF NOT EXISTS settings_initializations (migration_id TEXT PRIMARY KEY)"));
             var parameters = new Dictionary<string, object?> { ["$id"] = initialization.MigrationId };
             if (transaction.Query(new("SELECT migration_id FROM settings_initializations WHERE migration_id=$id", parameters)).Count != 0) return true;
-            transaction.Execute(new("INSERT OR IGNORE INTO settings(setting_id,value_json) VALUES($key,$value)",
-                new Dictionary<string, object?> { ["$key"] = initialization.SettingId, ["$value"] = JsonSerializer.Serialize(initialization.Value, Options) }));
+            var value = new Dictionary<string, object?> { ["$key"] = initialization.SettingId, ["$value"] = JsonSerializer.Serialize(initialization.Value, Options) };
+            transaction.Execute(initialization.Overwrite
+                ? new("INSERT INTO settings(setting_id,value_json) VALUES($key,$value) ON CONFLICT(setting_id) DO UPDATE SET value_json=excluded.value_json", value)
+                : new("INSERT OR IGNORE INTO settings(setting_id,value_json) VALUES($key,$value)", value));
             transaction.Execute(new("INSERT INTO settings_initializations(migration_id) VALUES($id)", parameters));
             return true;
         }, cancellationToken).ConfigureAwait(false);

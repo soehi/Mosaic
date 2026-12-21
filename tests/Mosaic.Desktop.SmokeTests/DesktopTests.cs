@@ -288,13 +288,16 @@ public sealed partial class DesktopTests
         await UntilCondition(() => !DialogStillOpen(process.Id), "Unsaved dialog did not close: " + description);
     }
     // 默认关闭行为已是“退出应用”；驻留相关的烟雾用例必须先把设置写成 Reside 再启动，
-    // 否则点 X 会直接退出，边缘入口不会出现。
-    private static async Task SeedCloseBehavior(string dataRoot, string value)
+    // 否则点 X 会直接退出，边缘入口不会出现。写入 Reside 前先记录一次性迁移标记，模拟
+    // 用户在新版里显式选择驻留，避免启动时被旧默认值归位迁回 Exit。
+    private static async Task SeedCloseBehavior(string dataRoot, string value, bool markMigrated = true)
     {
         await using var storage = new Mosaic.Storage.Sqlite.SqliteModule(new(Path.Combine(dataRoot, "Data/mosaic.sqlite")), new FloatingDiagnostics());
         await storage.ActivateAsync();
         await using var settings = new Mosaic.Settings.Sqlite.SettingsSqliteModule(new(storage.Session));
         await settings.ActivateAsync();
+        if (markMigrated)
+            Assert.True((await settings.Repository.InitializeAsync(new("desktop.closeBehavior.exit-default.v1", "desktop.closeBehavior", "Exit", Overwrite: true))).IsSuccess);
         Assert.True((await settings.Repository.SaveAsync(new Dictionary<string, object?> { ["desktop.closeBehavior"] = value })).IsSuccess);
     }
     private static async Task Close(Process process)
@@ -558,6 +561,22 @@ public sealed partial class DesktopTests
             await UntilCondition(() => AutomationElement.RootElement.FindFirst(TreeScope.Children,
                 new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, process.Id),
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "PresenceEdge"))) is null, "Edge entry survived close");
+        }
+        finally { Cleanup(process); }
+    }
+
+    [Fact]
+    public async Task Legacy_persisted_reside_default_closes_app_instead_of_parking()
+    {
+        // 旧库在未记录迁移标记时存着旧默认值 Reside；首次启动应归位为 Exit，点 X 直接退出。
+        var root = NewRoot(); await SeedCloseBehavior(root, "Reside", markMigrated: false);
+        using var process = Start(root, presence: true);
+        try
+        {
+            await Control(process, "NewTask");
+            process.Refresh(); Assert.True(process.CloseMainWindow());
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(0, process.ExitCode);
         }
         finally { Cleanup(process); }
     }

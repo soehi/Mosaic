@@ -2,6 +2,7 @@ using System.Collections;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
@@ -1921,6 +1922,40 @@ public sealed class PresentationTests
 
         return (0.2126 * Channel(color.R)) + (0.7152 * Channel(color.G)) + (0.0722 * Channel(color.B));
     }
+    [Fact]
+    public Task Calendar_marks_today_with_a_prominent_badge() => Sta.Run(async () =>
+    {
+        UiTestApplication.EnsureTheme();
+        MosaicLocalizationManager.SetLanguage(MosaicLanguage.Chinese);
+        // 徽标文案直接复用日历「今天」按钮的本地化键；这里校验词典与视图结构，避免并行测试改动全局语言状态。
+        Assert.Equal("今天", TaskLocalization.Dictionary(false)["Tasks.Calendar.Today"]);
+        var api = new Api();
+        var page = await Page(api, new());
+        await page.Controller.InitializeAsync();
+        try
+        {
+            var model = page.View.DataContext!;
+            var view = new TaskCalendarView { DataContext = model };
+            view.Resources.MergedDictionaries.Add(LoadTheme());
+            Arrange(view, 1100, 800);
+            var badges = FindVisualChildren<Border>(view).Where(border => border.Name == "TodayBadge").ToList();
+            Assert.Equal(42, badges.Count);
+            var today = Assert.Single(badges, badge => badge.Visibility == Visibility.Visible);
+            Assert.True((bool)today.DataContext.GetType().GetProperty("IsToday")!.GetValue(today.DataContext)!);
+            Assert.Single(FindVisualChildren<TextBlock>(today));
+            Assert.Same(view.FindResource(MosaicTheme.AccentBrushKey), today.Background);
+            // 今天单元格本身也需要醒目的强调描边，而不只靠小徽标。
+            var cell = FindVisualChildren<Border>(view).Single(border =>
+                AutomationProperties.GetAutomationId(border) == (string)today.DataContext.GetType().GetProperty("DayAutomationId")!.GetValue(today.DataContext)!);
+            Assert.Equal(new Thickness(2), cell.BorderThickness);
+            Assert.Same(view.FindResource(MosaicTheme.AccentBrushKey), cell.BorderBrush);
+        }
+        finally
+        {
+            await page.Controller.DisposeAsync();
+        }
+    });
+
     private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
     {
         for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)

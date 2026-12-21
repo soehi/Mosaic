@@ -16,6 +16,8 @@ public sealed partial class DesktopTests
             var now = DateTimeOffset.UtcNow;
             Assert.True((await tasks.Repository.InsertAsync(new(id, "速览完成回归", "", false, now, now, 1))).IsSuccess);
             await using var settings = new Mosaic.Settings.Sqlite.SettingsSqliteModule(new(storage.Session)); await settings.ActivateAsync();
+            // 先记录关闭默认值迁移标记，模拟用户在新版显式选择驻留，避免启动时被归位迁回 Exit。
+            Assert.True((await settings.Repository.InitializeAsync(new("desktop.closeBehavior.exit-default.v1", "desktop.closeBehavior", "Exit", Overwrite: true))).IsSuccess);
             Assert.True((await settings.Repository.SaveAsync(new Dictionary<string, object?> { ["desktop.popup.autoHide"] = false, ["updates.summaryTask.enabled"] = false, ["desktop.closeBehavior"] = "Reside" })).IsSuccess);
         }
         AutomationElement? Surface(Process app, string name) => AutomationElement.RootElement.FindFirst(TreeScope.Children,

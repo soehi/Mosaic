@@ -55,6 +55,14 @@ public sealed class DesktopPresenceModule : IModuleActivation
     {
         _localization = MosaicLocalizationManager.Register("desktop-presence", PresenceLocalization.Dictionary);
         _registration = _dependencies.Settings.Register(_settings);
+        // 0.19.36 把「关闭主窗口」默认值由 Reside 改为 Exit，但旧版本保存设置时会把默认值一并落库，
+        // 导致从未显式选择驻留的旧库点 X 仍然只驻留后台。这里一次性把已落库的 Reside 归位为 Exit；
+        // 迁移标记写入后不再执行，用户之后在设置页显式选回 Reside 不会被覆盖。
+        var closedDefault = await _dependencies.Settings.InitializeSettingAsync(
+            new("desktop.closeBehavior.exit-default.v1", "desktop.closeBehavior", "Exit", Overwrite: true), cancellationToken);
+        if (!closedDefault.IsSuccess)
+            _dependencies.Diagnostics.Report("desktop.presence.closeBehavior.migrate",
+                new InvalidOperationException(closedDefault.Error!.Message));
         if (_dependencies.ReadLegacyFilter is { } readLegacyFilter)
         {
             string? legacyFilter;

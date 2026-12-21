@@ -53,6 +53,7 @@ public sealed class PresenceTests
         private readonly HashSet<string> _migrations = [];
         internal int PendingInitializeFailures;
         internal int Initializations;
+        internal bool HasMigration(string migrationId) => _migrations.Contains(migrationId);
         public Task<OperationResult<IReadOnlyDictionary<string, object?>>> LoadAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<IReadOnlyDictionary<string, object?>>.Success(new Dictionary<string, object?>(_values)));
         public Task<OperationResult> SaveAsync(IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken = default)
@@ -68,7 +69,11 @@ public sealed class PresenceTests
                 PendingInitializeFailures--;
                 return Task.FromResult(OperationResult.Failure(new(ErrorCodes.StorageUnavailable, "初始化暂时不可用")));
             }
-            if (_migrations.Add(initialization.MigrationId)) _values.TryAdd(initialization.SettingId, initialization.Value);
+            if (_migrations.Add(initialization.MigrationId))
+            {
+                if (initialization.Overwrite) _values[initialization.SettingId] = initialization.Value;
+                else _values.TryAdd(initialization.SettingId, initialization.Value);
+            }
             return Task.FromResult(OperationResult.Success());
         }
     }
@@ -701,6 +706,32 @@ public sealed class PresenceTests
     });
 
     [Fact]
+    public Task Persisted_legacy_reside_default_migrates_to_exit_only_once() => Sta.Run(async () =>
+    {
+        var repository = new Repository();
+        // 旧版本默认 Reside 被随其它设置一起落库，从未显式选择驻留的旧库点 X 只驻留后台。
+        await repository.SaveAsync(new Dictionary<string, object?> { ["desktop.closeBehavior"] = "Reside" });
+        await using var settings = new SettingsModule(new(repository)); await settings.ActivateAsync();
+        await using (var module = new DesktopPresenceModule(new(new Host(), new EmptyFactory(), settings.Api,
+            new UiDispatcher(Dispatcher.CurrentDispatcher), new Diagnostics())))
+        {
+            await module.ActivateAsync();
+            Assert.Equal(DesktopCloseBehavior.Exit, module.Api.CloseBehavior);
+            Assert.Equal("Exit", (await repository.LoadAsync()).Value["desktop.closeBehavior"]);
+            await module.StopAsync();
+        }
+        // 迁移标记写入后，用户显式改回驻留不会再被下一次启动覆盖。
+        Assert.True((await repository.SaveAsync(new Dictionary<string, object?> { ["desktop.closeBehavior"] = "Reside" })).IsSuccess);
+        await using (var restarted = new DesktopPresenceModule(new(new Host(), new EmptyFactory(), settings.Api,
+            new UiDispatcher(Dispatcher.CurrentDispatcher), new Diagnostics())))
+        {
+            await restarted.ActivateAsync();
+            Assert.Equal(DesktopCloseBehavior.Reside, restarted.Api.CloseBehavior);
+            await restarted.StopAsync();
+        }
+    });
+
+    [Fact]
     public Task Presence_localization_has_a_single_authoritative_key_set_for_every_definition() => Sta.Run(async () =>
     {
         await using var settings = new SettingsModule(new(new Repository())); await settings.ActivateAsync();
@@ -1075,7 +1106,7 @@ public sealed class PresenceTests
             await using (invalidSettings)
             await using (invalidPresence)
             {
-                Assert.Equal(0, invalidRepository.Initializations);
+                Assert.False(invalidRepository.HasMigration("desktop.popup.lastFilter.v1"));
                 Assert.Equal("Unset", (await invalidSettings.Api.GetValuesAsync()).Value["desktop.popup.lastFilter"]);
                 await ConfigureAsync(invalidSettings, new() { ["desktop.popup.filter"] = "Open", ["desktop.popup.autoHide"] = false });
                 Assert.True((await invalidPresence.Api.RequestParkAsync()).IsSuccess);
@@ -1085,7 +1116,8 @@ public sealed class PresenceTests
 
             // 迁移失败不阻断启动，使用默认值；下一次启动可重试并成功。
             File.WriteAllText(legacyPath, "Completed");
-            var failingRepository = new Repository { PendingInitializeFailures = 1 };
+            // 首次启动有两次一次性初始化：关闭默认值迁移与速览筛选旧文件迁移；两次都失败后下次启动各自重试。
+            var failingRepository = new Repository { PendingInitializeFailures = 2 };
             var (failingSettings, failingPresence) = await StartAsync(failingRepository);
             await using (failingSettings)
             await using (failingPresence)

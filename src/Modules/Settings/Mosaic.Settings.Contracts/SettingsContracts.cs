@@ -359,7 +359,9 @@ public interface ISettingsCore : ISettingsApi
     Task<OperationResult> PrepareSourceStopAsync(string moduleId, CancellationToken cancellationToken = default) => Task.FromResult(OperationResult.Success());
 }
 
-public sealed record SettingInitialization(string MigrationId, string SettingId, object? Value);
+// Overwrite=true 只用于修正旧版本把默认值一起落库后、默认值本身发生变更的一次性迁移；
+// 默认 false 保持「已有值不覆盖」的语义。
+public sealed record SettingInitialization(string MigrationId, string SettingId, object? Value, bool Overwrite = false);
 
 public interface ISettingRepository
 {

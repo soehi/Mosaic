@@ -225,17 +225,19 @@
                             Margin="3"
                             Padding="5"
                             CornerRadius="12"
-                            BorderThickness="1"
                             ClipToBounds="True"
-                            Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
-                            BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
                             AllowDrop="True"
                             Tag="{Binding Date}"
                             DragOver="OnDayDragOver"
                             Drop="OnDayDrop"
                             AutomationProperties.AutomationId="{Binding DayAutomationId}">
+                        <!-- 默认底色/描边必须放在 Style setter 里：本地值优先级高于触发器，
+                             之前本地 BorderThickness/Background/BorderBrush 让 IsToday 与悬停触发器全部失效。 -->
                         <Border.Style>
                             <Style TargetType="Border">
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsCurrentMonth}" Value="False">
                                         <Setter Property="Opacity" Value="0.55"/>
@@ -262,6 +264,7 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{Binding Day}"
                                            VerticalAlignment="Center"
@@ -278,13 +281,37 @@
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding IsToday}" Value="True">
                                                     <Setter Property="Foreground"
-                                                            Value="{DynamicResource {x:Static theme:MosaicTheme.AccentBrushKey}}"/>
+                                                            Value="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+                                                    <Setter Property="FontWeight" Value="Bold"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
-                                <Button Grid.Column="1"
+                                <!-- 今天除了单元格描边外，再给出实心强调徽标，避免只靠边框颜色区分。 -->
+                                <Border x:Name="TodayBadge"
+                                        Grid.Column="1"
+                                        Margin="0,0,4,0"
+                                        Padding="6,1"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource {x:Static theme:MosaicTheme.AccentBrushKey}}"
+                                        CornerRadius="7">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsToday}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{DynamicResource Tasks.Calendar.Today}"
+                                               FontSize="10"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonTextBrushKey}}"/>
+                                </Border>
+                                <Button Grid.Column="2"
                                         Style="{StaticResource CalendarAddStyle}"
                                         Command="{Binding DataContext.Calendar.AddTaskCommand, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
                                         CommandParameter="{Binding Date}"
