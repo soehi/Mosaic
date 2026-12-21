@@ -12,13 +12,13 @@ internal static class HostSettingsCatalog
     {
         var definitions = new[]
         {
-            Integer("shell.window.minWidth", "Settings.Setting.WindowMinWidth", 1100, 1000, 2400,
+            Integer("shell.window.minWidth", "Settings.Setting.WindowMinWidth", 960, 900, 2400,
                 "Settings.Setting.WindowMinWidth.Description"),
-            Integer("shell.window.minHeight", "Settings.Setting.WindowMinHeight", 720, 640, 1200,
+            Integer("shell.window.minHeight", "Settings.Setting.WindowMinHeight", 640, 600, 1200,
                 "Settings.Setting.WindowMinHeight.Description"),
-            Integer("startup.width", "Settings.Setting.StartupWidth", 1504, 1000, 3840,
+            Integer("startup.width", "Settings.Setting.StartupWidth", 1280, 900, 3840,
                 "Settings.Setting.StartupWidth.Description"),
-            Integer("startup.height", "Settings.Setting.StartupHeight", 1012, 640, 2160,
+            Integer("startup.height", "Settings.Setting.StartupHeight", 860, 600, 2160,
                 "Settings.Setting.StartupHeight.Description"),
             Text("storage.filename", "Settings.Setting.DatabaseFilename", DefaultStorageFilename,
                 "数据库文件名", "SQLite 数据库文件名", "Settings.Setting.DatabaseFilename.Description"),

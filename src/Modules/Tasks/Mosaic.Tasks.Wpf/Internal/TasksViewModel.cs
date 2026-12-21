@@ -623,11 +623,7 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
             }
             ShowMessage(_text.SaveSuccess);
             await LoadAsync();
-            // N59：独立弹窗保存成功后关闭编辑会话。ApplyListResult 会按 Editor.Current 恢复
-            // 行选中，这里必须清空选中，否则弹窗关闭后再次点击同一行不会触发选中变化，
-            // 编辑器无法重新打开。
-            SetSelectedItem(null);
-            IsEditorOpen = false;
+            // 编辑已内嵌在任务页里：保存后保持编辑会话与行选中不变，继续查看/内联修改。
             return true;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)

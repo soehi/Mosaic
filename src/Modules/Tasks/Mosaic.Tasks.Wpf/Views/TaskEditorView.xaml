@@ -10,6 +10,11 @@
              SnapsToDevicePixels="True">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+        <!-- 操作按钮不再显示：保存走 Ctrl+S（保存后留在编辑态），归档/重新加载/删除在右键菜单里。
+             快捷键在 TasksView 的预览按键里统一处理（焦点在页内任何位置都生效）。 -->
+        <Style x:Key="EditorContextMenu" TargetType="ContextMenu">
+            <Setter Property="DataContext" Value="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"/>
+        </Style>
         <internal:AttachmentTypeConverter x:Key="AttachmentType"/>
         <!-- 查看优先：字段放进柔和卡片，输入框默认无描边像正文，悬停/聚焦时才显示边框（由主题模板触发器负责）。 -->
         <Style x:Key="FieldCard" TargetType="Border">
@@ -54,6 +59,23 @@
 
     <Border Style="{DynamicResource {x:Static theme:MosaicTheme.GroupSurfaceKey}}"
             ClipToBounds="True">
+        <Border.ContextMenu>
+            <ContextMenu Style="{StaticResource EditorContextMenu}">
+                <MenuItem Header="{DynamicResource Tasks.Save}"
+                          InputGestureText="Ctrl+S"
+                          Command="{Binding SaveCommand}"
+                          AutomationProperties.AutomationId="SaveTask"/>
+                <MenuItem Header="{Binding ArchiveLabel}"
+                          Command="{Binding ArchiveCommand}"
+                          AutomationProperties.AutomationId="ArchiveTask"/>
+                <MenuItem Header="{DynamicResource Tasks.Reload}"
+                          Command="{Binding ReloadCommand}"
+                          AutomationProperties.AutomationId="ReloadTask"/>
+                <MenuItem Header="{DynamicResource Tasks.Delete}"
+                          Command="{Binding DeleteCommand}"
+                          AutomationProperties.AutomationId="DeleteTask"/>
+            </ContextMenu>
+        </Border.ContextMenu>
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -102,15 +124,15 @@
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
                             </Border>
-                            <Border Padding="9,3"
-                                    Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
-                                    CornerRadius="8"
-                                    Visibility="{Binding Editor.HasTask, Converter={StaticResource BoolVisibility}}">
-                                <TextBlock Text="{Binding Editor.StateLabel}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-                            </Border>
+                            <Button Content="{Binding Editor.StateLabel}"
+                                    Command="{Binding ToggleCommand}"
+                                    Padding="9,3"
+                                    MinHeight="26"
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                    Visibility="{Binding Editor.HasTask, Converter={StaticResource BoolVisibility}}"
+                                    AutomationProperties.AutomationId="ToggleTask"/>
                         </StackPanel>
                         <TextBlock Text="{Binding Editor.Metadata}"
                                    VerticalAlignment="Center"
@@ -488,104 +510,6 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <Border x:Name="EditorActionBar"
-                    Grid.Row="2"
-                    Padding="18,14"
-                    Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
-                    BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
-                    BorderThickness="0,1,0,0">
-                <StackPanel>
-                    <Border Margin="0,0,0,8"
-                            Padding="9,6"
-                            Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
-                            CornerRadius="7"
-                            Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}"
-                            AutomationProperties.AutomationId="TaskBusy">
-                        <TextBlock Text="{Binding BusyFeedback}"
-                                   HorizontalAlignment="Center"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
-                    </Border>
-
-                    <TextBlock Text="{DynamicResource Tasks.Archived.ReadOnly}" Margin="0,0,0,8" TextWrapping="Wrap"
-                               Visibility="{Binding IsArchived, Converter={StaticResource BoolVisibility}}"/>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Button Content="{DynamicResource Tasks.Save}"
-                                Command="{Binding SaveCommand}"
-                                MinWidth="{Binding TaskButtonMinWidth}"
-                                MinHeight="{Binding TaskButtonMinHeight}"
-                                Style="{DynamicResource {x:Static theme:MosaicTheme.AccentButtonKey}}"
-                                ToolTip="{DynamicResource Tasks.SaveHint}"
-                                AutomationProperties.AutomationId="SaveTask"/>
-                        <Button Grid.Column="1"
-                                Content="{Binding ArchiveLabel}"
-                                Command="{Binding ArchiveCommand}"
-                                Margin="8,0,0,0"
-                                Padding="14,6"
-                                MinHeight="{Binding TaskButtonMinHeight}"
-                                Visibility="{Binding Editor.HasTask, Converter={StaticResource BoolVisibility}}"
-                                AutomationProperties.AutomationId="ArchiveTask"/>
-                    </Grid>
-                    <TextBlock Text="{DynamicResource Tasks.SaveHint}"
-                               Margin="0,5,0,0"
-                               HorizontalAlignment="Center"
-                               FontSize="12"
-                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Editor.HasTask}" Value="True">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-
-                    <Grid x:Name="EditorActionGrid"
-                          Margin="0,8,0,0"
-                          Visibility="{Binding Editor.HasTask, Converter={StaticResource BoolVisibility}}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="7"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="7"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition x:Name="EditorActionSecondRow" Height="0"/>
-                        </Grid.RowDefinitions>
-                        <Button x:Name="ToggleButton"
-                                Content="{Binding Editor.ToggleLabel}"
-                                Command="{Binding ToggleCommand}"
-                                MinWidth="{Binding TaskButtonMinWidth}"
-                                MinHeight="{Binding TaskButtonMinHeight}"
-                                Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                                AutomationProperties.AutomationId="ToggleTask"/>
-                        <Button x:Name="ReloadButton"
-                                MinWidth="{Binding TaskButtonMinWidth}"
-                                Grid.Column="2"
-                                Content="{DynamicResource Tasks.Reload}"
-                                Command="{Binding ReloadCommand}"
-                                MinHeight="{Binding TaskButtonMinHeight}"
-                                Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
-                                AutomationProperties.AutomationId="ReloadTask"/>
-                        <Button x:Name="DeleteButton"
-                                Grid.Column="4"
-                                Content="{DynamicResource Tasks.Delete}"
-                                Command="{Binding DeleteCommand}"
-                                MinWidth="{Binding TaskButtonMinWidth}"
-                                MinHeight="{Binding TaskButtonMinHeight}"
-                                Style="{DynamicResource {x:Static theme:MosaicTheme.DangerButtonKey}}"
-                                AutomationProperties.AutomationId="DeleteTask"/>
-                    </Grid>
-                </StackPanel>
-            </Border>
         </Grid>
     </Border>
 </UserControl>

@@ -53,13 +53,6 @@ public partial class TaskEditorView : UserControl
     private void ApplyModelSettings()
     {
         NotesTextBox.MinHeight = _model?.NotesMinHeight ?? 128;
-        var minimumWidth = _model?.TaskButtonMinWidth ?? 96;
-        var minimumHeight = _model?.TaskButtonMinHeight ?? 40;
-        foreach (var button in new[] { ToggleButton, ReloadButton, DeleteButton })
-        {
-            button.MinWidth = minimumWidth;
-            button.MinHeight = minimumHeight;
-        }
     }
 
     private TaskEditorViewModel? EditorViewModel => (DataContext as TasksViewModel)?.Editor;
@@ -173,37 +166,8 @@ public partial class TaskEditorView : UserControl
         var useCompactActions = width < (_model?.CompactActionsWidth ?? 480) || height < (_model?.CompactActionsHeight ?? 680);
         if (_compactActions == useCompactActions) return;
         _compactActions = useCompactActions;
-
-        if (useCompactActions)
-        {
-            EditorActionSecondRow.Height = GridLength.Auto;
-            Grid.SetRow(ToggleButton, 0);
-            Grid.SetColumn(ToggleButton, 0);
-            Grid.SetColumnSpan(ToggleButton, 1);
-            Grid.SetRow(ReloadButton, 0);
-            Grid.SetColumn(ReloadButton, 2);
-            Grid.SetColumnSpan(ReloadButton, 1);
-            Grid.SetRow(DeleteButton, 1);
-            Grid.SetColumn(DeleteButton, 0);
-            Grid.SetColumnSpan(DeleteButton, 5);
-            DeleteButton.Margin = new Thickness(0, 7, 0, 0);
-            FormScrollViewer.Padding = new Thickness(18, 14, 10, 10);
-            EditorActionBar.Padding = new Thickness(14, 10, 14, 10);
-            return;
-        }
-
-        EditorActionSecondRow.Height = new GridLength(0);
-        Grid.SetRow(ToggleButton, 0);
-        Grid.SetColumn(ToggleButton, 0);
-        Grid.SetColumnSpan(ToggleButton, 1);
-        Grid.SetRow(ReloadButton, 0);
-        Grid.SetColumn(ReloadButton, 2);
-        Grid.SetColumnSpan(ReloadButton, 1);
-        Grid.SetRow(DeleteButton, 0);
-        Grid.SetColumn(DeleteButton, 4);
-        Grid.SetColumnSpan(DeleteButton, 1);
-        DeleteButton.Margin = new Thickness(0);
-        FormScrollViewer.Padding = new Thickness(22, 20, 14, 12);
-        EditorActionBar.Padding = new Thickness(14, 12, 14, 12);
+        FormScrollViewer.Padding = useCompactActions
+            ? new Thickness(14, 12, 10, 10)
+            : new Thickness(18, 14, 14, 12);
     }
 }

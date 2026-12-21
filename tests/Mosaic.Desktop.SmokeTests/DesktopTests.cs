@@ -97,11 +97,11 @@ public sealed partial class DesktopTests
             .Cast<AutomationElement>()
             .ToArray();
     // N59：新建/编辑任务改为独立弹窗，弹窗标题是「新建任务/编辑任务」。主窗口标题以 "Mosaic" 开头，
-    // 这里的 Window 只匹配主窗口，弹窗控件一律走 EditorControl。
+    // 编辑/新建已内嵌在任务页里：不再有独立编辑窗口，编辑器控件都在主窗口表面内，
+    // EditorWindow 直接返回主窗口，EditorControl 与 Control 等价。
     private static AutomationElement? Window(Process process) =>
         Windows(process).FirstOrDefault(w => w.Current.Name.StartsWith("Mosaic", StringComparison.Ordinal));
-    private static AutomationElement? EditorWindow(Process process) =>
-        Surfaces(process).FirstOrDefault(w => Id(w, "TaskTitle") is not null);
+    private static AutomationElement? EditorWindow(Process process) => Window(process);
     // N59：编辑弹窗是 ShowInTaskbar=False 的工具窗口（WS_EX_TOOLWINDOW），UIA 的
     // 桌面根节点不会把它列为子窗口。这里用 Win32 枚举进程的可见顶层 HWND，
     // 再按句柄取 UIA 元素，既覆盖主窗口也覆盖编辑弹窗/消息框。
@@ -147,10 +147,9 @@ public sealed partial class DesktopTests
         var value = ((ValuePattern)picker.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
         return string.IsNullOrWhiteSpace(value) ? null : DateOnly.FromDateTime(DateTime.Parse(value, CultureInfo.CurrentCulture));
     }
-    // N62：编辑器弹窗是主窗口的 owned tool window，UIA 会把它的子树并入主窗口表面，
-    // 按 TaskTitle 取到的第一个表面常常是主窗口；关闭/等待关闭必须按弹窗自身的 AutomationId 定位。
+    // 编辑器内嵌在任务页：打开时主窗口里存在 TaskTitle（编辑器折叠后不在 UIA 树里）。
     private static AutomationElement? EditorSurface(Process process) =>
-        Surfaces(process).FirstOrDefault(w => w.Current.AutomationId == "TaskEditorWindow");
+        Window(process) is { } w && Id(w, "TaskTitle") is not null ? w : null;
     private static async Task<DateOnly?> PlannedDateNow(Process process) => PlannedDateValue(await EditorControl(process, "EditorPlannedDatePicker"));
     private static async Task WaitPlannedDate(Process process, DateOnly? expected)
     {
@@ -163,6 +162,30 @@ public sealed partial class DesktopTests
     }
     private static Task WaitEditorClosed(Process process) =>
         UntilCondition(() => { try { return EditorSurface(process) is null; } catch (Exception) { return false; } }, "Editor did not close");
+    // 编辑页不再显示操作按钮：保存走 Ctrl+S，归档/重新加载/删除走编辑器右键菜单
+    // （右键点在编辑器状态徽标 ToggleTask 上：文本框会拦截右键弹出自己的编辑菜单）。
+    private static async Task SaveEditor(Process process)
+    {
+        var window = Window(process) ?? throw new InvalidOperationException("Main window not found");
+        SetForegroundWindow((nint)window.Current.NativeWindowHandle);
+        (Id(window, "TaskTitle") ?? window).SetFocus();
+        await Task.Delay(120);
+        SendKey(0x11, false); SendKey(0x53, false); SendKey(0x53, true); SendKey(0x11, true);
+        await Task.Delay(120);
+    }
+    private static async Task<AutomationElement> EditorMenuCommand(Process process, string id)
+    {
+        var window = Window(process) ?? throw new InvalidOperationException("Main window not found");
+        var anchor = Id(window, "ToggleTask") ?? throw new InvalidOperationException("ToggleTask not found");
+        SetForegroundWindow((nint)window.Current.NativeWindowHandle);
+        var bounds = anchor.Current.BoundingRectangle;
+        SetCursorPos((int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2));
+        await Task.Delay(150);
+        SendMouse(0, 0, 8); SendMouse(0, 0, 16);
+        // 不在这里发 Esc 关菜单：返回后调用方还要 Click 该菜单项，Esc 会先一步把菜单关掉导致点击落空。
+        return await Until(() => Surfaces(process).Select(w => Id(w, id)).FirstOrDefault(e => e is not null),
+            "Missing editor menu command: " + id + " | " + DumpWindows(process));
+    }
     // N62：编辑弹窗关闭后 Process.MainWindowHandle 偶发失效（CloseMainWindow 返回 false），
     // 改为对主窗口元素发 WindowPattern.Close，仍是等价的用户关窗路径。
     private static async Task CloseMainWindow(Process process)
@@ -171,10 +194,16 @@ public sealed partial class DesktopTests
         ((WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern)).Close();
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20)); Assert.Equal(0, process.ExitCode);
     }
-    // 弹窗没有未保存修改时直接关窗，避免为了继续断言而再走一遍保存。
+    // Esc 返回任务列表（编辑器没有未保存修改时不再弹未保存确认）。
     private static async Task CloseEditor(Process process)
     {
-        if (EditorSurface(process) is { } editor) ((WindowPattern)editor.GetCurrentPattern(WindowPattern.Pattern)).Close();
+        if (EditorSurface(process) is { } surface)
+        {
+            SetForegroundWindow((nint)surface.Current.NativeWindowHandle);
+            (Id(surface, "TaskTitle") ?? surface).SetFocus();
+            await Task.Delay(120);
+            SendKey(0x1B, false); SendKey(0x1B, true);
+        }
         await WaitEditorClosed(process);
     }
     // 日历格「+」只在鼠标悬停当天格时显示（Collapsed 不进 UIA 树），且 Border 不暴露 UIA 节点；
@@ -318,16 +347,16 @@ public sealed partial class DesktopTests
             Click(await Control(process, "ViewToggleCalendar"));
             await Control(process, "CalendarMonthTitle");
             Click(await Control(process, "ViewToggleList"));
-            // N59：编辑器改为独立弹窗，启动后不再有常驻 TaskTitle，先点「新建任务」再操作。
+            // 编辑/新建内嵌在任务页里：点「新建任务」在页内打开编辑器，保存走 Ctrl+S，
+            // 保存后编辑器保持打开并留在当前任务上，继续内联修改。
             Click(await Control(process, "NewTask"));
             var title = await EditorControl(process, "TaskTitle"); Text(title, "中文烟雾任务 😀");
-            Text(await EditorControl(process, "TaskNotes"), "重启后应保留的备注"); Click(await EditorControl(process, "SaveTask")); await Message(process, "已保存");
-            // 保存后弹窗自动关闭；重新选中任务再次打开编辑弹窗。
-            Select(await Until(() => Window(process) is { } w ? TaskRow(w, "中文烟雾任务 😀") : null, "Created task not found"));
+            Text(await EditorControl(process, "TaskNotes"), "重启后应保留的备注"); await SaveEditor(process); await Message(process, "已保存");
+            await Until(() => Window(process) is { } w && TaskRow(w, "中文烟雾任务 😀") is not null ? new object() : null, "Created task not found");
             var editTitle = await EditorControl(process, "TaskTitle");
             await Until(() => ((ValuePattern)editTitle.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "中文烟雾任务 😀" ? new object() : null, "Editor did not load");
-            Text(editTitle, "编辑后的任务"); Click(await EditorControl(process, "SaveTask")); await Message(process, "已保存");
-            Select(await Until(() => Window(process) is { } w ? TaskRow(w, "编辑后的任务") : null, "Edited task not found"));
+            Text(editTitle, "编辑后的任务"); await SaveEditor(process); await Message(process, "已保存");
+            await Until(() => Window(process) is { } w && TaskRow(w, "编辑后的任务") is not null ? new object() : null, "Edited task not found");
             Click(await EditorControl(process, "ToggleTask")); await Message(process, "已标记完成");
             Click(await EditorControl(process, "ToggleTask")); await Message(process, "已恢复");
             using (var secondary = Start(root + Path.DirectorySeparatorChar)) { await secondary.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); Assert.Equal(0, secondary.ExitCode); }
@@ -337,7 +366,7 @@ public sealed partial class DesktopTests
             Select(item);
             await Until(() => EditorWindow(process) is { } w && Id(w, "TaskTitle") is { } t && ((ValuePattern)t.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "编辑后的任务" ? new object() : null, "Editor did not load");
             Assert.Equal("重启后应保留的备注", ((ValuePattern)(await EditorControl(process, "TaskNotes")).GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
-            Click(await EditorControl(process, "DeleteTask"));
+            Click(await EditorMenuCommand(process, "DeleteTask"));
             var confirm = await Until(() => Surfaces(process).SelectMany(w => w.FindAll(TreeScope.Descendants,
                 new PropertyCondition(AutomationElement.AutomationIdProperty, "6")).Cast<AutomationElement>()).FirstOrDefault(), "Delete confirmation not found");
             Click(confirm); await Message(process, "已删除");
@@ -371,9 +400,10 @@ public sealed partial class DesktopTests
             Assert.Equal("", ((ValuePattern)picker.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
             Assert.Null(Id(EditorWindow(process)!, "EditorClearPlannedDate"));
             Text(await EditorControl(process, "TaskTitle"), plainTitle);
-            Click(await EditorControl(process, "SaveTask"));
-            // 日历视图没有列表消息条，弹窗按保存成功自行关闭即视为保存完成。
-            await WaitEditorClosed(process);
+            await SaveEditor(process);
+            // 编辑器内嵌在任务页里：保存后保持打开，按编辑器内的保存成功提示确认落库。
+            await Message(process, "已保存");
+            await CloseEditor(process);
             // 无日期区默认收起：展开前月历里没有这条任务，展开后才出现（唯一渲染位置就是无日期区）。
             Assert.Null(CalendarTask(Window(process)!, plainTitle));
             Click(await Control(process, "CalendarNoDate"));
@@ -385,17 +415,17 @@ public sealed partial class DesktopTests
             Click(await Control(process, "CalendarAdd_" + oneLabel));
             await WaitPlannedDate(process, dayOne);
             Text(await EditorControl(process, "TaskTitle"), datedTitle);
-            Click(await EditorControl(process, "SaveTask"));
-            // 日历视图没有列表消息条，弹窗按保存成功自行关闭即视为保存完成。
-            await WaitEditorClosed(process);
+            await SaveEditor(process);
+            await Message(process, "已保存");
+            await CloseEditor(process);
             await CalendarTaskControl(process, datedTitle);
-            // 3. 弹窗改期：日期选择器改到另一天后保存，重新打开确认已持久化。
+            // 3. 页内编辑器改期：日期选择器改到另一天后保存，重新打开确认已持久化。
             Click(await CalendarTaskControl(process, datedTitle));
             Text(await EditorControl(process, "EditorPlannedDatePicker"), dayTwo.ToString("d", CultureInfo.CurrentCulture));
             await WaitPlannedDate(process, dayTwo);
-            Click(await EditorControl(process, "SaveTask"));
-            // 日历视图没有列表消息条，弹窗按保存成功自行关闭即视为保存完成。
-            await WaitEditorClosed(process);
+            await SaveEditor(process);
+            await Message(process, "已保存");
+            await CloseEditor(process);
             Click(await CalendarTaskControl(process, datedTitle));
             await WaitPlannedDate(process, dayTwo);
             await CloseEditor(process);
@@ -410,13 +440,12 @@ public sealed partial class DesktopTests
                 if (!moved) await CloseEditor(process);
             }
             Assert.True(moved, "拖拽改期未落到目标日期");
-            // 5. 弹窗清除日期：保存后任务回到无日期区（该区此前已展开）。
+            // 5. 清除日期：保存后任务回到无日期区（该区此前已展开）。
             Click(await EditorControl(process, "EditorClearPlannedDate"));
             await WaitPlannedDate(process, null);
-            Click(await EditorControl(process, "SaveTask"));
-            // 日历视图没有列表消息条，弹窗按保存成功自行关闭即视为保存完成。
-            await WaitEditorClosed(process);
-            // 编辑弹窗关闭后进程缓存的 MainWindowHandle 可能指向已销毁的弹窗，改走主窗口元素关窗。
+            await SaveEditor(process);
+            await Message(process, "已保存");
+            await CloseEditor(process);
             await CloseMainWindow(process); process.Dispose(); process = null;
             // 6. 落库与同步 payload 验收：日期已清除，sync_outbox 的 task 命令不含 planned 字段。
             await using (var storage = new Mosaic.Storage.Sqlite.SqliteModule(new(Path.Combine(root, "Data/mosaic.sqlite")), new FloatingDiagnostics()))

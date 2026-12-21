@@ -179,7 +179,8 @@ public sealed class TaskCalendarTests
         await model.SaveCommand.ExecuteAsync(null);
         var request = Assert.Single(api.Created);
         Assert.Equal(target, request.PlannedDateUtc);
-        Assert.False(model.IsEditorOpen);
+        // 编辑已内嵌在任务页：保存后保持编辑会话打开。
+        Assert.True(model.IsEditorOpen);
     });
 
     [Fact]
@@ -256,7 +257,8 @@ public sealed class TaskCalendarTests
         Assert.Empty(api.Updated);
         Assert.Equal((id, (DateOnly?)target, 1L), Assert.Single(api.PlannedDates));
         Assert.Equal(target, model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
-        Assert.False(model.IsEditorOpen);
+        // 编辑已内嵌在任务页：保存后保持编辑会话打开。
+        Assert.True(model.IsEditorOpen);
     });
 
     [Fact]
@@ -279,7 +281,8 @@ public sealed class TaskCalendarTests
         Assert.Equal((id, (DateOnly?)null, 1L), Assert.Single(api.PlannedDates));
         Assert.Null(model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
         Assert.Equal(1, model.Calendar.NoDateCount);
-        Assert.False(model.IsEditorOpen);
+        // 编辑已内嵌在任务页：保存后保持编辑会话打开。
+        Assert.True(model.IsEditorOpen);
     });
 
     [Fact]
@@ -401,13 +404,14 @@ public sealed class TaskCalendarTests
         Assert.Equal(1, Assert.Single(api.Updated).ExpectedRevision);
         Assert.Equal((id, (DateOnly?)target, 2L), Assert.Single(api.PlannedDates));
         Assert.Equal(target, model.Items.Single(item => item.Id == id).Item.PlannedDateUtc);
-        Assert.False(model.IsEditorOpen);
+        // 编辑已内嵌在任务页：保存后保持编辑会话打开。
+        Assert.True(model.IsEditorOpen);
     });
 
     [Fact]
-    public Task Saved_feedback_survives_editor_reload_after_the_dialog_closes() => Sta.Run(async () =>
+    public Task Saved_feedback_survives_editor_reload_while_the_editor_stays_open() => Sta.Run(async () =>
     {
-        // N63 回归：保存成功浮层在弹窗关闭后本应留在列表上；后台同步变更会再次调用
+        // N63 回归：后台同步变更会再次调用
         // Editor.Load，而 Load 会无条件重发 PlannedDate 通知，旧实现据此清空了反馈。
         var api = new Api();
         api.Tasks.Add(MakeTask("保存反馈", null));
@@ -418,14 +422,16 @@ public sealed class TaskCalendarTests
         model.Editor.Title = "保存反馈（改）";
         await model.SaveCommand.ExecuteAsync(null);
 
-        Assert.False(model.IsEditorOpen);
+        // 编辑器保持打开：保存反馈显示在编辑器内，列表反馈随编辑会话关闭后恢复。
+        Assert.True(model.IsEditorOpen);
         Assert.True(model.HasMessage);
-        Assert.True(model.ShowListMessage);
+        Assert.False(model.ShowListMessage);
 
         model.Editor.Load(api.Tasks[0]);
 
+        // 编辑器内的保存反馈不因后台重载被清空。
         Assert.True(model.HasMessage);
-        Assert.True(model.ShowListMessage);
+        Assert.False(model.ShowListMessage);
     });
 
     [Fact]

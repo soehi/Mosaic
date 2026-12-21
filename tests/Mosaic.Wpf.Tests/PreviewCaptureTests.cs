@@ -140,25 +140,16 @@ public sealed class PreviewCaptureTests
         var select = Assert.IsAssignableFrom<IAsyncRelayCommand<TaskItemDto>>(
             model.GetType().GetProperty("SelectCommand")!.GetValue(model));
         await select.ExecuteAsync(Api.First);
-        var window = new Mosaic.Tasks.Wpf.Views.TaskEditorWindow((Mosaic.Tasks.Wpf.Internal.TasksViewModel)model)
-        {
-            Left = -4000,
-            Top = -4000,
-            ShowActivated = false,
-            ShowInTaskbar = false,
-            WindowStartupLocation = WindowStartupLocation.Manual
-        };
+        var editor = new Mosaic.Tasks.Wpf.Views.TaskEditorView { DataContext = model };
         var resources = LoadTheme();
         AddLanguage(resources, "Mosaic.Tasks.Wpf");
         resources.MergedDictionaries.Add(new ResourceDictionary
         {
             Source = new Uri($"/Mosaic.Presentation.Wpf;component/Themes/Palettes/{variant}.xaml", UriKind.Relative)
         });
-        window.Resources.MergedDictionaries.Add(resources);
-        var root = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
-        Arrange(root, 560, 760);
-        Render(root, 560, 760, Path.Combine(output, fileName));
-        window.CloseWithoutPrompt();
+        editor.Resources.MergedDictionaries.Add(resources);
+        Arrange(editor, 560, 760);
+        Render(editor, 560, 760, Path.Combine(output, fileName));
         await page.Controller.DisposeAsync();
     }
 

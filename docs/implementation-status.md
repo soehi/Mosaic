@@ -1,5 +1,34 @@
 # Mosaic：实施与验证记录
 
+## 默认窗口收紧、信息密度提高，编辑/新建内嵌到任务页（2026-12-21）
+
+### 现状缺口（根因位置）
+
+- 默认窗口尺寸由 `src/Mosaic.Desktop/HostSettingsCatalog.cs`（`startup.width/height`、`shell.window.minWidth/minHeight`）与 `src/Mosaic.Shell.Wpf/ShellWindow.xaml` 的 `Width/Height/MinWidth/MinHeight` 共同决定，原先是 1504×1012 / 最小 1100×720，偏大且页面留白多。
+- 页面留白由 `src/Mosaic.Shell.Wpf/ShellWindow.xaml.cs` 的 `_pageMargin` 与 `src/Mosaic.Shell.Wpf/ShellSettingSource.cs` 的 `shell.page.margin*` 默认值（32/30/28/28）、任务页 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs` `ApplyWideLayout`/`ApplyCompactLayout` 的 `LayoutRoot.Margin`（32,30,28,28 / 18,16,18,16）共同叠加，视觉上占掉了大量内容空间。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs`（N59）把新建/编辑放在独立 `TaskEditorWindow` 弹窗（`Views/TaskEditorWindow.xaml/.cs`），并且 `TaskEditorView.xaml` 底部有一整排操作按钮，与用户希望“编辑内嵌在页面、按钮功能内置而不显示”相反。
+
+### 改动位置
+
+- `src/Mosaic.Desktop/HostSettingsCatalog.cs`：`shell.window.minWidth` 1100→960（最小边界 1000→900）、`shell.window.minHeight` 720→640（640→600）、`startup.width` 1504→1280（1000→900）、`startup.height` 1012→860（640→600）。
+- `src/Mosaic.Shell.Wpf/ShellWindow.xaml`：窗口默认 1280×860、最小 960×640；顶栏 `MinHeight` 66→54、`Padding` 24→16，品牌块与 logo/字号、导航按钮尺寸与边距整体收紧。
+- `src/Mosaic.Shell.Wpf/ShellWindow.xaml.cs`：`_pageMargin` 32,30,28,28 → 24,18,24,20。
+- `src/Mosaic.Shell.Wpf/ShellSettingSource.cs`：`shell.page.margin*` 默认值改为 24/18/24/20（仅改默认值，用户已保存的值不变）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml`：重新加入页内 `<views:TaskEditorView x:Name="TaskEditorPane" Grid.Column="2" Visibility="Collapsed"/>`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs`：删除 `_editorWindow` 字段与 `UpdateEditorWindow`，改为 `UpdatePaneVisibility`——宽屏（`ApplyWideLayout`）编辑器占右侧列与列表并存，窄屏（`ApplyCompactLayout`）编辑器整页替换列表（`TaskEditorPane.SetCompactNavigationVisible(compact && editorOpen)`）；`OnTasksViewPreviewKeyDown` 增加视图级快捷键：**Ctrl+S 保存**、**Esc 返回任务列表**（未保存时仍走既有未保存确认），多选的 Esc 行为不变。
+- 删除 `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorWindow.xaml` 与 `.xaml.cs`（独立编辑弹窗不再需要）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml`：删除整排操作按钮（`EditorActionBar`），状态徽标改为绑定 `ToggleCommand` 的安静按钮；`Border.ContextMenu` 提供「保存（Ctrl+S）/归档/重新加载/删除」菜单项，保留全部原有 `AutomationId`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TaskEditorView.xaml.cs`：`UpdateResponsiveActions` 只调整 `FormScrollViewer` 内边距（页内编辑器尺寸由页面决定，不再有窗口高度约束）。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs`：`SaveAsync` 保存后不再关闭编辑会话（`SetSelectedItem(null)`/`IsEditorOpen = false` 移除），保存后留在页内编辑态继续查看/内联修改。
+- 测试：`tests/Mosaic.Wpf.Tests/ResponsiveLayoutTests.cs`（页内编辑器可见性与布局往返、顶栏尺寸断言）、`PresentationTests.cs`（编辑器内联样式与无操作栏）、`TaskCalendarTests.cs`（保存后编辑会话保持打开）、`PreviewCaptureTests.cs`（编辑器预览图改为直接渲染页内 `TaskEditorView`）；`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs` 改为页内编辑器：保存走 Ctrl+S、删除走编辑器右键菜单（`EditorMenuCommand`）、Esc 关闭编辑器，`EditorWindow` 直接返回主窗口。
+
+### 迁移与验收
+
+- 窗口尺寸、页面边距均为**默认值**调整，用户已持久化的值不受影响；真实数据根 `E:/apps/Mosaic` 的 `Config/appsettings.json` 与 `Data/mosaic.sqlite` 中均未保存 `startup.width/height`、`shell.window.minWidth/minHeight`、`shell.page.margin*`，新默认值直接生效，无数据/配置迁移，也无回滚脚本需求。
+- 冒烟用例需要重放的操作路径由「点保存按钮/关弹窗」改为「Ctrl+S / Esc / 右键菜单」，与用户在界面上能执行的操作一一对应。
+- 测试：`Mosaic.Wpf.Tests` 304 项通过；`Desktop.SmokeTests` 102 项全量通过（89s），其中受页内编辑器影响的用例（`Calendar_planned_date_flow_end_to_end`、`Tasks_database_upgrade_from_007_keeps_legacy_task`、`Published_application_crud_reopen_and_single_instance`）单独重跑均通过。
+- 手动验收：默认打开即 1280×860；点任务或「新建任务」在任务页内打开编辑器（宽屏在右侧、窄屏整页）；改标题后按 Ctrl+S 出现「已保存」，编辑器不关闭；右键编辑器可「归档/重新加载/删除」，Esc 返回列表。
+
 ## 任务编辑窗口改为查看优先与内联编辑（2026-12-21）
 
 ### 现状缺口（根因位置）

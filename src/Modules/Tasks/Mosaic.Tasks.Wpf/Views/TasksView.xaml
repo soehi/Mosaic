@@ -540,8 +540,13 @@
                                     MinWidth="0"
                                     Visibility="{Binding IsCalendarView, Converter={StaticResource BoolVisibility}}"/>
 
-            <!-- 多选操作面板：Ctrl 切换多选后显示。宽屏占用右侧列，窄屏替换整个页面；
-                 新建/编辑已改为独立弹窗（TaskEditorWindow），不再占用页内列。 -->
+            <!-- 编辑/新建内嵌在页面里：宽屏占右侧列，窄屏整页替换列表。 -->
+            <views:TaskEditorView x:Name="TaskEditorPane"
+                                   Grid.Column="2"
+                                   MinWidth="0"
+                                   Visibility="Collapsed"/>
+
+            <!-- 多选操作面板：Ctrl 切换多选后显示。宽屏占用右侧列，窄屏替换整个页面。 -->
             <Border x:Name="MultiSelectPane"
                     Grid.Column="2"
                     MinWidth="0"

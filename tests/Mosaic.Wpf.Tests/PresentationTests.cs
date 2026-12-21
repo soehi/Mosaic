@@ -730,19 +730,19 @@ public sealed class PresentationTests
         await page.Controller.DisposeAsync();
     });
     [Fact]
-    public Task Editor_keeps_the_action_bar_outside_the_form_scroller_and_lets_notes_grow() => Sta.Run(async () =>
+    public Task Editor_is_inline_and_lets_notes_grow_without_an_action_bar() => Sta.Run(async () =>
     {
+        UiTestApplication.EnsureTheme();
         var page = await Page(new Api(), new Dialogs());
-        var window = new TaskEditorWindow((TasksViewModel)page.View.DataContext!);
-        window.Resources.MergedDictionaries.Add(LoadTheme());
-        var editor = Assert.IsType<Mosaic.Tasks.Wpf.Views.TaskEditorView>(window.FindName("Editor"));
+        var editor = Assert.IsType<Mosaic.Tasks.Wpf.Views.TaskEditorView>(page.View.FindName("TaskEditorPane"));
+        editor.Resources.MergedDictionaries.Add(LoadTheme());
         Arrange(editor, 520, 640);
 
         var form = Assert.IsType<ScrollViewer>(editor.FindName("FormScrollViewer"));
-        var actionBar = Assert.IsType<Border>(editor.FindName("EditorActionBar"));
         var notes = Assert.IsType<TextBox>(editor.FindName("NotesTextBox"));
         Assert.Equal(1, Grid.GetRow(form));
-        Assert.Equal(2, Grid.GetRow(actionBar));
+        Assert.Null(editor.FindName("EditorActionBar"));
+        Assert.Null(editor.FindName("SaveTask"));
         Assert.True(double.IsNaN(notes.Height));
         Assert.True(notes.MinHeight >= 120);
         Assert.True(double.IsPositiveInfinity(notes.MaxHeight));
@@ -754,9 +754,9 @@ public sealed class PresentationTests
     {
         UiTestApplication.EnsureTheme();
         var page = await Page(new Api(), new Dialogs());
-        var window = new TaskEditorWindow((TasksViewModel)page.View.DataContext!);
-        window.Resources.MergedDictionaries.Add(LoadTheme());
-        var editor = Assert.IsType<Mosaic.Tasks.Wpf.Views.TaskEditorView>(window.FindName("Editor"));
+        var editor = Assert.IsType<Mosaic.Tasks.Wpf.Views.TaskEditorView>(page.View.FindName("TaskEditorPane"));
+        editor.Resources.MergedDictionaries.Add(LoadTheme());
+        editor.Visibility = Visibility.Visible;
         Arrange(editor, 520, 640);
         // 回归：带键的 InlineInput 样式必须 BasedOn 主题隐式 TextBox，否则退回系统模板，深色主题下文字变黑。
         var notes = Assert.IsType<TextBox>(editor.FindName("NotesTextBox"));
@@ -801,6 +801,7 @@ public sealed class PresentationTests
     [Fact]
     public Task Navigation_uses_the_icon_contract_and_tracks_the_active_item() => Sta.Run(async () =>
     {
+        UiTestApplication.EnsureTheme();
         var registry = new ContributionRegistry();
         var module = new TasksUiModule(new(new Api(), new UiDispatcher(Dispatcher.CurrentDispatcher), new Dialogs(), new Diagnostics()));
         await module.ActivateAsync();
@@ -840,7 +841,7 @@ public sealed class PresentationTests
             .Where(text => text.Name == "NavigationGlyph")
             .ToArray();
         Assert.All(glyphs, glyph => Assert.Equal("Segoe MDL2 Assets", glyph.FontFamily.Source));
-        Assert.All(glyphs, glyph => Assert.Equal(15, glyph.FontSize));
+        Assert.All(glyphs, glyph => Assert.Equal(13, glyph.FontSize));
         Assert.Contains(glyphs, glyph => glyph.Text == "\uE9D5");
         Assert.Contains(glyphs, glyph => glyph.Text == "\uE8B7");
 

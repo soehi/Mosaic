@@ -7,7 +7,7 @@ namespace Mosaic.Shell.Wpf;
 public partial class ShellWindow : Window, IAsyncDisposable
 {
     private readonly ShellViewModel _model;
-    private Thickness _pageMargin = new(32, 30, 28, 28);
+    private Thickness _pageMargin = new(24, 18, 24, 20);
 
     public ShellWindow(ContributionRegistry contributions, IUserDialogService dialogs, Mosaic.Settings.Contracts.ISettingsApi? settings = null, SettingsPageRegistry? settingsPages = null)
     {
