@@ -26,6 +26,9 @@ public sealed class ServerOptions
 
     public string? MobileReleaseManifest { get; set; }
 
+    /// <summary>Windows 安装包发布清单，供 GET /download/windows.msi 下载。</summary>
+    public string? WindowsReleaseManifest { get; set; } = "/opt/mosaic-windows/release.json";
+
     /// <summary>Client version manifest served by GET /v1/updates/latest.</summary>
     public string? ClientReleaseManifest { get; set; } = "/opt/mosaic-client/release.json";
 
@@ -119,6 +122,8 @@ public sealed class ServerOptions
             PublicUrl = Text(configuration, "MOSAIC_PUBLIC_URL") ?? "http://localhost:5080",
             ServerName = Text(configuration, "MOSAIC_SERVER_NAME") ?? "Mosaic",
             MobileReleaseManifest = Text(configuration, "MOSAIC_MOBILE_RELEASE_MANIFEST"),
+            WindowsReleaseManifest = Text(configuration, "MOSAIC_WINDOWS_RELEASE_MANIFEST")
+                ?? "/opt/mosaic-windows/release.json",
             ClientReleaseManifest = Text(configuration, "MOSAIC_CLIENT_RELEASE_MANIFEST")
                 ?? "/opt/mosaic-client/release.json",
             AdminToken = Text(configuration, "MOSAIC_ADMIN_TOKEN"),

@@ -226,14 +226,14 @@ check("HTML 不依赖第三方脚本或样式", () => {
 });
 
 check("版本号同时出现在可见内容中", () => {
-  assert(text.includes("0.19.40"), "可见文本缺少桌面版本 0.19.40");
+  assert(text.includes("0.19.41"), "可见文本缺少桌面版本 0.19.41");
   assert(text.includes("0.5.4"), "可见文本缺少 Android 版本 0.5.4");
-  return "0.19.40 / 0.5.4";
+  return "0.19.41 / 0.5.4";
 });
 
 check("下载、配对与仓库链接完整", () => {
   const expected = [
-    "https://github.com/soehi/Mosaic/releases/latest",
+    "https://mosaic.bansonic.top/download/windows.msi",
     "https://mosaic.bansonic.top/device/mobile.apk",
     "https://mosaic.bansonic.top/device/mobile",
     "https://github.com/soehi/Mosaic"
@@ -255,10 +255,10 @@ check("校验值与安装包文件名已写入", () => {
   return includesAll(
     html,
     [
-      "Mosaic-0.19.40-win-x64.msi",
+      "Mosaic-0.19.41-win-x64.msi",
       "mosaic-mobile-0.5.4-release.apk",
       "app.mosaic.tasks",
-      "7A595EDCB78D94015C0C86E05F60D8CD93358620668FCF5206AA0245C7D8BDF4",
+      "A4E9E6ACCF4669F5679C399D9E72D3A499B398EFE5CAF597242B9AB8AC478F52",
       "39002C244B43AF1D33B310DED869400659E2DB88EBA47B2D576243018E5A4115",
       "33486EFAAC7543EA5DF61F958DAA895FBF7489F6337ADC9B39BB9FA43B3DD601"
     ],

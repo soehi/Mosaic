@@ -153,6 +153,7 @@ public static class ServerApplication
         app.MapAdminEndpoints();
         app.MapHealthEndpoints();
         app.MapWebsiteEndpoints();
+        app.MapWindowsRelease(WindowsRelease.Load(options, app.Logger));
         return app;
     }
 }

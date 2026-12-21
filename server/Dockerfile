@@ -24,6 +24,7 @@ ENV ASPNETCORE_URLS=http://0.0.0.0:8080 \
     MOSAIC_PUBLIC_URL=http://localhost:8080 \
     MOSAIC_MOBILE_RELEASE_MANIFEST=/opt/mosaic-mobile/release.json \
     MOSAIC_CLIENT_RELEASE_MANIFEST=/opt/mosaic-client/release.json \
+    MOSAIC_WINDOWS_RELEASE_MANIFEST=/opt/mosaic-windows/release.json \
     DOTNET_EnableDiagnostics=0
 
 RUN mkdir -p /data && chown -R $APP_UID:$APP_UID /data
@@ -35,6 +36,8 @@ COPY deploy/release.json deploy/assetlinks.json /opt/mosaic-mobile/
 COPY deploy/mosaic-mobile-*-release.apk /opt/mosaic-mobile/
 # 客户端更新提示清单：GET /v1/updates/latest 读取，独立于手机组件发布清单。
 COPY deploy/client-release.json /opt/mosaic-client/release.json
+# Windows 安装包发布清单与 MSI：GET /download/windows.msi 读取，文件名、大小与 SHA-256 以清单为准。
+COPY deploy/windows/ /opt/mosaic-windows/
 USER $APP_UID
 
 EXPOSE 8080
