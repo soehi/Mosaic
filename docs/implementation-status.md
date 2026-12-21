@@ -1,5 +1,34 @@
 # Mosaic：实施与验证记录
 
+## 0.19.41 发布与官网托管 Windows 安装包（2026-12-21）
+
+### 现状缺口（根因位置）
+
+- 官网 Windows 下载按钮（`website/index.html` 主视觉按钮、下载面板按钮与页脚链接）指向 `https://github.com/soehi/Mosaic/releases/latest`，服务器本身不分发 MSI；服务端 `server/src/Mosaic.Server/Site/WebsiteEndpoints.cs` 只托管静态页资源，没有安装包端点。
+- Coolify 应用 `mosaic-server` 绑定的分支 `fix/review-rework-1208` 在 Gitea 上已不存在（只剩 `main` / `feat/ui-modern-refresh`），线上 `/download/` 停留在 0.19.36 的旧页面，`/v1/updates/latest` 也仍是旧版本清单。
+- 自 0.19.40 起的界面重构、窗口收紧、内嵌编辑、任务导入与本地 MCP 都还没有版本号与发布说明，`docs/releases/changelog.md` 顶部仍是「待发布」。
+
+### 改动位置
+
+- `Directory.Build.props`：版本 0.19.40 → 0.19.41。
+- `build/release-content.json`、`build/published-release-index.json`、`build/release-manifest.json`：新增 0.19.41 发布内容（任务导入、本地 MCP、窗口收紧与信息密度、内嵌编辑与隐藏按钮、恢复上次页面、日历今天与关闭行为修复等）及指纹；`docs/releases/v0.19.41.md`、`README.md` 由 `scripts/release_content_verify.py` 生成。
+- `deploy/client-release.json`：桌面版本 0.19.41；`docs/releases/changelog.md` 将待发布条目定为 `0.19.41（2026-12-21）`，并修正已过时的「编辑器底部两行操作栏」描述。
+- `server/src/Mosaic.Server/Site/WindowsRelease.cs`（新增）：读取 `MOSAIC_WINDOWS_RELEASE_MANIFEST` 清单（`deploy/windows/release.json`），校验文件名、大小与 SHA-256，失败只记警告并禁用下载。
+- `server/src/Mosaic.Server/Site/WindowsReleaseEndpoints.cs`（新增）：`GET /download/windows.msi` 按清单文件名下载 MSI，支持范围请求。
+- `server/src/Mosaic.Server/ServerOptions.cs`、`ServerApplication.cs`：新增 `WindowsReleaseManifest`（默认 `/opt/mosaic-windows/release.json`）并注册端点。
+- `server/Dockerfile`：`COPY deploy/windows/ /opt/mosaic-windows/` 并设置 `MOSAIC_WINDOWS_RELEASE_MANIFEST`。
+- `deploy/windows/Mosaic-0.19.41-win-x64.msi` 与 `deploy/windows/release.json`（新增）：由 `build/package.ps1` 构建的安装包（52,758,847 字节，SHA-256 `A4E9E6ACCF4669F5679C399D9E72D3A499B398EFE5CAF597242B9AB8AC478F52`）与清单。
+- `website/index.html`：Windows 下载按钮改为 `https://mosaic.bansonic.top/download/windows.msi`，版本、文件名、大小（52,758,847 字节）与 SHA-256 同步为 0.19.41；最近发布区置顶 0.19.41。`website/check-site.mjs` 同步断言（35 项通过）。
+- `server/tests/Mosaic.Server.Tests/WebsiteTests.cs`：新增 `Windows_installer_download_serves_the_manifest_file`、`Windows_installer_download_is_unavailable_without_a_valid_manifest`（服务端 162 项通过）。
+- 线上同步：Coolify 应用 `gykt2qbykphjomgnffily3ng`（mosaic-server）分支 `fix/review-rework-1208` → `main`，部署 `khmxmkib3n2oeminjmmtzlpg` 完成（服务器到 mcr.microsoft.com 拉取基础镜像很慢，构建约 30 分钟）。
+
+### 迁移与验收
+
+- 服务端只新增 `/download/windows.msi` 与可选清单配置；清单缺失时端点不注册（404），不影响 `/download/` 与配对流程；无数据库或协议迁移。
+- 安装包随镜像构建，不依赖 GitHub 下载；旧的官网页面在部署完成后整体替换为 0.19.41。
+- 验证：`node website/check-site.mjs` 35 项通过；服务端测试 162 项通过；客户端全量 16 套件 875 项通过（发布后重跑，`Floating_real_pointer_moves_resizes_clicks_and_restores_saved_bounds` 偶发超时单独重跑通过）。
+- 线上验收（2026-12-21 部署后）：`/health` 返回 `{"status":"ok","version":"0.1.15"}`；`/v1/updates/latest` 桌面版本为 0.19.41（Android 仍为 0.5.4 / 32）；`/download` 301 跳转到 `/download/`，页面含 0.19.41、`Mosaic-0.19.41-win-x64.msi`、`download/windows.msi` 链接与校验值，`/download/assets/site.css` 200；`https://mosaic.bansonic.top/download/windows.msi` 返回 200、`Content-Length: 52758847`、`Content-Disposition: attachment; filename=Mosaic-0.19.41-win-x64.msi`，下载后 SHA-256 为 `A4E9E6AC…8F52` 与本地一致，`Range: bytes=0-15` 返回 206；`/device/release.json` 与 `/device/mobile.apk`（0.5.4，SHA-256 `39002C24…4115`）未受影响；Coolify 应用状态 `running:healthy`、分支 `main`。注：安装包端点只注册 GET，HEAD 请求返回 405。
+
 ## 任务文件导入（Word/Markdown）与本地 MCP 让 AI 导入任务（2026-12-21）
 
 ### 现状缺口（根因位置）
