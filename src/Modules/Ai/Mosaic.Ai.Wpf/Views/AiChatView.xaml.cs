@@ -82,14 +82,6 @@ public partial class AiChatView : UserControl
     private static bool IsFileDrop(DragEventArgs e) =>
         e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 };
 
-    private void OnChatDragEnter(object sender, DragEventArgs e)
-    {
-        if (!IsFileDrop(e)) return;
-        e.Effects = DragDropEffects.Copy;
-        e.Handled = true;
-        DropHint.Visibility = Visibility.Visible;
-    }
-
     private void OnChatDragOver(object sender, DragEventArgs e)
     {
         if (!IsFileDrop(e)) return;
@@ -97,15 +89,9 @@ public partial class AiChatView : UserControl
         e.Handled = true;
     }
 
-    private void OnChatDragLeave(object sender, DragEventArgs e)
-    {
-        // 进入子元素时也会触发 DragLeave，只在指针真正离开整个聊天区域时收起提示。
-        if (ReferenceEquals(e.OriginalSource, sender)) DropHint.Visibility = Visibility.Collapsed;
-    }
-
     private void OnChatDrop(object sender, DragEventArgs e)
     {
-        DropHint.Visibility = Visibility.Collapsed;
+        // 拖入拖动全程保持静默：不显示任何覆盖提示，只在松开时读取文件。
         if (!IsFileDrop(e) || DataContext is not AiChatViewModel model) return;
         e.Effects = DragDropEffects.Copy;
         e.Handled = true;

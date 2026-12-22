@@ -72,7 +72,6 @@
     <sys:String x:Key="Ai.Settings.Models.NeedBaseUrl">Enter the AI API address before fetching models.</sys:String>
     <sys:String x:Key="Ai.Settings.Models.Fetched">Fetched {0} models. Choose one or type a model name.</sys:String>
     <sys:String x:Key="Ai.Settings.Models.Failed">Could not fetch models. Check the API address and key.</sys:String>
-    <sys:String x:Key="Ai.Chat.DropHint">Release to attach the file to your message</sys:String>
     <sys:String x:Key="Ai.Settings.Options.Title">Conversation options</sys:String>
     <sys:String x:Key="Ai.Settings.ImageInput">Model supports image input (dropped images are sent with the message)</sys:String>
     <sys:String x:Key="Ai.Settings.ContextMessages">Context length (history messages sent with each request, 1–100)</sys:String>

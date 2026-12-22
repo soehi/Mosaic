@@ -4751,7 +4751,7 @@ pwsh -File build/test-install.ps1
 - `src/Modules/Ai/Mosaic.Ai.Core/AiChatStreaming.cs`：按上下文条数裁剪历史（保留当前用户消息）；图片开启时以 `image_url` data URL 发送，关闭时改为提示文本；文本附件内容附在消息中并提供 `read_file` 工具（上限 20000 字符）。
 - `src/Mosaic.Desktop/HostSettingsCatalog.cs`：新增 `ai.api.imageInput`（Boolean，默认关）与 `ai.chat.contextMessages`（Integer 1–100，默认 20）及其本地化标题/描述。
 - `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiSettingsViewModel.cs` 与 `Views/AiSettingsView.xaml(.cs)`：新增「获取模型」下拉（`AiModelBox`/`AiFetchModels`）、密钥密文 `PasswordBox` 与明文切换（`AiApiKeyBox`/`AiApiKeyPlainBox`/`AiApiKeyToggle`）、`AiImageInputCheck`、`AiContextMessagesBox` 及校验；测试连接使用界面草稿值，结果通过 `TestCompleted` 事件交给弹窗显示。
-- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiChatViewModel.cs` 与 `Views/AiChatView.xaml(.cs)`：`AllowDrop` 拖入文件、附件条（`AiChatAttachments`、移除按钮 `AiChatAttachmentRemove`）、`DropHint`；粘贴与发送时按同一规则识别「整段/整行恰好是一个存在的本地文件路径」，其余文本不误判；附件随 `AiChatMessage` 发送并在发送后清空；超限/不支持类型/读取失败显示内联提示。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiChatViewModel.cs` 与 `Views/AiChatView.xaml(.cs)`：`AllowDrop` 拖入文件、附件条（`AiChatAttachments`、移除按钮 `AiChatAttachmentRemove`）；粘贴与发送时按同一规则识别「整段/整行恰好是一个存在的本地文件路径」，其余文本不误判；附件随 `AiChatMessage` 发送并在发送后清空；超限/不支持类型/读取失败显示内联提示。
 - `src/Modules/Ai/Mosaic.Ai.Wpf/Localization/{zh,en}.xaml` 与 `src/Modules/Settings/Mosaic.Settings.Wpf/Localization/{zh,en}.xaml`：新增上述按钮、校验、附件错误与设置项文案。
 - `build/public-api.txt`：登记 `AiAttachmentLimits`、`AiChatAttachment`、`AiChatAttachmentKind`、`AiChatOptions`、`LightDialogWindow`。
 - 测试：`tests/Mosaic.Ai.Core.Tests/AiChatModuleTests.cs` 新增 `ListModels_*`、`BuildContent_*`、`TryBuildModelsEndpoint_*`；`tests/Mosaic.Wpf.Tests/AiViewModelTests.cs` 新增/改写密钥显隐、获取模型、图片与上下文保存校验、测试连接草稿值与弹窗事件、附件添加/发送/清理、粘贴与发送文件地址规则。
@@ -4783,3 +4783,19 @@ pwsh -File build/test-install.ps1
 **验证**：`dotnet build Mosaic.sln -c Release --no-restore` 0 警告 0 错误；全量非桌面套件 16 个全部通过（`Mosaic.Ai.Core.Tests` 28/28、`Mosaic.Wpf.Tests` 337/337、`Mosaic.Architecture.Tests` 6/6 等）；发布版本地运行 + 桌面冒烟测试通过（含 AI 聊天/设置页、删除确认与未保存轻弹窗流程）。
 
 **对已有安装的影响**：无数据迁移。`ai.api.imageInput` 默认关闭、`ai.chat.contextMessages` 默认 20，未保存过这两项的用户按默认值工作；旧配置与已保存的 API 设置保持不变；弹窗改为应用内窗口，不改变任何存储。
+
+## 修复：拖入文件时提示层覆盖聊天区且不消失（2026-12-22，未发布）
+
+**根因位置**
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml`（原 `DropHint` Border，`Grid.RowSpan="2"` 铺满聊天区）：拖入时显示一层半透明提示覆盖整个聊天区域。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml.cs`（原 `OnChatDragLeave`）：只在 `e.OriginalSource == sender` 时收起提示；WPF 在子元素之间移动时 `OriginalSource` 是子元素，且把文件拖出窗口/在其他窗口松开不会触发 `Drop`，提示层因此常驻不消失。
+
+**改动位置**
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml`：删除 `DropHint` 覆盖层，根网格只保留 `AllowDrop="True"`、`DragOver` 与 `Drop`。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml.cs`：删除 `OnChatDragEnter`、`OnChatDragLeave` 与全部 `DropHint` 可见性代码；`OnChatDragOver` 只设置复制光标，`OnChatDrop` 读取 `DataFormats.FileDrop` 交给 `AddAttachments`，拖动全程静默。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Localization/{zh,en}.xaml`：删除已不再使用的 `Ai.Chat.DropHint`。
+- 测试：`tests/Mosaic.Wpf.Tests/AiChatDropTests.cs` 新增 `Chat_accepts_file_drops_without_a_drop_overlay`（根网格仍 `AllowDrop`、可视树中不存在 `AiChatDropHint`、中英文资源均无 `Ai.Chat.DropHint`）。
+
+**验证**：`dotnet build Mosaic.sln -c Release` 0 警告 0 错误；`Mosaic.Wpf.Tests` 338/338 通过（含新增回归测试）。
+
+**对已有安装的影响**：无数据迁移，仅界面行为变化。

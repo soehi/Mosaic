@@ -72,7 +72,6 @@
     <sys:String x:Key="Ai.Settings.Models.NeedBaseUrl">请先填写 AI API 地址，再获取模型列表。</sys:String>
     <sys:String x:Key="Ai.Settings.Models.Fetched">已获取 {0} 个模型，请选择或直接填写模型名称。</sys:String>
     <sys:String x:Key="Ai.Settings.Models.Failed">获取模型列表失败，请检查 API 地址与密钥。</sys:String>
-    <sys:String x:Key="Ai.Chat.DropHint">松开即可把文件加入消息</sys:String>
     <sys:String x:Key="Ai.Settings.Options.Title">对话选项</sys:String>
     <sys:String x:Key="Ai.Settings.ImageInput">模型支持图片输入（开启后，拖入的图片会随消息发送）</sys:String>
     <sys:String x:Key="Ai.Settings.ContextMessages">上下文长度（随每条消息携带的历史条数，1–100）</sys:String>
