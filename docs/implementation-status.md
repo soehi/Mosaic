@@ -4689,3 +4689,16 @@ pwsh -File build/test-install.ps1
 - 测试：`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 增加菜单项（Edit/Toggle/Archive/Delete）与右键单选定位断言。
 
 **验证**：Release 构建 0 错误；`Mosaic.Wpf.Tests` 325/325；`Mosaic.Architecture.Tests` 6/6。
+
+## AI 聊天改为右侧栏面板（2026-12-21，未发布）
+
+**根因位置**
+- `src/Mosaic.Shell.Wpf/ShellViewModel.cs`（`NavigateAsync`）：导航项 `ai.chat` 一律把主内容区替换成聊天页，聊天占用整个工作区；用户要的是主窗口右侧的侧栏小窗口，不离开当前页面。
+
+**改动位置**
+- `src/Mosaic.Shell.Wpf/ShellViewModel.cs`：`NavigateAsync` 拦截 `ai.chat` 改为打开/聚焦右侧栏；新增 `SidePanelContent`、`IsSidePanelOpen`、`SidePanelTitle`、`CloseSidePanelCommand`、`OpenSidePanelAsync`（通过 `ContributionRegistry.Find` 创建并 `InitializeAsync` 原聊天视图）、`CloseSidePanelAsync`（释放控制器）；启动恢复上次为 `ai.chat` 时展开侧栏并把主区域落到默认页；`DisposeAsync` 释放侧栏控制器。
+- `src/Mosaic.Shell.Wpf/ShellWindow.xaml`：主工作区改为两列（`*` + `Auto`），新增 `SidePanel`（宽 380，标题栏含关闭按钮 `SidePanelClose`，内容绑定 `SidePanelContent`），按 `IsSidePanelOpen` 折叠。
+- `src/Mosaic.Shell.Wpf/Localization/{zh,en}.xaml`：新增 `Shell.SidePanel.Close`。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml`：去掉上一版 `MaxWidth=480/MaxHeight=640` 的伪小窗限制，改为在侧栏内自适应铺满。
+
+**验证**：Release 构建 0 错误；`Mosaic.Wpf.Tests` 325/325；`Mosaic.Architecture.Tests` 6/6。

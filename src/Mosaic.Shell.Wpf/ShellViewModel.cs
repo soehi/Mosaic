@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Threading;
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -13,6 +13,11 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
     private readonly NavigationService _navigation;
     private readonly ContributionRegistry _registry;
     private readonly IUserDialogService _dialogs;
+    private const string SidePanelViewId = "ai.chat";
+    private FrameworkElement? _sidePanelContent;
+    private IPageController? _sidePanelController;
+    private string _sidePanelTitle = string.Empty;
+    private string? _sidePanelNavigationId;
     private Task _removePage = Task.CompletedTask;
     private FrameworkElement? _content;
     private string _pageTitle = "工作空间";
@@ -37,6 +42,7 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
         _navigation = new(registry, dialogs); _registry = registry; _dialogs = dialogs;
         NavigateCommand = new AsyncRelayCommand<NavigationItem>(NavigateAsync);
         NavigateToViewCommand = new AsyncRelayCommand<string?>(NavigateToViewAsync);
+        CloseSidePanelCommand = new AsyncRelayCommand(CloseSidePanelAsync);
         StatusActionCommand = new RelayCommand<IStatusContribution>(item => item?.RequestAction());
         registry.Changed += OnContributionsChanged;
         _settings = settings;
@@ -69,6 +75,18 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
     public string? CurrentNavigationId { get => _currentNavigationId; private set => SetProperty(ref _currentNavigationId, value); }
     public IAsyncRelayCommand<NavigationItem> NavigateCommand { get; }
     public IAsyncRelayCommand<string?> NavigateToViewCommand { get; }
+    public IAsyncRelayCommand CloseSidePanelCommand { get; }
+    public FrameworkElement? SidePanelContent
+    {
+        get => _sidePanelContent;
+        private set
+        {
+            if (!SetProperty(ref _sidePanelContent, value)) return;
+            OnPropertyChanged(nameof(IsSidePanelOpen));
+        }
+    }
+    public bool IsSidePanelOpen => SidePanelContent is not null;
+    public string SidePanelTitle { get => _sidePanelTitle; private set => SetProperty(ref _sidePanelTitle, value); }
     // Forwards a sidebar status action back to the owning contribution; the shell never learns
     // what the action means.
     public IRelayCommand<IStatusContribution> StatusActionCommand { get; }
@@ -87,7 +105,15 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
         // 导航贡献显式声明的默认页（IsDefault），不依赖加载顺序或首次运行状态。
         var savedView = InitialValues is { } initial ? ReadString(initial, LastViewSettingId) : null;
         var restoredView = savedView is not null && _registry.Find(savedView) is not null ? savedView : null;
-        if (restoredView is not null &&
+        if (restoredView is not null && string.Equals(restoredView, SidePanelViewId, StringComparison.Ordinal) &&
+            Navigation.FirstOrDefault(candidate => string.Equals(candidate.ViewId, restoredView, StringComparison.Ordinal)) is { } restoredPanelItem)
+        {
+            await OpenSidePanelAsync(restoredPanelItem);
+            if ((Navigation.FirstOrDefault(candidate => candidate.IsDefault)
+                    ?? Navigation.FirstOrDefault(candidate => !string.Equals(candidate.ViewId, SidePanelViewId, StringComparison.Ordinal))) is { } mainItem)
+                await NavigateAsync(mainItem);
+        }
+        else if (restoredView is not null &&
             Navigation.FirstOrDefault(candidate => string.Equals(candidate.ViewId, restoredView, StringComparison.Ordinal)) is { } restoredItem)
         {
             await NavigateAsync(restoredItem);
@@ -107,6 +133,11 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
     private async Task NavigateAsync(NavigationItem? item)
     {
         if (item is null) return;
+        if (string.Equals(item.ViewId, SidePanelViewId, StringComparison.Ordinal))
+        {
+            await OpenSidePanelAsync(item);
+            return;
+        }
         try
         {
             if (!await _navigation.NavigateAsync(item.ViewId)) return;
@@ -146,6 +177,47 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
             // 本机偏好属于体验增强，读写异常不得打断导航。
         }
     }
+    private async Task OpenSidePanelAsync(NavigationItem item)
+    {
+        CurrentNavigationId = item.Id;
+        _sidePanelNavigationId = item.Id;
+        if (SidePanelContent is not null) return;
+        try
+        {
+            var factory = _registry.Find(item.ViewId);
+            if (factory is null)
+            {
+                PageError = ShellLocalization.Localize("Shell.Error.PageLoad", "页面加载失败，请重新启动应用。");
+                await _dialogs.ShowErrorAsync(PageError);
+                return;
+            }
+            var page = factory.Create();
+            _sidePanelController = page.Controller;
+            await page.Controller.InitializeAsync();
+            SidePanelTitle = TranslateNavigationLabel(item.LabelKey, item.Label);
+            SidePanelContent = page.View;
+        }
+        catch (Exception)
+        {
+            PageError = ShellLocalization.Localize("Shell.Error.PageLoad", "页面加载失败，请重新启动应用。");
+            await _dialogs.ShowErrorAsync(PageError);
+        }
+    }
+
+    private async Task CloseSidePanelAsync()
+    {
+        var controller = _sidePanelController;
+        _sidePanelController = null;
+        SidePanelContent = null;
+        if (controller is IAsyncDisposable disposable)
+        {
+            try { await disposable.DisposeAsync(); } catch { }
+        }
+        if (string.Equals(CurrentNavigationId, _sidePanelNavigationId, StringComparison.Ordinal))
+            CurrentNavigationId = null;
+        _sidePanelNavigationId = null;
+    }
+
     private async Task NavigateToViewAsync(string? viewId)
     {
         if (string.IsNullOrWhiteSpace(viewId)) return;
@@ -218,6 +290,7 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
         _statusActionHandlers.Clear();
         _localizationRegistration?.Dispose();
         await _removePage;
+        await CloseSidePanelAsync();
         await _navigation.DisposeAsync();
     }
 
