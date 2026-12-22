@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -15,13 +15,14 @@ public sealed record AiChatDependencies(
     ISettingsApi Settings,
     IDiagnosticSink Diagnostics,
     HttpMessageHandler? Handler = null,
-    TimeSpan? Timeout = null);
+    TimeSpan? Timeout = null,
+    ITasksApi? Tasks = null);
 
 /// <summary>
 /// AI 聊天核心：从宿主设置读取 AI API 地址、密钥、模型与系统提示词，向 OpenAI 兼容的
 /// <c>chat/completions</c> 端点发送对话并解析回复。密钥为空时省略 Authorization 头，便于连接本地模型服务。
 /// </summary>
-public sealed class AiChatModule(AiChatDependencies dependencies) : IModuleActivation, IAiChatApi, IAiImportApi
+public sealed partial class AiChatModule(AiChatDependencies dependencies) : IModuleActivation, IAiChatApi, IAiImportApi
 {
     private const int DetailMaxCharacters = 240;
 

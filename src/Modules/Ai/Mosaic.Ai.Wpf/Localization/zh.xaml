@@ -1,4 +1,4 @@
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <sys:String x:Key="Ai.Navigation.Chat">AI 聊天</sys:String>
@@ -50,4 +50,6 @@
     <sys:String x:Key="Ai.Mcp.Status.Disabled">已停用（重启后生效）</sys:String>
     <sys:String x:Key="Ai.Mcp.Status.Running">运行中</sys:String>
     <sys:String x:Key="Ai.Mcp.Status.Stopped">已停止（重启后生效）</sys:String>
+    <sys:String x:Key="Ai.Chat.CopyMcp">复制 MCP 配置</sys:String>
+    <sys:String x:Key="Ai.Chat.McpCopied">已复制 MCP 配置，可粘贴到支持 MCP 的 AI 客户端。</sys:String>
 </ResourceDictionary>

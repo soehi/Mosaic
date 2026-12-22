@@ -1,4 +1,4 @@
-using Mosaic.Ai.Contracts;
+﻿using Mosaic.Ai.Contracts;
 using Mosaic.Ai.Wpf.Internal;
 using Mosaic.Contracts;
 using Mosaic.Settings.Contracts;
@@ -322,6 +322,42 @@ public sealed class AiViewModelTests
             }
             public Task<OperationResult> DiscardAsync(CancellationToken cancellationToken = default) => Task.FromResult(OperationResult.Success());
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+    [Fact]
+    public async Task Chat_streams_reply_into_bubble_and_exposes_mcp_prompt()
+    {
+        var chat = new StreamingChat();
+        var mcp = new FakeMcp { Current = RunningMcp() };
+        var copied = new List<string>();
+        var viewModel = new AiChatViewModel(chat, new Diagnostics(), mcp, copied.Add);
+        await viewModel.InitializeAsync();
+        viewModel.Input = "帮我建任务";
+
+        await viewModel.SendCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, viewModel.Messages.Count);
+        Assert.Equal("你好世界", viewModel.Messages[1].Text);
+        Assert.Equal("已创建任务：写周报", viewModel.Messages[1].Activity);
+        Assert.True(viewModel.HasMcpEndpoint);
+        viewModel.CopyMcpCommand.Execute(null);
+        Assert.Single(copied);
+    }
+
+    private sealed class StreamingChat : IAiChatApi
+    {
+        public Task<OperationResult<AiChatConfiguration>> GetConfigurationAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<AiChatConfiguration>.Success(new("https://api.example.com/v1", "sk", "gpt-stream", "")));
+        public Task<OperationResult<AiChatReply>> SendAsync(IReadOnlyList<AiChatMessage> messages, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("streaming expected");
+        public Task<OperationResult<AiChatReply>> TestAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<AiChatReply>.Success(new("ok", "gpt-stream")));
+        public Task<OperationResult<AiChatReply>> SendStreamingAsync(IReadOnlyList<AiChatMessage> messages, Action<string> onDelta, Action<string>? onActivity = null, CancellationToken cancellationToken = default)
+        {
+            onDelta("你好");
+            onDelta("世界");
+            onActivity?.Invoke("已创建任务：写周报");
+            return Task.FromResult(OperationResult<AiChatReply>.Success(new("你好世界", "gpt-stream")));
         }
     }
 }

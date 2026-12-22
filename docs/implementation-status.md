@@ -4653,3 +4653,25 @@ pwsh -File build/test-install.ps1
 
 - 构建 0 警告 0 错误；`Mosaic.Sync.Core.Tests` 101/101、`Mosaic.Tasks.Core.Tests` 41/41、`Mosaic.Architecture.Tests` 5/5、`Mosaic.Storage.Sqlite.Tests` 44/44；跨端附件真实服务端 e2e PASS（含上传 409 场景）。
 - 回滚：卸载 0.19.23 重装 0.19.22；数据库无破坏性迁移。
+
+## AI 聊天：未连接提示（API/MCP）、流式回复、AI 工具改任务与小窗（2026-12-21，未发布）
+
+**根因位置**
+- `src/Modules/Ai/Mosaic.Ai.Core/AiChatModule.cs`（`SendAsync`）：只支持一次性 `stream:false` 回复，且没有任何任务工具，用户看不到 AI 生成过程，也无法让 AI 直接改任务。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiChatViewModel.cs`（`SendAsync`/`ShowConfigurationHint`）：未配置时只显示一行提示，没有 MCP 连接入口；聊天占满整页。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml`：气泡不可变，无法流式更新，也没有活动行与小窗尺寸约束。
+
+**改动位置**
+- `src/Modules/Ai/Mosaic.Ai.Contracts/AiChatContracts.cs`：`IAiChatApi` 新增默认实现的 `SendStreamingAsync(messages, onDelta, onActivity, ct)`（不关心流式的测试替身自动退回 `SendAsync`）。
+- `src/Modules/Ai/Mosaic.Ai.Core/AiChatStreaming.cs`（新，partial `AiChatModule`）：SSE 流式请求（`stream:true`，解析 `data:` 增量）；带任务工具（`list_tasks`/`create_task`/`update_task`/`delete_task`）的函数调用循环，每执行一个工具通过 `onActivity` 报告「已创建/已更新/已完成/已删除任务：标题」，任务改动经 `ITasksApi` 走现有 `ITaskChangeSource`，任务列表实时刷新；服务端忽略 stream 时退回普通 JSON 解析。
+- `src/Modules/Ai/Mosaic.Ai.Core/AiChatModule.cs`：`AiChatDependencies` 增加可选 `ITasksApi? Tasks`，类改为 `partial`。
+- `src/Mosaic.Desktop/BuiltInModuleCatalog.cs`：AI 核心装配传入 `Tasks: context.Tasks?.Api`。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiChatViewModel.cs`：`AiChatBubble` 改为可观察（`Text`/`Activity`/`Meta` 可更新）；`SendAsync` 走 `SendStreamingAsync`，在 UI 线程增量追加文本与活动行；新增 `McpEndpoint`/`McpClientConfig`/`CopyMcpCommand` 与构造参数 `IMcpServerInfo? mcp, Action<string>? copy`；未连接时提示可用 API 或 MCP 连接并复制 MCP 配置。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiViewFactories.cs`：聊天页传入 `dependencies.Mcp` 与剪贴板复制。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml`：气泡增加活动行；未连接横幅增加 MCP 端点与「复制 MCP 配置」按钮；聊天区约束为 `MaxWidth=480/MaxHeight=640` 的小窗尺寸。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Localization/{zh,en}.xaml`：新增 `Ai.Chat.CopyMcp`、`Ai.Chat.McpCopied`。
+- 测试：`tests/Mosaic.Ai.Core.Tests/AiChatModuleTests.cs` 新增 `SendStreaming_emits_sse_deltas_and_returns_full_reply`；`tests/Mosaic.Wpf.Tests/AiViewModelTests.cs` 新增 `Chat_streams_reply_into_bubble_and_exposes_mcp_prompt` 与 `StreamingChat` 替身。
+
+**验证**：`dotnet build Mosaic.sln -c Release --no-restore` 0 警告 0 错误；`Mosaic.Ai.Core.Tests` 19/19；`Mosaic.Wpf.Tests` 325/325。
+
+**回滚**：删除 `AiChatStreaming.cs`，还原上述文件即可；`SendStreamingAsync` 有默认实现，不影响旧调用方。

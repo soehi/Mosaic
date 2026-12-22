@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using Mosaic.Ai.Contracts;
@@ -227,5 +227,32 @@ public sealed class AiChatModuleTests
         Assert.Equal(AiDefaults.SystemPrompt, result.Value.SystemPrompt);
         Assert.Equal(string.Empty, result.Value.ApiKey);
         Assert.True(result.Value.IsConfigured);
+    }
+    [Fact]
+    public async Task SendStreaming_emits_sse_deltas_and_returns_full_reply()
+    {
+        const string sse = """
+            data: {"model":"gpt-stream","choices":[{"delta":{"content":"你好"}}]}
+
+            data: {"choices":[{"delta":{"content":"，世界"}}]}
+
+            data: [DONE]
+
+            """;
+        var handler = new StubHandler((_, _, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sse, System.Text.Encoding.UTF8, "text/event-stream")
+        }));
+        var module = Module(handler, Settings());
+        var deltas = new List<string>();
+
+        var result = await module.SendStreamingAsync([new(AiChatRole.User, "你好")], deltas.Add);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(new[] { "你好", "，世界" }, deltas);
+        Assert.Equal("你好，世界", result.Value.Content);
+        Assert.Equal("gpt-stream", result.Value.Model);
+        using var body = JsonDocument.Parse(handler.Body!);
+        Assert.True(body.RootElement.GetProperty("stream").GetBoolean());
     }
 }

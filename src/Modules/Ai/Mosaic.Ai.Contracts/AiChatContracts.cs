@@ -1,4 +1,4 @@
-using Mosaic.Contracts;
+﻿using Mosaic.Contracts;
 
 namespace Mosaic.Ai.Contracts;
 
@@ -32,6 +32,17 @@ public interface IAiChatApi
     Task<OperationResult<AiChatConfiguration>> GetConfigurationAsync(CancellationToken cancellationToken = default);
     Task<OperationResult<AiChatReply>> SendAsync(IReadOnlyList<AiChatMessage> messages, CancellationToken cancellationToken = default);
     Task<OperationResult<AiChatReply>> TestAsync(CancellationToken cancellationToken = default);
+    /// <summary>
+    /// 流式发送对话：每收到一段回复文本调用 <paramref name="onDelta"/>，AI 通过工具修改任务时调用
+    /// <paramref name="onActivity"/> 报告动作摘要。默认实现退回 <see cref="SendAsync"/> 并一次性回调全文，
+    /// 供不关心流式的测试替身复用。
+    /// </summary>
+    async Task<OperationResult<AiChatReply>> SendStreamingAsync(IReadOnlyList<AiChatMessage> messages, Action<string> onDelta, Action<string>? onActivity = null, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync(messages, cancellationToken).ConfigureAwait(false);
+        if (result.IsSuccess) onDelta(result.Value.Content);
+        return result;
+    }
 }
 
 /// <summary>宿主设置里与 AI 和 MCP 相关的定义 ID，UI 与核心共用同一份字面量。</summary>

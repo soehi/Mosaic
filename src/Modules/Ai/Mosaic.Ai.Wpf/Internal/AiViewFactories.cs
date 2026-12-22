@@ -1,12 +1,14 @@
-using Mosaic.Presentation.Contracts;
+﻿using Mosaic.Presentation.Contracts;
 
 namespace Mosaic.Ai.Wpf.Internal;
 
 internal sealed class AiChatViewFactory(AiUiDependencies dependencies) : IViewFactory
 {
+    private static void DefaultCopy(string text) => System.Windows.Clipboard.SetText(text);
+
     public ViewPage Create()
     {
-        var model = new AiChatViewModel(dependencies.Chat, dependencies.Diagnostics);
+        var model = new AiChatViewModel(dependencies.Chat, dependencies.Diagnostics, dependencies.Mcp, DefaultCopy);
         var view = new Views.AiChatView { DataContext = model };
         return new ViewPage(view, model);
     }

@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -8,12 +8,17 @@ using Mosaic.Presentation.Contracts;
 
 namespace Mosaic.Ai.Wpf.Internal;
 
-internal sealed class AiChatBubble(bool isUser, string text, string label, string meta)
+internal sealed class AiChatBubble(bool isUser, string text, string label, string meta) : ObservableObject
 {
+    private string _text = text;
+    private string _activity = string.Empty;
+    private string _meta = meta;
     public bool IsUser { get; } = isUser;
-    public string Text { get; } = text;
+    public string Text { get => _text; set => SetProperty(ref _text, value ?? string.Empty); }
+    public string Activity { get => _activity; set { if (SetProperty(ref _activity, value ?? string.Empty)) OnPropertyChanged(nameof(HasActivity)); } }
+    public bool HasActivity => Activity.Length > 0;
     public string Label { get; } = label;
-    public string Meta { get; } = meta;
+    public string Meta { get => _meta; set { if (SetProperty(ref _meta, value ?? string.Empty)) OnPropertyChanged(nameof(HasMeta)); } }
     public bool HasMeta => Meta.Length > 0;
     public static AiChatBubble FromUser(string text) => new(true, text, AiLocalization.Localize("Ai.Chat.Role.User", "我"), string.Empty);
     public static AiChatBubble FromAssistant(string text, string model) => new(false, text, AiLocalization.Localize("Ai.Chat.Role.Assistant", "AI"), model ?? string.Empty);
@@ -34,17 +39,36 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
     private string _statusMessage = string.Empty;
     private bool _disposed;
 
-    public AiChatViewModel(IAiChatApi chat, IDiagnosticSink diagnostics)
+    private readonly IMcpServerInfo? _mcp;
+    private readonly Action<string>? _copy;
+
+    public AiChatViewModel(IAiChatApi chat, IDiagnosticSink diagnostics, IMcpServerInfo? mcp = null, Action<string>? copy = null)
     {
         _chat = chat;
         _diagnostics = diagnostics;
+        _mcp = mcp;
+        _copy = copy;
         SendCommand = new AsyncRelayCommand(SendAsync, CanSend);
         ClearCommand = new RelayCommand(Clear, () => Messages.Count > 0 && !IsBusy);
+        CopyMcpCommand = new RelayCommand(CopyMcp, () => McpEndpoint.Length > 0);
     }
 
     public ObservableCollection<AiChatBubble> Messages { get; } = [];
     public IAsyncRelayCommand SendCommand { get; }
     public IRelayCommand ClearCommand { get; }
+    public IRelayCommand CopyMcpCommand { get; }
+
+    public string McpEndpoint => _mcp?.Current.Endpoint ?? string.Empty;
+    public bool HasMcpEndpoint => McpEndpoint.Length > 0;
+    public string McpClientConfig =>
+        "{\n  \"mcpServers\": {\n    \"mosaic\": {\n      \"type\": \"http\",\n      \"url\": \"" + McpEndpoint + "\"\n    }\n  }\n}";
+
+    private void CopyMcp()
+    {
+        if (McpEndpoint.Length == 0) return;
+        _copy?.Invoke(McpClientConfig);
+        StatusMessage = AiLocalization.Localize("Ai.Chat.McpCopied", "已复制 MCP 配置，可粘贴到支持 MCP 的 AI 客户端。");
+    }
 
     public string Input
     {
@@ -131,19 +155,33 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
         foreach (var bubble in Messages) history.Add(new AiChatMessage(bubble.IsUser ? AiChatRole.User : AiChatRole.Assistant, bubble.Text));
         history.Add(new AiChatMessage(AiChatRole.User, text));
         Messages.Add(AiChatBubble.FromUser(text));
+        var assistant = AiChatBubble.FromAssistant(string.Empty, string.Empty);
+        Messages.Add(assistant);
         Input = string.Empty;
         OnPropertyChanged(nameof(ShowWelcome));
         IsBusy = true;
+        var sync = SynchronizationContext.Current;
+        void Post(Action action)
+        {
+            if (sync is null) { action(); return; }
+            if (sync == SynchronizationContext.Current) action();
+            else sync.Post(_ => action(), null);
+        }
         try
         {
-            var result = await _chat.SendAsync(history, _lifetime.Token).ConfigureAwait(true);
+            var result = await _chat.SendStreamingAsync(history,
+                delta => Post(() => assistant.Text += delta),
+                activity => Post(() => assistant.Activity = assistant.Activity.Length == 0 ? activity : assistant.Activity + "\n" + activity),
+                _lifetime.Token).ConfigureAwait(true);
             if (!result.IsSuccess)
             {
+                if (assistant.Text.Length == 0 && assistant.Activity.Length == 0) Messages.Remove(assistant);
                 ErrorMessage = result.Error!.Message;
                 if (Input.Length == 0) Input = text;
                 return;
             }
-            Messages.Add(AiChatBubble.FromAssistant(result.Value.Content, result.Value.Model));
+            if (assistant.Text.Length == 0) assistant.Text = result.Value.Content;
+            assistant.Meta = result.Value.Model;
             StatusMessage = string.Format(CultureInfo.InvariantCulture,
                 AiLocalization.Localize("Ai.Chat.ReplyFrom", "回复来自 {0}"), result.Value.Model);
         }

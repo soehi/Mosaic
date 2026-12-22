@@ -1,4 +1,4 @@
-using Mosaic.Ai.Contracts;
+﻿using Mosaic.Ai.Contracts;
 using Mosaic.Ai.Core;
 using Mosaic.Ai.Wpf;
 using Mosaic.Auth.Contracts;
@@ -271,7 +271,8 @@ internal static class BuiltInModuleCatalog
         {
             context.Ai = new(new(
                 context.Settings?.Api ?? throw new InvalidOperationException("Settings API was not assembled before AI chat core."),
-                context.Diagnostics));
+                context.Diagnostics,
+                Tasks: context.Tasks?.Api));
             return context.Ai;
         }),
         [AiUiModule.Definition.Id] = new(AiUiModule.Definition, context =>

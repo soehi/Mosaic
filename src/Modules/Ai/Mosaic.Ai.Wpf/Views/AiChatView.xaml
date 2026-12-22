@@ -1,4 +1,4 @@
-<UserControl x:Class="Mosaic.Ai.Wpf.Views.AiChatView"
+﻿<UserControl x:Class="Mosaic.Ai.Wpf.Views.AiChatView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:theme="clr-namespace:Mosaic.Presentation.Wpf;assembly=Mosaic.Presentation.Wpf"
@@ -32,6 +32,9 @@
                                    Visibility="{Binding HasMeta, Converter={StaticResource BoolVisibility}}"/>
                     </StackPanel>
                     <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Activity}" Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap"
+                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"
+                               Visibility="{Binding HasActivity, Converter={StaticResource BoolVisibility}}"/>
                 </StackPanel>
             </Border>
             <DataTemplate.Triggers>
@@ -43,7 +46,7 @@
             </DataTemplate.Triggers>
         </DataTemplate>
     </UserControl.Resources>
-    <Grid>
+    <Grid MaxWidth="480" MaxHeight="640" HorizontalAlignment="Left" VerticalAlignment="Top">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -73,7 +76,18 @@
         <StackPanel Grid.Row="2">
             <Border Style="{StaticResource Banner}" Visibility="{Binding ShowConfigurationHint, Converter={StaticResource BoolVisibility}}"
                     AutomationProperties.AutomationId="AiChatNotConfigured">
-                <TextBlock Text="{DynamicResource Ai.Chat.NotConfiguredHint}" TextWrapping="Wrap"/>
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Ai.Chat.NotConfiguredHint}" TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0"
+                                Visibility="{Binding HasMcpEndpoint, Converter={StaticResource BoolVisibility}}">
+                        <TextBlock Text="{Binding McpEndpoint}" VerticalAlignment="Center" FontSize="12"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                                   AutomationProperties.AutomationId="AiChatMcpEndpoint"/>
+                        <Button Content="{DynamicResource Ai.Chat.CopyMcp}" Command="{Binding CopyMcpCommand}" Margin="10,0,0,0"
+                                Padding="10,3" Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                AutomationProperties.AutomationId="AiChatCopyMcp"/>
+                    </StackPanel>
+                </StackPanel>
             </Border>
             <Border Style="{StaticResource Banner}" Background="{DynamicResource {x:Static theme:MosaicTheme.DangerSoftBrushKey}}"
                     BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.DangerBorderBrushKey}}"
