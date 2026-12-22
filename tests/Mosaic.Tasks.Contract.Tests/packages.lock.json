@@ -203,57 +203,57 @@
       "mosaic.settings.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )",
-          "Mosaic.Storage.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )",
+          "Mosaic.Storage.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.storage.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.storage.sqlite": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Data.Sqlite": "[10.0.9, )",
-          "Mosaic.Contracts": "[0.19.41, )",
-          "Mosaic.Settings.Contracts": "[0.19.41, )",
-          "Mosaic.Storage.Contracts": "[0.19.41, )",
+          "Mosaic.Contracts": "[0.19.42, )",
+          "Mosaic.Settings.Contracts": "[0.19.42, )",
+          "Mosaic.Storage.Contracts": "[0.19.42, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )"
         }
       },
       "mosaic.tasks.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.tasks.core": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )",
-          "Mosaic.Settings.Contracts": "[0.19.41, )",
-          "Mosaic.Tasks.Contracts": "[0.19.41, )",
-          "Mosaic.Tasks.Persistence.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )",
+          "Mosaic.Settings.Contracts": "[0.19.42, )",
+          "Mosaic.Tasks.Contracts": "[0.19.42, )",
+          "Mosaic.Tasks.Persistence.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.tasks.persistence.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )",
-          "Mosaic.Settings.Contracts": "[0.19.41, )",
-          "Mosaic.Tasks.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )",
+          "Mosaic.Settings.Contracts": "[0.19.42, )",
+          "Mosaic.Tasks.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.tasks.sqlite": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )",
-          "Mosaic.Settings.Contracts": "[0.19.41, )",
-          "Mosaic.Storage.Contracts": "[0.19.41, )",
-          "Mosaic.Tasks.Contracts": "[0.19.41, )",
-          "Mosaic.Tasks.Persistence.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )",
+          "Mosaic.Settings.Contracts": "[0.19.42, )",
+          "Mosaic.Storage.Contracts": "[0.19.42, )",
+          "Mosaic.Tasks.Contracts": "[0.19.42, )",
+          "Mosaic.Tasks.Persistence.Contracts": "[0.19.42, )"
         }
       },
       "Microsoft.Data.Sqlite": {

@@ -14,14 +14,14 @@
       "mosaic.floatingwindows.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.presentation.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )",
-          "Mosaic.FloatingWindows.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )",
+          "Mosaic.FloatingWindows.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.presentation.wpf": {
@@ -30,14 +30,14 @@
       "mosaic.settings.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )",
-          "Mosaic.Storage.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )",
+          "Mosaic.Storage.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.storage.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )"
         }
       }
     }

@@ -169,28 +169,28 @@
       "mosaic.releasesummary": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )",
-          "Mosaic.Settings.Contracts": "[0.19.41, )",
-          "Mosaic.Tasks.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )",
+          "Mosaic.Settings.Contracts": "[0.19.42, )",
+          "Mosaic.Tasks.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.settings.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )",
-          "Mosaic.Storage.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )",
+          "Mosaic.Storage.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.storage.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )"
         }
       },
       "mosaic.tasks.contracts": {
         "type": "Project",
         "dependencies": {
-          "Mosaic.Contracts": "[0.19.41, )"
+          "Mosaic.Contracts": "[0.19.42, )"
         }
       }
     }

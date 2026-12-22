@@ -2,7 +2,7 @@
 
 本地优先的 Windows 桌面任务工作台：任务、速览、浮窗、账户与备份、设置、维护集中在同一个模块化应用里。数据默认保存在本机 SQLite，账户与同步可选。
 
-仓库版本 **0.19.41**：任务页新增「导入」：可选择 Word（.docx）或 Markdown（.md/.markdown）文件导入任务，任务名取文件名或文档标题；导入前可选「拆分为多条任务」或「合并为单个任务」；桌面端内置本地 MCP 服务（默认开启，仅监听 127.0.0.1:39217 的 /mcp，可在设置「高级」改端口或关闭）：AI 客户端可用 list_tasks、read_document、import_document、import_tasks 工具分析文件并导入任务，同样支持拆分多条或合并单条 等 11 项变更。应用内「更新简要」会列出这些变化。
+仓库版本 **0.19.42**：新增「AI 聊天」页面：使用设置里的 AI API（OpenAI 兼容 chat/completions）对话，支持发送、清空、失败回填输入与未配置提示；设置新增「AI 与 MCP」分区：可填写 AI API 地址、API Key、模型与系统提示词并测试连接；同时显示本地 MCP 服务状态、端点 http://127.0.0.1:<端口>/mcp、mcpServers 配置片段（可复制）与工具清单 等 6 项变更。应用内「更新简要」会列出这些变化。
 
 Windows 安装包自带 .NET 10 运行时，无需安装 SDK。[下载最新正式版](https://github.com/soehi/Mosaic/releases/latest)
 
@@ -202,6 +202,7 @@ build/package.ps1
 
 **版本**
 
+- [0.19.42 发布说明](docs/releases/v0.19.42.md)
 - [0.19.41 发布说明](docs/releases/v0.19.41.md)
 - [0.19.40 发布说明](docs/releases/v0.19.40.md)
 - [0.19.39 发布说明](docs/releases/v0.19.39.md)
