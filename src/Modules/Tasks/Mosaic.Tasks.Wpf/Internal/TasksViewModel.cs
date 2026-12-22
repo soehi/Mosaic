@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.IO;
 using System.Collections.Specialized;
 using System.Globalization;
@@ -466,9 +466,10 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         return true;
     }
 
-    private async Task ArchiveSelectionAsync()
+    private async Task ArchiveSelectionAsync() => await ArchiveTargetsAsync(SelectedTasks.ToArray());
+
+    private async Task ArchiveTargetsAsync(TaskListItemViewModel[] targets)
     {
-        var targets = SelectedTasks.ToArray();
         if (targets.Length == 0) return;
         var restoring = FilterIndex == 3;
         EnterBusy(TasksFeedbackKind.Updating);
@@ -519,9 +520,10 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         finally { ExitBusy(); }
     }
 
-    private async Task DeleteSelectionAsync()
+    private async Task DeleteSelectionAsync() => await DeleteTargetsAsync(SelectedTasks.ToArray());
+
+    private async Task DeleteTargetsAsync(TaskListItemViewModel[] targets)
     {
-        var targets = SelectedTasks.ToArray();
         if (targets.Length == 0) return;
         if ((_confirmDelete || FilterIndex == 3) && !await _dialogs.ConfirmDeleteAsync(
                 TaskLocalization.Format("Tasks.Selection.Delete.Confirm", "{0} 项任务", targets.Length))) return;
@@ -568,6 +570,45 @@ internal sealed class TasksViewModel : ObservableObject, IPageController
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception ex) { SetError(TasksFeedbackKind.DeleteFailed, null, Report(ex)); }
         finally { ExitBusy(); }
+    }
+
+    /// <summary>右键菜单定位任务：已多选时保留多选，否则切到该任务为单选（不打开编辑器）。</summary>
+    public void SelectForContextMenu(TaskListItemViewModel item)
+    {
+        if (HasMultiSelection)
+        {
+            if (SelectedTasks.Any(selected => ReferenceEquals(selected, item))) return;
+            ClearMultiSelection();
+        }
+        SetSelectedItem(item);
+    }
+
+    public bool HasArchivedFilter => FilterIndex == 3;
+
+    public async Task EditFromContextAsync(TaskListItemViewModel? item)
+    {
+        if (IsBusy || item is null) return;
+        await SelectFromCommandAsync(item.Item);
+    }
+
+    public async Task ToggleFromContextAsync(TaskListItemViewModel? item)
+    {
+        if (IsBusy || item is null) return;
+        await ToggleCompletedFromListAsync(item);
+    }
+
+    public async Task ArchiveFromContextAsync(TaskListItemViewModel? item)
+    {
+        if (IsBusy) return;
+        if (HasMultiSelection) { await ArchiveSelectionAsync(); return; }
+        if (item is not null) await ArchiveTargetsAsync([item]);
+    }
+
+    public async Task DeleteFromContextAsync(TaskListItemViewModel? item)
+    {
+        if (IsBusy) return;
+        if (HasMultiSelection) { await DeleteSelectionAsync(); return; }
+        if (item is not null) await DeleteTargetsAsync([item]);
     }
 
     private async Task<bool> SelectAsync(TaskItemDto task)

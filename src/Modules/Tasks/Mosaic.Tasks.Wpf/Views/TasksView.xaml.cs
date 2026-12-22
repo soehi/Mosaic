@@ -1,4 +1,4 @@
-using System.Collections.Specialized;
+﻿using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
@@ -146,6 +146,77 @@ public partial class TasksView : UserControl
     }
 
     private void OnImportCancelClick(object sender, RoutedEventArgs e) => _model?.CancelImport();
+
+    private void OnTaskListPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_model is null) return;
+        if (FindItem(e.OriginalSource as DependencyObject) is not { } container
+            || container.DataContext is not TaskListItemViewModel item) return;
+        _model.SelectForContextMenu(item);
+    }
+
+    private void OnTaskListContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (_model is null || (!_model.HasMultiSelection && _model.SelectedItem is null))
+            e.Handled = true;
+    }
+
+    private void OnTaskContextMenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (_model is null || sender is not ContextMenu menu) return;
+        var multi = _model.HasMultiSelection;
+        var single = _model.SelectedItem;
+        foreach (var entry in menu.Items)
+        {
+            if (entry is not MenuItem menuItem || menuItem.Tag is not string tag) continue;
+            switch (tag)
+            {
+                case "Edit":
+                    menuItem.Visibility = multi || single is null ? Visibility.Collapsed : Visibility.Visible;
+                    menuItem.Header = TaskLocalization.Localize("Tasks.Context.Edit", "编辑");
+                    break;
+                case "Toggle":
+                    menuItem.Visibility = multi || single is null ? Visibility.Collapsed : Visibility.Visible;
+                    menuItem.Header = single?.IsCompleted == true
+                        ? TaskLocalization.Localize("Tasks.Context.Uncomplete", "取消完成")
+                        : TaskLocalization.Localize("Tasks.Context.Complete", "完成");
+                    break;
+                case "Archive":
+                    menuItem.Header = multi
+                        ? _model.SelectionArchiveLabel
+                        : TaskLocalization.Localize(_model.HasArchivedFilter ? "Tasks.Context.Restore" : "Tasks.Context.Archive",
+                            _model.HasArchivedFilter ? "恢复" : "归档");
+                    menuItem.IsEnabled = multi || single is not null;
+                    break;
+                case "Delete":
+                    menuItem.Header = multi
+                        ? _model.SelectionDeleteLabel
+                        : TaskLocalization.Localize("Tasks.Context.Delete", "删除");
+                    menuItem.IsEnabled = multi || single is not null;
+                    break;
+            }
+        }
+    }
+
+    private async void OnContextEditClick(object sender, RoutedEventArgs e)
+    {
+        if (_model is not null) await _model.EditFromContextAsync(_model.SelectedItem);
+    }
+
+    private async void OnContextToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (_model is not null) await _model.ToggleFromContextAsync(_model.SelectedItem);
+    }
+
+    private async void OnContextArchiveClick(object sender, RoutedEventArgs e)
+    {
+        if (_model is not null) await _model.ArchiveFromContextAsync(_model.SelectedItem);
+    }
+
+    private async void OnContextDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (_model is not null) await _model.DeleteFromContextAsync(_model.SelectedItem);
+    }
 
     private void OnTaskListPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {

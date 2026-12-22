@@ -239,6 +239,8 @@
                              SelectionMode="Extended"
                              SelectionChanged="OnTaskListSelectionChanged"
                              PreviewMouseLeftButtonDown="OnTaskListPreviewMouseLeftButtonDown"
+                             PreviewMouseRightButtonDown="OnTaskListPreviewMouseRightButtonDown"
+                             ContextMenuOpening="OnTaskListContextMenuOpening"
                              IsEnabled="{Binding CanEdit}"
                              Background="Transparent"
                              BorderThickness="0"
@@ -247,6 +249,15 @@
                              ScrollViewer.VerticalScrollBarVisibility="Auto"
                              AutomationProperties.AutomationId="TaskList"
                              AutomationProperties.Name="{Binding ListTitle}">
+                        <ListBox.ContextMenu>
+                            <ContextMenu Opened="OnTaskContextMenuOpened">
+                                <MenuItem Tag="Edit" Header="{DynamicResource Tasks.Context.Edit}" Click="OnContextEditClick"/>
+                                <MenuItem Tag="Toggle" Header="{DynamicResource Tasks.Context.Complete}" Click="OnContextToggleClick"/>
+                                <Separator/>
+                                <MenuItem Tag="Archive" Header="{DynamicResource Tasks.Context.Archive}" Click="OnContextArchiveClick"/>
+                                <MenuItem Tag="Delete" Header="{DynamicResource Tasks.Context.Delete}" Click="OnContextDeleteClick"/>
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
                         <ListBox.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <VirtualizingStackPanel/>

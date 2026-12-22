@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -2502,12 +2502,27 @@ public sealed class PresentationTests
             // Extended：点击全量拦截下与 Single 行为一致，但容器 IsSelected 可多行并存，
             // Single 模式会让多选叠加高亮互清（0.17.11 回归）。
             Assert.Equal(SelectionMode.Extended, listBox.SelectionMode);
+            var contextMenu = Assert.IsType<ContextMenu>(listBox.ContextMenu);
+            Assert.Equal(4, contextMenu.Items.OfType<MenuItem>().Count());
+            Assert.Equal(["Edit", "Toggle", "Archive", "Delete"],
+                contextMenu.Items.OfType<MenuItem>().Select(item => item.Tag as string));
             var items = Items(model).ToArray();
             Assert.Equal(2, items.Length);
             var multiPane = Assert.IsType<Border>(view.FindName("MultiSelectPane"));
             var multiList = Assert.IsType<Grid>(view.FindName("TaskListPane"));
             Assert.False(Get<bool>(model, "IsEditorOpen"));
             Assert.Equal(Visibility.Collapsed, multiPane.Visibility);
+
+            // 右键菜单定位：右键只切到该任务为单选，不打开编辑器。
+            var selectForContext = model.GetType().GetMethod("SelectForContextMenu")!;
+            selectForContext.Invoke(model, [items[0]]);
+            Assert.Same(items[0], Get<object>(model, "SelectedItem"));
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
+            selectForContext.Invoke(model, [items[1]]);
+            Assert.Same(items[1], Get<object>(model, "SelectedItem"));
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
+            model.GetType().GetProperty("SelectedItem")!.SetValue(model, null);
+            Assert.False(Get<bool>(model, "IsEditorOpen"));
 
             var toggle = model.GetType().GetMethod("ToggleSelection")!;
             // Ctrl 加选第一项：进入多选，任务编辑器不再常驻，多选面板在右侧显示。

@@ -4675,3 +4675,17 @@ pwsh -File build/test-install.ps1
 **验证**：`dotnet build Mosaic.sln -c Release --no-restore` 0 警告 0 错误；`Mosaic.Ai.Core.Tests` 19/19；`Mosaic.Wpf.Tests` 325/325。
 
 **回滚**：删除 `AiChatStreaming.cs`，还原上述文件即可；`SendStreamingAsync` 有默认实现，不影响旧调用方。
+
+## 任务列表右键菜单（2026-12-21，未发布）
+
+**根因位置**
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml`（`TaskListBox`）：任务列表没有任何 `ContextMenu`，右键点击无功能框；`TasksViewModel` 只有多选批量命令，没有针对右键定位项的编辑/完成/归档/删除入口。
+
+**改动位置**
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml`：`TaskListBox` 挂载 `ContextMenu`（编辑、完成/取消完成、归档/恢复、删除）及 `PreviewMouseRightButtonDown`/`ContextMenuOpening`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Views/TasksView.xaml.cs`：右键定位任务（已多选时保留多选，否则切单选不打开编辑器）；`OnTaskContextMenuOpened` 按单选/多选与归档筛选动态设置菜单标题与可见性；四个 `Click` 处理器调用视图模型。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Internal/TasksViewModel.cs`：`ArchiveSelectionAsync`/`DeleteSelectionAsync` 抽出 `ArchiveTargetsAsync`/`DeleteTargetsAsync` 供单项与多选复用；新增 `SelectForContextMenu`、`HasArchivedFilter`、`EditFromContextAsync`、`ToggleFromContextAsync`、`ArchiveFromContextAsync`、`DeleteFromContextAsync`。
+- `src/Modules/Tasks/Mosaic.Tasks.Wpf/Localization/{zh,en}.xaml`：新增 `Tasks.Context.Edit/Complete/Uncomplete/Restore/Archive/Delete`。
+- 测试：`tests/Mosaic.Wpf.Tests/PresentationTests.cs` 增加菜单项（Edit/Toggle/Archive/Delete）与右键单选定位断言。
+
+**验证**：Release 构建 0 错误；`Mosaic.Wpf.Tests` 325/325；`Mosaic.Architecture.Tests` 6/6。
