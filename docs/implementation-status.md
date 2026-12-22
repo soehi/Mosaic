@@ -4702,3 +4702,24 @@ pwsh -File build/test-install.ps1
 - `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml`：去掉上一版 `MaxWidth=480/MaxHeight=640` 的伪小窗限制，改为在侧栏内自适应铺满。
 
 **验证**：Release 构建 0 错误；`Mosaic.Wpf.Tests` 325/325；`Mosaic.Architecture.Tests` 6/6。
+
+## AI 聊天侧栏整合「连接与设置」（2026-12-22，未发布）
+
+**根因位置**
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiChatViewModel.cs`（`InitializeAsync`/`SendAsync`）：未配置时只有一句提示文字，API 与 MCP 配置必须离开聊天去「设置 → AI 与 MCP」填写，聊天与设置是两套入口。
+- `src/Mosaic.Desktop/HostSettingsCatalog.cs`（`AiText` 定义）与 `Mosaic.Ai.Core/AiChatModule.cs`（`GetConfigurationAsync`）：`ai.api.baseUrl` / `ai.api.model` 的默认值是 OpenAI 地址与模型名，`AiChatConfiguration.IsConfigured` 仅判断非空，新安装未填写任何内容也被判定为「已连接」。
+
+**改动位置**
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml`：侧栏顶部为连接状态条（状态点、已连接/未连接、模型与地址、设置与返回按钮）；未连接时显示「先连接 AI，再开始聊天」卡片，提供「连接 AI API」「配置 MCP」两个入口；对话区卡片化，用户气泡右对齐，AI 动作行高亮；输入区为多行输入 + 发送/停止切换 + 清空。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml.cs`：订阅气泡属性变化，流式输出时跟随滚动（用户上翻时停止跟随）。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiChatViewModel.cs`：新增 `Settings`、`IsSettingsOpen`、`ShowConversation`、`ConnectionLabel`、`ConnectionDetail`、`OpenSettingsCommand`、`OpenApiCommand`、`OpenMcpCommand`、`CloseSettingsCommand`、`StopCommand`；保存设置后自动刷新连接状态并回到对话；`Stop` 取消当前生成并保留已收到内容；`ConfigurationSummary` 改为只显示模型名。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiSettingsViewModel.cs`：新增内嵌模式 `IsCompact`（隐藏页头、显示 API/MCP 切换标签、缩小卡片间距）、`ShowApiSection`/`ShowMcpSection`、`PrepareForEmbedded`、`EmbeddedView`、`ConfigurationSaved` 事件。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiSettingsView.xaml`：紧凑模式样式与 API/MCP 分段切换控件（`AiSettingsApiTab`/`AiSettingsMcpTab`）。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiViewFactories.cs`：聊天页创建共享的设置视图模型与内嵌视图。
+- `src/Modules/Ai/Mosaic.Ai.Core/AiChatModule.cs`、`src/Mosaic.Desktop/HostSettingsCatalog.cs`：API 地址与模型不再有默认值，未保存前保持「未连接」。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Localization/{zh,en}.xaml`：新增与更新连接状态、连接入口、停止生成等文案。
+- 测试：`tests/Mosaic.Wpf.Tests/AiViewModelTests.cs` 新增保存后自动连接、MCP 分区切换、停止生成三项；`tests/Mosaic.Ai.Core.Tests/AiChatModuleTests.cs` 改为断言缺省值时未连接；`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs` 的 AI 冒烟测试覆盖「未连接 → 连接 AI API → 保存 → 自动回到聊天 → 打开设置切到 MCP → 返回」。
+
+**验证**：Release 构建 0 警告 0 错误；`Mosaic.Ai.Core.Tests` 19/19、`Mosaic.Wpf.Tests` 328/328、`Mosaic.Architecture.Tests` 6/6，其余套件全部通过；发布版 AI 聊天冒烟测试通过。
+
+**对已有安装的影响**：无需数据迁移。已经填写并保存过 API 地址与模型的用户保持已连接；从未保存过的用户升级后会看到「未连接」提示。

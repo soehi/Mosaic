@@ -3,14 +3,14 @@
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <sys:String x:Key="Ai.Navigation.Chat">AI Chat</sys:String>
     <sys:String x:Key="Ai.Chat.Title">AI Chat</sys:String>
-    <sys:String x:Key="Ai.Chat.Welcome">Type a message below. Enter sends, Shift+Enter adds a new line. The chat uses the AI API configured in Settings → AI &amp; MCP.</sys:String>
+    <sys:String x:Key="Ai.Chat.Welcome">Describe what you need. I can read, create, update or delete tasks. Enter sends; Shift+Enter adds a line.</sys:String>
     <sys:String x:Key="Ai.Chat.Thinking">AI is thinking…</sys:String>
     <sys:String x:Key="Ai.Chat.Send">Send</sys:String>
     <sys:String x:Key="Ai.Chat.Clear">Clear chat</sys:String>
     <sys:String x:Key="Ai.Chat.Role.User">Me</sys:String>
     <sys:String x:Key="Ai.Chat.Role.Assistant">AI</sys:String>
-    <sys:String x:Key="Ai.Chat.NotConfigured">AI API is not configured yet. Fill in the API address and model in Settings → AI &amp; MCP.</sys:String>
-    <sys:String x:Key="Ai.Chat.NotConfiguredHint">No AI API configured yet. Open Settings → AI &amp; MCP, enter the API address, key and model, then come back to chat.</sys:String>
+    <sys:String x:Key="Ai.Chat.NotConfigured">AI API is not configured. Open Connection &amp; settings to enter an API address and model.</sys:String>
+    <sys:String x:Key="Ai.Chat.NotConfiguredHint">Chat needs an OpenAI-compatible AI API. To use an external AI client instead, connect it to Mosaic through MCP.</sys:String>
     <sys:String x:Key="Ai.Chat.LoadFailed">Could not read the AI configuration. Please try again.</sys:String>
     <sys:String x:Key="Ai.Chat.SendFailed">Sending failed. Please try again.</sys:String>
     <sys:String x:Key="Ai.Chat.ReplyFrom">Reply from {0}</sys:String>
@@ -52,4 +52,17 @@
     <sys:String x:Key="Ai.Mcp.Status.Stopped">Stopped (after restart)</sys:String>
     <sys:String x:Key="Ai.Chat.CopyMcp">Copy MCP config</sys:String>
     <sys:String x:Key="Ai.Chat.McpCopied">MCP config copied. Paste it into an MCP-capable AI client.</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectTitle">Connect AI to start chatting</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectApi">Connect AI API</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectMcp">Configure MCP</sys:String>
+    <sys:String x:Key="Ai.Chat.OpenSettings">Connection &amp; settings</sys:String>
+    <sys:String x:Key="Ai.Chat.Connected">Connected</sys:String>
+    <sys:String x:Key="Ai.Chat.Disconnected">Not connected</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectHint">Configure an AI API to start chatting</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectedTo">Connected: {0}</sys:String>
+    <sys:String x:Key="Ai.Chat.WelcomeTitle">What would you like to do?</sys:String>
+    <sys:String x:Key="Ai.Chat.InputHint">Enter to send · Shift+Enter for a new line</sys:String>
+    <sys:String x:Key="Ai.Chat.Stop">Stop</sys:String>
+    <sys:String x:Key="Ai.Chat.Stopped">Generation stopped. Content already received is kept.</sys:String>
+    <sys:String x:Key="Ai.Chat.BackToChat">Back to chat</sys:String>
 </ResourceDictionary>

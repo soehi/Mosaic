@@ -58,9 +58,9 @@ public sealed partial class AiChatModule(AiChatDependencies dependencies) : IMod
             if (!result.IsSuccess) return OperationResult<AiChatConfiguration>.Failure(result.Error!);
             var values = result.Value;
             return OperationResult<AiChatConfiguration>.Success(new AiChatConfiguration(
-                ReadStored(values, AiSettingIds.BaseUrl) ?? AiDefaults.BaseUrl,
+                ReadStored(values, AiSettingIds.BaseUrl) ?? string.Empty,
                 ReadStored(values, AiSettingIds.ApiKey) ?? string.Empty,
-                ReadStored(values, AiSettingIds.Model) ?? AiDefaults.Model,
+                ReadStored(values, AiSettingIds.Model) ?? string.Empty,
                 ReadStored(values, AiSettingIds.SystemPrompt) ?? AiDefaults.SystemPrompt));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -80,7 +80,7 @@ public sealed partial class AiChatModule(AiChatDependencies dependencies) : IMod
         var config = configuration.Value;
         if (!config.IsConfigured)
             return OperationResult<AiChatReply>.Failure(new(ErrorCodes.ValidationFailed,
-                "尚未配置 AI API，请先在 设置 → AI 与 MCP 填写 API 地址与模型。"));
+                "尚未配置 AI API，请先在聊天侧栏的「连接与设置」中填写 API 地址与模型。"));
 
         var outgoing = BuildMessages(config, messages);
         if (outgoing.Count == 0 || outgoing.All(item => item.Role != AiChatRole.User))

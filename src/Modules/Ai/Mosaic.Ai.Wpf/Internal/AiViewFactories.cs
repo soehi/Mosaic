@@ -8,7 +8,9 @@ internal sealed class AiChatViewFactory(AiUiDependencies dependencies) : IViewFa
 
     public ViewPage Create()
     {
-        var model = new AiChatViewModel(dependencies.Chat, dependencies.Diagnostics, dependencies.Mcp, DefaultCopy);
+        var settings = new AiSettingsViewModel(dependencies.Settings, dependencies.Chat, dependencies.Mcp, dependencies.Diagnostics, DefaultCopy);
+        settings.EmbeddedView = new Views.AiSettingsView { DataContext = settings };
+        var model = new AiChatViewModel(dependencies.Chat, dependencies.Diagnostics, dependencies.Mcp, DefaultCopy, settings);
         var view = new Views.AiChatView { DataContext = model };
         return new ViewPage(view, model);
     }

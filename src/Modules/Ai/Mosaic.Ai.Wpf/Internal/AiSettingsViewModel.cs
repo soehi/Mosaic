@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -34,6 +34,9 @@ internal sealed class AiSettingsViewModel : ObservableObject, IPageController
     private string _statusMessage = string.Empty;
     private string _errorMessage = string.Empty;
     private bool _isBusy;
+    private bool _isCompact;
+    private bool _showApiSection = true;
+    private bool _showMcpSection = true;
     private bool _disposed;
 
     public AiSettingsViewModel(
@@ -52,13 +55,50 @@ internal sealed class AiSettingsViewModel : ObservableObject, IPageController
         TestCommand = new AsyncRelayCommand(TestAsync, () => !IsBusy);
         CopyEndpointCommand = new RelayCommand(CopyEndpoint, () => McpEndpoint.Length > 0);
         CopyConfigCommand = new RelayCommand(CopyConfig);
+        ShowApiCommand = new RelayCommand(() => SelectSection(api: true));
+        ShowMcpCommand = new RelayCommand(() => SelectSection(api: false));
     }
 
     public ObservableCollection<McpToolRow> Tools { get; } = [];
+    /// <summary>宿主创建的视图，供聊天侧栏内嵌复用。</summary>
+    public System.Windows.FrameworkElement? EmbeddedView { get; set; }
     public IAsyncRelayCommand SaveCommand { get; }
     public IAsyncRelayCommand TestCommand { get; }
     public IRelayCommand CopyEndpointCommand { get; }
     public IRelayCommand CopyConfigCommand { get; }
+    public IRelayCommand ShowApiCommand { get; }
+    public IRelayCommand ShowMcpCommand { get; }
+
+    /// <summary>聊天侧栏内嵌时使用紧凑布局；设置页保持完整布局。</summary>
+    public bool IsCompact
+    {
+        get => _isCompact;
+        private set
+        {
+            if (!SetProperty(ref _isCompact, value)) return;
+            OnPropertyChanged(nameof(ShowHeader));
+            OnPropertyChanged(nameof(ShowSectionPicker));
+        }
+    }
+    public bool ShowHeader => !IsCompact;
+    public bool ShowSectionPicker => IsCompact;
+    public bool ShowApiSection { get => _showApiSection; private set => SetProperty(ref _showApiSection, value); }
+    public bool ShowMcpSection { get => _showMcpSection; private set => SetProperty(ref _showMcpSection, value); }
+
+    public void PrepareForEmbedded(bool showApi = true)
+    {
+        IsCompact = true;
+        SelectSection(showApi);
+    }
+
+    private void SelectSection(bool api)
+    {
+        ShowApiSection = api || !IsCompact;
+        ShowMcpSection = !api || !IsCompact;
+    }
+
+    /// <summary>保存成功后通知聊天侧栏重新读取连接配置。</summary>
+    public event EventHandler? ConfigurationSaved;
 
     public string BaseUrl { get => _baseUrl; set => SetProperty(ref _baseUrl, value ?? string.Empty); }
     public string ApiKey { get => _apiKey; set => SetProperty(ref _apiKey, value ?? string.Empty); }
@@ -105,7 +145,12 @@ internal sealed class AiSettingsViewModel : ObservableObject, IPageController
     public string McpClientConfig =>
         "{\n  \"mcpServers\": {\n    \"mosaic\": {\n      \"type\": \"http\",\n      \"url\": \"" + McpEndpoint + "\"\n    }\n  }\n}";
 
-    public async Task InitializeAsync() => await LoadAsync().ConfigureAwait(true);
+    public async Task InitializeAsync()
+    {
+        await LoadAsync().ConfigureAwait(true);
+        // 内嵌在聊天侧栏时每次打开都保持紧凑布局与所选分区。
+        if (IsCompact) SelectSection(ShowApiSection);
+    }
 
     private async Task LoadAsync()
     {
@@ -213,6 +258,7 @@ internal sealed class AiSettingsViewModel : ObservableObject, IPageController
             }
             StatusMessage = AiLocalization.Localize("Ai.Settings.Saved", "已保存。MCP 开关与端口的修改在重启 Mosaic 后生效。");
             RefreshMcp();
+            ConfigurationSaved?.Invoke(this, EventArgs.Empty);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception)

@@ -1,4 +1,4 @@
-using Mosaic.Ai.Contracts;
+﻿using Mosaic.Ai.Contracts;
 using Mosaic.Settings.Contracts;
 
 namespace Mosaic.Desktop;
@@ -49,11 +49,11 @@ internal static class HostSettingsCatalog
                 "Settings.Setting.LogRetention.Description"),
             Integer("diagnostics.singleInstanceRetryMilliseconds", "Settings.Setting.SingleInstanceRetry", 250, 50, 2000,
                 "Settings.Setting.SingleInstanceRetry.Description"),
-            AiText("ai.api.baseUrl", "Settings.Setting.AiApiBaseUrl", AiDefaults.BaseUrl, "AI API 地址",
+            AiText("ai.api.baseUrl", "Settings.Setting.AiApiBaseUrl", string.Empty, "AI API 地址",
                 "OpenAI 兼容接口的基础地址，例如 https://api.openai.com/v1", "Settings.Setting.AiApiBaseUrl.Description"),
             AiText("ai.api.key", "Settings.Setting.AiApiKey", string.Empty, "AI API Key",
                 "访问 AI API 的密钥；本地模型服务可留空", "Settings.Setting.AiApiKey.Description"),
-            AiText("ai.api.model", "Settings.Setting.AiApiModel", AiDefaults.Model, "AI 模型",
+            AiText("ai.api.model", "Settings.Setting.AiApiModel", string.Empty, "AI 模型",
                 "对话使用的模型名称，例如 gpt-4o-mini", "Settings.Setting.AiApiModel.Description"),
             AiText("ai.chat.systemPrompt", "Settings.Setting.AiSystemPrompt", AiDefaults.SystemPrompt, "AI 系统提示词",
                 "每次对话前发送给 AI 的系统提示词", "Settings.Setting.AiSystemPrompt.Description"),

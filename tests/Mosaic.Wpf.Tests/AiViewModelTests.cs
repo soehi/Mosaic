@@ -250,6 +250,95 @@ public sealed class AiViewModelTests
         Assert.Contains("剪贴板", viewModel.ErrorMessage);
     }
 
+    [Fact]
+    public async Task Chat_embedded_settings_save_refreshes_connection_and_returns_to_conversation()
+    {
+        var chat = new FakeChat { Configuration = new(string.Empty, string.Empty, string.Empty, string.Empty) };
+        var settingsApi = new FakeSettings();
+        var settings = new AiSettingsViewModel(settingsApi, chat, new FakeMcp { Current = RunningMcp() }, new Diagnostics(), _ => { });
+        var viewModel = new AiChatViewModel(chat, new Diagnostics(), settings: settings);
+        await viewModel.InitializeAsync();
+        Assert.False(viewModel.IsConfigured);
+
+        await viewModel.OpenApiCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.IsSettingsOpen);
+        Assert.False(viewModel.ShowConversation);
+        Assert.True(settings.IsCompact);
+        Assert.True(settings.ShowApiSection);
+        Assert.False(settings.ShowMcpSection);
+        settings.BaseUrl = "https://api.deepseek.com/v1";
+        settings.ApiKey = "sk-new";
+        settings.Model = "deepseek-chat";
+        chat.Configuration = new(settings.BaseUrl, settings.ApiKey, settings.Model, settings.SystemPrompt);
+
+        await settings.SaveCommand.ExecuteAsync(null);
+
+        Assert.False(settings.HasError, settings.ErrorMessage);
+        Assert.True(viewModel.IsConfigured);
+        Assert.False(viewModel.IsSettingsOpen);
+        Assert.True(viewModel.ShowConversation);
+        Assert.Equal("deepseek-chat", viewModel.ConfigurationSummary);
+        Assert.Equal("https://api.deepseek.com/v1", viewModel.ConnectionDetail);
+        Assert.Contains("deepseek-chat", viewModel.StatusMessage);
+    }
+
+    [Fact]
+    public async Task Chat_embedded_settings_can_switch_to_mcp_and_back()
+    {
+        var settings = new AiSettingsViewModel(new FakeSettings { Values = ConfiguredValues() }, new FakeChat(),
+            new FakeMcp { Current = RunningMcp() }, new Diagnostics(), _ => { });
+        var viewModel = new AiChatViewModel(new FakeChat(), new Diagnostics(), settings: settings);
+        await viewModel.InitializeAsync();
+
+        await viewModel.OpenMcpCommand.ExecuteAsync(null);
+        Assert.True(viewModel.IsSettingsOpen);
+        Assert.True(settings.ShowMcpSection);
+        Assert.False(settings.ShowApiSection);
+
+        viewModel.CloseSettingsCommand.Execute(null);
+        Assert.False(viewModel.IsSettingsOpen);
+        Assert.True(viewModel.ShowConversation);
+    }
+
+    [Fact]
+    public async Task Chat_stop_cancels_generation_and_keeps_partial_text()
+    {
+        var viewModel = new AiChatViewModel(new ControlledChat(), new Diagnostics());
+        await viewModel.InitializeAsync();
+        viewModel.Input = "写一段很长的话";
+
+        var sending = viewModel.SendCommand.ExecuteAsync(null);
+        Assert.True(viewModel.IsBusy);
+        Assert.True(viewModel.StopCommand.CanExecute(null));
+
+        viewModel.StopCommand.Execute(null);
+        await sending;
+
+        Assert.False(viewModel.IsBusy);
+        Assert.Contains("已收到", viewModel.Messages[1].Text);
+        Assert.Contains("已停止生成", viewModel.StatusMessage);
+        Assert.False(viewModel.SendCommand.CanExecute(null));
+    }
+
+    private sealed class ControlledChat : IAiChatApi
+    {
+        public Task<OperationResult<AiChatConfiguration>> GetConfigurationAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<AiChatConfiguration>.Success(new("https://api.example.com/v1", "sk", "gpt-test", "")));
+        public Task<OperationResult<AiChatReply>> SendAsync(IReadOnlyList<AiChatMessage> messages, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("streaming expected");
+        public Task<OperationResult<AiChatReply>> TestAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult<AiChatReply>.Success(new("ok", "gpt-test")));
+        public Task<OperationResult<AiChatReply>> SendStreamingAsync(IReadOnlyList<AiChatMessage> messages, Action<string> onDelta,
+            Action<string>? onActivity = null, CancellationToken cancellationToken = default)
+        {
+            onDelta("已收到");
+            var completion = new TaskCompletionSource<OperationResult<AiChatReply>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
+            return completion.Task;
+        }
+    }
+
     private sealed class FakeChat : IAiChatApi
     {
         public AiChatConfiguration Configuration { get; set; } = new("https://api.example.com/v1", "sk-test", "gpt-test", "系统提示");

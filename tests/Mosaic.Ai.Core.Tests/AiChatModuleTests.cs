@@ -214,7 +214,7 @@ public sealed class AiChatModuleTests
     }
 
     [Fact]
-    public async Task Get_configuration_uses_defaults_when_values_are_missing()
+    public async Task Get_configuration_keeps_connection_empty_when_values_are_missing()
     {
         var handler = StubHandler.Json(ReplyJson);
         var module = Module(handler, new FakeSettingsApi(new Dictionary<string, object?>()));
@@ -222,11 +222,11 @@ public sealed class AiChatModuleTests
         var result = await module.GetConfigurationAsync();
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(AiDefaults.BaseUrl, result.Value.BaseUrl);
-        Assert.Equal(AiDefaults.Model, result.Value.Model);
+        Assert.Equal(string.Empty, result.Value.BaseUrl);
+        Assert.Equal(string.Empty, result.Value.Model);
         Assert.Equal(AiDefaults.SystemPrompt, result.Value.SystemPrompt);
         Assert.Equal(string.Empty, result.Value.ApiKey);
-        Assert.True(result.Value.IsConfigured);
+        Assert.False(result.Value.IsConfigured);
     }
     [Fact]
     public async Task SendStreaming_emits_sse_deltas_and_returns_full_reply()

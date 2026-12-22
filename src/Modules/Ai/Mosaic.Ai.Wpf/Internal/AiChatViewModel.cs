@@ -24,7 +24,7 @@ internal sealed class AiChatBubble(bool isUser, string text, string label, strin
     public static AiChatBubble FromAssistant(string text, string model) => new(false, text, AiLocalization.Localize("Ai.Chat.Role.Assistant", "AI"), model ?? string.Empty);
 }
 
-/// <summary>AI 聊天页：对话记录、输入框与发送/清空命令；未配置 AI API 时提示去设置页填写。</summary>
+/// <summary>AI 聊天侧栏：对话、连接状态与内嵌 AI/MCP 设置共用一个控制器。</summary>
 internal sealed class AiChatViewModel : ObservableObject, IPageController
 {
     private readonly IAiChatApi _chat;
@@ -34,29 +34,49 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
     private bool _isBusy;
     private bool _isConfigured;
     private bool _loaded;
+    private bool _isSettingsOpen;
     private string _configurationSummary = string.Empty;
+    private string _connectionEndpoint = string.Empty;
     private string _errorMessage = string.Empty;
     private string _statusMessage = string.Empty;
     private bool _disposed;
 
     private readonly IMcpServerInfo? _mcp;
     private readonly Action<string>? _copy;
+    private CancellationTokenSource? _generation;
 
-    public AiChatViewModel(IAiChatApi chat, IDiagnosticSink diagnostics, IMcpServerInfo? mcp = null, Action<string>? copy = null)
+    public AiChatViewModel(IAiChatApi chat, IDiagnosticSink diagnostics, IMcpServerInfo? mcp = null, Action<string>? copy = null, AiSettingsViewModel? settings = null)
     {
         _chat = chat;
         _diagnostics = diagnostics;
         _mcp = mcp;
         _copy = copy;
+        Settings = settings;
         SendCommand = new AsyncRelayCommand(SendAsync, CanSend);
         ClearCommand = new RelayCommand(Clear, () => Messages.Count > 0 && !IsBusy);
         CopyMcpCommand = new RelayCommand(CopyMcp, () => McpEndpoint.Length > 0);
+        StopCommand = new RelayCommand(Stop, () => IsBusy);
+        OpenSettingsCommand = new AsyncRelayCommand(() => OpenSettingsAsync(showApi: true));
+        OpenApiCommand = new AsyncRelayCommand(() => OpenSettingsAsync(showApi: true));
+        OpenMcpCommand = new AsyncRelayCommand(() => OpenSettingsAsync(showApi: false));
+        CloseSettingsCommand = new RelayCommand(() => IsSettingsOpen = false, () => Settings?.IsBusy != true);
+        if (settings is not null) settings.ConfigurationSaved += OnConfigurationSaved;
     }
 
     public ObservableCollection<AiChatBubble> Messages { get; } = [];
     public IAsyncRelayCommand SendCommand { get; }
     public IRelayCommand ClearCommand { get; }
     public IRelayCommand CopyMcpCommand { get; }
+    public AiSettingsViewModel? Settings { get; }
+    public IRelayCommand StopCommand { get; }
+    public IAsyncRelayCommand OpenSettingsCommand { get; }
+    public IAsyncRelayCommand OpenApiCommand { get; }
+    public IAsyncRelayCommand OpenMcpCommand { get; }
+    public IRelayCommand CloseSettingsCommand { get; }
+    public bool IsSettingsOpen { get => _isSettingsOpen; private set { if (SetProperty(ref _isSettingsOpen, value)) OnPropertyChanged(nameof(ShowConversation)); } }
+    public bool ShowConversation => !IsSettingsOpen;
+    public string ConnectionLabel => IsConfigured ? AiLocalization.Localize("Ai.Chat.Connected", "已连接") : AiLocalization.Localize("Ai.Chat.Disconnected", "未连接");
+    public string ConnectionDetail => IsConfigured ? _connectionEndpoint : AiLocalization.Localize("Ai.Chat.ConnectHint", "配置 AI API 后开始对话");
 
     public string McpEndpoint => _mcp?.Current.Endpoint ?? string.Empty;
     public bool HasMcpEndpoint => McpEndpoint.Length > 0;
@@ -83,6 +103,7 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
         {
             if (!SetProperty(ref _isBusy, value)) return;
             SendCommand.NotifyCanExecuteChanged();
+            StopCommand.NotifyCanExecuteChanged();
             ClearCommand.NotifyCanExecuteChanged();
             OnPropertyChanged(nameof(ShowWelcome));
         }
@@ -94,6 +115,8 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
         private set
         {
             if (!SetProperty(ref _isConfigured, value)) return;
+            OnPropertyChanged(nameof(ConnectionLabel));
+            OnPropertyChanged(nameof(ConnectionDetail));
             OnPropertyChanged(nameof(ShowConfigurationHint));
             OnPropertyChanged(nameof(ShowWelcome));
             SendCommand.NotifyCanExecuteChanged();
@@ -122,9 +145,9 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
             }
             var config = result.Value;
             IsConfigured = config.IsConfigured;
-            ConfigurationSummary = config.IsConfigured
-                ? string.Format(CultureInfo.InvariantCulture, "{0} · {1}", config.BaseUrl, config.Model)
-                : string.Empty;
+            ConfigurationSummary = config.IsConfigured ? config.Model : string.Empty;
+            _connectionEndpoint = config.IsConfigured ? config.BaseUrl : string.Empty;
+            OnPropertyChanged(nameof(ConnectionDetail));
             _loaded = true;
             NotifyState();
         }
@@ -136,6 +159,31 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
             _loaded = true;
             NotifyState();
         }
+    }
+
+    private async Task OpenSettingsAsync(bool showApi)
+    {
+        if (Settings is null) return;
+        await Settings.InitializeAsync();
+        Settings.PrepareForEmbedded(showApi);
+        IsSettingsOpen = true;
+    }
+
+    private async void OnConfigurationSaved(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        await InitializeAsync();
+        if (!IsConfigured || _disposed) return;
+        IsSettingsOpen = false;
+        StatusMessage = string.Format(CultureInfo.InvariantCulture,
+            AiLocalization.Localize("Ai.Chat.ConnectedTo", "已连接：{0}"), ConfigurationSummary);
+    }
+
+    private void Stop()
+    {
+        if (!IsBusy) return;
+        _generation?.Cancel();
+        StatusMessage = AiLocalization.Localize("Ai.Chat.Stopped", "已停止生成，已收到的内容会保留。");
     }
 
     private bool CanSend() => IsConfigured && !IsBusy && !string.IsNullOrWhiteSpace(Input);
@@ -160,10 +208,13 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
         Input = string.Empty;
         OnPropertyChanged(nameof(ShowWelcome));
         IsBusy = true;
+        using var generation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _generation = generation;
         var sync = SynchronizationContext.Current;
         void Post(Action action)
         {
-            if (sync is null) { action(); return; }
+            if (_disposed) return;
+        if (sync is null) { action(); return; }
             if (sync == SynchronizationContext.Current) action();
             else sync.Post(_ => action(), null);
         }
@@ -172,7 +223,12 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
             var result = await _chat.SendStreamingAsync(history,
                 delta => Post(() => assistant.Text += delta),
                 activity => Post(() => assistant.Activity = assistant.Activity.Length == 0 ? activity : assistant.Activity + "\n" + activity),
-                _lifetime.Token).ConfigureAwait(true);
+                generation.Token).ConfigureAwait(true);
+            if (generation.IsCancellationRequested || result.Error?.Code == ErrorCodes.Canceled)
+            {
+                StatusMessage = AiLocalization.Localize("Ai.Chat.Stopped", "已停止生成，已收到的内容会保留。");
+                return;
+            }
             if (!result.IsSuccess)
             {
                 if (assistant.Text.Length == 0 && assistant.Activity.Length == 0) Messages.Remove(assistant);
@@ -185,7 +241,10 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
             StatusMessage = string.Format(CultureInfo.InvariantCulture,
                 AiLocalization.Localize("Ai.Chat.ReplyFrom", "回复来自 {0}"), result.Value.Model);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (generation.IsCancellationRequested || _lifetime.IsCancellationRequested)
+        {
+            StatusMessage = AiLocalization.Localize("Ai.Chat.Stopped", "已停止生成，已收到的内容会保留。");
+        }
         catch (Exception exception)
         {
             _diagnostics.Report(Guid.NewGuid().ToString("N"), exception);
@@ -194,6 +253,7 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
         }
         finally
         {
+            _generation = null;
             IsBusy = false;
             NotifyState();
         }
@@ -218,12 +278,17 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
 
     public Task<bool> CanLeaveAsync() => Task.FromResult(true);
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        if (_disposed) return ValueTask.CompletedTask;
+        if (_disposed) return;
         _disposed = true;
+        _generation?.Cancel();
         _lifetime.Cancel();
+        if (Settings is not null)
+        {
+            Settings.ConfigurationSaved -= OnConfigurationSaved;
+            await Settings.DisposeAsync();
+        }
         _lifetime.Dispose();
-        return ValueTask.CompletedTask;
     }
 }

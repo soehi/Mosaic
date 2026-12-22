@@ -3,14 +3,14 @@
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
     <sys:String x:Key="Ai.Navigation.Chat">AI 聊天</sys:String>
     <sys:String x:Key="Ai.Chat.Title">AI 聊天</sys:String>
-    <sys:String x:Key="Ai.Chat.Welcome">在下方输入消息，Enter 发送，Shift+Enter 换行。对话使用「设置 → AI 与 MCP」中配置的 AI API。</sys:String>
+    <sys:String x:Key="Ai.Chat.Welcome">直接描述你的需求，我可以读取、创建、更新或删除任务。Enter 发送，Shift+Enter 换行。</sys:String>
     <sys:String x:Key="Ai.Chat.Thinking">AI 正在思考…</sys:String>
     <sys:String x:Key="Ai.Chat.Send">发送</sys:String>
     <sys:String x:Key="Ai.Chat.Clear">清空对话</sys:String>
     <sys:String x:Key="Ai.Chat.Role.User">我</sys:String>
     <sys:String x:Key="Ai.Chat.Role.Assistant">AI</sys:String>
-    <sys:String x:Key="Ai.Chat.NotConfigured">尚未配置 AI API，请先到 设置 → AI 与 MCP 填写 API 地址与模型。</sys:String>
-    <sys:String x:Key="Ai.Chat.NotConfiguredHint">还没有配置 AI API。请打开左侧「设置」，进入「AI 与 MCP」填写 API 地址、密钥与模型后再回来聊天。</sys:String>
+    <sys:String x:Key="Ai.Chat.NotConfigured">尚未配置 AI API，请先打开右侧的「连接与设置」填写 API 地址与模型。</sys:String>
+    <sys:String x:Key="Ai.Chat.NotConfiguredHint">聊天需要 OpenAI 兼容的 AI API；如果使用外部 AI 客户端，可改为让客户端通过 MCP 连接 Mosaic。</sys:String>
     <sys:String x:Key="Ai.Chat.LoadFailed">读取 AI 配置失败，请稍后重试。</sys:String>
     <sys:String x:Key="Ai.Chat.SendFailed">发送失败，请稍后重试。</sys:String>
     <sys:String x:Key="Ai.Chat.ReplyFrom">回复来自 {0}</sys:String>
@@ -52,4 +52,17 @@
     <sys:String x:Key="Ai.Mcp.Status.Stopped">已停止（重启后生效）</sys:String>
     <sys:String x:Key="Ai.Chat.CopyMcp">复制 MCP 配置</sys:String>
     <sys:String x:Key="Ai.Chat.McpCopied">已复制 MCP 配置，可粘贴到支持 MCP 的 AI 客户端。</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectTitle">先连接 AI，再开始聊天</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectApi">连接 AI API</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectMcp">配置 MCP</sys:String>
+    <sys:String x:Key="Ai.Chat.OpenSettings">连接与设置</sys:String>
+    <sys:String x:Key="Ai.Chat.Connected">已连接</sys:String>
+    <sys:String x:Key="Ai.Chat.Disconnected">未连接</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectHint">配置 AI API 后开始对话</sys:String>
+    <sys:String x:Key="Ai.Chat.ConnectedTo">已连接：{0}</sys:String>
+    <sys:String x:Key="Ai.Chat.WelcomeTitle">今天想处理什么？</sys:String>
+    <sys:String x:Key="Ai.Chat.InputHint">Enter 发送 · Shift+Enter 换行</sys:String>
+    <sys:String x:Key="Ai.Chat.Stop">停止</sys:String>
+    <sys:String x:Key="Ai.Chat.Stopped">已停止生成，已收到的内容会保留。</sys:String>
+    <sys:String x:Key="Ai.Chat.BackToChat">返回聊天</sys:String>
 </ResourceDictionary>

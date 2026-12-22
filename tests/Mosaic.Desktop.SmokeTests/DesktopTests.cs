@@ -747,6 +747,21 @@ public sealed partial class DesktopTests
                 new PropertyCondition(AutomationElement.NameProperty, "AI 聊天"))), "Missing AI chat navigation"));
             await Control(process, "AiChatInput");
             await Control(process, "AiChatSend");
+            await Control(process, "AiChatNotConfigured");
+            Click(await Control(process, "AiChatConnectApi"));
+            Text(await Control(process, "AiBaseUrlBox"), "https://api.example.com/v1");
+            Text(await Control(process, "AiApiKeyBox"), "sk-smoke");
+            Text(await Control(process, "AiModelBox"), "gpt-smoke");
+            Click(await Control(process, "AiSaveButton"));
+            await UntilCondition(() => Window(process) is { } current && Id(current, "AiChatInput") is not null
+                && Id(current, "AiChatNotConfigured") is null, "AI chat did not return after saving API settings");
+            Click(await Control(process, "AiChatOpenSettings"));
+            Click(await Control(process, "AiSettingsMcpTab"));
+            var inlineEndpoint = await Control(process, "AiMcpEndpointBox");
+            Assert.Contains("/mcp", ((ValuePattern)inlineEndpoint.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
+            Click(await Control(process, "AiChatCloseSettings"));
+            await Control(process, "AiChatInput");
+
             Click(await Until(() => Window(process)!.FindFirst(TreeScope.Descendants, new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
                 new PropertyCondition(AutomationElement.NameProperty, "设置"))), "Missing settings navigation"));
