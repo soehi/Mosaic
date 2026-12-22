@@ -1,9 +1,13 @@
-.Change
+﻿.Change
 .Error
 .Hello
 .Ping
+Mosaic.Ai.Contracts.AiAttachmentLimits
+Mosaic.Ai.Contracts.AiChatAttachment
+Mosaic.Ai.Contracts.AiChatAttachmentKind
 Mosaic.Ai.Contracts.AiChatConfiguration
 Mosaic.Ai.Contracts.AiChatMessage
+Mosaic.Ai.Contracts.AiChatOptions
 Mosaic.Ai.Contracts.AiChatReply
 Mosaic.Ai.Contracts.AiChatRole
 Mosaic.Ai.Contracts.AiDefaults
@@ -135,6 +139,7 @@ Mosaic.Presentation.Contracts.StatusPlacement
 Mosaic.Presentation.Contracts.UnsavedChoice
 Mosaic.Presentation.Contracts.ViewContribution
 Mosaic.Presentation.Contracts.ViewPage
+Mosaic.Presentation.Wpf.LightDialogWindow
 Mosaic.Presentation.Wpf.MosaicLanguage
 Mosaic.Presentation.Wpf.MosaicLocalizationManager
 Mosaic.Presentation.Wpf.MosaicTheme

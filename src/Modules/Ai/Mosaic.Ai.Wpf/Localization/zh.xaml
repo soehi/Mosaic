@@ -65,4 +65,27 @@
     <sys:String x:Key="Ai.Chat.Stop">停止</sys:String>
     <sys:String x:Key="Ai.Chat.Stopped">已停止生成，已收到的内容会保留。</sys:String>
     <sys:String x:Key="Ai.Chat.BackToChat">返回聊天</sys:String>
+    <sys:String x:Key="Ai.Settings.Api.KeyShow">显示</sys:String>
+    <sys:String x:Key="Ai.Settings.Api.KeyHide">隐藏</sys:String>
+    <sys:String x:Key="Ai.Settings.Api.FetchModels">获取模型</sys:String>
+    <sys:String x:Key="Ai.Settings.Api.FetchingModels">获取中…</sys:String>
+    <sys:String x:Key="Ai.Settings.Models.NeedBaseUrl">请先填写 AI API 地址，再获取模型列表。</sys:String>
+    <sys:String x:Key="Ai.Settings.Models.Fetched">已获取 {0} 个模型，请选择或直接填写模型名称。</sys:String>
+    <sys:String x:Key="Ai.Settings.Models.Failed">获取模型列表失败，请检查 API 地址与密钥。</sys:String>
+    <sys:String x:Key="Ai.Chat.DropHint">松开即可把文件加入消息</sys:String>
+    <sys:String x:Key="Ai.Settings.Options.Title">对话选项</sys:String>
+    <sys:String x:Key="Ai.Settings.ImageInput">模型支持图片输入（开启后，拖入的图片会随消息发送）</sys:String>
+    <sys:String x:Key="Ai.Settings.ContextMessages">上下文长度（随每条消息携带的历史条数，1–100）</sys:String>
+    <sys:String x:Key="Ai.Settings.ContextInvalid">上下文长度需为 1–100 之间的整数。</sys:String>
+    <sys:String x:Key="Ai.Settings.Test.Close">知道了</sys:String>
+    <sys:String x:Key="Ai.Settings.Test.InvalidTitle">还无法测试连接</sys:String>
+    <sys:String x:Key="Ai.Settings.Test.FailedTitle">连接失败</sys:String>
+    <sys:String x:Key="Ai.Settings.Test.OkTitle">已连接到 {0}</sys:String>
+    <sys:String x:Key="Ai.Chat.Attach.Busy">AI 正在回复，请稍后再添加文件。</sys:String>
+    <sys:String x:Key="Ai.Chat.Attach.TooMany">每条消息最多添加 {0} 个文件。</sys:String>
+    <sys:String x:Key="Ai.Chat.Attach.Folder">不能添加文件夹，请拖入文件：{0}</sys:String>
+    <sys:String x:Key="Ai.Chat.Attach.Unsupported">暂不支持 {0} 类型的文件，可拖入图片或 txt、md、csv、json、xml、log 文件。</sys:String>
+    <sys:String x:Key="Ai.Chat.Attach.Empty">{0} 是空文件。</sys:String>
+    <sys:String x:Key="Ai.Chat.Attach.TooLarge">{0} 超过大小限制（{1} MB）。</sys:String>
+    <sys:String x:Key="Ai.Chat.Attach.ReadFailed">无法读取文件：{0}</sys:String>
 </ResourceDictionary>

@@ -21,8 +21,11 @@
             <Setter Property="MinHeight" Value="34"/>
             <Setter Property="Padding" Value="12,5"/>
         </Style>
-        <Style x:Key="CardTitle" TargetType="TextBlock" BasedOn="{StaticResource {x:Static theme:MosaicTheme.SectionTextKey}}">
-            <Setter Property="Margin" Value="0,0,0,12"/>
+        <Style x:Key="CardTitle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
         </Style>
         <Style x:Key="FieldLabel" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
@@ -38,6 +41,14 @@
             <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBorderBrushKey}}"/>
         </Style>
+        <Style x:Key="InputPassword" TargetType="PasswordBox">
+            <Setter Property="MinHeight" Value="40"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Background" Value="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBorderBrushKey}}"/>
+            <Setter Property="PasswordChar" Value="●"/>
+        </Style>
         <Style x:Key="HintText" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
             <Setter Property="FontSize" Value="13"/>
@@ -50,12 +61,33 @@
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="0" MaxWidth="880" HorizontalAlignment="Left">
-            <StackPanel Visibility="{Binding ShowHeader, Converter={StaticResource BoolVisibility}}">
-                <TextBlock Text="{DynamicResource Ai.Settings.Title}" Style="{DynamicResource {x:Static theme:MosaicTheme.HeaderTextKey}}"/>
-                <TextBlock Text="{DynamicResource Ai.Settings.Subtitle}" Style="{StaticResource HintText}" Margin="0,8,0,20"/>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <!-- 与设置窗口其他分区页一致：18,14 的分区标题栏 + 16 的内容内边距。 -->
+        <Border Grid.Row="0" Padding="18,14" BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
+                Visibility="{Binding ShowHeader, Converter={StaticResource BoolVisibility}}">
+            <StackPanel>
+                <TextBlock Text="{DynamicResource Ai.Settings.Title}" Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"/>
+                <TextBlock Text="{DynamicResource Ai.Settings.Subtitle}" Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap"
+                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
             </StackPanel>
+        </Border>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel MaxWidth="880" HorizontalAlignment="Left">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Setter Property="Margin" Value="16,14,16,18"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCompact}" Value="True">
+                                <Setter Property="Margin" Value="0"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
 
             <StackPanel Margin="0,0,0,12"
                         Visibility="{Binding ShowSectionPicker, Converter={StaticResource BoolVisibility}}">
@@ -107,17 +139,93 @@
                     <TextBox Text="{Binding BaseUrl, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"
                              AutomationProperties.AutomationId="AiBaseUrlBox"/>
                     <TextBlock Text="{DynamicResource Ai.Settings.Api.Key}" Style="{StaticResource FieldLabel}"/>
-                    <TextBox Text="{Binding ApiKey, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"
-                             AutomationProperties.AutomationId="AiApiKeyBox"/>
+                    <!-- 密钥默认密文；仅当用户点击「显示」时切换为普通文本框。 -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <PasswordBox x:Name="ApiKeyBox" PasswordChanged="OnApiKeyPasswordChanged"
+                                     MaxLength="512" AutomationProperties.AutomationId="AiApiKeyBox">
+                            <PasswordBox.Style>
+                                <Style TargetType="PasswordBox" BasedOn="{StaticResource InputPassword}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsApiKeyVisible}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </PasswordBox.Style>
+                        </PasswordBox>
+                        <TextBox Text="{Binding ApiKey, UpdateSourceTrigger=PropertyChanged}"
+                                 FontFamily="Consolas, Cascadia Mono, Segoe UI" MaxLength="512"
+                                 AutomationProperties.AutomationId="AiApiKeyPlainBox">
+                            <TextBox.Style>
+                                <Style TargetType="TextBox" BasedOn="{StaticResource InputBox}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsApiKeyVisible}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBox.Style>
+                        </TextBox>
+                        <Button Grid.Column="1" Command="{Binding ToggleApiKeyCommand}" Margin="8,0,0,0"
+                                MinWidth="64" MinHeight="40" Padding="10,0"
+                                AutomationProperties.AutomationId="AiApiKeyToggle">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+                                    <Setter Property="Content" Value="{DynamicResource Ai.Settings.Api.KeyShow}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsApiKeyVisible}" Value="True">
+                                            <Setter Property="Content" Value="{DynamicResource Ai.Settings.Api.KeyHide}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </Grid>
                     <TextBlock Text="{DynamicResource Ai.Settings.Api.KeyHint}" Style="{StaticResource HintText}"/>
                     <TextBlock Text="{DynamicResource Ai.Settings.Api.Model}" Style="{StaticResource FieldLabel}"/>
-                    <TextBox Text="{Binding Model, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"
-                             AutomationProperties.AutomationId="AiModelBox"/>
+                    <!-- 可编辑下拉：可从获取到的模型中选择，也允许手动输入模型名。 -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ComboBox ItemsSource="{Binding AvailableModels}" Text="{Binding Model, UpdateSourceTrigger=PropertyChanged}"
+                                  IsEditable="True" IsTextSearchEnabled="True" MinHeight="40" VerticalContentAlignment="Center"
+                                  AutomationProperties.AutomationId="AiModelBox"/>
+                        <Button Grid.Column="1" Command="{Binding FetchModelsCommand}"
+                                Margin="8,0,0,0" MinHeight="40" Padding="12,0"
+                                AutomationProperties.AutomationId="AiFetchModels">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Static theme:MosaicTheme.QuietButtonKey}}">
+                                    <Setter Property="Content" Value="{DynamicResource Ai.Settings.Api.FetchModels}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsFetchingModels}" Value="True">
+                                            <Setter Property="Content" Value="{DynamicResource Ai.Settings.Api.FetchingModels}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </Grid>
                     <TextBlock Text="{DynamicResource Ai.Settings.Api.SystemPrompt}" Style="{StaticResource FieldLabel}"/>
                     <TextBox Text="{Binding SystemPrompt, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"
                              AcceptsReturn="True" MinHeight="72" MaxHeight="140" VerticalScrollBarVisibility="Auto"
                              VerticalContentAlignment="Top" AutomationProperties.AutomationId="AiSystemPromptBox"/>
                     <TextBlock Text="{DynamicResource Ai.Settings.Api.TestHint}" Style="{StaticResource HintText}"/>
+                    <TextBlock Text="{DynamicResource Ai.Settings.Options.Title}" Style="{StaticResource CardTitle}" Margin="0,8,0,0"/>
+                    <CheckBox IsChecked="{Binding ImageInput}" Margin="0,6,0,0" HorizontalContentAlignment="Left"
+                             AutomationProperties.AutomationId="AiImageInputCheck">
+                        <AccessText TextWrapping="Wrap" Text="{DynamicResource Ai.Settings.ImageInput}"/>
+                    </CheckBox>
+                    <TextBlock Text="{DynamicResource Ai.Settings.ContextMessages}" Style="{StaticResource FieldLabel}" Margin="0,10,0,0"/>
+                    <TextBox Text="{Binding ContextMessagesText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"
+                             MaxLength="3" InputMethod.IsInputMethodEnabled="False"
+                             AutomationProperties.AutomationId="AiContextMessagesBox"/>
                     <WrapPanel Margin="0,14,0,0">
                         <Button Content="{DynamicResource Ai.Settings.Save}" Command="{Binding SaveCommand}"
                                 MinHeight="38" Padding="12,6"
@@ -202,6 +310,7 @@
                 <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"
                            AutomationProperties.AutomationId="AiSettingsStatus"/>
             </Border>
-        </StackPanel>
-    </ScrollViewer>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

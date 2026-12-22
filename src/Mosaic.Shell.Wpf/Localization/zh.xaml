@@ -18,4 +18,11 @@
     <sys:String x:Key="Shell.Error.PageClose">页面关闭未完成，请重新启动应用。</sys:String>
     <sys:String x:Key="Shell.Error.PageUnavailable">该页面暂不可用。</sys:String>
     <sys:String x:Key="Shell.SidePanel.Close">关闭聊天侧栏</sys:String>
+    <sys:String x:Key="Shell.Dialog.Ok">知道了</sys:String>
+    <sys:String x:Key="Shell.Dialog.Cancel">取消</sys:String>
+    <sys:String x:Key="Shell.Dialog.Confirm">确定</sys:String>
+    <sys:String x:Key="Shell.Dialog.Save">保存</sys:String>
+    <sys:String x:Key="Shell.Dialog.Discard">放弃更改</sys:String>
+    <sys:String x:Key="Shell.Dialog.ErrorTitle">操作未完成</sys:String>
+    <sys:String x:Key="Shell.Dialog.Delete.Confirm">删除</sys:String>
 </ResourceDictionary>

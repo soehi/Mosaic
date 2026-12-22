@@ -1,0 +1,32 @@
+﻿<Window x:Class="Mosaic.Presentation.Wpf.LightDialogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:theme="clr-namespace:Mosaic.Presentation.Wpf"
+        Title="Mosaic"
+        Width="400" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" ResizeMode="NoResize"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FontSize="14"
+        Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}">
+    <Border Margin="16" CornerRadius="14"
+            Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceBrushKey}}"
+            BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}" BorderThickness="1"
+            Padding="24,22">
+        <StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="IconText" FontFamily="Segoe MDL2 Assets" FontSize="22" VerticalAlignment="Top" Margin="0,0,14,0"
+                           Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentBrushKey}}"/>
+                <StackPanel>
+                    <TextBlock x:Name="Heading" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="300"
+                               AutomationProperties.AutomationId="LightDialogTitle"/>
+                    <TextBlock x:Name="Body" Margin="0,8,0,0" TextWrapping="Wrap" MaxWidth="300"
+                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"
+                               AutomationProperties.AutomationId="LightDialogMessage"/>
+                </StackPanel>
+            </StackPanel>
+            <StackPanel x:Name="Buttons" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0"/>
+        </StackPanel>
+    </Border>
+</Window>

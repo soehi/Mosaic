@@ -1,4 +1,5 @@
 ﻿using System.Net.Http;
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -50,6 +51,19 @@ public sealed partial class AiChatModule(AiChatDependencies dependencies) : IMod
 
     public Task StopAsync() => Task.CompletedTask;
 
+    /// <summary>读取图片输入开关与上下文长度；缺省或非法的值回退到 <see cref="AiChatOptions.Default"/>。</summary>
+    public async Task<OperationResult<AiChatOptions>> GetOptionsAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await dependencies.Settings.GetValuesAsync(cancellationToken).ConfigureAwait(false);
+        if (!result.IsSuccess) return OperationResult<AiChatOptions>.Failure(result.Error!);
+        var values = result.Value;
+        var imageInput = values.TryGetValue(AiSettingIds.ImageInput, out var image) && image is true;
+        var context = AiDefaults.ContextMessages;
+        if (values.TryGetValue(AiSettingIds.ContextMessages, out var raw) && int.TryParse(raw?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            context = Math.Clamp(parsed, 1, 100);
+        return OperationResult<AiChatOptions>.Success(new AiChatOptions(imageInput, context));
+    }
+
     public async Task<OperationResult<AiChatConfiguration>> GetConfigurationAsync(CancellationToken cancellationToken = default)
     {
         try
@@ -77,10 +91,14 @@ public sealed partial class AiChatModule(AiChatDependencies dependencies) : IMod
     {
         var configuration = await GetConfigurationAsync(cancellationToken).ConfigureAwait(false);
         if (!configuration.IsSuccess) return OperationResult<AiChatReply>.Failure(configuration.Error!);
-        var config = configuration.Value;
+        return await SendCoreAsync(configuration.Value, messages, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<OperationResult<AiChatReply>> SendCoreAsync(AiChatConfiguration config, IReadOnlyList<AiChatMessage> messages, CancellationToken cancellationToken)
+    {
         if (!config.IsConfigured)
             return OperationResult<AiChatReply>.Failure(new(ErrorCodes.ValidationFailed,
-                "尚未配置 AI API，请先在聊天侧栏的「连接与设置」中填写 API 地址与模型。"));
+                "尚未配置 AI API，请先打开右侧的「连接与设置」填写 API 地址与模型。"));
 
         var outgoing = BuildMessages(config, messages);
         if (outgoing.Count == 0 || outgoing.All(item => item.Role != AiChatRole.User))
@@ -137,13 +155,143 @@ public sealed partial class AiChatModule(AiChatDependencies dependencies) : IMod
         }
     }
 
-    public async Task<OperationResult<AiChatReply>> TestAsync(CancellationToken cancellationToken = default)
+    public Task<OperationResult<AiChatReply>> TestAsync(CancellationToken cancellationToken = default) =>
+        TestAsync(null, null, null, cancellationToken);
+
+    /// <summary>
+    /// 使用界面上正在填写的地址、密钥与模型测试连接（未填写的项回退到已保存的配置），
+    /// 因此用户不必先保存就能验证；不会写入任何设置。
+    /// </summary>
+    public async Task<OperationResult<AiChatReply>> TestAsync(string? baseUrl, string? apiKey, string? model, CancellationToken cancellationToken = default)
     {
-        var result = await SendAsync([new AiChatMessage(AiChatRole.User, AiDefaults.TestPrompt)], cancellationToken).ConfigureAwait(false);
+        if ((baseUrl ?? string.Empty).Trim().Length == 0)
+            return OperationResult<AiChatReply>.Failure(new(ErrorCodes.ValidationFailed, "请先填写 AI API 地址，再测试连接。"));
+        var saved = await GetConfigurationAsync(cancellationToken).ConfigureAwait(false);
+        if (!saved.IsSuccess) return OperationResult<AiChatReply>.Failure(saved.Error!);
+        var candidate = new AiChatConfiguration(
+            baseUrl!.Trim(),
+            apiKey ?? saved.Value.ApiKey,
+            string.IsNullOrWhiteSpace(model) ? saved.Value.Model : model!.Trim(),
+            saved.Value.SystemPrompt);
+        if (!candidate.IsConfigured)
+            return OperationResult<AiChatReply>.Failure(new(ErrorCodes.ValidationFailed, "请填写模型名称，再测试连接。"));
+        var result = await SendCoreAsync(candidate, [new AiChatMessage(AiChatRole.User, AiDefaults.TestPrompt)], cancellationToken).ConfigureAwait(false);
         if (!result.IsSuccess) return result;
         return result.Value.Content.Length == 0
             ? OperationResult<AiChatReply>.Failure(new(TransportErrorCodes.ServerUnavailable, "AI API 返回了空回复。"))
             : result;
+    }
+
+    /// <summary>
+    /// 查询 OpenAI 兼容服务的模型列表（<c>GET /models</c>）。地址或密钥未传入时回退到已保存的配置；
+    /// 返回按名称排序、去重的模型 ID，供设置页「一键获取模型」使用。
+    /// </summary>
+    public async Task<OperationResult<IReadOnlyList<string>>> ListModelsAsync(string? baseUrl = null, string? apiKey = null, CancellationToken cancellationToken = default)
+    {
+        var address = baseUrl?.Trim();
+        var key = apiKey;
+        if (address is null || key is null)
+        {
+            var saved = await GetConfigurationAsync(cancellationToken).ConfigureAwait(false);
+            if (!saved.IsSuccess) return OperationResult<IReadOnlyList<string>>.Failure(saved.Error!);
+            address ??= saved.Value.BaseUrl;
+            key ??= saved.Value.ApiKey;
+        }
+        address = address?.Trim() ?? string.Empty;
+        if (address.Length == 0)
+            return OperationResult<IReadOnlyList<string>>.Failure(new(ErrorCodes.ValidationFailed,
+                "请先填写 AI API 地址，再获取模型列表。"));
+        if (!TryBuildModelsEndpoint(address, out var endpoint))
+            return OperationResult<IReadOnlyList<string>>.Failure(new(ErrorCodes.ValidationFailed,
+                "AI API 地址无效，需要以 http:// 或 https:// 开头的完整地址。"));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
+        request.Headers.Accept.ParseAdd("application/json");
+        if (!string.IsNullOrWhiteSpace(key))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Min(30, _timeout.TotalSeconds)));
+        try
+        {
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token).ConfigureAwait(false);
+            var payload = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return OperationResult<IReadOnlyList<string>>.Failure(new(TransportErrorCodes.ServerUnavailable,
+                    DescribeHttpFailure((int)response.StatusCode, payload)));
+            return ParseModels(payload);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return OperationResult<IReadOnlyList<string>>.Failure(new(ErrorCodes.Canceled, "已取消。"));
+        }
+        catch (OperationCanceledException)
+        {
+            return OperationResult<IReadOnlyList<string>>.Failure(new(TransportErrorCodes.RequestTimeout,
+                "获取模型列表超时，请检查网络或稍后重试。"));
+        }
+        catch (HttpRequestException exception)
+        {
+            dependencies.Diagnostics.Report(Guid.NewGuid().ToString("N"), exception);
+            return OperationResult<IReadOnlyList<string>>.Failure(new(TransportErrorCodes.NetworkUnavailable,
+                "无法连接 AI API：" + Shorten(exception.Message)));
+        }
+        catch (Exception exception)
+        {
+            return Failed<IReadOnlyList<string>>(exception);
+        }
+    }
+
+    /// <summary>把基础地址转换为 <c>/models</c> 端点；已填写完整 chat/completions 地址时取同级的 models。</summary>
+    internal static bool TryBuildModelsEndpoint(string baseUrl, out Uri endpoint)
+    {
+        endpoint = null!;
+        var text = baseUrl.Trim();
+        if (text.Length == 0 || !text.Contains("://", StringComparison.Ordinal)) return false;
+        var trimmed = text.TrimEnd('/');
+        if (trimmed.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed[..^"/chat/completions".Length];
+        else if (trimmed.EndsWith("/models", StringComparison.OrdinalIgnoreCase))
+            trimmed = string.Empty;
+        var full = trimmed.Length == 0 ? text.TrimEnd('/') : trimmed + "/models";
+        if (!Uri.TryCreate(full, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
+        endpoint = uri;
+        return true;
+    }
+
+    private static OperationResult<IReadOnlyList<string>> ParseModels(string payload)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+            {
+                var message = error.TryGetProperty("message", out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null;
+                return OperationResult<IReadOnlyList<string>>.Failure(new(TransportErrorCodes.ServerUnavailable,
+                    "AI API 返回错误：" + Shorten(message ?? "未知错误")));
+            }
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+                return OperationResult<IReadOnlyList<string>>.Failure(new(TransportErrorCodes.ServerUnavailable,
+                    "AI API 返回的模型列表无法解析。"));
+            var names = new List<string>();
+            foreach (var item in data.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var id = item.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String ? idElement.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(id)) names.Add(id.Trim());
+            }
+            if (names.Count == 0)
+                return OperationResult<IReadOnlyList<string>>.Failure(new(TransportErrorCodes.ServerUnavailable,
+                    "AI API 没有返回任何可用模型，请手动填写模型名称。"));
+            return OperationResult<IReadOnlyList<string>>.Success(names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToArray());
+        }
+        catch (JsonException)
+        {
+            return OperationResult<IReadOnlyList<string>>.Failure(new(TransportErrorCodes.ServerUnavailable,
+                "AI API 返回的模型列表无法解析。"));
+        }
     }
 
     internal static List<AiChatMessage> BuildMessages(AiChatConfiguration config, IReadOnlyList<AiChatMessage> messages)

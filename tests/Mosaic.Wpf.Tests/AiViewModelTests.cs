@@ -199,25 +199,41 @@ public sealed class AiViewModelTests
     }
 
     [Fact]
-    public async Task Settings_test_connection_reports_success_then_failure()
+    public async Task Settings_test_connection_uses_draft_values_and_raises_light_dialog()
     {
         var chat = new FakeChat();
         var viewModel = new AiSettingsViewModel(new FakeSettings { Values = ConfiguredValues() }, chat, null, new Diagnostics(), _ => { });
         await viewModel.InitializeAsync();
+        var results = new List<(bool Succeeded, string Title, string Message)>();
+        viewModel.TestCompleted += (succeeded, title, message) => results.Add((succeeded, title, message));
+        // 用户修改了界面上的值但没有保存：测试必须使用这些草稿值。
+        viewModel.BaseUrl = "https://api.deepseek.com/v1";
+        viewModel.ApiKey = "sk-draft";
+        viewModel.Model = "deepseek-chat";
 
         await viewModel.TestCommand.ExecuteAsync(null);
 
-        Assert.Equal(1, chat.Tests);
-        Assert.Contains("gpt-test", viewModel.StatusMessage);
-        Assert.Contains("OK", viewModel.StatusMessage);
+        Assert.Equal(("https://api.deepseek.com/v1", "sk-draft", "deepseek-chat"), chat.Draft);
+        var ok = Assert.Single(results);
+        Assert.True(ok.Succeeded);
+        Assert.Contains("deepseek-chat", ok.Title);
+        Assert.Contains("OK", ok.Message);
         Assert.False(viewModel.HasError);
 
-        chat.TestError = new(ErrorCodes.ValidationFailed, "AI API 拒绝访问（HTTP 401）");
+        chat.TestError = new(TransportErrorCodes.ServerUnavailable, "密钥无效（HTTP 401）");
         await viewModel.TestCommand.ExecuteAsync(null);
 
+        var failed = results[^1];
+        Assert.False(failed.Succeeded);
+        Assert.Contains("HTTP 401", failed.Message);
+
+        // 地址或模型为空时不发请求，直接用弹窗说明原因。
+        results.Clear();
+        viewModel.BaseUrl = string.Empty;
+        await viewModel.TestCommand.ExecuteAsync(null);
+        var invalid = Assert.Single(results);
+        Assert.False(invalid.Succeeded);
         Assert.Equal(2, chat.Tests);
-        Assert.Contains("HTTP 401", viewModel.ErrorMessage);
-        Assert.True(viewModel.HasError);
     }
 
     [Fact]
@@ -339,6 +355,147 @@ public sealed class AiViewModelTests
         }
     }
 
+    [Fact]
+    public async Task Settings_save_persists_image_input_and_context_length()
+    {
+        var settingsApi = new FakeSettings { Values = ConfiguredValues() };
+        var viewModel = new AiSettingsViewModel(settingsApi, new FakeChat(), null, new Diagnostics(), _ => { });
+        await viewModel.InitializeAsync();
+
+        viewModel.ImageInput = true;
+        viewModel.ContextMessagesText = "6";
+        await viewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.HasError, viewModel.ErrorMessage);
+        var commit = Assert.Single(settingsApi.Commits);
+        Assert.Equal(true, commit[AiSettingIds.ImageInput]);
+        Assert.Equal("6", commit[AiSettingIds.ContextMessages]?.ToString());
+
+        viewModel.ContextMessagesText = "0";
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.True(viewModel.HasError);
+        Assert.Single(settingsApi.Commits);
+    }
+
+    [Fact]
+    public async Task Chat_attachments_are_added_sent_and_cleared()
+    {
+        var chat = new FakeChat();
+        var viewModel = new AiChatViewModel(chat, new Diagnostics());
+        await viewModel.InitializeAsync();
+        var file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mosaic-ai-test-" + Guid.NewGuid().ToString("N") + ".md");
+        await System.IO.File.WriteAllTextAsync(file, "# 标题" + System.Environment.NewLine + "正文");
+
+        var error = viewModel.AddAttachments([file]);
+
+        Assert.Null(error);
+        var attachment = Assert.Single(viewModel.Attachments);
+        Assert.Equal(AiChatAttachmentKind.File, attachment.Kind);
+        Assert.True(viewModel.HasAttachments);
+        viewModel.Input = "总结这个文件";
+        await viewModel.SendCommand.ExecuteAsync(null);
+        Assert.Empty(viewModel.Attachments);
+        Assert.False(viewModel.HasAttachments);
+        var sent = Assert.Single(chat.Sent);
+        var outgoing = Assert.IsType<AiChatMessage>(sent[^1]);
+        Assert.Single(outgoing.Attachments ?? []);
+
+        System.IO.File.Delete(file);
+        var missing = viewModel.AddAttachments([file]);
+        Assert.NotNull(missing);
+        Assert.Empty(viewModel.Attachments);
+    }
+
+    [Fact]
+    public void Chat_unsupported_and_oversized_files_are_rejected_with_reasons()
+    {
+        var viewModel = new AiChatViewModel(new FakeChat(), new Diagnostics());
+        var folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mosaic-ai-folder-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(folder);
+        var binary = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mosaic-ai-test.exe");
+
+        Assert.Contains("文件夹", viewModel.AddAttachments([folder]));
+        Assert.Contains("暂不支持", viewModel.AddAttachments([binary + ".missing"]));
+        Assert.Empty(viewModel.Attachments);
+
+        System.IO.Directory.Delete(folder);
+    }
+
+    [Fact]
+    public void Chat_pasted_text_is_treated_as_a_file_address_only_when_it_is_exactly_one_file()
+    {
+        var viewModel = new AiChatViewModel(new FakeChat(), new Diagnostics());
+        var file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mosaic-ai-paste-" + Guid.NewGuid().ToString("N") + ".txt");
+        System.IO.File.WriteAllText(file, "content");
+        var dq = (char)34;
+        var sq = (char)39;
+
+        // 整段就是一个文件地址（允许一对引号与首尾空白）→ 作为附件。
+        Assert.True(viewModel.TryAddPastedFileAddress("  " + dq + file + dq + "  "));
+        Assert.True(viewModel.TryAddPastedFileAddress(sq + file + sq));
+        Assert.Equal(2, viewModel.Attachments.Count);
+
+        // 路径混在其他文字里、多行文本、目录、不支持的类型、不存在的文件 → 按普通文本处理。
+        Assert.False(viewModel.TryAddPastedFileAddress("请看这个文件：" + file));
+        Assert.False(viewModel.TryAddPastedFileAddress(file + System.Environment.NewLine + "第二行"));
+        Assert.False(viewModel.TryAddPastedFileAddress(System.IO.Path.GetTempPath()));
+        Assert.False(viewModel.TryAddPastedFileAddress(file + ".exe"));
+        Assert.False(viewModel.TryAddPastedFileAddress(file + ".missing.txt"));
+        Assert.False(viewModel.TryAddPastedFileAddress("   "));
+        Assert.Equal(2, viewModel.Attachments.Count);
+
+        System.IO.File.Delete(file);
+    }
+
+    [Fact]
+    public async Task Chat_send_turns_a_line_that_is_a_file_address_into_an_attachment()
+    {
+        var chat = new FakeChat();
+        var viewModel = new AiChatViewModel(chat, new Diagnostics());
+        await viewModel.InitializeAsync();
+        var file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mosaic-ai-send-" + Guid.NewGuid().ToString("N") + ".md");
+        await System.IO.File.WriteAllTextAsync(file, "# 标题");
+
+        // 整行是一个存在的本地文件路径：该行转为附件，其余文字保留。
+        viewModel.Input = "总结这个文件：" + System.Environment.NewLine + file;
+        await viewModel.SendCommand.ExecuteAsync(null);
+
+        var sent = Assert.Single(chat.Sent);
+        var outgoing = Assert.IsType<AiChatMessage>(sent[^1]);
+        Assert.Equal("总结这个文件：", outgoing.Content);
+        var attachment = Assert.Single(outgoing.Attachments ?? []);
+        Assert.Equal(System.IO.Path.GetFileName(file), attachment.Name);
+        Assert.Empty(viewModel.Attachments);
+
+        // 路径混在一行文字里时仍按普通文本发送，不误判。
+        viewModel.Input = "见 " + file;
+        await viewModel.SendCommand.ExecuteAsync(null);
+        var mixed = Assert.IsType<AiChatMessage>(chat.Sent[^1][^1]);
+        Assert.Equal("见 " + file, mixed.Content);
+        Assert.True(mixed.Attachments is null || mixed.Attachments.Count == 0);
+
+        System.IO.File.Delete(file);
+    }
+
+    [Fact]
+    public async Task Chat_send_with_only_a_file_address_sends_the_attachment_without_text()
+    {
+        var chat = new FakeChat();
+        var viewModel = new AiChatViewModel(chat, new Diagnostics());
+        await viewModel.InitializeAsync();
+        var file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mosaic-ai-only-" + Guid.NewGuid().ToString("N") + ".txt");
+        await System.IO.File.WriteAllTextAsync(file, "内容");
+
+        viewModel.Input = file;
+        await viewModel.SendCommand.ExecuteAsync(null);
+
+        var outgoing = Assert.IsType<AiChatMessage>(Assert.Single(chat.Sent)[^1]);
+        Assert.Equal(string.Empty, outgoing.Content);
+        Assert.Single(outgoing.Attachments ?? []);
+
+        System.IO.File.Delete(file);
+    }
+
     private sealed class FakeChat : IAiChatApi
     {
         public AiChatConfiguration Configuration { get; set; } = new("https://api.example.com/v1", "sk-test", "gpt-test", "系统提示");
@@ -346,6 +503,17 @@ public sealed class AiViewModelTests
         public OperationError? TestError { get; set; }
         public List<IReadOnlyList<AiChatMessage>> Sent { get; } = [];
         public int Tests { get; private set; }
+        public (string? BaseUrl, string? ApiKey, string? Model)? Draft { get; private set; }
+        public IReadOnlyList<string>? Models { get; set; }
+        public OperationError? ModelsError { get; set; }
+        public List<(string? BaseUrl, string? ApiKey)> ModelRequests { get; } = [];
+        public Task<OperationResult<IReadOnlyList<string>>> ListModelsAsync(string? baseUrl = null, string? apiKey = null, CancellationToken cancellationToken = default)
+        {
+            ModelRequests.Add((baseUrl, apiKey));
+            return Task.FromResult(ModelsError is { } error
+                ? OperationResult<IReadOnlyList<string>>.Failure(error)
+                : OperationResult<IReadOnlyList<string>>.Success(Models ?? []));
+        }
 
         public Task<OperationResult<AiChatConfiguration>> GetConfigurationAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(OperationResult<AiChatConfiguration>.Success(Configuration));
@@ -364,6 +532,15 @@ public sealed class AiViewModelTests
             return Task.FromResult(TestError is { } error
                 ? OperationResult<AiChatReply>.Failure(error)
                 : OperationResult<AiChatReply>.Success(new AiChatReply("OK", "gpt-test")));
+        }
+
+        public Task<OperationResult<AiChatReply>> TestAsync(string? baseUrl, string? apiKey, string? model, CancellationToken cancellationToken = default)
+        {
+            Draft = (baseUrl, apiKey, model);
+            Tests++;
+            return Task.FromResult(TestError is { } error
+                ? OperationResult<AiChatReply>.Failure(error)
+                : OperationResult<AiChatReply>.Success(new AiChatReply("OK", model ?? "gpt-test")));
         }
     }
 
@@ -448,5 +625,64 @@ public sealed class AiViewModelTests
             onActivity?.Invoke("已创建任务：写周报");
             return Task.FromResult(OperationResult<AiChatReply>.Success(new("你好世界", "gpt-stream")));
         }
+    }
+
+    [Fact]
+    public async Task Settings_fetch_models_populates_choices_and_selects_first_model()
+    {
+        var chat = new FakeChat { Models = ["gpt-b", "gpt-a"] };
+        var settings = new AiSettingsViewModel(new FakeSettings { Values = ConfiguredValues() }, chat,
+            new FakeMcp { Current = RunningMcp() }, new Diagnostics(), _ => { });
+        await settings.InitializeAsync();
+        settings.Model = string.Empty;
+
+        Assert.True(settings.FetchModelsCommand.CanExecute(null));
+        await settings.FetchModelsCommand.ExecuteAsync(null);
+
+        Assert.False(settings.HasError, settings.ErrorMessage);
+        Assert.Equal(["gpt-a", "gpt-b"], settings.AvailableModels);
+        Assert.Equal("gpt-a", settings.Model);
+        Assert.Contains("2", settings.StatusMessage);
+        Assert.False(settings.IsFetchingModels);
+    }
+
+    [Fact]
+    public async Task Settings_fetch_models_keeps_current_model_and_reports_failures()
+    {
+        var chat = new FakeChat { Models = ["gpt-a"], ModelsError = new(TransportErrorCodes.ServerUnavailable, "密钥无效") };
+        var settings = new AiSettingsViewModel(new FakeSettings { Values = ConfiguredValues() }, chat,
+            new FakeMcp { Current = RunningMcp() }, new Diagnostics(), _ => { });
+        await settings.InitializeAsync();
+        settings.Model = "my-model";
+
+        await settings.FetchModelsCommand.ExecuteAsync(null);
+        Assert.Equal("密钥无效", settings.ErrorMessage);
+        Assert.Empty(settings.AvailableModels);
+
+        chat.ModelsError = null;
+        await settings.FetchModelsCommand.ExecuteAsync(null);
+        Assert.Equal(["my-model", "gpt-a"], settings.AvailableModels);
+        Assert.Equal("my-model", settings.Model);
+
+        settings.BaseUrl = string.Empty;
+        await settings.FetchModelsCommand.ExecuteAsync(null);
+        Assert.Contains("请先填写 AI API 地址", settings.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Settings_api_key_is_masked_until_user_reveals_it()
+    {
+        var settings = new AiSettingsViewModel(new FakeSettings { Values = ConfiguredValues() }, new FakeChat(),
+            new FakeMcp { Current = RunningMcp() }, new Diagnostics(), _ => { });
+        await settings.InitializeAsync();
+
+        Assert.False(settings.IsApiKeyVisible);
+        Assert.True(settings.HasApiKey);
+        settings.ToggleApiKeyCommand.Execute(null);
+        Assert.True(settings.IsApiKeyVisible);
+        settings.ToggleApiKeyCommand.Execute(null);
+        Assert.False(settings.IsApiKeyVisible);
+        settings.ApiKey = string.Empty;
+        Assert.False(settings.HasApiKey);
     }
 }

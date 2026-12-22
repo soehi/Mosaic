@@ -191,7 +191,7 @@ public sealed class AiChatModuleTests
         var handler = StubHandler.Json(ReplyJson);
         var module = Module(handler, Settings());
 
-        var result = await module.TestAsync();
+        var result = await module.TestAsync("https://api.example.com/v1", "sk-test", "gpt-test");
 
         Assert.True(result.IsSuccess, result.Error?.Message);
         using var body = JsonDocument.Parse(handler.Body!);
@@ -207,7 +207,7 @@ public sealed class AiChatModuleTests
         var handler = StubHandler.Json("""{"choices":[{"message":{"content":"   "}}]}""");
         var module = Module(handler, Settings());
 
-        var result = await module.TestAsync();
+        var result = await module.TestAsync("https://api.example.com/v1", "sk-test", "gpt-test");
 
         Assert.False(result.IsSuccess);
         Assert.Contains("空回复", result.Error!.Message);
@@ -254,5 +254,99 @@ public sealed class AiChatModuleTests
         Assert.Equal("gpt-stream", result.Value.Model);
         using var body = JsonDocument.Parse(handler.Body!);
         Assert.True(body.RootElement.GetProperty("stream").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ListModels_requests_models_endpoint_with_bearer_and_returns_sorted_unique_ids()
+    {
+        var handler = StubHandler.Json("""{"object":"list","data":[{"id":"gpt-b","object":"model"},{"id":"gpt-a","object":"model"},{"id":"gpt-b","object":"model"},{"id":"embedding-3","object":"model"}]}""");
+        var module = Module(handler, Settings());
+
+        var result = await module.ListModelsAsync("https://api.example.com/v1", "sk-test");
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(["embedding-3", "gpt-a", "gpt-b"], result.Value);
+        Assert.Equal(HttpMethod.Get, handler.Request!.Method);
+        Assert.Equal("https://api.example.com/v1/models", handler.Request.RequestUri!.ToString());
+        Assert.Equal("Bearer", handler.Request.Headers.Authorization!.Scheme);
+        Assert.Equal("sk-test", handler.Request.Headers.Authorization.Parameter);
+    }
+
+    [Fact]
+    public async Task ListModels_falls_back_to_saved_configuration_and_strips_chat_completions_suffix()
+    {
+        var handler = StubHandler.Json("""{"data":[{"id":"local-model"}]}""");
+        var module = Module(handler, Settings(baseUrl: "http://localhost:1234/v1/chat/completions"));
+
+        var result = await module.ListModelsAsync();
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(["local-model"], result.Value);
+        Assert.Equal("http://localhost:1234/v1/models", handler.Request!.RequestUri!.ToString());
+        Assert.Equal("sk-test", handler.Request.Headers.Authorization!.Parameter);
+    }
+
+    [Fact]
+    public async Task ListModels_reports_unauthorized_and_empty_lists()
+    {
+        var unauthorized = Module(StubHandler.Json("""{"error":{"message":"Incorrect API key"}}""", HttpStatusCode.Unauthorized), Settings());
+        var denied = await unauthorized.ListModelsAsync("https://api.example.com/v1", "bad");
+        Assert.False(denied.IsSuccess);
+        Assert.Contains("Incorrect API key", denied.Error!.Message);
+
+        var empty = Module(StubHandler.Json("""{"data":[]}"""), Settings());
+        var none = await empty.ListModelsAsync("https://api.example.com/v1", "sk-test");
+        Assert.False(none.IsSuccess);
+        Assert.Contains("没有返回任何可用模型", none.Error!.Message);
+
+        var missingAddress = Module(StubHandler.Json("""{"data":[]}"""), Settings(baseUrl: ""));
+        var noAddress = await missingAddress.ListModelsAsync();
+        Assert.False(noAddress.IsSuccess);
+        Assert.Contains("请先填写 AI API 地址", noAddress.Error!.Message);
+    }
+
+    [Fact]
+    public void BuildContent_keeps_text_only_messages_and_inlines_text_files()
+    {
+        Assert.Equal("hello", Mosaic.Ai.Core.AiChatModule.BuildContent(new(AiChatRole.User, "hello"), imageInput: true).GetValue<string>());
+
+        var file = new AiChatAttachment("notes.md", AiChatAttachmentKind.File, "text/markdown", System.Text.Encoding.UTF8.GetBytes("# 标题"));
+        var content = Mosaic.Ai.Core.AiChatModule.BuildContent(new(AiChatRole.User, "总结", [file]), imageInput: false);
+        var text = System.Text.Json.JsonSerializer.SerializeToNode(content)!;
+        var part = text[0]!;
+        Assert.Equal("text", part["type"]!.GetValue<string>());
+        Assert.Contains("notes.md", part["text"]!.GetValue<string>());
+        Assert.Contains("# 标题", part["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void BuildContent_sends_images_only_when_image_input_is_enabled()
+    {
+        var image = new AiChatAttachment("shot.png", AiChatAttachmentKind.Image, "image/png", [1, 2, 3]);
+        var message = new AiChatMessage(AiChatRole.User, "看图", [image]);
+
+        var enabled = System.Text.Json.JsonSerializer.SerializeToNode(Mosaic.Ai.Core.AiChatModule.BuildContent(message, imageInput: true))!;
+        Assert.Equal("image_url", enabled[1]!["type"]!.GetValue<string>());
+        Assert.StartsWith("data:image/png;base64,", enabled[1]!["image_url"]!["url"]!.GetValue<string>());
+
+        var disabled = System.Text.Json.JsonSerializer.SerializeToNode(Mosaic.Ai.Core.AiChatModule.BuildContent(message, imageInput: false))!;
+        Assert.Equal(2, disabled.AsArray().Count);
+        Assert.DoesNotContain(disabled.AsArray(), part => part!["type"]!.GetValue<string>() == "image_url");
+    }
+
+    [Fact]
+    public void TryBuildModelsEndpoint_handles_base_full_and_models_addresses()
+    {
+        Assert.True(AiChatModule.TryBuildModelsEndpoint("https://api.example.com/v1", out var basic));
+        Assert.Equal("https://api.example.com/v1/models", basic.ToString());
+
+        Assert.True(AiChatModule.TryBuildModelsEndpoint("https://api.example.com/v1/chat/completions", out var full));
+        Assert.Equal("https://api.example.com/v1/models", full.ToString());
+
+        Assert.True(AiChatModule.TryBuildModelsEndpoint("https://api.example.com/v1/models", out var models));
+        Assert.Equal("https://api.example.com/v1/models", models.ToString());
+
+        Assert.False(AiChatModule.TryBuildModelsEndpoint("api.example.com", out _));
+        Assert.False(AiChatModule.TryBuildModelsEndpoint("ftp://api.example.com/v1", out _));
     }
 }

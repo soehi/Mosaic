@@ -44,6 +44,7 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
     private readonly IMcpServerInfo? _mcp;
     private readonly Action<string>? _copy;
     private CancellationTokenSource? _generation;
+    public ObservableCollection<AiChatAttachment> Attachments { get; } = [];
 
     public AiChatViewModel(IAiChatApi chat, IDiagnosticSink diagnostics, IMcpServerInfo? mcp = null, Action<string>? copy = null, AiSettingsViewModel? settings = null)
     {
@@ -56,6 +57,12 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
         ClearCommand = new RelayCommand(Clear, () => Messages.Count > 0 && !IsBusy);
         CopyMcpCommand = new RelayCommand(CopyMcp, () => McpEndpoint.Length > 0);
         StopCommand = new RelayCommand(Stop, () => IsBusy);
+        RemoveAttachmentCommand = new RelayCommand<AiChatAttachment>(RemoveAttachment);
+        Attachments.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasAttachments));
+            SendCommand.NotifyCanExecuteChanged();
+        };
         OpenSettingsCommand = new AsyncRelayCommand(() => OpenSettingsAsync(showApi: true));
         OpenApiCommand = new AsyncRelayCommand(() => OpenSettingsAsync(showApi: true));
         OpenMcpCommand = new AsyncRelayCommand(() => OpenSettingsAsync(showApi: false));
@@ -69,6 +76,8 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
     public IRelayCommand CopyMcpCommand { get; }
     public AiSettingsViewModel? Settings { get; }
     public IRelayCommand StopCommand { get; }
+    public IRelayCommand<AiChatAttachment> RemoveAttachmentCommand { get; }
+    public bool HasAttachments => Attachments.Count > 0;
     public IAsyncRelayCommand OpenSettingsCommand { get; }
     public IAsyncRelayCommand OpenApiCommand { get; }
     public IAsyncRelayCommand OpenMcpCommand { get; }
@@ -179,6 +188,143 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
             AiLocalization.Localize("Ai.Chat.ConnectedTo", "已连接：{0}"), ConfigurationSummary);
     }
 
+    /// <summary>把拖入的文件加入待发送附件：图片按图片输入发送，文本类文件把内容作为文本附上；超限或不支持的类型返回原因。</summary>
+    public string? AddAttachments(IEnumerable<string> paths)
+    {
+        if (IsBusy) return AiLocalization.Localize("Ai.Chat.Attach.Busy", "AI 正在回复，请稍后再添加文件。");
+        string? firstError = null;
+        var added = 0;
+        foreach (var path in paths)
+        {
+            if (Attachments.Count >= AiAttachmentLimits.MaxPerMessage)
+            {
+                firstError ??= string.Format(CultureInfo.InvariantCulture,
+                    LocalizeFormat("Ai.Chat.Attach.TooMany", "每条消息最多添加 {0} 个文件。", AiAttachmentLimits.MaxPerMessage));
+                break;
+            }
+            var error = TryAddAttachment(path);
+            if (error is null) added++;
+            else firstError ??= error;
+        }
+        if (added > 0) ErrorMessage = string.Empty;
+        if (firstError is not null) ErrorMessage = firstError;
+        return firstError;
+    }
+
+    /// <summary>
+    /// 把剪贴板里的文本当作「文件地址」处理。规则：整段文本必须恰好是一个存在的本地文件路径
+    /// （允许首尾空白与一对引号）；路径混在其他文字里时返回 false，按普通文本发送，避免误判。
+    /// </summary>
+    public bool TryAddPastedFileAddress(string? text)
+    {
+        if (!TryReadFileAddress(text, out var candidate)) return false;
+        var error = TryAddAttachment(candidate);
+        if (error is null) ErrorMessage = string.Empty;
+        else ErrorMessage = error;
+        return true;
+    }
+
+    /// <summary>
+    /// 「文件地址」判定规则（粘贴与发送共用）：整段文本必须恰好是一个存在的本地文件路径——
+    /// 去掉首尾空白与一对外层引号后不能含空白或非法路径字符，必须是文件而不是文件夹，
+    /// 且扩展名属于支持的图片或文本类型。不满足时按普通文本处理，避免误判。
+    /// </summary>
+    private static bool TryReadFileAddress(string? text, out string candidate)
+    {
+        candidate = string.Empty;
+        var trimmed = (text ?? string.Empty).Trim();
+        var quote = trimmed.Length >= 2 && trimmed[0] == trimmed[^1] && (trimmed[0] == (char)34 || trimmed[0] == (char)39) ? trimmed[0] : (char)0;
+        var value = quote == (char)0 ? trimmed : trimmed[1..^1].Trim();
+        if (value.Length == 0) return false;
+        var invalid = new string(System.IO.Path.GetInvalidPathChars()) + ' ';
+        if (value.IndexOfAny(invalid.ToCharArray()) >= 0) return false;
+        if (System.IO.Directory.Exists(value) || !System.IO.File.Exists(value)) return false;
+        var extension = System.IO.Path.GetExtension(value);
+        if (!AiAttachmentLimits.ImageTypes.ContainsKey(extension) && !AiAttachmentLimits.TextTypes.ContainsKey(extension)) return false;
+        candidate = value;
+        return true;
+    }
+
+    /// <summary>
+    /// 发送前把输入框里「整行恰好是一个本地文件地址」的行改成待发送附件：
+    /// 命中的行从文字里移除，其余行原样保留；读取失败时撤销本次已添加的附件并返回错误。
+    /// </summary>
+    private string ExtractFileAddressLines(string text)
+    {
+        var lines = text.Replace(((char)13).ToString(), string.Empty).Split((char)10);
+        var kept = new List<string>(lines.Length);
+        var added = new List<AiChatAttachment>();
+        foreach (var line in lines)
+        {
+            if (!TryReadFileAddress(line, out var candidate))
+            {
+                kept.Add(line);
+                continue;
+            }
+            if (Attachments.Count >= AiAttachmentLimits.MaxPerMessage)
+            {
+                Rollback(added);
+                ErrorMessage = LocalizeFormat("Ai.Chat.Attach.TooMany", "每条消息最多添加 {0} 个文件。", AiAttachmentLimits.MaxPerMessage);
+                return text;
+            }
+            var error = TryAddAttachment(candidate);
+            if (error is not null)
+            {
+                Rollback(added);
+                ErrorMessage = error;
+                return text;
+            }
+            added.Add(Attachments[^1]);
+        }
+        if (added.Count == 0) return text;
+        ErrorMessage = string.Empty;
+        return string.Join(System.Environment.NewLine, kept).Trim();
+    }
+
+    private void Rollback(List<AiChatAttachment> added)
+    {
+        foreach (var attachment in added) Attachments.Remove(attachment);
+    }
+
+    private string? TryAddAttachment(string path)
+    {
+        try
+        {
+            var name = System.IO.Path.GetFileName(path);
+            var extension = System.IO.Path.GetExtension(path);
+            var info = new System.IO.FileInfo(path);
+            if (System.IO.Directory.Exists(path))
+                return LocalizeFormat("Ai.Chat.Attach.Folder", "不能添加文件夹，请拖入文件：{0}", name);
+            var isImage = AiAttachmentLimits.ImageTypes.ContainsKey(extension);
+            var isText = AiAttachmentLimits.TextTypes.ContainsKey(extension);
+            if (!isImage && !isText)
+                return LocalizeFormat("Ai.Chat.Attach.Unsupported", "暂不支持 {0} 类型的文件，可拖入图片或 txt、md、csv、json、xml、log 文件。", name);
+            var max = isImage ? AiAttachmentLimits.MaxImageBytes : AiAttachmentLimits.MaxFileBytes;
+            var data = System.IO.File.ReadAllBytes(path);
+            if (data.Length == 0)
+                return LocalizeFormat("Ai.Chat.Attach.Empty", "{0} 是空文件。", name);
+            if (data.Length > max)
+                return LocalizeFormat("Ai.Chat.Attach.TooLarge", "{0} 超过大小限制（{1} MB）。", name, max / (1024 * 1024));
+            Attachments.Add(new AiChatAttachment(name,
+                isImage ? AiChatAttachmentKind.Image : AiChatAttachmentKind.File,
+                isImage ? AiAttachmentLimits.ImageTypes[extension] : AiAttachmentLimits.TextTypes[extension], data));
+            return null;
+        }
+        catch (Exception exception)
+        {
+            _diagnostics.Report(Guid.NewGuid().ToString("N"), exception);
+            return LocalizeFormat("Ai.Chat.Attach.ReadFailed", "无法读取文件：{0}", System.IO.Path.GetFileName(path));
+        }
+    }
+
+    private void RemoveAttachment(AiChatAttachment? attachment)
+    {
+        if (attachment is not null) Attachments.Remove(attachment);
+    }
+
+    private static string LocalizeFormat(string key, string fallback, params object?[] args) =>
+        string.Format(CultureInfo.InvariantCulture, AiLocalization.Localize(key, fallback), args);
+
     private void Stop()
     {
         if (!IsBusy) return;
@@ -186,23 +332,34 @@ internal sealed class AiChatViewModel : ObservableObject, IPageController
         StatusMessage = AiLocalization.Localize("Ai.Chat.Stopped", "已停止生成，已收到的内容会保留。");
     }
 
-    private bool CanSend() => IsConfigured && !IsBusy && !string.IsNullOrWhiteSpace(Input);
+    private bool CanSend() => IsConfigured && !IsBusy && (Attachments.Count > 0 || !string.IsNullOrWhiteSpace(Input));
 
     private async Task SendAsync()
     {
         var text = Input.Trim();
-        if (text.Length == 0 || IsBusy) return;
+        if ((text.Length == 0 && Attachments.Count == 0) || IsBusy) return;
         if (!IsConfigured)
         {
-            ErrorMessage = AiLocalization.Localize("Ai.Chat.NotConfigured", "尚未配置 AI API，请先到 设置 → AI 与 MCP 填写 API 地址与模型。");
+            ErrorMessage = AiLocalization.Localize("Ai.Chat.NotConfigured", "尚未配置 AI API，请先打开右侧的「连接与设置」填写 API 地址与模型。");;
             return;
         }
         ErrorMessage = string.Empty;
         StatusMessage = string.Empty;
+        if (text.Length > 0)
+        {
+            text = ExtractFileAddressLines(text);
+            // 转换后只剩附件（整段输入都是文件地址）时照常发送附件。
+            if (ErrorMessage.Length > 0) return;
+        }
         var history = new List<AiChatMessage>(Messages.Count + 1);
         foreach (var bubble in Messages) history.Add(new AiChatMessage(bubble.IsUser ? AiChatRole.User : AiChatRole.Assistant, bubble.Text));
-        history.Add(new AiChatMessage(AiChatRole.User, text));
-        Messages.Add(AiChatBubble.FromUser(text));
+        var attachments = Attachments.ToArray();
+        history.Add(new AiChatMessage(AiChatRole.User, text, attachments));
+        var shown = text.Length == 0
+            ? string.Join(" ", attachments.Select(item => item.Name))
+            : attachments.Length == 0 ? text : text + " " + string.Join(" ", attachments.Select(item => "[" + item.Name + "]"));
+        Messages.Add(AiChatBubble.FromUser(shown));
+        Attachments.Clear();
         var assistant = AiChatBubble.FromAssistant(string.Empty, string.Empty);
         Messages.Add(assistant);
         Input = string.Empty;

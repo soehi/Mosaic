@@ -1,4 +1,4 @@
-# Mosaic：实施与验证记录
+﻿# Mosaic：实施与验证记录
 
 ## AI 聊天与 MCP / AI API 入口，导入只选文件由 AI 列出任务后再选拆分或合并（2026-12-21，未发布）
 
@@ -4723,3 +4723,63 @@ pwsh -File build/test-install.ps1
 **验证**：Release 构建 0 警告 0 错误；`Mosaic.Ai.Core.Tests` 19/19、`Mosaic.Wpf.Tests` 328/328、`Mosaic.Architecture.Tests` 6/6，其余套件全部通过；发布版 AI 聊天冒烟测试通过。
 
 **对已有安装的影响**：无需数据迁移。已经填写并保存过 API 地址与模型的用户保持已连接；从未保存过的用户升级后会看到「未连接」提示。
+
+## AI 读取与操作归档任务、Enter 发送（2026-12-22，未发布）
+
+**根因位置**
+- `src/Modules/Ai/Mosaic.Ai.Core/AiChatStreaming.cs`（`ToolInstruction` 与 `ExecuteToolAsync`）：`list_tasks` 固定只查 `TaskArchiveScope.Active`，且没有归档/恢复工具，AI 看不到也无法操作已归档任务。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml.cs`（`OnInputKeyDown`）：Enter 未拦截，走多行文本框默认换行，与「Enter 发送」的聊天习惯不符。
+
+**改动位置**
+- `src/Modules/Ai/Mosaic.Ai.Core/AiChatStreaming.cs`：`list_tasks` 增加 `archive` 参数（`active`/`archived`/`all`），结果带 `archived` 标志；新增 `archive_task`、`restore_task` 工具（`GetAsync` + `SetArchivedAsync` 乐观并发，已归档/未归档时幂等提示）；`update_task`/`delete_task` 说明覆盖已归档任务；`ToolInstruction` 补充归档任务用法。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml.cs`：Enter（无修饰键且可发送）触发 `SendCommand`，Shift+Enter 保留换行。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Localization/{zh,en}.xaml`：`Ai.Chat.InputHint` 改为「Enter 发送 · Shift+Enter 换行」。
+- 测试：`tests/Mosaic.Ai.Core.Tests/TaskToolsTests.cs` 新增 `List_tasks_reads_archived_tasks_when_asked`、`Archive_and_restore_round_trip`、`Archived_tasks_can_be_updated_and_deleted`。
+
+## AI API 一键获取模型、密钥密文、图片/上下文选项与聊天附件（2026-12-22，未发布）
+
+**根因位置**
+- `src/Modules/Ai/Mosaic.Ai.Contracts/AiChatContracts.cs`：`IAiChatApi` 只有保存后的连接方式，没有「列模型」「用界面草稿值测试连接」「读取连接选项」能力；`AiChatMessage` 无附件字段；缺 `ai.api.imageInput`、`ai.chat.contextMessages` 设置 ID。
+- `src/Modules/Ai/Mosaic.Ai.Core/AiChatModule.cs`（`TestAsync`）与 `AiChatStreaming.cs`（`SendStreamingAsync`）：测试连接只读已保存配置，请求不区分是否支持图片，也不限制携带的历史条数。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiSettingsViewModel.cs` 与 `Views/AiSettingsView.xaml`：API Key 是明文 `TextBox`；模型必须手填；没有图片与上下文长度设置；测试结果以页面文字显示。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiChatViewModel.cs` 与 `Views/AiChatView.xaml(.cs)`：聊天不能附带文件或图片。
+- `src/Mosaic.Desktop/HostSettingsCatalog.cs`：没有两项新设置的元数据。
+
+**改动位置**
+- `src/Modules/Ai/Mosaic.Ai.Contracts/AiChatContracts.cs`：`AiChatMessage` 增加 `Attachments`；新增 `AiChatAttachment`、`AiChatAttachmentKind`、`AiAttachmentLimits`（4 个/条、文本 4 MB、图片 8 MB、支持的扩展名）、`AiChatOptions`；`IAiChatApi` 新增 `ListModelsAsync`、`TestAsync(baseUrl, apiKey, model)`、`GetOptionsAsync`；新增 `AiSettingIds.ImageInput`/`ContextMessages` 与 `AiDefaults` 默认值。
+- `src/Modules/Ai/Mosaic.Ai.Core/AiChatModule.cs`：实现 `ListModelsAsync`（`GET /models`、Bearer、30 秒超时、去重排序）与 `TestAsync` 草稿值直连（不写设置）；`GetOptionsAsync` 读取两项设置并夹紧 1–100。
+- `src/Modules/Ai/Mosaic.Ai.Core/AiChatStreaming.cs`：按上下文条数裁剪历史（保留当前用户消息）；图片开启时以 `image_url` data URL 发送，关闭时改为提示文本；文本附件内容附在消息中并提供 `read_file` 工具（上限 20000 字符）。
+- `src/Mosaic.Desktop/HostSettingsCatalog.cs`：新增 `ai.api.imageInput`（Boolean，默认关）与 `ai.chat.contextMessages`（Integer 1–100，默认 20）及其本地化标题/描述。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiSettingsViewModel.cs` 与 `Views/AiSettingsView.xaml(.cs)`：新增「获取模型」下拉（`AiModelBox`/`AiFetchModels`）、密钥密文 `PasswordBox` 与明文切换（`AiApiKeyBox`/`AiApiKeyPlainBox`/`AiApiKeyToggle`）、`AiImageInputCheck`、`AiContextMessagesBox` 及校验；测试连接使用界面草稿值，结果通过 `TestCompleted` 事件交给弹窗显示。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiChatViewModel.cs` 与 `Views/AiChatView.xaml(.cs)`：`AllowDrop` 拖入文件、附件条（`AiChatAttachments`、移除按钮 `AiChatAttachmentRemove`）、`DropHint`；粘贴与发送时按同一规则识别「整段/整行恰好是一个存在的本地文件路径」，其余文本不误判；附件随 `AiChatMessage` 发送并在发送后清空；超限/不支持类型/读取失败显示内联提示。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Localization/{zh,en}.xaml` 与 `src/Modules/Settings/Mosaic.Settings.Wpf/Localization/{zh,en}.xaml`：新增上述按钮、校验、附件错误与设置项文案。
+- `build/public-api.txt`：登记 `AiAttachmentLimits`、`AiChatAttachment`、`AiChatAttachmentKind`、`AiChatOptions`、`LightDialogWindow`。
+- 测试：`tests/Mosaic.Ai.Core.Tests/AiChatModuleTests.cs` 新增 `ListModels_*`、`BuildContent_*`、`TryBuildModelsEndpoint_*`；`tests/Mosaic.Wpf.Tests/AiViewModelTests.cs` 新增/改写密钥显隐、获取模型、图片与上下文保存校验、测试连接草稿值与弹窗事件、附件添加/发送/清理、粘贴与发送文件地址规则。
+
+## 应用内轻弹窗替换系统 MessageBox（2026-12-22，未发布）
+
+**根因位置**
+- `src/Mosaic.Shell.Wpf/UserDialogService.cs`：确认删除、未保存更改、错误提示全部调用系统 `MessageBox.Show`，与主窗口主题不一致，且不是「轻弹窗」。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiSettingsViewModel.cs`：测试连接结果只能写页面文字/页内浮层，各调用点无法复用统一弹窗。
+
+**改动位置**
+- `src/Mosaic.Presentation.Wpf/LightDialogWindow.xaml(.cs)`（新）：圆角卡片 + 半透明遮罩的轻弹窗，支持确认、消息、未保存三选（保存/放弃/取消）；按钮带自动化 ID `LightDialogConfirm`、`LightDialogCancel`、`LightDialogClose`、`LightDialogSave`、`LightDialogDiscard`；文案由调用方传入以保持各模块本地化。
+- `src/Mosaic.Shell.Wpf/UserDialogService.cs`：`IUserDialogService` 契约不变，内部改为 `LightDialogWindow`（`ShowUnsaved` 返回 0/1/2 后在 Shell 映射到 `UnsavedChoice`）。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Internal/AiViewFactories.cs`：设置页订阅 `TestCompleted` 并用 `LightDialogWindow.ShowMessage` 弹出测试结果。
+- `src/Mosaic.Shell.Wpf/Localization/{zh,en}.xaml`：新增 `Shell.Dialog.Ok/Cancel/Confirm/Save/Discard/ErrorTitle/Delete.Confirm`。
+- 测试：`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs` 的删除确认与未保存提示改为用 UI 自动化点击轻弹窗按钮，移除 Win32 `#32770` 对话框声明。
+
+## AI 设置页与聊天侧栏排版对齐其他设置页（2026-12-22，未发布）
+
+**根因位置**
+- `src/Modules/Settings/Mosaic.Settings.Wpf/Views/SettingsView.xaml`（第 294 行 `ContentControl`）：模块设置页直接铺在右侧卡片里，没有任何内边距，而通用设置页自带 `Padding="16,0"` 与独立标题栏。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiSettingsView.xaml`：页头用 30px 页面主标题（`HeaderTextKey`），与设置窗口其他分区页的 16px 分区标题（`SectionTextKey` + 18,14 标题栏）不一致，导致文字贴边且字号差异大。
+- `src/Mosaic.Shell.Wpf/ShellWindow.xaml`：侧栏内容区只留 12 像素边距，聊天文字同样靠边。
+
+**改动位置**
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiSettingsView.xaml`：根布局改为「分区标题栏 + 滚动内容」；标题栏 `Padding="18,14"`、底部分隔线、`SectionTextKey` 标题与 12px 副标题；内容区外边距 16,14,16,18（紧凑侧栏模式为 0）；卡片标题改为 14px 半粗。
+- `src/Mosaic.Shell.Wpf/ShellWindow.xaml`：侧栏内容区外边距改为 16,12,16,14。
+
+**验证**：`dotnet build Mosaic.sln -c Release --no-restore` 0 警告 0 错误；全量非桌面套件 16 个全部通过（`Mosaic.Ai.Core.Tests` 28/28、`Mosaic.Wpf.Tests` 337/337、`Mosaic.Architecture.Tests` 6/6 等）；发布版本地运行 + 桌面冒烟测试通过（含 AI 聊天/设置页、删除确认与未保存轻弹窗流程）。
+
+**对已有安装的影响**：无数据迁移。`ai.api.imageInput` 默认关闭、`ai.chat.contextMessages` 默认 20，未保存过这两项的用户按默认值工作；旧配置与已保存的 API 设置保持不变；弹窗改为应用内窗口，不改变任何存储。

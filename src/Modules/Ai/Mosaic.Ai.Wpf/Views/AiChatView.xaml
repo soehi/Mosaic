@@ -48,7 +48,7 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid>
+    <Grid AllowDrop="True" DragEnter="OnChatDragEnter" DragLeave="OnChatDragLeave" DragOver="OnChatDragOver" Drop="OnChatDrop">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -130,6 +130,7 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Border Grid.Row="0" Style="{StaticResource Card}">
                 <ScrollViewer x:Name="TranscriptScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -184,7 +185,30 @@
                                Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
                 </Border>
             </StackPanel>
-            <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,8,0,0">
+            <StackPanel Grid.Row="2" Margin="0,8,0,0" Visibility="{Binding HasAttachments, Converter={StaticResource BoolVisibility}}"
+                        AutomationProperties.AutomationId="AiChatAttachments">
+                <ItemsControl ItemsSource="{Binding Attachments}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Margin="0,0,6,6" Padding="8,4" CornerRadius="6"
+                                    Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding Name}" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    <Button Content="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="6,2" Margin="6,0,0,0"
+                                            Command="{Binding DataContext.RemoveAttachmentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
+                                            AutomationProperties.AutomationId="AiChatAttachmentRemove"/>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+            <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,8,0,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -200,7 +224,8 @@
                              Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
                              Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"
                              BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBorderBrushKey}}"
-                             AutomationProperties.AutomationId="AiChatInput" KeyDown="OnInputKeyDown"/>
+                             AutomationProperties.AutomationId="AiChatInput" KeyDown="OnInputKeyDown"
+                             DataObject.Pasting="OnInputPaste"/>
                     <Button Grid.Column="1" Grid.Row="0" Content="{DynamicResource Ai.Chat.Send}" Command="{Binding SendCommand}"
                             MinHeight="36" MinWidth="62" Margin="8,0,0,0" VerticalAlignment="Bottom"
                             AutomationProperties.AutomationId="AiChatSend">
@@ -240,5 +265,15 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <Border x:Name="DropHint" Grid.RowSpan="2" Margin="10" CornerRadius="12" BorderThickness="2"
+                Background="{DynamicResource {x:Static theme:MosaicTheme.AccentSoftBrushKey}}"
+                BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.AccentBrushKey}}"
+                Visibility="Collapsed" IsHitTestVisible="False"
+                AutomationProperties.AutomationId="AiChatDropHint">
+            <TextBlock Text="{DynamicResource Ai.Chat.DropHint}" FontSize="15" FontWeight="SemiBold"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"/>
+        </Border>
     </Grid>
 </UserControl>
