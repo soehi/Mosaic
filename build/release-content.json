@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentReleaseId": "mosaic-0.19.44",
+  "currentReleaseId": "mosaic-0.19.45",
   "releases": [
     {
       "releaseId": "mosaic-0.1.0",
@@ -1629,6 +1629,23 @@
         "修复拖入文件后聊天区被提示层盖住且不消失的问题。"
       ],
       "contentSha256": "3C7A7F58C1865CA99277D208BFB4A7BB243CA0FB279A39F0F6855E4E0FD8AF65"
+    },
+    {
+      "releaseId": "mosaic-0.19.45",
+      "version": "0.19.45",
+      "releasedOn": "2026-12-23",
+      "previousReleaseId": "mosaic-0.19.44",
+      "added": [],
+      "improved": [
+        "AI 聊天输入框按 Enter 立即发送，Shift+Enter 换行；输入法组词时 Enter 仍用于确认候选。",
+        "拖入文件的目标扩大到整个 AI 面板：拖动时只在输入框下方显示一行浅色提示，不遮挡聊天内容，也不覆盖系统的文件拖动图标。",
+        "AI 设置页压缩行距与卡片内边距；API 地址、密钥、测试连接、图片输入、上下文长度与 MCP 的说明改为短标签加悬停提示。",
+        "AI 聊天欢迎卡与未连接提示改为短句，多余说明收进悬停提示；不再显示 Enter/Shift+Enter 快捷键教学。"
+      ],
+      "fixed": [
+        "修复 AI 聊天按 Enter 无法发送的问题：聊天输入框的 AcceptsReturn 会先处理并标记 Enter，改为在 PreviewKeyDown 阶段拦截。"
+      ],
+      "contentSha256": "D31D872752E2D53F463C1889D41D4CF74A730EFC185BC374D6AC46B496ACE675"
     }
   ]
 }

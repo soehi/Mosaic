@@ -4799,3 +4799,21 @@ pwsh -File build/test-install.ps1
 **验证**：`dotnet build Mosaic.sln -c Release` 0 警告 0 错误；`Mosaic.Wpf.Tests` 338/338 通过（含新增回归测试）。
 
 **对已有安装的影响**：无数据迁移，仅界面行为变化。
+
+## 修复：AI 聊天 Enter 不发送、拖放目标与提示层、设置文字密度（2026-12-23，0.19.45）
+
+**根因位置**
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml`：输入框 `AcceptsReturn="True"`，TextBox 的类处理器在 `KeyDown` 阶段先消费 Enter 并标记为已处理，XAML 上的 `KeyDown="OnInputKeyDown"` 实例处理器收不到事件，所以按 Enter 只会换行。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml.cs`：拖放只挂在聊天内容根网格上，侧栏标题与内边距区域不接收；若用覆盖层显示拖入提示，会遮挡聊天内容并挡住系统拖动图标。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiSettingsView.xaml`：`KeyHint`、`TestHint`、MCP `Description`、`RestartHint` 等长说明常驻可见，字段标签也用整句解释，文字密度过高。
+
+**改动位置**
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml`：输入框改 `PreviewKeyDown="OnInputKeyDown"`；原 `Ai.Chat.InputHint` 行改为 `DropNotice`（默认 `Collapsed`，`AutomationId="AiChatDropNotice"`）。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiChatView.xaml.cs`：新增 `AttachDropHost`/`DetachDropHost`/`FindDropHost`，把最近的 `Border` 祖先（侧栏或页面宿主）设为拖放宿主，`AllowDrop` 原值在卸载时恢复；`DragEnter`/`DragOver` 显示一行提示并用 250ms `DispatcherTimer` 续期，`DragLeave` 按指针是否离开宿主收起，`Drop` 收起提示并 `AddAttachments`；Enter 处理增加输入法组词保护。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Localization/{zh,en}.xaml`：新增 `Ai.Chat.DropNotice`、`Ai.Chat.NotConfiguredHint.Tip`、`Ai.Settings.Subtitle.Tip`、`Api.BaseUrl.Tip`、`Api.Key.Tip`、`Test.Tip`、`ImageInput.Tip`、`ContextMessages.Tip`；删除 `Ai.Chat.InputHint`、`Api.KeyHint`、`Api.TestHint`；缩短 `Subtitle`、`Options.Title`、`ImageInput`、`ContextMessages`、MCP 说明与聊天欢迎/未连接文案。
+- `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiSettingsView.xaml`：卡片 `Padding` 20→18，标题与字段间距收紧；所有长说明移到 `ToolTip`，删除不再使用的 `HintText` 样式。
+- 测试：`tests/Mosaic.Wpf.Tests/AiChatDropTests.cs` 覆盖拖放宿主、单行提示与 Enter 发送；新增 `tests/Mosaic.Wpf.Tests/AiLocalizationTests.cs`（中英文键集合一致、`Ai.Chat.InputHint` 已删除）；`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs` 的 AI 冒烟用例增加真实按键 Enter 验证。
+
+**验证**：`dotnet build Mosaic.sln -c Release` 0 警告 0 错误；`Mosaic.Ai.Core.Tests` 28/28、`Mosaic.Wpf.Tests` 340/340、`Mosaic.Architecture.Tests` 6/6、`Mosaic.Server.Tests` 162/162、桌面冒烟测试 110/110（Enter 用例在旧 `KeyDown` 接线下实测失败、改为 `PreviewKeyDown` 后通过）。
+
+**对已有安装的影响**：无数据迁移，仅界面与交互变化；快捷键教学提示不再显示，说明保留在悬停提示中。

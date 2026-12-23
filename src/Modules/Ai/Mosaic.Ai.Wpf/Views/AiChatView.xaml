@@ -48,7 +48,7 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid AllowDrop="True" DragOver="OnChatDragOver" Drop="OnChatDrop">
+    <Grid AllowDrop="True" DragOver="OnDropHostDragOver" Drop="OnDropHostDrop">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -146,6 +146,7 @@
 
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource Ai.Chat.ConnectTitle}" FontWeight="SemiBold"
+                                           ToolTip="{DynamicResource Ai.Chat.NotConfiguredHint.Tip}"
                                            AutomationProperties.AutomationId="AiChatNotConfigured"/>
                                 <TextBlock Text="{DynamicResource Ai.Chat.NotConfiguredHint}" Margin="0,6,0,0" TextWrapping="Wrap"
                                            Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
@@ -224,7 +225,7 @@
                              Background="{DynamicResource {x:Static theme:MosaicTheme.SurfaceMutedBrushKey}}"
                              Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"
                              BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBorderBrushKey}}"
-                             AutomationProperties.AutomationId="AiChatInput" KeyDown="OnInputKeyDown"
+                             AutomationProperties.AutomationId="AiChatInput" PreviewKeyDown="OnInputKeyDown"
                              DataObject.Pasting="OnInputPaste"/>
                     <Button Grid.Column="1" Grid.Row="0" Content="{DynamicResource Ai.Chat.Send}" Command="{Binding SendCommand}"
                             MinHeight="36" MinWidth="62" Margin="8,0,0,0" VerticalAlignment="Bottom"
@@ -255,8 +256,10 @@
                         </Button.Style>
                     </Button>
                     <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,7,0,0">
-                        <TextBlock Text="{DynamicResource Ai.Chat.InputHint}" FontSize="11" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
+                        <TextBlock x:Name="DropNotice" Text="{DynamicResource Ai.Chat.DropNotice}" FontSize="11"
+                                   VerticalAlignment="Center" Visibility="Collapsed"
+                                   Foreground="{DynamicResource {x:Static theme:MosaicTheme.AccentTextBrushKey}}"
+                                   AutomationProperties.AutomationId="AiChatDropNotice"/>
                         <Button Content="{DynamicResource Ai.Chat.Clear}" Command="{Binding ClearCommand}"
                                 HorizontalAlignment="Right" Margin="10,0,0,0" Padding="7,2" FontSize="12"
                                 Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"

@@ -23,6 +23,8 @@ public sealed partial class DesktopTests
     private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
     private static string Root
     {
         get { var p = new DirectoryInfo(AppContext.BaseDirectory); while (p is not null && !File.Exists(Path.Combine(p.FullName, "Mosaic.sln"))) p = p.Parent; return p!.FullName; }
@@ -233,6 +235,20 @@ public sealed partial class DesktopTests
         var y = (int)(from.Top + from.Height / 2);
         await PointerGesture(x, y, (int)(to.Left + to.Width / 2) - x, (int)(to.Top + to.Height / 2) - y, steps: 12, stepMs: 45);
     }
+    // Enter 发送走的是真实键盘路径：TextBox 的 AcceptsReturn 会先吃掉 KeyDown，
+    // 只有 PreviewKeyDown 能拿到，所以这里必须用真实按键验证，而不是直接调用命令。
+    private static void PressEnter(Process process, AutomationElement input)
+    {
+        var window = Window(process) ?? throw new InvalidOperationException("No main window for key input");
+        SetForegroundWindow((nint)window.Current.NativeWindowHandle);
+        Thread.Sleep(300);
+        input.SetFocus();
+        Thread.Sleep(200);
+        keybd_event(0x0D, 0, 0, UIntPtr.Zero);
+        keybd_event(0x0D, 0, 2, UIntPtr.Zero);
+        Thread.Sleep(200);
+    }
+
     private static void Click(AutomationElement element) => ((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     private static void Select(AutomationElement element) => ((SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
     private static void Text(AutomationElement element, string value) => ((ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern)).SetValue(value);
@@ -729,8 +745,16 @@ public sealed partial class DesktopTests
             var inlineEndpoint = await Control(process, "AiMcpEndpointBox");
             Assert.Contains("/mcp", ((ValuePattern)inlineEndpoint.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
             Click(await Control(process, "AiChatCloseSettings"));
-            await Control(process, "AiChatInput");
-
+            var input = await Control(process, "AiChatInput");
+            var marker = "回车发送" + Guid.NewGuid().ToString("N")[..6];
+            Text(input, marker);
+            PressEnter(process, input);
+            // 发出去的表现是消息气泡立刻出现；如果 Enter 只是在输入框里换行，就不会有气泡。
+            await UntilCondition(
+                () => Window(process) is { } current
+                    && current.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, marker)).Count > 0,
+                "Enter 没有把消息发出去（对话里没有出现这条消息）");
+            // 目标地址不可达时会把文字还给输入框，这里只确认气泡已经进入对话。
             Click(await Until(() => Window(process)!.FindFirst(TreeScope.Descendants, new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
                 new PropertyCondition(AutomationElement.NameProperty, "设置"))), "Missing settings navigation"));

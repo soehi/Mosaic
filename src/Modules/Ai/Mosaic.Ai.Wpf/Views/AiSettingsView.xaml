@@ -8,7 +8,7 @@
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
         <Style x:Key="Card" TargetType="Border" BasedOn="{StaticResource {x:Static theme:MosaicTheme.GroupSurfaceKey}}">
-            <Setter Property="Padding" Value="20"/>
+            <Setter Property="Padding" Value="18"/>
             <Setter Property="Margin" Value="0,0,0,16"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsCompact}" Value="True">
@@ -25,11 +25,11 @@
             <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextPrimaryBrushKey}}"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="0,0,0,10"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
         </Style>
         <Style x:Key="FieldLabel" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
-            <Setter Property="Margin" Value="0,12,0,6"/>
+            <Setter Property="Margin" Value="0,10,0,5"/>
             <Setter Property="FontSize" Value="13"/>
         </Style>
         <Style x:Key="InputBox" TargetType="TextBox">
@@ -49,12 +49,6 @@
             <Setter Property="BorderBrush" Value="{DynamicResource {x:Static theme:MosaicTheme.ControlHoverBorderBrushKey}}"/>
             <Setter Property="PasswordChar" Value="●"/>
         </Style>
-        <Style x:Key="HintText" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{DynamicResource {x:Static theme:MosaicTheme.TextMutedBrushKey}}"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Margin" Value="0,8,0,0"/>
-        </Style>
         <Style x:Key="MonoText" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="Consolas, Cascadia Mono, Segoe UI"/>
             <Setter Property="FontSize" Value="13"/>
@@ -71,7 +65,8 @@
                 BorderBrush="{DynamicResource {x:Static theme:MosaicTheme.BorderBrushKey}}"
                 Visibility="{Binding ShowHeader, Converter={StaticResource BoolVisibility}}">
             <StackPanel>
-                <TextBlock Text="{DynamicResource Ai.Settings.Title}" Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"/>
+                <TextBlock Text="{DynamicResource Ai.Settings.Title}" Style="{DynamicResource {x:Static theme:MosaicTheme.SectionTextKey}}"
+                           ToolTip="{DynamicResource Ai.Settings.Subtitle.Tip}"/>
                 <TextBlock Text="{DynamicResource Ai.Settings.Subtitle}" Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap"
                            Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
             </StackPanel>
@@ -137,6 +132,7 @@
                     <TextBlock Text="{DynamicResource Ai.Settings.Api.Title}" Style="{StaticResource CardTitle}"/>
                     <TextBlock Text="{DynamicResource Ai.Settings.Api.BaseUrl}" Style="{StaticResource FieldLabel}" Margin="0,0,0,6"/>
                     <TextBox Text="{Binding BaseUrl, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"
+                             ToolTip="{DynamicResource Ai.Settings.Api.BaseUrl.Tip}"
                              AutomationProperties.AutomationId="AiBaseUrlBox"/>
                     <TextBlock Text="{DynamicResource Ai.Settings.Api.Key}" Style="{StaticResource FieldLabel}"/>
                     <!-- 密钥默认密文；仅当用户点击「显示」时切换为普通文本框。 -->
@@ -146,7 +142,8 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <PasswordBox x:Name="ApiKeyBox" PasswordChanged="OnApiKeyPasswordChanged"
-                                     MaxLength="512" AutomationProperties.AutomationId="AiApiKeyBox">
+                                     MaxLength="512" ToolTip="{DynamicResource Ai.Settings.Api.Key.Tip}"
+                                     AutomationProperties.AutomationId="AiApiKeyBox">
                             <PasswordBox.Style>
                                 <Style TargetType="PasswordBox" BasedOn="{StaticResource InputPassword}">
                                     <Style.Triggers>
@@ -159,6 +156,7 @@
                         </PasswordBox>
                         <TextBox Text="{Binding ApiKey, UpdateSourceTrigger=PropertyChanged}"
                                  FontFamily="Consolas, Cascadia Mono, Segoe UI" MaxLength="512"
+                                 ToolTip="{DynamicResource Ai.Settings.Api.Key.Tip}"
                                  AutomationProperties.AutomationId="AiApiKeyPlainBox">
                             <TextBox.Style>
                                 <Style TargetType="TextBox" BasedOn="{StaticResource InputBox}">
@@ -186,7 +184,6 @@
                             </Button.Style>
                         </Button>
                     </Grid>
-                    <TextBlock Text="{DynamicResource Ai.Settings.Api.KeyHint}" Style="{StaticResource HintText}"/>
                     <TextBlock Text="{DynamicResource Ai.Settings.Api.Model}" Style="{StaticResource FieldLabel}"/>
                     <!-- 可编辑下拉：可从获取到的模型中选择，也允许手动输入模型名。 -->
                     <Grid>
@@ -216,15 +213,15 @@
                     <TextBox Text="{Binding SystemPrompt, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"
                              AcceptsReturn="True" MinHeight="72" MaxHeight="140" VerticalScrollBarVisibility="Auto"
                              VerticalContentAlignment="Top" AutomationProperties.AutomationId="AiSystemPromptBox"/>
-                    <TextBlock Text="{DynamicResource Ai.Settings.Api.TestHint}" Style="{StaticResource HintText}"/>
                     <TextBlock Text="{DynamicResource Ai.Settings.Options.Title}" Style="{StaticResource CardTitle}" Margin="0,8,0,0"/>
-                    <CheckBox IsChecked="{Binding ImageInput}" Margin="0,6,0,0" HorizontalContentAlignment="Left"
-                             AutomationProperties.AutomationId="AiImageInputCheck">
-                        <AccessText TextWrapping="Wrap" Text="{DynamicResource Ai.Settings.ImageInput}"/>
-                    </CheckBox>
-                    <TextBlock Text="{DynamicResource Ai.Settings.ContextMessages}" Style="{StaticResource FieldLabel}" Margin="0,10,0,0"/>
+                    <CheckBox IsChecked="{Binding ImageInput}" Margin="0,4,0,0" HorizontalContentAlignment="Left"
+                             Content="{DynamicResource Ai.Settings.ImageInput}"
+                             ToolTip="{DynamicResource Ai.Settings.ImageInput.Tip}"
+                             AutomationProperties.AutomationId="AiImageInputCheck"/>
+                    <TextBlock Text="{DynamicResource Ai.Settings.ContextMessages}" Style="{StaticResource FieldLabel}" Margin="0,10,0,5"/>
                     <TextBox Text="{Binding ContextMessagesText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"
                              MaxLength="3" InputMethod.IsInputMethodEnabled="False"
+                             ToolTip="{DynamicResource Ai.Settings.ContextMessages.Tip}"
                              AutomationProperties.AutomationId="AiContextMessagesBox"/>
                     <WrapPanel Margin="0,14,0,0">
                         <Button Content="{DynamicResource Ai.Settings.Save}" Command="{Binding SaveCommand}"
@@ -233,6 +230,7 @@
                                 AutomationProperties.AutomationId="AiSaveButton"/>
                         <Button Content="{DynamicResource Ai.Settings.Test}" Command="{Binding TestCommand}"
                                 MinHeight="38" Margin="10,0,0,0" Padding="12,6"
+                                ToolTip="{DynamicResource Ai.Settings.Test.Tip}"
                                 Style="{DynamicResource {x:Static theme:MosaicTheme.QuietButtonKey}}"
                                 AutomationProperties.AutomationId="AiTestButton"/>
                     </WrapPanel>
@@ -241,9 +239,8 @@
 
             <Border Style="{StaticResource Card}" Visibility="{Binding ShowMcpSection, Converter={StaticResource BoolVisibility}}">
                 <StackPanel>
-                    <TextBlock Text="{DynamicResource Ai.Settings.Mcp.Title}" Style="{StaticResource CardTitle}"/>
-                    <TextBlock Text="{DynamicResource Ai.Settings.Mcp.Description}" TextWrapping="Wrap"
-                               Foreground="{DynamicResource {x:Static theme:MosaicTheme.TextSecondaryBrushKey}}"/>
+                    <TextBlock Text="{DynamicResource Ai.Settings.Mcp.Title}" Style="{StaticResource CardTitle}"
+                               ToolTip="{DynamicResource Ai.Settings.Mcp.Description}"/>
                     <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
                         <TextBlock Text="{DynamicResource Ai.Settings.Mcp.Status}" Style="{StaticResource FieldLabel}"
                                    Margin="0,0,10,0" VerticalAlignment="Center"/>
@@ -277,8 +274,8 @@
                     <TextBlock Text="{DynamicResource Ai.Settings.Mcp.Port}" Style="{StaticResource FieldLabel}"/>
                     <TextBox Text="{Binding McpPortText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"
                              Width="140" HorizontalAlignment="Left"
+                             ToolTip="{DynamicResource Ai.Settings.Mcp.RestartHint}"
                              AutomationProperties.AutomationId="AiMcpPortBox"/>
-                    <TextBlock Text="{DynamicResource Ai.Settings.Mcp.RestartHint}" Style="{StaticResource HintText}"/>
                     <TextBlock Text="{DynamicResource Ai.Settings.Mcp.Tools}" Style="{StaticResource FieldLabel}"/>
                     <ItemsControl ItemsSource="{Binding Tools}">
                         <ItemsControl.ItemTemplate>
