@@ -47,6 +47,25 @@ public sealed class AiChatDropTests
         });
 
     [Fact]
+    public Task Drop_host_is_the_enclosing_panel_and_allow_drop_is_restored_on_unload() =>
+        Sta.Run(() =>
+        {
+            UiTestApplication.EnsureTheme();
+            var view = new AiChatView();
+            var panel = new Border { Child = view };
+            panel.Measure(new Size(420, 640));
+            panel.Arrange(new Rect(0, 0, 420, 640));
+            panel.UpdateLayout();
+
+            view.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            Assert.True(panel.AllowDrop, "整个 AI 面板都应接收文件拖放");
+
+            view.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+            Assert.False(panel.AllowDrop, "离开面板后应恢复原来的拖放状态");
+            return Task.CompletedTask;
+        });
+
+    [Fact]
     public Task Enter_sends_the_message_and_clears_the_input() =>
         Sta.Run(async () =>
         {

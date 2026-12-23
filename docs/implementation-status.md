@@ -4814,6 +4814,6 @@ pwsh -File build/test-install.ps1
 - `src/Modules/Ai/Mosaic.Ai.Wpf/Views/AiSettingsView.xaml`：卡片 `Padding` 20→18，标题与字段间距收紧；所有长说明移到 `ToolTip`，删除不再使用的 `HintText` 样式。
 - 测试：`tests/Mosaic.Wpf.Tests/AiChatDropTests.cs` 覆盖拖放宿主、单行提示与 Enter 发送；新增 `tests/Mosaic.Wpf.Tests/AiLocalizationTests.cs`（中英文键集合一致、`Ai.Chat.InputHint` 已删除）；`tests/Mosaic.Desktop.SmokeTests/DesktopTests.cs` 的 AI 冒烟用例增加真实按键 Enter 验证。
 
-**验证**：`dotnet build Mosaic.sln -c Release` 0 警告 0 错误；`Mosaic.Ai.Core.Tests` 28/28、`Mosaic.Wpf.Tests` 340/340、`Mosaic.Architecture.Tests` 6/6、`Mosaic.Server.Tests` 162/162、桌面冒烟测试 110/110（Enter 用例在旧 `KeyDown` 接线下实测失败、改为 `PreviewKeyDown` 后通过）。
+**验证**：`dotnet build Mosaic.sln -c Release` 0 警告 0 错误；`Mosaic.Ai.Core.Tests` 28/28、`Mosaic.Wpf.Tests` 341/341、`Mosaic.Architecture.Tests` 6/6、`Mosaic.Server.Tests` 162/162、桌面冒烟测试 110/110（Enter 用例在旧 `KeyDown` 接线下实测失败、改为 `PreviewKeyDown` 后通过）。
 
 **对已有安装的影响**：无数据迁移，仅界面与交互变化；快捷键教学提示不再显示，说明保留在悬停提示中。
