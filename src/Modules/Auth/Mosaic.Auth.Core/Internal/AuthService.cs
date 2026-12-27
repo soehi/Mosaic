@@ -32,6 +32,9 @@ internal sealed class AuthService(
 
     private readonly object _sync = new();
     private readonly SemaphoreSlim _operations = new(1, 1);
+    // token 刷新在持锁状态下发起 HTTP 请求（最长约 30 秒）；设置应用与切换服务器只短时有界等待，
+    // 避免设置管线的来源应用与设置操作锁一起被拖到超时之外。
+    private static readonly TimeSpan OperationGateTimeout = TimeSpan.FromSeconds(2);
     private AuthState _state = AuthState.SignedOut();
     private AuthSessionDto? _session;
     private DateTimeOffset _accessExpiresAtUtc;
@@ -90,7 +93,11 @@ internal sealed class AuthService(
         var server = values.GetValueOrDefault(AuthSettingsSource.ServerUrl) is string text && AuthValidation.TryParseServer(text, out var parsed)
             ? parsed
             : null;
-        await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await _operations.WaitAsync(OperationGateTimeout, cancellationToken).ConfigureAwait(false))
+        {
+            diagnostics.Report("auth.settings", new TimeoutException("auth.server.apply: busy"));
+            return;
+        }
         try
         {
             if (!_activated) return;
@@ -125,7 +132,8 @@ internal sealed class AuthService(
             return Failure(AuthErrorCodes.ServerUntrusted, "服务器地址无效，必须使用 https:// 开头的地址。", "Server");
         var saved = await SaveSettingsAsync(new Dictionary<string, object?> { [AuthSettingsSource.ServerUrl] = AuthValidation.FormatServer(server!) }, cancellationToken).ConfigureAwait(false);
         if (!saved.IsSuccess) return saved;
-        await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await _operations.WaitAsync(OperationGateTimeout, cancellationToken).ConfigureAwait(false))
+            return Failure(ErrorCodes.Conflict, "服务器设置正在处理中，请稍后重试。", "Server");
         try
         {
             if (_stored is not null && !SameOrigin(_stored.Server, server!))

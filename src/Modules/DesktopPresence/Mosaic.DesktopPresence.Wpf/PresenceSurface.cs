@@ -90,7 +90,11 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
             PositionWindows();
         if (Api is { } api && (first || PopupSessionSettingIds.Any(id =>
                 !Equals(previous.GetValueOrDefault(id), values.GetValueOrDefault(id)))))
-            ReportResult(await api.RequestRefreshAsync());
+        {
+            // 刷新弹窗需要经过 PresenceController 的请求队列；队列繁忙时设置应用只做有界等待。
+            try { ReportResult(await api.RequestRefreshAsync().WaitAsync(TimeSpan.FromSeconds(1))); }
+            catch (Exception exception) { Report(exception); }
+        }
     }
 
     private static bool IsFilter(string? filter) => filter is "All" or "Open" or "Completed";
@@ -120,9 +124,9 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
 
     private async Task SaveFilterAsync(Task previous, string filter)
     {
-        try { await previous; } catch { }
+        try { await previous.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
         var result = await settings.SaveModulePreferenceAsync(
-            "desktop-presence", "desktop.popup.lastFilter", filter);
+            "desktop-presence", "desktop.popup.lastFilter", filter).WaitAsync(TimeSpan.FromSeconds(10));
         if (!result.IsSuccess)
             throw new InvalidOperationException($"desktop.presence.filter.save: {result.Error!.Message}");
     }
@@ -377,13 +381,12 @@ internal sealed class PresenceSurface(IDesktopWindowHost host, ICompanionViewFac
         try { await ClosePopupAsync(); } catch (Exception exception) { closeFailure = exception; }
         // 后台清理必须在释放窗口与计时器之前收敛：每个清理任务最多等待两个 2 秒窗口，
         // 停止阶段没有新的点击，等待是安全的；异常已在清理链内部上报，这里只兜底。
-        try { await _sessionCleanup; }
+        try { await _sessionCleanup.WaitAsync(TimeSpan.FromSeconds(5)); }
         catch (Exception exception) { Report(exception); }
         _sessionCleanup = Task.CompletedTask;
-        // 在途偏好写入只能在这里等待：关闭弹窗发生在控制器请求串行化内部，
-        // 若在那里等待设置写入，而设置写入又同步回调本模块的 ApplyAsync，
-        // 就会与 Settings 的操作锁互等。停止阶段没有新的设置回调，等待是安全的。
-        try { await _preferenceSave; }
+        // 停止阶段只在有界窗口内等待在途偏好写入：即使写入仍卡在设置管线里，
+        // 也不能让模块停止与 PresenceController 的请求队列无限期互相等待。
+        try { await _preferenceSave.WaitAsync(TimeSpan.FromSeconds(3)); }
         catch (Exception exception) { Report(exception); }
         _preferenceSave = Task.CompletedTask;
         _hover.Stop(); _dismiss.Stop(); _pointer.Stop();

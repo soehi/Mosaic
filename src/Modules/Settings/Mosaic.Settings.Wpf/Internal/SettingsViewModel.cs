@@ -354,6 +354,12 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
     private readonly Dictionary<string, ViewPage> _createdPages = [];
     private readonly SemaphoreSlim _selectionGate = new(1, 1);
     private TaskCompletionSource? _loadingCompletion;
+    // 单次预览的正常路径远小于该上限（各来源在核心层已有 1s 有界超时）；上限只兜底核心或会话层失效。
+    private static readonly TimeSpan PreviewTimeout = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan DiscardTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan SectionGateTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan DisposeTimeout = TimeSpan.FromSeconds(5);
 
     public SettingsViewModel(ISettingsApi settings, IUserDialogService dialogs) : this(settings, dialogs, new SettingsPageRegistry()) { }
 
@@ -364,7 +370,7 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
         _pagesBySection = _pages.ToDictionary(page => Enum.Parse<SettingsSection>(page.GroupId, ignoreCase: false));
         if (pages.InitialGroupId is { } groupId) _selectedSection = Enum.Parse<SettingsSection>(groupId, ignoreCase: false);
         SaveCommand = new AsyncRelayCommand(() => SaveCoreAsync(), () => IsNotBusy && HasChanges);
-        DiscardCommand = new AsyncRelayCommand(DiscardChangesAsync, () => IsNotBusy && (HasChanges || IsError));
+        DiscardCommand = new AsyncRelayCommand(() => DiscardChangesAsync(), () => IsNotBusy && (HasChanges || IsError));
         ResetSectionCommand = new AsyncRelayCommand(() => ResetCoreAsync(VisibleRows.ToArray()), () => IsNotBusy && HasVisibleRows);
         ResetAllCommand = new AsyncRelayCommand(() => ResetCoreAsync(_rows.Values.ToArray()), () => IsNotBusy && ShowAdvanced);
         ResetToDefaultCommand = new RelayCommand<SettingRow>(row => { if (row is not null) ResetRows([row]); }, row => IsNotBusy && row is not null);
@@ -460,12 +466,20 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
 
     private async Task SelectSectionAsync(SettingsSection section)
     {
-        await _selectionGate.WaitAsync();
+        if (!await _selectionGate.WaitAsync(SectionGateTimeout).ConfigureAwait(true)) return;
         try
         {
             // 首次进入设置时行数据还在加载；导航保持可用，但切换必须等加载结束后再执行。
-            if (IsLoading && _loadingCompletion is { } loading) await loading.Task;
+            if (IsLoading && _loadingCompletion is { } loading)
+            {
+                try { await loading.Task.WaitAsync(SectionGateTimeout); }
+                catch (TimeoutException) { return; }
+            }
             await SelectSectionCoreAsync(section);
+        }
+        catch (TimeoutException)
+        {
+            Fail(Local("Settings.Error.BusyTimeout", "设置正在同步，暂时无法切换分区，请稍后重试。"));
         }
         finally { _selectionGate.Release(); }
     }
@@ -473,7 +487,7 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
     private async Task SelectSectionCoreAsync(SettingsSection section)
     {
         if (!Sections.Contains(section) || section == SelectedSection) return;
-        if (_selectedPageView is not null && !await _selectedPageView.Controller.CanLeaveAsync()) return;
+        if (_selectedPageView is not null && !await _selectedPageView.Controller.CanLeaveAsync().WaitAsync(DrainTimeout)) return;
         if (_pagesBySection.ContainsKey(section) && _session is not null && !await CanLeaveAsync()) return;
         SelectedSection = section;
         if (SelectedPage is { } contribution)
@@ -481,7 +495,7 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
             if (_session is not null)
             {
                 if (!await CanLeaveAsync()) return;
-                await _session.DisposeAsync();
+                await _session.DisposeAsync().AsTask().WaitAsync(DisposeTimeout);
                 _session = null;
             }
             await SelectPageAsync(contribution);
@@ -587,10 +601,40 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
                 if (queuedRevision != _revision && _previewDelay > 1) continue;
                 _previewRequested = false;
                 var revision = _revision;
-                var result = await _session!.PreviewAsync(Changes(), revision, _lifetime.Token);
+                OperationResult<SettingPreviewResult> result;
+                try
+                {
+                    result = await _session!.PreviewAsync(Changes(), revision, _lifetime.Token)
+                        .WaitAsync(PreviewTimeout, _lifetime.Token);
+                }
+                catch (TimeoutException)
+                {
+                    // 预览超时不让 IsPreviewing 永久卡住：不推进 _previewRevision，下次保存/修改会重试。
+                    if (_disposed) break;
+                    _lastPreview = null;
+                    if (HasChanges) Fail(Local("Settings.Preview.Timeout", "预览同步超时，请重新修改或稍后重试保存。"));
+                    foreach (var row in _rows.Values) row.SetPreviewed(false);
+                    continue;
+                }
                 if (_disposed || revision != _revision) continue;
+                if (!result.IsSuccess)
+                {
+                    _lastPreview = null;
+                    foreach (var row in _rows.Values) row.SetPreviewed(false);
+                    // CapabilityUnavailable（操作锁繁忙/关闭中）属于瞬时状态，不锁死为输入错误；
+                    // 下次保存或编辑重试预览。其他校验/提交错误仍如实呈现。
+                    if (result.Error!.Code == ErrorCodes.CapabilityUnavailable)
+                    {
+                        if (HasChanges) Message = Local("Settings.Error.BusyRetry", "设置正在同步其他更改，保存时将重试预览。");
+                    }
+                    else
+                    {
+                        _previewRevision = revision;
+                        Fail(SettingsLocalization.Error(result.Error));
+                    }
+                    continue;
+                }
                 _previewRevision = revision;
-                if (!result.IsSuccess) { Fail(SettingsLocalization.Error(result.Error)); _lastPreview = null; continue; }
                 _lastPreview = result.Value;
                 foreach (var row in _rows.Values)
                 {
@@ -603,7 +647,7 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception) { if (!_disposed) Fail(Local("Settings.Preview.Failed", "预览失败，输入已保留。")); }
-        finally { IsPreviewing = false; }
+        finally { IsPreviewing = false; NotifyState(); }
     }
     private async Task DrainPreviewAsync()
     {
@@ -611,7 +655,7 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
         _previewDelay = 1;
         if (_previewRevision != _revision) _previewRequested = true;
         if (_previewRequested && _previewTask.IsCompleted) _previewTask = PreviewLoopAsync();
-        await _previewTask;
+        await _previewTask.WaitAsync(DrainTimeout);
     }
     private void Fail(string message) { IsError = true; Message = message; }
     private async Task<bool> SaveCoreAsync()
@@ -624,13 +668,22 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
             if (_lastPreview is null || _lastPreview.Errors.Count > 0)
             {
                 var invalid = _rows.Values.FirstOrDefault(row => !string.IsNullOrEmpty(row.Error));
-                if (invalid is not null) Reveal(invalid);
-                Fail(Local("Settings.Error.InvalidBeforeSave", "部分输入无效，请修正后保存。")); return false;
+                if (invalid is not null)
+                {
+                    Reveal(invalid);
+                    Fail(Local("Settings.Error.InvalidBeforeSave", "部分输入无效，请修正后保存。")); return false;
+                }
+                // 预览未完成（同步超时/核心繁忙）或预览整体回滚失败时，如实呈现原因而非笼统的输入无效。
+                if (_lastPreview is not null && _lastPreview.Errors.Count > 0)
+                    Fail(_lastPreview.Errors.First().Value.Message);
+                else
+                    Fail(Local("Settings.Error.BusyTimeout", "设置正在同步，请稍后重试保存。"));
+                return false;
             }
             var risky = _rows.Values.Where(row => row.IsDirty && row.HasWarning).ToArray();
             if (risky.Length > 0 && !await _dialogs.ConfirmAsync(Local("Settings.Risk", "风险"),
                 string.Join("\n\n", risky.Select(row => row.DisplayName + "：" + row.Warning)))) return false;
-            var committed = await _session.CommitAsync(_revision, _lifetime.Token);
+            var committed = await _session.CommitAsync(_revision, _lifetime.Token).WaitAsync(DrainTimeout);
             if (!committed.IsSuccess)
             {
                 var message = SettingsLocalization.Error(committed.Error);
@@ -644,14 +697,20 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
         catch (Exception) { Fail(Local("Settings.Error.SaveRetry", "设置保存失败，输入已保留。")); return false; }
         finally { IsBusy = false; }
     }
-    private async Task DiscardChangesAsync()
+    private async Task DiscardChangesAsync(bool skipDrain = false)
     {
         if (IsBusy || _session is null) return;
         IsBusy = true;
         try
         {
-            await DrainPreviewAsync();
-            var result = await _session.DiscardAsync(_lifetime.Token);
+            if (!skipDrain)
+            {
+                try { await DrainPreviewAsync().WaitAsync(DiscardTimeout).ConfigureAwait(true); }
+                catch (TimeoutException) { }
+            }
+            _previewRequested = false;
+            _previewRevision = _revision;
+            var result = await _session.DiscardAsync(_lifetime.Token).WaitAsync(DiscardTimeout).ConfigureAwait(true);
             if (!result.IsSuccess) { Fail(SettingsLocalization.Error(result.Error)); return; }
             UpdateFromSaved(); IsError = false; Message = null;
         }
@@ -735,6 +794,7 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
     }
     public Task<bool> CanLeaveAsync()
     {
+        // 已完成的离开任务（拒绝、异常或成功）都不复用，避免一次超时后后续离开永久沿用旧结果。
         if (_leaveTask is { IsCompleted: false }) return _leaveTask;
         return _leaveTask = LeaveAsync();
     }
@@ -743,17 +803,69 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
         _leaving = true; NotifyState();
         try
         {
-            if (IsBusy && _busyCompletion is { } completion) await completion.Task;
-            await DrainPreviewAsync();
-            RefreshDirty();
-            if (!HasChanges && !IsError) return true;
-            var choice = await _dialogs.AskUnsavedChangesAsync();
-            if (choice == UnsavedChoice.Cancel) return false;
-            if (choice == UnsavedChoice.Save) return await SaveCoreAsync();
-            await DiscardChangesAsync();
-            return !HasChanges && !IsError;
+            var leave = await LeaveCoreAsync(DrainTimeout);
+            if (leave) { _previewRequested = false; IsPreviewing = false; }
+            return leave;
         }
         finally { _leaving = false; NotifyState(); }
+    }
+
+    private async Task DrainAsync()
+    {
+        if (IsBusy && _busyCompletion is { } completion) await completion.Task;
+        await DrainPreviewAsync();
+    }
+
+    // 离开设置页的顺序内核：先排空预览/忙碌（有界），再询问未保存修改（由用户决定，不设超时）。
+    // 超时时不锁死后续离开，复位忙碌与预览缓存并交上层判定，避免一次卡住永久阻断导航。
+    internal static async Task<bool> LeaveWithTimeoutAsync(
+        Func<bool> hasPending,
+        Func<Task> drain,
+        Func<Task<UnsavedChoice>> ask,
+        Func<Task<bool>> save,
+        Func<Task> discard,
+        Func<bool> isClean,
+        TimeSpan timeout,
+        Action resetPreview)
+    {
+        try
+        {
+            try { await drain().WaitAsync(timeout).ConfigureAwait(true); }
+            catch (TimeoutException) { resetPreview(); }
+            if (!hasPending()) return true;
+            var choice = await ask();
+            if (choice == UnsavedChoice.Cancel) return false;
+            if (choice == UnsavedChoice.Save) return await save().WaitAsync(timeout).ConfigureAwait(true);
+            await discard().WaitAsync(timeout).ConfigureAwait(true);
+            return isClean();
+        }
+        catch (TimeoutException)
+        {
+            resetPreview();
+            throw;
+        }
+    }
+
+    private async Task<bool> LeaveCoreAsync(TimeSpan timeout)
+    {
+        try
+        {
+            return await LeaveWithTimeoutAsync(
+                () => HasChanges || IsError,
+                DrainAsync,
+                () => _dialogs.AskUnsavedChangesAsync(),
+                SaveCoreAsync,
+                () => DiscardChangesAsync(skipDrain: true),
+                () => !HasChanges && !IsError,
+                timeout,
+                () => _lastPreview = null);
+        }
+        catch (TimeoutException)
+        {
+            IsBusy = false;
+            Fail(Local("Settings.Error.BusyTimeout", "设置正在同步，请稍后重试。"));
+            return false;
+        }
     }
     public async ValueTask DisposeAsync()
     {
@@ -761,10 +873,16 @@ internal sealed partial class SettingsViewModel : ObservableObject, IPageControl
         _disposed = true; _lifetime.Cancel();
         MosaicLocalizationManager.LanguageChanged -= OnLanguageChanged;
         foreach (var row in _rows.Values) row.Changed -= RowChanged;
-        await _previewTask;
-        foreach (var page in _createdPages.Values) await page.Controller.DisposeAsync();
+        try { await _previewTask.WaitAsync(DisposeTimeout); } catch (Exception) { }
+        foreach (var page in _createdPages.Values)
+        {
+            try { await page.Controller.DisposeAsync().AsTask().WaitAsync(DisposeTimeout); } catch (Exception) { }
+        }
         _createdPages.Clear();
-        if (_session is not null) await _session.DisposeAsync();
+        if (_session is not null)
+        {
+            try { await _session.DisposeAsync().AsTask().WaitAsync(DisposeTimeout); } catch (Exception) { }
+        }
         _lifetime.Dispose();
     }
 }

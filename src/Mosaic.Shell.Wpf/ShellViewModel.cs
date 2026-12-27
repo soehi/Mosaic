@@ -29,6 +29,7 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
     private IDisposable? _localizationRegistration;
     private Mosaic.Settings.Contracts.ISettingsApi? _settings;
     private const string LastViewSettingId = "shell.navigation.lastView";
+    private static readonly TimeSpan CloseWaitTimeout = TimeSpan.FromSeconds(5);
     private readonly ObservableCollection<NavigationItem> _navigationItems = [];
     private readonly ObservableCollection<IStatusContribution> _statusItems = [];
     // Contributions that opt into the sidebar's bottom area; the same items stay in the
@@ -165,7 +166,9 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
         if (InitialValues is { } values && string.Equals(ReadString(values, LastViewSettingId), viewId, StringComparison.Ordinal)) return;
         try
         {
-            var result = await core.SaveModulePreferenceAsync("shell", LastViewSettingId, viewId);
+            // 导航本身已经完成；本机偏好写入只做有界等待，设置管线繁忙或卡死时不得拖住后续导航与关闭。
+            var result = await core.SaveModulePreferenceAsync("shell", LastViewSettingId, viewId)
+                .WaitAsync(TimeSpan.FromSeconds(3));
             if (!result.IsSuccess) return;
             InitialValues = new Dictionary<string, object?>(InitialValues ?? new Dictionary<string, object?>(StringComparer.Ordinal), StringComparer.Ordinal)
             {
@@ -277,8 +280,11 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
     }
     internal async Task<bool> CanCloseAsync()
     {
-        await _removePage;
-        if (NavigateCommand.ExecutionTask is { IsCompleted: false } pending) await pending;
+        try { await _removePage.WaitAsync(CloseWaitTimeout); } catch (TimeoutException) { }
+        if (NavigateCommand.ExecutionTask is { IsCompleted: false } pending)
+        {
+            try { await pending.WaitAsync(CloseWaitTimeout); } catch (TimeoutException) { }
+        }
         return _navigation.Current is null || await _navigation.Current.Controller.CanLeaveAsync();
     }
     public async ValueTask DisposeAsync()
@@ -289,7 +295,7 @@ internal sealed class ShellViewModel : ObservableObject, IAsyncDisposable
             item.ActionRequested -= handler;
         _statusActionHandlers.Clear();
         _localizationRegistration?.Dispose();
-        await _removePage;
+        try { await _removePage.WaitAsync(CloseWaitTimeout); } catch (TimeoutException) { }
         await CloseSidePanelAsync();
         await _navigation.DisposeAsync();
     }

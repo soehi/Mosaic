@@ -1,5 +1,47 @@
 ﻿# Mosaic：实施与验证记录
 
+## 修复设置页卡死在「正在同步预览…」与顶栏切换设置/任务无响应（0.19.46，2026-12-27）
+
+### 根因位置（文件:行号 与触发条件）
+
+1. **根因 A：本机偏好写入触发跨模块即时设置分发，并持有设置全局操作锁无界等待所有来源**
+   - `src/Mosaic.Shell.Wpf/ShellViewModel.cs:168` `ShellViewModel.NavigateAsync` → `SaveLastViewAsync`：每次顶栏导航成功都调用 `ISettingsCore.SaveModulePreferenceAsync("shell", "shell.navigation.lastView", viewId)`（`src/Modules/Settings/Mosaic.Settings.Core/Internal/SettingsEditing.cs:106`），该方法持有全局 `_operations` 锁执行 `ProposeChangesCoreAsync`（`SettingsService.cs:97`），内部调用 `TryApplyAsync`（`SettingsService.cs:212`）对所有已注册 `ISettingSource` 逐个 `ApplyAsync`（基线 6f02e4d 无超时）。
+   - 触发条件：设置页「任务」分区修改即时生效项或点选分区写入 `desktop.popup.lastFilter` / `shell.navigation.lastView` 后，点击顶栏「设置」「任务」立即重复这条链路；基线中对来源 `ApplyAsync`/`ValidateAsync` 与 `repository.SaveAsync` 均无超时，任一来源卡住则 `_operations` 永不释放，后续 `SettingsViewModel.PreviewAsync` 排队等待不返回，`PreviewLoopAsync` 的 `finally { IsPreviewing = false; }` 永不执行，界面上持续「正在同步预览…」，`SaveCommand`/`DiscardCommand` 不可执行。
+2. **根因 B：来源内部无界锁/循环等待与设置锁互等形成锁环**
+   - `src/Modules/Auth/Mosaic.Auth.Core/Internal/AuthService.cs:93,128`（6f02e4d 行号）`AuthService.ApplyServerSettingAsync` / `SetServerAsync`：`_operations.WaitAsync` 无界等待；而 `GetAccessTokenAsync`（`AuthService.cs:358-365`）在持有 `_operations` 期间执行 `transport.RefreshAsync`（HTTP 最长约 30 秒），导致设置来源 `auth-core.ApplyAsync` 阻塞在认证锁上。
+   - `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskAutoArchive.cs:30` `SetDelayAsync` 与 `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskAttachmentCleanup.cs:26` `SetDaysAsync`：持有 `_policyGate` 时 `await _cancellation.CancelAsync(); await _loop;` 无界等待旧后台循环结束；一旦循环卡在仓储查询或文件清理且不响应取消，设置来源应用永久不返回。
+   - `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Core/PresenceController.cs:114-141`（6f02e4d 行号）`RequestExitAsync` / `StopAsync`：持有 `_requests` 请求锁调用 `host.RequestApplicationExitAsync`（进入 `ShutdownCoordinator` → `shell.CanCloseAsync` → 页面 `CanLeaveAsync`）或 `surface.StopAsync`；而 `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs:93`（6f02e4d 行号）`UpdateSettingsAsync`（由设置应用调用）又调用 `api.RequestRefreshAsync` 等 `_requests`（`RunAsync` 无界持锁）并等待 `_sessionCleanup`/`_preferenceSave`。退出/关闭与设置应用互相持有对方需要的锁，形成跨模块死锁环。
+3. **根因 C：设置视图模型无限等待会话操作，永久卡死离开与导航状态**
+   - `src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs` 的 `PreviewLoopAsync`、`DrainPreviewAsync`、`CanLeaveAsync`/`LeaveAsync`（6f02e4d 约 592-643 行与 278 行）：`PreviewAsync` 与 `_previewTask` 无超时等待；`LeaveAsync` 卡在 `DrainPreviewAsync` → `_leaveTask` 永不完成 → `NavigationService`/`ShellViewModel.CanCloseAsync`（6f02e4d `ShellViewModel.cs:278` 的 `await _removePage`、等待 `NavigateCommand.ExecutionTask`、`CanLeaveAsync()` 均无界）卡死 → 顶栏切换设置/任务全部无响应；且 `_leaveTask` 只要未完成就被 `CanLeaveAsync()` 永久复用，卡住后无法恢复。
+
+### 改动位置（文件及对应类型/方法）
+
+- `src/Modules/Settings/Mosaic.Settings.Core/Internal/SettingsEditing.cs`：新增 `SourceResponseTimeout=1s`、`OperationWaitTimeout=5s`、`StorageReadTimeout=5s`、`StorageWriteTimeout=10s`；`TryEnterOperationsAsync`（替换全部 `_operations.WaitAsync`）；`SameValue`、`Observe`、`TryApplySourceAsync`（链接 token + `WaitAsync(timeout.Token)` 有界应用，放弃任务观察异常）、`ValidateSourceBoundedAsync`（来源 `ValidateAsync` 1s 超时返回 `InternalError`）；`BoundedVoidAsync`/`BoundedValueAsync`/`StoreError`（仓储与提交日志限时并转 `STORAGE_UNAVAILABLE`）；`SaveModulePreferenceAsync`、`ApplyPreviewAsync`（按 `SameValue` 跳过值未变化的来源，失败走有界补偿）、`EditSession` 的 `PreviewAsync`/`CommitAsync`/`DiscardAsync`/`DisposeAsync`。保留全量来源分发契约（`Immediate_changes_notify_consumers_without_applying_restart_values` 继续通过）。
+- `src/Modules/Settings/Mosaic.Settings.Core/Internal/SettingsService.cs`：`ValidateAsync`、`ProposeChangesCoreAsync`（源校验用 `ValidateSourceBoundedAsync`，`journal.PrepareAsync`/`CompleteAsync`、`hostSource.PersistAsync`/`RollbackAsync`、`repository.SaveAsync`/`LoadAsync` 全部经 `BoundedVoidAsync`/`BoundedValueAsync`）、`TryApplyAsync`（改用 `TryApplySourceAsync`，失败/超时记 `ApplyWarningId` 警告）、`ResetDefinitionsAsync`（同样限时并支持宿主回滚）。
+- `src/Modules/Settings/Mosaic.Settings.Wpf/Internal/SettingsViewModel.cs`：常量 `PreviewTimeout=12s`、`DrainTimeout=12s`、`DiscardTimeout=6s`、`SectionGateTimeout=20s`、`DisposeTimeout=5s`；`PreviewLoopAsync`（单次预览 `WaitAsync(PreviewTimeout, token)`，超时清 `_lastPreview` 并复位 `IsPreviewing`，`CapabilityUnavailable` 视为瞬时繁忙不锁死为输入错误）、`DrainPreviewAsync`（有界等待 `_previewTask`）、`LeaveAsync`/`LeaveCoreAsync`/`LeaveWithTimeoutAsync`（排空有界，未保存确认弹窗不设超时，用户放弃时跳过二次长排空，超时复位 `_leaving`/`IsBusy` 可重试）、`DiscardChangesAsync`（`skipDrain` 与有界 `DiscardAsync`）、`SaveCoreAsync`（`CommitAsync` 有界）、`DisposeAsync`（预览任务/页面/会话释放有界）、`SelectSectionAsync`/`SelectSectionCoreAsync`（`_selectionGate` 与加载等待有界）。
+- `src/Mosaic.Shell.Wpf/ShellViewModel.cs`：`SaveLastViewAsync`（偏好写入 `.WaitAsync(3s)`，超时静默留待下次导航重试，不阻断导航）、`CanCloseAsync` 与 `DisposeAsync`（`CloseWaitTimeout=5s` 限制 `_removePage` 与未完成 `NavigateCommand.ExecutionTask` 的等待）。
+- `src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskAutoArchive.cs`、`src/Modules/Tasks/Mosaic.Tasks.Core/Internal/TaskAttachmentCleanup.cs`：`LoopStopTimeout=2s`、`SetDelayAsync`/`SetDaysAsync`（先摘出并置空 `_cancellation`/`_loop`，再 `CancelAsync()` 并限时等待旧循环；超时走 `DisposeWhenExited` 等循环真正退出后再释放 `CancellationTokenSource`）。
+- `src/Modules/Auth/Mosaic.Auth.Core/Internal/AuthService.cs`：新增 `OperationGateTimeout=2s`；`ApplyServerSettingAsync`（限时取锁，超时写诊断日志并返回）与 `SetServerAsync`（限时取锁，超时返回 `CONFLICT`「服务器设置正在处理中，请稍后重试。」）。
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Core/PresenceController.cs`：新增 `_lifecycleSync`、`_exitTask`、`_stopTask` 与 `ClearWhenCompleted`；重写 `RequestExitAsync`/`ExecuteExitAsync`（single-flight 共享退出任务，不再占用 `_requests` 队列锁等待 host 退出，host 退出回调内走 `_requests` 的刷新可正常完成）与 `StopAsync`/`StopCoreAsync`（不占用 `_requests` 调 `surface.StopAsync`，并发/重复调用幂等）。
+- `src/Modules/DesktopPresence/Mosaic.DesktopPresence.Wpf/PresenceSurface.cs`：`UpdateSettingsAsync`（`RequestRefreshAsync().WaitAsync(1s)`，超时走 `Report` 诊断）、`SaveFilterAsync`（`previous` 最多等 5s、偏好保存最多等 10s）、`StopAsync`（`_sessionCleanup` 最多 5s、`_preferenceSave` 最多 3s）。
+
+### 迁移与对已有安装的影响
+
+- 不改数据库结构、不改设置键语义或默认值、不改变配置文件格式，无需数据迁移。
+- 旧安装持久化在 SQLite 中的设置值保持原样；升级后若仍遇旧会话残留挂起，核心层最多等待 `OperationWaitTimeout`（5s）后返回可重试错误并复位状态，不再需要重启进程。
+- 行为变化仅在容错：来源超时后保存仍成功（写入 `settings.apply` 警告）；`SetServerAsync` 在 2s 内未获得认证锁时返回可重试失败提示（该调用在等待认证锁之前已把服务器地址保存到设置库，运行态应用会在稍后重试）。
+
+### 测试与验收
+
+- 新增/扩充回归测试：
+  - `tests/Mosaic.Settings.Core.Tests/BoundedTimeoutTests.cs`：挂死来源 `ApplyAsync` 不阻塞偏好保存与会话释放，跨模块消费者仍收到全量 Immediate 键值；并发写入有界返回。
+  - `tests/Mosaic.Tasks.Core.Tests/PolicyLoopBoundedStopTests.cs`：后台归档循环卡在忽略取消的仓储调用时，`SetDelayAsync` 在约 2s 内完成并复位 `_delayDays`/`_cancellation`。
+  - `tests/Mosaic.DesktopPresence.Core.Tests/PresenceTests.cs`（`PresenceLifecycleTests`）：host 退出回调内部需要 `_requests` 刷新时不死锁；并发慢退出只调用一次 host 退出并共享结果。
+  - `tests/Mosaic.Auth.Core.Tests/AuthServiceTests.cs`（`AuthSettingsBoundedTests`）：认证 `_operations` 被持有时，`ApplyServerSettingAsync` 与 `SetServerAsync` 都在 5s 内返回。
+  - `tests/Mosaic.Wpf.Tests/NavigationStallTests.cs`：偏好写入永久挂起时顶栏切换两个页面仍在超时内完成；有挂起来源时设置页预览最终结束且 `IsPreviewing=false`；`LeaveWithTimeoutAsync` 超时后预览复位且不超时用户确认弹窗、保存超时可重试；`SettingsPreviewHangTests` 复刻 `PreviewAsync` 永久挂起（底部「正在同步预览…」），用户离开后正常完成并清除 `IsPreviewing`。
+- 定向验收（串行、未设 `DOTNET_CLI_UI_LANGUAGE`）：`Mosaic.Settings.Core.Tests` 27/27、`Mosaic.Tasks.Core.Tests` 42/42、`Mosaic.Auth.Core.Tests` 45/45、`Mosaic.DesktopPresence.Core.Tests` 22/22、`Mosaic.Wpf.Tests` 345/345 全部通过；`dotnet build src/Mosaic.Desktop/Mosaic.Desktop.csproj` 0 警告 0 错误。
+- 回滚方式：按上列文件清单 `git checkout 6f02e4d -- <path>`，或从 `C:\Users\ASUS\AppData\Local\Temp\mosaic-backup-0.19.46\` 覆盖回滚。
+
 ## AI 聊天与 MCP / AI API 入口，导入只选文件由 AI 列出任务后再选拆分或合并（2026-12-21，未发布）
 
 ### 根因与缺口

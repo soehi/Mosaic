@@ -7,6 +7,13 @@ namespace Mosaic.Settings.Core.Internal;
 internal sealed partial class SettingsService
 {
     private readonly SemaphoreSlim _operations = new(1, 1);
+    // 外部来源（认证、任务后台循环、浮窗/任务条窗口）的 Apply/Validate 可能与自身锁竞争而长时间不返回。
+    // 设置链路必须在有限时间内结束等待，否则会占住 _operations，连顶部导航保存最近页面也会被拖住。
+    private static readonly TimeSpan SourceResponseTimeout = TimeSpan.FromSeconds(1);
+    // 仓储/宿主配置持久化与提交日志也必须限时，否则一旦卡在锁内持有 _operations 并卡死整个设置管线。
+    private static readonly TimeSpan StorageReadTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan StorageWriteTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan OperationWaitTimeout = TimeSpan.FromSeconds(5);
     private readonly Dictionary<string, object?> _running = new(StringComparer.Ordinal);
     private readonly HashSet<string> _preparedSources = new(StringComparer.Ordinal);
     private EditSession? _session;
@@ -14,6 +21,7 @@ internal sealed partial class SettingsService
     private ISettingSource[] Sources { get { lock (_gate) return _sources.Where(source => !_preparedSources.Contains(source.ModuleId)).ToArray(); } }
     private static OperationError Conflict() => new(ErrorCodes.Conflict, "设置正在另一编辑会话中使用。");
     private static OperationError Closed() => new(ErrorCodes.CapabilityUnavailable, "设置编辑会话已结束。");
+    private static OperationError Busy() => new(ErrorCodes.CapabilityUnavailable, "设置正忙，请稍后重试。");
     private static Dictionary<string, object?> Copy(IReadOnlyDictionary<string, object?> values) => values.ToDictionary(
         item => item.Key, item => item.Value switch
         {
@@ -25,9 +33,88 @@ internal sealed partial class SettingsService
         Definitions.Where(item => item.ApplyMode == SettingApplyMode.Immediate && item.Persistence == SettingPersistence.UserSettings)
             .Where(item => values.ContainsKey(item.Id)).ToDictionary(item => item.Id, item => values[item.Id], StringComparer.Ordinal);
 
+    private async Task<bool> TryEnterOperationsAsync(CancellationToken cancellationToken) =>
+        await _operations.WaitAsync(OperationWaitTimeout, cancellationToken).ConfigureAwait(false);
+
+    private static bool SameValue(object? left, object? right) => (left, right) switch
+    {
+        (string[] first, string[] second) => first.AsSpan().SequenceEqual(second),
+        (IReadOnlyDictionary<string, string> first, IReadOnlyDictionary<string, string> second) =>
+            first.Count == second.Count && first.All(item => second.TryGetValue(item.Key, out var value) && value == item.Value),
+        _ => Equals(left, right)
+    };
+
+    private static void Observe(Task task)
+    {
+        if (task.IsCompleted) { _ = task.Exception; return; }
+        _ = task.ContinueWith(static completed => _ = completed.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private static async Task<OperationResult<T>> BoundedValueAsync<T>(Func<CancellationToken, Task<OperationResult<T>>> call, TimeSpan timeout, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(timeout);
+        Task<OperationResult<T>> running;
+        try { running = call(limit.Token); }
+        catch (Exception) { return OperationResult<T>.Failure(StoreError("设置存储暂时不可用，请重试。")); }
+        try { return await running.WaitAsync(limit.Token).ConfigureAwait(false); }
+        catch
+        {
+            Observe(running);
+            token.ThrowIfCancellationRequested();
+            return OperationResult<T>.Failure(StoreError("设置存储响应超时，请重试。"));
+        }
+    }
+
+    private static async Task<OperationResult> BoundedVoidAsync(Func<CancellationToken, Task<OperationResult>> call, TimeSpan timeout, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(timeout);
+        Task<OperationResult> running;
+        try { running = call(limit.Token); }
+        catch (Exception) { return OperationResult.Failure(StoreError("设置存储暂时不可用，请重试。")); }
+        try { return await running.WaitAsync(limit.Token).ConfigureAwait(false); }
+        catch
+        {
+            Observe(running);
+            token.ThrowIfCancellationRequested();
+            return OperationResult.Failure(StoreError("设置存储响应超时，请重试。"));
+        }
+    }
+
+    private static OperationError StoreError(string message) => new(ErrorCodes.StorageUnavailable, message);
+
+    private static async Task<bool> TryApplySourceAsync(ISettingSource source, IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(SourceResponseTimeout);
+        Task applying;
+        try { applying = source.ApplyAsync(values, timeout.Token); }
+        catch { return false; }
+        try { await applying.WaitAsync(timeout.Token).ConfigureAwait(false); return true; }
+        catch { Observe(applying); return false; }
+    }
+
+    private static async Task<OperationResult> ValidateSourceBoundedAsync(
+        ISettingSource source, IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(SourceResponseTimeout);
+        Task<OperationResult> validating;
+        try { validating = source.ValidateAsync(values, timeout.Token); }
+        catch { return OperationResult.Failure(new(ErrorCodes.InternalError, "设置来源响应失败，请重试。", source.ModuleId)); }
+        try { return await validating.WaitAsync(timeout.Token).ConfigureAwait(false); }
+        catch
+        {
+            Observe(validating);
+            return OperationResult.Failure(new(ErrorCodes.InternalError, "设置来源响应超时，请重试。", source.ModuleId));
+        }
+    }
+
     public async Task<OperationResult<ISettingsEditSession>> BeginEditSessionAsync(CancellationToken cancellationToken = default)
     {
-        await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await TryEnterOperationsAsync(cancellationToken).ConfigureAwait(false)) return OperationResult<ISettingsEditSession>.Failure(Busy());
         try
         {
             if (_stopping) return OperationResult<ISettingsEditSession>.Failure(Closed());
@@ -44,7 +131,7 @@ internal sealed partial class SettingsService
     public async Task<OperationResult<IReadOnlyDictionary<string, OperationError>>> ProposeChangesAsync(
         IReadOnlyDictionary<string, object?> changes, CancellationToken cancellationToken = default)
     {
-        await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await TryEnterOperationsAsync(cancellationToken).ConfigureAwait(false)) return OperationResult<IReadOnlyDictionary<string, OperationError>>.Failure(Busy());
         try
         {
             if (_stopping || _session is not null) return OperationResult<IReadOnlyDictionary<string, OperationError>>.Failure(Conflict());
@@ -56,7 +143,7 @@ internal sealed partial class SettingsService
     public async Task<OperationResult> SaveModulePreferenceAsync(
         string moduleId, string settingId, object? value, CancellationToken cancellationToken = default)
     {
-        await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await TryEnterOperationsAsync(cancellationToken).ConfigureAwait(false)) return OperationResult.Failure(Busy());
         try
         {
             if (_stopping) return OperationResult.Failure(Closed());
@@ -79,7 +166,7 @@ internal sealed partial class SettingsService
     public async Task<OperationResult> InitializeSettingAsync(
         SettingInitialization initialization, CancellationToken cancellationToken = default)
     {
-        await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await TryEnterOperationsAsync(cancellationToken).ConfigureAwait(false)) return OperationResult.Failure(Busy());
         try
         {
             if (_stopping) return OperationResult.Failure(Closed());
@@ -114,7 +201,7 @@ internal sealed partial class SettingsService
     private async Task<OperationResult<SettingsCommitResult>> ResetExclusiveAsync(
         Func<Task<OperationResult<SettingsCommitResult>>> reset, CancellationToken token)
     {
-        await _operations.WaitAsync(token).ConfigureAwait(false);
+        if (!await TryEnterOperationsAsync(token).ConfigureAwait(false)) return OperationResult<SettingsCommitResult>.Failure(Busy());
         try
         {
             return _session is not null || _stopping
@@ -137,7 +224,7 @@ internal sealed partial class SettingsService
         if (errors.Count != 0) return errors;
         foreach (var source in Sources.Cast<ISettingSource>().Concat(hostSource is null ? [] : [hostSource]))
         {
-            var result = await source.ValidateAsync(candidate, token).ConfigureAwait(false);
+            var result = await ValidateSourceBoundedAsync(source, candidate, token).ConfigureAwait(false);
             if (!result.IsSuccess) errors[result.Error!.Field ?? source.ModuleId] = result.Error;
         }
         return errors;
@@ -151,8 +238,12 @@ internal sealed partial class SettingsService
         {
             foreach (var source in Sources.Where(source => source.Definitions.Any(item => item is { ApplyMode: SettingApplyMode.Immediate, PreviewMode: SettingPreviewMode.Reversible, Persistence: SettingPersistence.UserSettings })))
             {
+                // 预览值未落到该来源负责的定义上时跳过，避免每次输入都让全部模块重放 Apply。
+                if (!source.Definitions.Any(item => item is { ApplyMode: SettingApplyMode.Immediate, PreviewMode: SettingPreviewMode.Reversible, Persistence: SettingPersistence.UserSettings }
+                    && !SameValue(previous.GetValueOrDefault(item.Id), next.GetValueOrDefault(item.Id)))) continue;
                 attempted.Add(source); // Include partial changes in the failing source when compensating.
-                await source.ApplyAsync(next, token).ConfigureAwait(false);
+                if (!await TryApplySourceAsync(source, next, token).ConfigureAwait(false))
+                    throw new IOException("Setting source apply failed.");
             }
             _running.Clear(); foreach (var item in next) _running[item.Key] = item.Value;
             return OperationResult.Success();
@@ -162,8 +253,7 @@ internal sealed partial class SettingsService
             var failed = false;
             foreach (var source in attempted.AsEnumerable().Reverse())
             {
-                try { await source.ApplyAsync(previous, CancellationToken.None).ConfigureAwait(false); }
-                catch { failed = true; }
+                if (!await TryApplySourceAsync(source, previous, CancellationToken.None).ConfigureAwait(false)) failed = true;
             }
             if (failed && _session is { } session) session.Unconfirmed = true;
             return OperationResult.Failure(new(ErrorCodes.InternalError,
@@ -174,13 +264,13 @@ internal sealed partial class SettingsService
     public async Task<OperationResult> PrepareSourceStopAsync(string moduleId, CancellationToken cancellationToken = default)
     {
         _session?.CancelPreview();
-        await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await TryEnterOperationsAsync(cancellationToken).ConfigureAwait(false)) return OperationResult.Failure(Busy());
         try
         {
             var source = Sources.FirstOrDefault(source => source.ModuleId == moduleId);
             if (source is null || _session is null) return OperationResult.Success();
-            try { await source.ApplyAsync(_session.BaseRuntime, CancellationToken.None).ConfigureAwait(false); }
-            catch { _session.Unconfirmed = true; return OperationResult.Failure(new(ErrorCodes.InternalError, "来源停止前回滚失败。")); }
+            if (!await TryApplySourceAsync(source, _session.BaseRuntime, CancellationToken.None).ConfigureAwait(false))
+            { _session.Unconfirmed = true; return OperationResult.Failure(new(ErrorCodes.InternalError, "来源停止前回滚失败。")); }
             var ids = source.Definitions.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
             _session.Remove(ids);
             foreach (var id in ids) _running.Remove(id);
@@ -225,7 +315,7 @@ internal sealed partial class SettingsService
         public async Task<OperationResult<SettingPreviewResult>> PreviewAsync(IReadOnlyDictionary<string, object?> cumulativeChanges,
             long revision, CancellationToken cancellationToken = default)
         {
-            await owner._operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!await owner.TryEnterOperationsAsync(cancellationToken).ConfigureAwait(false)) return OperationResult<SettingPreviewResult>.Failure(Busy());
             try
             {
                 if (_ended || owner._stopping) return OperationResult<SettingPreviewResult>.Failure(Closed());
@@ -260,7 +350,7 @@ internal sealed partial class SettingsService
 
         public async Task<OperationResult<SettingsCommitResult>> CommitAsync(long expectedRevision, CancellationToken cancellationToken = default)
         {
-            await owner._operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!await owner.TryEnterOperationsAsync(cancellationToken).ConfigureAwait(false)) return OperationResult<SettingsCommitResult>.Failure(Busy());
             try
             {
                 if (_ended || owner._stopping) return OperationResult<SettingsCommitResult>.Failure(Closed());
@@ -281,7 +371,7 @@ internal sealed partial class SettingsService
 
         public async Task<OperationResult> DiscardAsync(CancellationToken cancellationToken = default)
         {
-            await owner._operations.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!await owner.TryEnterOperationsAsync(cancellationToken).ConfigureAwait(false)) return OperationResult.Failure(Busy());
             try
             {
                 if (_ended) return OperationResult.Success();
@@ -299,7 +389,7 @@ internal sealed partial class SettingsService
             CancelPreview();
             var restored = await DiscardAsync().ConfigureAwait(false);
             if (!restored.IsSuccess) throw new InvalidOperationException(restored.Error!.Message);
-            await owner._operations.WaitAsync().ConfigureAwait(false);
+            if (!await owner.TryEnterOperationsAsync(CancellationToken.None).ConfigureAwait(false)) return;
             try
             {
                 if (_ended) return;

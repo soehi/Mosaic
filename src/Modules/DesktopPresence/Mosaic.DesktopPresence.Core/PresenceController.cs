@@ -7,6 +7,9 @@ public sealed class PresenceController(
     IDesktopWindowHost host, IDesktopPresenceSurface surface, IDiagnosticSink diagnostics) : IDesktopPresenceApi
 {
     private readonly SemaphoreSlim _requests = new(1, 1);
+    private readonly object _lifecycleSync = new();
+    private Task<ExitRequestResult>? _exitTask;
+    private Task<OperationResult>? _stopTask;
     private bool _stopped;
     private MainWindowPresentation[] _showTiming = [MainWindowPresentation.Hidden];
     private bool _subscribed;
@@ -111,33 +114,67 @@ public sealed class PresenceController(
         catch { State = DesktopPresenceState.PopupError; throw; }
     }, cancellationToken);
 
-    public async Task<ExitRequestResult> RequestExitAsync(CancellationToken cancellationToken = default)
+    // 退出与停止不占用 _requests：host 退出回调会走 shell.CanCloseAsync（等待页面离开设置页），
+    // 而页面离开又可能等待本模块的设置应用（RequestRefreshAsync 走 _requests）。两者若共享
+    // 同一把锁就会形成跨模块等待环；改为生命周期任务 single-flight，普通驻留请求在停止态直接拒绝。
+    public Task<ExitRequestResult> RequestExitAsync(CancellationToken cancellationToken = default)
     {
-        await _requests.WaitAsync(cancellationToken);
+        Task<ExitRequestResult> exit;
+        lock (_lifecycleSync)
+        {
+            if (_stopped || State == DesktopPresenceState.Exiting) return Task.FromResult(ExitRequestResult.Accepted);
+            if (_exitTask is not null) exit = _exitTask;
+            else
+            {
+                exit = ExecuteExitAsync();
+                _exitTask = exit;
+                ClearWhenCompleted(exit, () => { if (ReferenceEquals(_exitTask, exit)) _exitTask = null; });
+            }
+        }
+        return exit.WaitAsync(cancellationToken);
+    }
+
+    private async Task<ExitRequestResult> ExecuteExitAsync()
+    {
         try
         {
-            if (_stopped || State == DesktopPresenceState.Exiting) return ExitRequestResult.Accepted;
-            var result = await host.RequestApplicationExitAsync(cancellationToken);
+            var result = await host.RequestApplicationExitAsync(CancellationToken.None);
             if (result == ExitRequestResult.Accepted) State = DesktopPresenceState.Exiting;
             return result;
         }
         catch (Exception exception) { Report(exception); return ExitRequestResult.Failed; }
-        finally { _requests.Release(); }
     }
 
-    public async Task<OperationResult> StopAsync(CancellationToken cancellationToken = default)
+    public Task<OperationResult> StopAsync(CancellationToken cancellationToken = default)
     {
-        await _requests.WaitAsync(cancellationToken);
-        try
+        Task<OperationResult> stop;
+        lock (_lifecycleSync)
         {
-            if (_stopped) return OperationResult.Success();
-            _stopped = true;
-            State = DesktopPresenceState.Exiting;
-            await surface.StopAsync();
-            return OperationResult.Success();
+            if (_stopped) return Task.FromResult(OperationResult.Success());
+            if (_stopTask is not null) stop = _stopTask;
+            else
+            {
+                stop = StopCoreAsync();
+                _stopTask = stop;
+                ClearWhenCompleted(stop, () => { if (ReferenceEquals(_stopTask, stop)) _stopTask = null; });
+            }
         }
+        return stop.WaitAsync(cancellationToken);
+    }
+
+    private void ClearWhenCompleted(Task task, Action clear)
+    {
+        _ = task.ContinueWith(_ =>
+        {
+            lock (_lifecycleSync) clear();
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private async Task<OperationResult> StopCoreAsync()
+    {
+        lock (_lifecycleSync) { _stopped = true; State = DesktopPresenceState.Exiting; }
+        try { await surface.StopAsync(); return OperationResult.Success(); }
         catch (Exception exception) { Report(exception); return Failure(); }
-        finally { _requests.Release(); }
     }
 
     private async Task<OperationResult> RunAsync(Func<Task> action, CancellationToken cancellationToken)

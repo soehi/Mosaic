@@ -593,3 +593,50 @@ public sealed class AuthServiceTests
         Assert.Equal(1, entered);
     }
 }
+
+public sealed class AuthSettingsBoundedTests
+{
+    [Fact]
+    public async Task Apply_server_setting_does_not_block_behind_refresh_operations_lock()
+    {
+        var transport = new FakeTransport();
+        var secrets = new MemorySecretStore();
+        var settings = new FakeSettings();
+        var gate = new Gate();
+        var diagnostics = new Diagnostics();
+        await using var module = new AuthModule(new AuthDependencies(
+            transport, secrets, settings, TimeProvider.System, gate, diagnostics, "1.0.0", new NullPairingTransport()));
+        var serviceField = typeof(AuthModule).GetField("_service", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var service = serviceField.GetValue(module)!;
+        var apply = service.GetType().GetMethod("ApplyServerSettingAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var semaphore = (SemaphoreSlim)service.GetType().GetField("_operations", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(service)!;
+
+        await semaphore.WaitAsync();
+        try
+        {
+            var applyTask = (Task)apply.Invoke(service, [new Dictionary<string, object?> { ["auth.serverUrl"] = "https://other.example.com" }, CancellationToken.None])!;
+            await applyTask.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { semaphore.Release(); }
+
+        Assert.Contains(diagnostics.Reported, e => e is TimeoutException);
+        // SetServerAsync 同样在 2 秒有界窗口内返回而不是无限等待。
+        var operations = service.GetType().GetField("_operations", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        await semaphore.WaitAsync();
+        try
+        {
+            var setResult = await ((Task<OperationResult>)service.GetType().GetMethod("SetServerAsync")!.Invoke(service, ["https://other.example.com", CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(setResult.IsSuccess);
+        }
+        finally { semaphore.Release(); }
+        _ = operations;
+    }
+
+    private sealed class NullPairingTransport : IMobilePairingTransport
+    {
+        public Task<OperationResult<MobilePairingStart>> StartAsync(Uri server, string accessToken, string? requestKey, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<OperationResult<MobilePairingStatusDto>> GetStatusAsync(Uri server, string accessToken, string reference, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<OperationResult> CancelAsync(Uri server, string accessToken, string reference, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<OperationResult> ApproveAsync(Uri server, string accessToken, string reference, string shortCode, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+}

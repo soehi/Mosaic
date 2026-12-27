@@ -257,3 +257,62 @@ public sealed class PresenceTests
     public void Activation_modes_are_exclusive(EdgeActivationMode mode, int clicks, bool hover, bool expected) =>
         Assert.Equal(expected, PresenceActivationRules.Matches(mode, clicks, hover));
 }
+
+public sealed class PresenceLifecycleTests
+{
+    private sealed class Host(Func<CancellationToken, Task<ExitRequestResult>> exit) : IDesktopWindowHost
+    {
+        public MainWindowPresentation CurrentPresentation => MainWindowPresentation.Visible;
+        public event EventHandler? PresentationChanged { add { } remove { } }
+        public Task HideMainWindowAsync() => Task.CompletedTask;
+        public Task RestoreMainWindowAsync() => Task.CompletedTask;
+        public Task<ExitRequestResult> RequestApplicationExitAsync(CancellationToken cancellationToken = default) => exit(cancellationToken);
+    }
+
+    private sealed class Surface(Func<CancellationToken, Task>? onPopup = null, Func<Task>? onStop = null) : IDesktopPresenceSurface
+    {
+        public Task ShowEdgeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task HideEdgeAsync() => Task.CompletedTask;
+        public Task ShowPopupAsync(CancellationToken cancellationToken = default) => onPopup?.Invoke(cancellationToken) ?? Task.CompletedTask;
+        public Task ClosePopupAsync() => Task.CompletedTask;
+        public Task StopAsync() => onStop?.Invoke() ?? Task.CompletedTask;
+        public Task SetEdgeVisibleAsync(bool visible) => Task.CompletedTask;
+    }
+
+    private sealed class Diagnostics : IDiagnosticSink { public void Report(string correlationId, Exception exception) { } }
+
+    [Fact]
+    public async Task Exit_callback_that_waits_for_popup_request_does_not_deadlock_controller_queue()
+    {
+        // 复刻线上锁环：退出回调（host → shell.CanCloseAsync → 设置页离开）依赖某条路径经过 _requests 队列。
+        // 旧实现持 _requests 调 host.RequestApplicationExitAsync 会互等死锁；新实现退出不占 _requests。
+        PresenceController? controller = null;
+        var host = new Host(async _ =>
+        {
+            var refresh = await controller!.RequestRefreshAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            return refresh.IsSuccess ? ExitRequestResult.Accepted : ExitRequestResult.Failed;
+        });
+        controller = new PresenceController(host, new Surface(), new Diagnostics());
+
+        var exit = controller.RequestExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
+        Assert.Equal(ExitRequestResult.Accepted, await exit);
+        Assert.Equal(DesktopPresenceState.Exiting, controller.State);
+    }
+
+    [Fact]
+    public async Task Slow_host_exit_can_be_shared_by_concurrent_callers_without_leaking_queue_lock()
+    {
+        var calls = 0;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = new Host(async _ => { Interlocked.Increment(ref calls); await release.Task; return ExitRequestResult.Accepted; });
+        var controller = new PresenceController(host, new Surface(), new Diagnostics());
+
+        var first = controller.RequestExitAsync();
+        await Task.Delay(50);
+        var second = controller.RequestExitAsync();
+        Assert.Equal(1, Volatile.Read(ref calls));
+        release.SetResult();
+        Assert.Equal(ExitRequestResult.Accepted, await first.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(ExitRequestResult.Accepted, await second.WaitAsync(TimeSpan.FromSeconds(2)));
+    }
+}

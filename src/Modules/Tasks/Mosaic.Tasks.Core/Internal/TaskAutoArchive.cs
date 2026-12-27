@@ -8,6 +8,7 @@ internal sealed class TaskAutoArchive(ITaskRepository repository, ITasksApi api,
 {
     private const int BatchSize = 64;
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan LoopStopTimeout = TimeSpan.FromSeconds(2);
     private readonly SemaphoreSlim _policyGate = new(1, 1);
     private int _delayDays;
     private CancellationTokenSource? _cancellation;
@@ -24,12 +25,17 @@ internal sealed class TaskAutoArchive(ITaskRepository repository, ITasksApi api,
         try
         {
             if (days == _delayDays) return;
-            if (_cancellation is not null)
+            var stopping = _cancellation;
+            var loop = _loop;
+            _cancellation = null;
+            _loop = Task.CompletedTask;
+            if (stopping is not null)
             {
-                await _cancellation.CancelAsync().ConfigureAwait(false);
-                await _loop.ConfigureAwait(false);
-                _cancellation.Dispose();
-                _cancellation = null;
+                await stopping.CancelAsync().ConfigureAwait(false);
+                // 循环内的仓储/网络调用若不响应取消，设置管线不能无限期等在 _policyGate 上。
+                try { await loop.WaitAsync(LoopStopTimeout).ConfigureAwait(false); stopping.Dispose(); }
+                catch (OperationCanceledException) { stopping.Dispose(); }
+                catch (TimeoutException) { DisposeWhenExited(loop, stopping); }
             }
             _delayDays = days;
             if (days == 0) return;
@@ -39,6 +45,13 @@ internal sealed class TaskAutoArchive(ITaskRepository repository, ITasksApi api,
         }
         finally { _policyGate.Release(); }
     }
+
+    private static void DisposeWhenExited(Task loop, CancellationTokenSource stopping) =>
+        _ = Task.Run(async () =>
+        {
+            try { await loop.ConfigureAwait(false); } catch (Exception) { }
+            finally { stopping.Dispose(); }
+        });
 
     private async Task RunAsync(TimeSpan delay, CancellationToken token)
     {

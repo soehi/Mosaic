@@ -14,7 +14,7 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
         lock (_gate) sources = [.. _sources];
         foreach (var source in sources)
         {
-            var result = await source.ValidateAsync(effectiveValues, cancellationToken).ConfigureAwait(false);
+            var result = await ValidateSourceBoundedAsync(source, effectiveValues, cancellationToken).ConfigureAwait(false);
             if (!result.IsSuccess) return result;
         }
         return OperationResult.Success();
@@ -63,7 +63,7 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
 
     public async Task<OperationResult<IReadOnlyDictionary<string, object?>>> GetValuesAsync(CancellationToken cancellationToken = default)
     {
-        var stored = await repository.LoadAsync(cancellationToken).ConfigureAwait(false);
+        var stored = await BoundedValueAsync(repository.LoadAsync, StorageReadTimeout, cancellationToken).ConfigureAwait(false);
         if (!stored.IsSuccess) return OperationResult<IReadOnlyDictionary<string, object?>>.Failure(stored.Error!);
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var definition in Definitions)
@@ -82,20 +82,20 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
     {
         var journal = hostSource?.CommitJournal;
         if (journal is null) return OperationResult.Success();
-        var pending = await journal.ReadAsync(cancellationToken).ConfigureAwait(false);
+        var pending = await BoundedValueAsync(journal.ReadAsync, StorageReadTimeout, cancellationToken).ConfigureAwait(false);
         if (!pending.IsSuccess) return OperationResult.Failure(pending.Error!);
         if (pending.Value is not { } entry) return OperationResult.Success();
         if (entry.HostValues.Count > 0 && hostSource is not null)
         {
-            var host = await hostSource.PersistAsync(entry.HostValues, cancellationToken).ConfigureAwait(false);
-            if (!host.IsSuccess) return OperationResult.Failure(host.Error!);
+            var host = await BoundedVoidAsync(ct => hostSource!.PersistAsync(entry.HostValues, ct), StorageWriteTimeout, cancellationToken).ConfigureAwait(false);
+            if (!host.IsSuccess) return host;
         }
         if (entry.UserValues.Count > 0)
         {
-            var user = await repository.SaveAsync(entry.UserValues, cancellationToken).ConfigureAwait(false);
-            if (!user.IsSuccess) return OperationResult.Failure(user.Error!);
+            var user = await BoundedVoidAsync(ct => repository.SaveAsync(entry.UserValues, ct), StorageWriteTimeout, cancellationToken).ConfigureAwait(false);
+            if (!user.IsSuccess) return user;
         }
-        var completed = await journal.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
+        var completed = await BoundedVoidAsync(ct => journal!.CompleteAsync(ct), StorageWriteTimeout, CancellationToken.None).ConfigureAwait(false);
         return completed;
     }
 
@@ -122,7 +122,7 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
         lock (_gate) sources = _sources.ToArray();
         foreach (var source in sources)
         {
-            var validation = await source.ValidateAsync(candidate, cancellationToken).ConfigureAwait(false);
+            var validation = await ValidateSourceBoundedAsync(source, candidate, cancellationToken).ConfigureAwait(false);
             if (!validation.IsSuccess)
                 errors[validation.Error!.Field ?? source.ModuleId] = validation.Error;
         }
@@ -138,7 +138,7 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
             if (!current.IsSuccess) return OperationResult<IReadOnlyDictionary<string, OperationError>>.Failure(current.Error!);
             var effective = new Dictionary<string, object?>(current.Value, StringComparer.Ordinal);
             foreach (var (id, value) in hostChanges) effective[id] = value;
-            var semantic = await hostSource.ValidateAsync(effective, cancellationToken).ConfigureAwait(false);
+            var semantic = await ValidateSourceBoundedAsync(hostSource, effective, cancellationToken).ConfigureAwait(false);
             if (!semantic.IsSuccess)
                 return OperationResult<IReadOnlyDictionary<string, OperationError>>.Success(
                     new Dictionary<string, OperationError>(StringComparer.Ordinal)
@@ -151,16 +151,15 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
         var journalPrepared = false;
         if (journal is not null && hostChanges.Count > 0 && userChanges.Count > 0)
         {
-            var prepared = await journal.PrepareAsync(
-                new("settings-" + Guid.NewGuid().ToString("N"), hostChanges, userChanges),
-                cancellationToken).ConfigureAwait(false);
+            var entry = new SettingsCommitJournalEntry("settings-" + Guid.NewGuid().ToString("N"), hostChanges, userChanges);
+            var prepared = await BoundedVoidAsync(ct => journal.PrepareAsync(entry, ct), StorageWriteTimeout, cancellationToken).ConfigureAwait(false);
             if (!prepared.IsSuccess)
                 return OperationResult<IReadOnlyDictionary<string, OperationError>>.Failure(prepared.Error!);
             journalPrepared = true;
         }
         if (hostSource is not null && hostChanges.Count > 0)
         {
-            var persisted = await hostSource.PersistAsync(hostChanges, cancellationToken).ConfigureAwait(false);
+            var persisted = await BoundedVoidAsync(ct => hostSource!.PersistAsync(hostChanges, ct), StorageWriteTimeout, cancellationToken).ConfigureAwait(false);
             if (!persisted.IsSuccess)
             {
                 await CompleteJournalAsync(journal, journalPrepared).ConfigureAwait(false);
@@ -172,12 +171,12 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
         {
             if (userChanges.Count > 0)
             {
-                var saved = await repository.SaveAsync(userChanges, cancellationToken).ConfigureAwait(false);
+                var saved = await BoundedVoidAsync(ct => repository.SaveAsync(userChanges, ct), StorageWriteTimeout, cancellationToken).ConfigureAwait(false);
                 if (!saved.IsSuccess)
                 {
                     if (hostPersisted)
                     {
-                        var rollback = await hostSource!.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                        var rollback = await BoundedVoidAsync(ct => hostSource!.RollbackAsync(ct), StorageWriteTimeout, CancellationToken.None).ConfigureAwait(false);
                         if (!rollback.IsSuccess) return OperationResult<IReadOnlyDictionary<string, OperationError>>.Failure(rollback.Error!);
                         await CompleteJournalAsync(journal, journalPrepared).ConfigureAwait(false);
                     }
@@ -191,7 +190,7 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
             {
                 try
                 {
-                    var rollback = await hostSource!.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    var rollback = await BoundedVoidAsync(ct => hostSource!.RollbackAsync(ct), StorageWriteTimeout, CancellationToken.None).ConfigureAwait(false);
                     if (!rollback.IsSuccess) return OperationResult<IReadOnlyDictionary<string, OperationError>>.Failure(rollback.Error!);
                     await CompleteJournalAsync(journal, journalPrepared).ConfigureAwait(false);
                 }
@@ -201,7 +200,7 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
         }
         if (journalPrepared)
         {
-            var completed = await journal!.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
+            var completed = await BoundedVoidAsync(ct => journal!.CompleteAsync(ct), StorageWriteTimeout, CancellationToken.None).ConfigureAwait(false);
             if (!completed.IsSuccess)
                 errors[SettingResults.CommitWarningId] = new(
                     ErrorCodes.StorageUnavailable,
@@ -220,7 +219,7 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
     private static async Task CompleteJournalAsync(ISettingsCommitJournal? journal, bool prepared)
     {
         if (journal is null || !prepared) return;
-        try { await journal.CompleteAsync(CancellationToken.None).ConfigureAwait(false); }
+        try { await BoundedVoidAsync(ct => journal!.CompleteAsync(ct), StorageWriteTimeout, CancellationToken.None).ConfigureAwait(false); }
         catch { }
     }
 
@@ -236,13 +235,12 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
                 ? hostSource
                 : Sources.FirstOrDefault(item => item.ModuleId == moduleId);
             if (source is null) continue;
-            try
+            if (await TryApplySourceAsync(source, values, cancellationToken).ConfigureAwait(false))
             {
-                await source.ApplyAsync(values, cancellationToken).ConfigureAwait(false);
                 foreach (var definition in source.Definitions.Where(item => item.ApplyMode == SettingApplyMode.Immediate))
                     if (values.TryGetValue(definition.Id, out var value)) _running[definition.Id] = value;
             }
-            catch (Exception)
+            else
             {
                 warnings[SettingResults.ApplyWarningId] = new(
                     ErrorCodes.InternalError, "已保存，但即时应用失败，重启后生效。");
@@ -340,9 +338,8 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
         var journalPrepared = false;
         if (journal is not null && defaults.Count > 0 && userDefaults.Count > 0)
         {
-            var prepared = await journal.PrepareAsync(
-                new("settings-reset-" + Guid.NewGuid().ToString("N"), defaults, userDefaults),
-                cancellationToken).ConfigureAwait(false);
+            var resetEntry = new SettingsCommitJournalEntry("settings-reset-" + Guid.NewGuid().ToString("N"), defaults, userDefaults);
+            var prepared = await BoundedVoidAsync(ct => journal.PrepareAsync(resetEntry, ct), StorageWriteTimeout, cancellationToken).ConfigureAwait(false);
             if (!prepared.IsSuccess) return OperationResult<SettingsCommitResult>.Failure(prepared.Error!);
             journalPrepared = true;
         }
@@ -356,13 +353,13 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
             }
             var effective = new Dictionary<string, object?>(current.Value, StringComparer.Ordinal);
             foreach (var (id, value) in defaults) effective[id] = value;
-            var semantic = await hostSource.ValidateAsync(effective, cancellationToken).ConfigureAwait(false);
+            var semantic = await ValidateSourceBoundedAsync(hostSource, effective, cancellationToken).ConfigureAwait(false);
             if (!semantic.IsSuccess)
             {
                 await CompleteJournalAsync(journal, journalPrepared).ConfigureAwait(false);
                 return OperationResult<SettingsCommitResult>.Failure(semantic.Error!);
             }
-            var persisted = await hostSource.PersistAsync(defaults, cancellationToken).ConfigureAwait(false);
+            var persisted = await BoundedVoidAsync(ct => hostSource!.PersistAsync(defaults, ct), StorageWriteTimeout, cancellationToken).ConfigureAwait(false);
             if (!persisted.IsSuccess)
             {
                 await CompleteJournalAsync(journal, journalPrepared).ConfigureAwait(false);
@@ -372,12 +369,12 @@ internal sealed partial class SettingsService(ISettingRepository repository, IHo
         }
         if (ids.Length > 0)
         {
-            var deleted = await repository.DeleteAsync(ids, cancellationToken).ConfigureAwait(false);
+            var deleted = await BoundedVoidAsync(ct => repository.DeleteAsync(ids, ct), StorageWriteTimeout, cancellationToken).ConfigureAwait(false);
             if (!deleted.IsSuccess)
             {
                 if (hostPersisted)
                 {
-                    var rollback = await hostSource!.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    var rollback = await BoundedVoidAsync(ct => hostSource!.RollbackAsync(ct), StorageWriteTimeout, CancellationToken.None).ConfigureAwait(false);
                     if (!rollback.IsSuccess) return OperationResult<SettingsCommitResult>.Failure(rollback.Error!);
                     await CompleteJournalAsync(journal, journalPrepared).ConfigureAwait(false);
                 }
